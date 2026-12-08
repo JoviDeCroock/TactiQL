@@ -224,6 +224,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     return { value, sent };
   };
 
+  /**
+   * Compiles a module of api.query() calls with the argument check on and returns a caller
+   * of its functions (each given a client, then `args`), with what each call sent. The
+   * response comes in after the function returned: a change it makes to what the call
+   * captured while the request is in flight reaches neither the variables nor the read.
+   */
+  const adhoc = (name: string) => {
+    const { code, diagnostics } = compile(name, true);
+    expect(failures(diagnostics)).toEqual([]);
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
+    const sent: Record<string, unknown>[] = [];
+    const connect = () => ({
+      async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
+        const [variableValues, captured] = variables();
+        sent.push(variableValues);
+        await Promise.resolve();
+        const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues: JSON.parse(JSON.stringify(variableValues)) });
+        expect(result.errors).toBeUndefined();
+        return read(guardData(JSON.parse(JSON.stringify(result.data)), artifact, variableValues), captured);
+      },
+    });
+    const call = (fn: string, ...args: unknown[]) => new Function('connect', verifyName, `${source}\nreturn ${fn};`)(connect, verifyArguments)(undefined, ...args);
+    return { call, sent, code: code! };
+  };
+
   it('compiles every passed value against every kind of child argument to a document that reads what is asked, or names what to change', async () => {
     const native = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
     const path = file('matrixCell.ts');
@@ -589,11 +615,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('boxes.ts').sort());
     for (const [fn, value] of table) expect([fn, (await run('boxes.ts', fn)).value]).toEqual([fn, value]);
-    // Handed to a project function after it is filled, a list may hold anything: the read says where it went.
+    // Handed to a project function that puts in what it is not given, a list may hold anything: the read says what and where.
     const [handed] = compile('boxErrors.ts').diagnostics;
     expect([`${handed!.line}:${handed!.column} ${handed!.code}`, handed!.message]).toEqual([
       '13:10 NOGQL1001',
-      expect.stringContaining('"list" is filled at line 11, and handed on at line 12 ("fill(list)"), where code may put other data into it.'),
+      expect.stringContaining('"list" is filled by "fill" at line 4 with "{ text: \'made up\' }", which "fill" is not given as an argument, so the compiler cannot tell what it is. ' +
+        'Give "fill" what it puts in (fill(list, todo), putting in todo as it is), or fill "list" where it is read.'),
     ]);
     expect(compile('boxErrors.ts').diagnostics).toHaveLength(1);
   });
@@ -618,7 +645,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const source = readFileSync(file('deeperFlowErrors.ts'), 'utf8').split('\n');
     const caught = new Set(handed.map((diagnostic) => source.slice(0, diagnostic.line).reverse().find((line) => line.startsWith('export function'))));
     expect(caught.size).toBe(exported('deeperFlowErrors.ts').length);
-    for (const diagnostic of handed) expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(/);
+    for (const diagnostic of handed) {
+      expect(diagnostic.message).toMatch(/is filled at line \d+, and handed on at line \d+ \("(fill|fillMap|fillRecord)\(|is filled by "(fill|fillMap|fillRecord)" at line \d+ with/);
+    }
   });
 
   it('follows the grouping idioms: a Map or record of lists filled in a loop, the lists of an object a hook fills, a reduce into a record', async () => {
@@ -636,14 +665,61 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const results: [string, unknown][] = [];
     for (const [fn] of table) results.push([fn, (await run('grouping.ts', fn, 'u2')).value]);
     expect(results).toEqual(table);
-    // A list taken out of the container otherwise (by iteration, in a callback): the error names it and the forms above.
+  });
+
+  it('follows lists taken out of a Map or record and filled: by iteration, values(), forEach, Object.values, entries, a helper of the module, a Map of Maps', async () => {
+    const both = [['todo 1', 'todo 3'], ['todo 2', 'todo 3']];
+    const one = [['todo 1', 'todo 3'], ['todo 2']];
+    const table: [string, unknown][] = [
+      ['ValuesForOf', both], ['MapForEach', both], ['GetThenTest', one], ['RecordValuesForEach', both], ['EntriesForOf', both],
+      ['RecordEntriesForOf', both], ['FilledByHelper', one], ['MapOfMaps', [['todo 1', 'todo 3', 'todo 3'], ['todo 2']]], ['MapOfMapsByGet', [['todo 3']]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('takenOut.ts').sort());
+    expect(compile('takenOut.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn] of table) results.push([fn, (await run('takenOut.ts', fn)).value]);
+    expect(results).toEqual(table);
+    // What is not followed (a function named where the lists are handed out, a helper that puts in what it is not given, a
+    // helper of another module): the error names it and what to write, and each advice taken compiles and runs (groupingFine.ts).
     expect(compile('groupingErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
-      ['10:47 NOGQL1001', expect.stringContaining('"m" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "m" itself, ' +
-        'or on a list read from it by key (m.get(key)!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
-        'Fill it with m.set(key, [...(m.get(key) ?? []), todo]), or group with Map.groupBy(todos, (todo) => key).')],
-      ['18:50 NOGQL1001', expect.stringContaining('"rec" is filled in a step the compiler does not follow: it follows set, add, push and assignments by key on "rec" itself, ' +
-        'or on a list read from it by key (rec[key]!.push(todo)), not a list taken out of it otherwise (by iteration, values() or a callback). ' +
-        'Fill it with (rec[key] ??= []).push(todo), or group with Object.groupBy(todos, (todo) => key).')],
+      ['14:47 NOGQL1001', expect.stringContaining('"m" is handed on at line 13 ("m.forEach(fill);"), where code may put schema data into it that the compiler does not follow. ' +
+        '"fill" is given its lists, and what it puts into them is not followed: write the function there, m.forEach((list) => list.push(todo)), ' +
+        'or call it with each list and what to put in, fill(list, todo), when it is a function of this module that puts in only what it is given.')],
+      ['25:50 NOGQL1001', expect.stringContaining('"rec" is filled by "addOwn" at line 18 with "startQuery().todo({ id: \'3\' })!", which "addOwn" is not given as an argument, ' +
+        'so the compiler cannot tell what it is. Give "addOwn" what it puts in (addOwn(rec, todo), putting in todo as it is), or fill "rec" where it is read.')],
+      ['32:47 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)"), where code may put other data into it. ' +
+        'Fill it where it is read (m.set(key, [...(m.get(key) ?? []), todo])), and pass on what is read of it, or fill it in a function of this module given what it puts in (fill(m, todo)).')],
+      ['31:11 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)")')],
+    ]);
+    const fine: [string, unknown][] = [
+      ['CallbackWrittenThere', ['todo 3']], ['CallbackCallsFill', ['todo 3']], ['HelperGiven', [['todo 1'], ['todo 2'], ['todo 3']]],
+      ['FilledWhereRead', one], ['FilledInThisModule', both],
+    ];
+    expect(fine.map(([fn]) => fn).sort()).toEqual(exported('groupingFine.ts').sort());
+    expect(compile('groupingFine.ts').diagnostics).toEqual([]);
+    const ran: [string, unknown][] = [];
+    for (const [fn] of fine) ran.push([fn, (await run('groupingFine.ts', fn)).value]);
+    expect(ran).toEqual(fine);
+  });
+
+  it('compiles and runs the code the data-flow errors suggest, written as they say', async () => {
+    const two = ['todo 1', 'todo 2'];
+    const grouped = [['todo 1', 'todo 3'], ['todo 2']];
+    const table: [string, unknown[], unknown][] = [
+      ['LocalList', [], two], ['FilledMap', [], two], ['FilledSet', [], two], ['FilledRecord', [], two], ['FilledRecordOfLists', [], grouped],
+      ['GroupedMap', [], grouped], ['GroupedRecord', [], grouped], ['ArgsInConst', [{ limit: 1 }], two], ['ArgsInConstGuarded', [{ limit: 1 }], two],
+      ['ValueInConst', [{ limit: 1 }], two], ['InlineFunction', [], 'todo 1'],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('adviceFine.ts').sort());
+    expect(compile('adviceFine.ts').diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn, args] of table) results.push([fn, (await run('adviceFine.ts', fn, ...args)).value]);
+    expect(results).toEqual(table.map(([fn, , value]) => [fn, value]));
+    expect(compile('adviceErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
+      ['10:18 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+        'Keep the result in a const before startQuery() (const args = make(paging);) and pass it: q.todos(args)'],
+      ['15:27 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+        'Keep the result in a const before startQuery() (const args = paging ? make(paging) : undefined;) and pass it where it is there: args ? q.todos(args) : ...'],
     ]);
   });
 
@@ -855,7 +931,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['.flatMap((page) => page.slice(0, 3))', 'array', true],
       ['.slice(0, 3)', 'array', true],
     ]);
-  });
+    // `why` looks through every module of the fixture app for the operations that read a fragment.
+  }, 60_000);
 
   it('rejects the stale arguments of an earlier review whose write it sees', async () => {
     // Before the static fixes these compiled and threw at the read in development
@@ -1356,10 +1433,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
-    // `this` is not copied: the message names it and what to write, which compiles.
-    expect(errors('adhocThis.ts')).toEqual(['8:59 NOGQL1004']);
-    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('it reads "this", which is not copied at the call');
-    expect(compile('adhocThis.ts').diagnostics[0]!.message).toContain('const { limit } = this;');
+    // `this` that is not the object the call is made in, or used whole: the message names it and what to write, which compiles.
+    expect(errors('adhocThis.ts')).toEqual(['10:35 NOGQL1004', '22:64 NOGQL1004', '38:66 NOGQL1004']);
+    const [rebound, loose, whole] = compile('adhocThis.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(rebound).toContain('it reads the "this" of the function given to api.query(), which is what api.query() calls it with');
+    expect(rebound).toContain('Write it as an arrow function, (query) => ...');
+    expect(loose).toContain('here it is what the caller of the function around it makes it');
+    expect(loose).toContain('const { limit } = this; and pass limit.');
+    expect(whole).toContain('also uses whole ("this.describe()")');
+    expect(whole).toContain('(const limit = this.limit;)');
+  });
+
+  it('copies what an ad-hoc query reads of "this" at the call, where it is the instance or the object literal the call is made in', async () => {
+    const { call, sent, code } = adhoc('adhocThisFine.ts');
+    expect(code).toContain('$nogqlThis: this == null ? this : { limit: this.limit, wide: this.wide }');
+    // One todo, as the limit was at the call, and its text, as the guard was.
+    for (const name of ['load', 'run', 'pending', 'literal']) {
+      expect([name, await call(name)]).toEqual([name, ['todo 1']]);
+      expect(sent.at(-1)!.limit).toBe(1);
+    }
   });
 
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
@@ -1408,6 +1500,139 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const fragments = compile('actions.ts').operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.name));
     expect(fragments).toContain('actions_Renamed_rename_todo');
     expect(fragments).toContain('actions_RenamedToo_rename_todo');
+  });
+
+  it('compiles arguments objects in every form, each member computed under the guards of the call', async () => {
+    const ids = async (fn: string, ...args: unknown[]) => (await run('argumentForms.ts', fn, ...args)).value;
+    expect(await ids('Spread', { limit: 1 })).toEqual(['2']);
+    expect(await ids('SpreadGuarded')).toBe('none');
+    expect(await ids('SpreadGuarded', { limit: 2 })).toEqual(['1', '2']);
+    expect(await ids('Either', true)).toEqual(['1', '2', '3']);
+    expect(await ids('Either', false)).toEqual(['1']);
+    // The offset only one side holds is sent: the type of `?:` alone would not have it.
+    expect(await ids('EitherConst', true)).toEqual(['2', '3']);
+    expect(await ids('EitherConst', false)).toEqual(['1']);
+    expect(await ids('EitherGuarded', true)).toBe('none');
+    expect(await ids('EitherGuarded', true, { limit: 2 })).toEqual(['1', '2']);
+    expect(await ids('EitherGuarded', false, { limit: 2 })).toEqual(['1']);
+    expect(await ids('Defaulted')).toEqual(['1', '2']);
+    expect(await ids('Defaulted', { limit: 1, offset: 2 })).toEqual(['3']);
+    expect(await ids('DefaultedMember', {})).toEqual(['1', '2']);
+    expect(await ids('Renamed', { paging: { limit: 1, offset: 1 } })).toEqual(['2']);
+    expect((await run('argumentForms.ts', 'Nested', true)).sent[0]!.variables).toEqual({ done: true });
+    expect((await run('argumentForms.ts', 'NestedConst', true)).sent[0]!.variables).toEqual({ filter: { done: true } });
+    expect(await ids('NestedObject', { done: false })).toEqual(['1', '2']);
+    expect(await ids('AsConst')).toEqual(['1', '2']);
+    expect(await ids('Satisfies', 1)).toEqual(['1']);
+    expect(await ids('SatisfiesConst', 2)).toEqual(['1', '2']);
+    expect(await ids('Assigned', true)).toEqual(['1', '2', '3']);
+    expect(await ids('Assigned', false)).toEqual(['1']);
+    expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
+    expect(await ids('AssignedLet', false)).toEqual(['1']);
+    // What cannot be computed where the query starts names the part, and what the message says to write compiles.
+    expect(errors('argumentFormErrors.ts')).toEqual(['11:31 NOGQL1003', '17:23 NOGQL1003', '23:23 NOGQL1003', '29:24 NOGQL1003', '37:18 NOGQL1004']);
+    const [over, call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(over).toContain('"...base" may or may not hold "offset", which is written before it');
+    expect(over).toContain('{ ...base, offset: base.offset ?? 1 }');
+    expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
+    expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
+    expect(either).toContain('(in "big ? make(paging) : SMALL")');
+    expect(either).toContain('pass it: q.todos(big ? args : SMALL)');
+    expect(after).toContain('compute the final value before startQuery()');
+    const fine = async (fn: string, ...args: unknown[]) => (await run('argumentFormFine.ts', fn, ...args)).value;
+    expect(await fine('SpreadOver', { limit: 1 })).toEqual(['2']);
+    expect(await fine('SpreadOver', { limit: 2, offset: 0 })).toEqual(['1', '2']);
+    expect(await fine('SpreadCall', { limit: 1 })).toEqual(['2', '3']);
+    expect(await fine('SpreadWide', { limit: 1, theme: 'dark' })).toEqual(['2']);
+    expect(await fine('EitherCall', true, { limit: 1 })).toEqual(['1', '2']);
+    expect(await fine('EitherCall', false, { limit: 1 })).toEqual(['1']);
+    expect(await fine('AssignedAfter', true)).toEqual(['1', '2', '3']);
+  });
+
+  it('copies an arguments object an ad-hoc query reads whole, spreads or picks one of at the call', async () => {
+    const { call } = adhoc('argumentFormsAdhoc.ts');
+    expect(await call('spread')).toEqual(['1']);
+    expect(await call('either', true)).toEqual(['2', '3']);
+    expect(await call('either', false)).toEqual(['1']);
+    expect(await call('whole')).toEqual(['1']);
+  });
+
+  it('runs each form of the actions, captures and grouping rounds with a feature of the rounds merged since', async () => {
+    const value = async (fn: string, ...args: unknown[]) => (await run('sweep.ts', fn, ...args)).value;
+    const flip = (p: { on: boolean }) => () => void (p.on = true);
+    // A registry's callbacks read the grouped todos.
+    const rows = [['todo 1', 'user 1'], ['todo 3', 'user 3'], ['todo 2', 'user 2']];
+    expect(await value('RegistryGroup')).toEqual(rows);
+    expect(await value('RegistryTakenOut', 'text')).toEqual(['todo 1', 'todo 2', 'todo 3']);
+    expect(await value('RegistryTakenOut', 'done')).toEqual([false, true, false]);
+    expect(await value('RegistryRecord')).toEqual(rows);
+    // A hidden call turns the guard on between the start and the read: the field is there.
+    const off = () => ({ on: false });
+    let p = off();
+    expect(await value('HiddenGroup', p, flip(p))).toEqual(['user 1', 'user 2', 'user 3']);
+    p = off();
+    expect(await value('HiddenArguments', p, { limit: 2 }, flip(p))).toEqual(['todo 1', 'todo 2']);
+    p = off();
+    const action = await run('sweep.ts', 'HiddenAction', p, flip(p));
+    expect([action.value, action.sent.at(-1)!.variables]).toEqual([true, { id: '2' }]);
+    // A fragment argument computed from a prop, and a value every query computes, on the grouped todos.
+    expect(await value('PropArgumentGroup', { size: 5 })).toEqual(['avatar-10', 'avatar-10', 'avatar-10']);
+    expect(await value('PropArgumentRecord', { size: 5 })).toEqual([['avatar-12'], ['avatar-12'], ['avatar-12']]);
+    expect(await value('AmbientGroup')).toEqual(['avatar-80', 'avatar-80', 'avatar-80']);
+    expect(await value('AmbientTakenOut')).toEqual(['avatar-80', 'avatar-80', 'avatar-80']);
+    // An action next to a nested feed, run with a node of a later page.
+    const feed = await run('sweep.ts', 'FeedAction');
+    expect([feed.value, feed.sent.at(-1)!.variables]).toEqual([true, { id: 'todo 03' }]);
+    const tuple = await run('sweep.ts', 'FeedActionTuple');
+    expect([tuple.value, tuple.sent.at(-1)!.variables]).toEqual([true, { id: 'user 1' }]);
+    // A feed in a list or tuple.
+    expect((await run('sweepTuple.ts', 'Only')).value).toBe('todo 01');
+    expect((await run('sweepTuple.ts', 'Indexed')).value).toBe('todo 01');
+    expect((await run('sweepTuple.ts', 'Local')).value).toBe('todo 03');
+    const later = await run('sweepTuple.ts', 'TupleFeedAction');
+    expect([later.value, later.sent.at(-1)!.variables]).toEqual([true, { id: 'user 3' }]);
+    // api.query() captures, changed while the request is in flight.
+    const { call } = adhoc('sweepAdhoc.ts');
+    expect(await call('registry')).toEqual([['todo 1', 'user 1']]);
+    expect(await call('ambient')).toEqual(['avatar-80']);
+    expect(await call('hidden', () => {})).toEqual(['1']);
+    expect(await call('board')).toEqual(['1']);
+    // What does not compile says what to write, and that is sweepAdhoc.ts's Board.
+    expect(errors('sweepErrors.ts')).toEqual(['12:67 NOGQL1003']);
+    expect(compile('sweepErrors.ts').diagnostics[0]!.message).toContain('Write them out: query.todos({ limit: this.limit, offset: 0 } as { limit: number; offset: number })');
+  });
+
+  it('reads what either of two things a hook returns holds: one of two actions, an early return, own ?? fallback, one of two parameters, its own fields under @include', async () => {
+    expect(compile('hookBranches.ts').diagnostics).toEqual([]);
+    const sent = async (fn: string, ...args: unknown[]) => {
+      const { value, sent } = await run('hookBranches.ts', fn, ...args);
+      return [value, sent.at(-1)!.variables];
+    };
+    // Without `done` and `text` selected on the todo the guard throws at the read.
+    expect(await sent('EitherAction', false)).toEqual([true, { id: '2' }]);
+    expect(await sent('EitherAction', true)).toEqual([true, { text: 'todo 2' }]);
+    expect(await sent('EarlyAction', false)).toEqual([true, { id: '2' }]);
+    expect(await sent('EarlyAction', true)).toEqual([true, { text: 'todo 2' }]);
+    expect(await sent('FallbackAction')).toEqual([true, { id: '2' }]);
+    expect((await run('hookBranches.ts', 'PickParameter', true)).value).toBe('todo 1');
+    expect((await run('hookBranches.ts', 'PickParameter', false)).value).toBe('todo 2');
+    expect((await run('hookBranches.ts', 'OrParameter')).value).toBe('todo 9');
+    const person = await run('hookBranches.ts', 'OwnQuery', false);
+    expect([person.value, person.sent[0]!.variables]).toEqual(['user 2', { mine: false, not_mine: true }]);
+    expect((await run('hookBranches.ts', 'EarlyEmpty', true)).value).toEqual(['todo 1', 'todo 2']);
+    expect((await run('hookBranches.ts', 'EarlyEmpty', false)).value).toEqual([]);
+  });
+
+  it("selects what an action reads where a reader of a context its provider puts run in calls it: one action, an object of several, another module", () => {
+    // (A provider is JSX, which the runner does not run: each reader's query is checked to select what its action reads.)
+    expect(compile('contextActionsProvider.tsx').diagnostics).toEqual([]);
+    const selected = Object.entries(documents('contextActions.tsx'))
+      .filter(([name]) => name.endsWith('Query'))
+      .map(([name, document]) => [name, ['done', 'text'].filter((field) => new RegExp(`\\b${field}\\b`).test(document))]);
+    expect(selected).toEqual([
+      ['contextActions_LocalReaderQuery', ['done']], ['contextActions_OtherModuleQuery', ['done']], ['contextActions_DestructuredQuery', ['text']],
+      ['contextActions_ThroughConstQuery', ['done']], ['contextActions_OnTheReadQuery', ['text']],
+    ]);
   });
 
   it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
@@ -1816,7 +2041,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(values).toEqual(expected);
   });
 
-  it.each(['StructuredRest', 'StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
+  it.each(['StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
     expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['NOGQL1001']);
+  });
+
+  it('follows the pages of a feed taken apart with an array pattern ({ pages: [, ...rest] })', async () => {
+    // Was NOGQL1001: an array pattern kept only data, not the pages it takes apart.
+    expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 });

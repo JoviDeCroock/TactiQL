@@ -5,7 +5,7 @@
  * arrives and sends the answer after a delay the test picks, so a slow fetch carries
  * data from before a mutation that overtakes it.
  */
-import { Client, CombinedError, cacheExchange, fetchExchange, type Exchange, type RequestPolicy } from '@urql/core';
+import { Client, CombinedError, cacheExchange, fetchExchange, subscriptionExchange, type Exchange, type ExecutionResult, type RequestPolicy } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -362,6 +362,81 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
   const plain = (client: Client) => overlayCount(client) === 0;
   const todosAfter = (server: ReturnType<typeof createServer>, answered: number) =>
     server.requests.filter((request) => request.operation === 'TodosQuery' && request.after >= answered);
+
+  /** `startQuery(kept, { limit }, { keepPrevious: true })`: the previous limit's data stays, stale, while another loads. */
+  const keptQuery = query('KeptQuery', 'query KeptQuery($limit: Int) { todos(limit: $limit) { __typename id done } }');
+  function Kept({ limit }: { limit: number }) {
+    const data = (bindings.startQuery as (artifact: OperationArtifact, variables: object, options: object) => { todos: Todo[] })(keptQuery, { limit }, { keepPrevious: true });
+    return h('p', null, `${show(data.todos.slice(0, 2))}${(bindings.isStale as (target: unknown) => boolean)(data) ? ' stale' : ''}`);
+  }
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  for (const outcome of ['fails', 'succeeds'] as const) {
+    for (const [cacheName, cache] of caches) {
+      it(`keepPrevious: the previous variables' data kept on screen shows the overlays pending now when a mutation ${outcome} (${cacheName})`, async () => {
+        const server = createServer();
+        const answer = gate();
+        const settle = gate();
+        const first = run + 1;
+        const second = run + 1000;
+        server.hold = ({ operation, variables }) => (operation === 'ToggleMutation' ? settle.promise : variables.limit === second ? answer.promise : undefined);
+        server.fail = ({ operation }) => operation === 'ToggleMutation' && outcome === 'fails';
+        const client = start(server.client(cache()), h(Kept, { key: 'kept', limit: first }), h(Mutator, { key: 'mutator' }));
+        try {
+          await until(() => expect(text()).toBe('t1:o t2:o'));
+          const done = toggle('t1', true).then(() => 'confirmed', () => 'failed');
+          await until(() => expect(text()).toBe('t1:x t2:o'));
+          view.render(app(client, [h(Kept, { key: 'kept', limit: second }), h(Mutator, { key: 'mutator' })]));
+          await until(() => expect(text()).toBe('t1:x t2:o stale'));
+          settle.release();
+          expect(await done).toBe(outcome === 'fails' ? 'failed' : 'confirmed');
+          await until(() => expect(text()).toBe(`${outcome === 'fails' ? 't1:o' : 't1:x'} t2:o stale`));
+          if (outcome === 'fails') expect(plain(client)).toBe(true);
+          answer.release();
+          await until(() => expect(text()).toBe(`${outcome === 'fails' ? 't1:o' : 't1:x'} t2:o`));
+          await until(() => expect(plain(client)).toBe(true));
+        } finally {
+          answer.release();
+          settle.release();
+        }
+      });
+    }
+  }
+
+  for (const [cacheName, cache] of caches) {
+    it(`keepPrevious: a subscription event patches the previous variables' data kept on screen (${cacheName})`, async () => {
+      const server = createServer();
+      const answer = gate();
+      const first = run + 1;
+      const second = run + 1000;
+      server.hold = ({ variables }) => (variables.limit === second ? answer.promise : undefined);
+      let sink: { next(result: ExecutionResult): void } | undefined;
+      const events = subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer) => ((sink = observer), { unsubscribe: () => {} }) }) });
+      const client = start(server.client(cache(), events), h(Kept, { key: 'kept', limit: first }));
+      const changed: OperationArtifact = {
+        kind: 'subscription',
+        name: 'KeptChangedSubscription',
+        id: 'kept-changed',
+        document: 'subscription KeptChangedSubscription { todoChanged { __typename id done } }',
+        typenames: ['Todo'],
+        entities: { Todo: { keys: ['id'], fields: ['done'] } },
+      };
+      const iterator = (connect(client).subscription(changed, 'todoChanged') as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      try {
+        await until(() => expect(text()).toBe('t1:o t2:o'));
+        const event = iterator.next();
+        view.render(app(client, [h(Kept, { key: 'kept', limit: second })]));
+        await until(() => expect(text()).toBe('t1:o t2:o stale'));
+        await until(() => expect(sink).toBeDefined());
+        sink!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', done: true } } });
+        await event;
+        await until(() => expect(text()).toBe('t1:x t2:o stale'));
+      } finally {
+        answer.release();
+        void iterator.return?.();
+      }
+    });
+  }
 
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();

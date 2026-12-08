@@ -33,7 +33,7 @@ export interface Fixture {
   file: string;
   /** The schema type, which is the generated type of the same name. */
   on: string;
-  /** `mock<Todo>({ ... })`, in as many lists as the parameter is (`[mock<Todo>({ ... })]`). */
+  /** `mock<Todo>({ ... })`, in the lists, Maps, Sets and records the parameter holds it in (`[mock<Todo>({ ... })]`, `new Map([['key', [mock<Todo>({ ... })]]])`). */
   code: string;
   /** The parameter the fixture is for: its index, and the prop (property of it) when the data is one. */
   parameter?: { index: number; property?: string };
@@ -87,7 +87,7 @@ export function fixtureOf(
 ): Fixture {
   const analysis = compiler.analyze(fragment.file);
   const slot = live ? undefined : analysis?.fixtureSlotOf(fragment);
-  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0, live);
+  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0, live, slot?.boxes);
   return {
     component: component ?? analysis?.ownerOf(fragment).function ?? '',
     fragment: fragment.name,
@@ -128,6 +128,7 @@ function printFixture(
   options: FixtureOptions,
   list: number,
   live?: { live: string; list: boolean },
+  boxes?: readonly string[],
 ): { code: string; types: string[]; needs: string[] } {
   const root = new Map<string, Value>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set(), needs: [] };
@@ -144,7 +145,9 @@ function printFixture(
   }
   const value: Value = { kind: 'object', fields: root, list: 0 };
   let code = `mock<${fragment.on}>(${print(value, '')}${scalarsOf(value)})`;
-  for (let level = 0; level < list; level++) code = `[${code}]`;
+  // In the lists, Maps, Sets and records the parameter holds it in (`new Map([['key', [mock<Todo>({ ... })]]])`).
+  if (boxes) for (const box of [...boxes].reverse()) code = box.replace('$', () => code);
+  else for (let level = 0; level < list; level++) code = `[${code}]`;
   // A component that takes the signal of its data (a live query's `data`) gets it in a signal of @preact/signals.
   const signal = compiler.analyze(fragment.file)?.takesSignal(fragment);
   return { code: signal ? `signal(${code})` : code, types: [...context.types].sort(), needs: context.needs };

@@ -196,12 +196,17 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'The compiler writes each argument into the document, so it has to see them one by one. A value whose type has only ' +
       'the field\'s arguments as properties, the required ones not optional, is read member by member (`query.todo(args)` ' +
-      'with `args: { id: string }`); any other value hides which arguments are passed.',
+      'with `args: { id: string }`), also spread into a literal or picked with `?:` or `??`; any other value hides which arguments are passed.',
     recipes: [
       {
         title: 'Write the arguments as an object literal, or type the value with only the field\'s arguments',
         before: 'const args: Record<string, unknown> = { limit: 10 };\nquery.todos(args);',
         after: 'query.todos({ limit: 10 });',
+      },
+      {
+        title: 'Keep what a call returns in a const before the query starts, and pass that',
+        before: 'const q = startQuery();\nq.todos(make(paging));',
+        after: 'const args = make(paging);\nconst q = startQuery();\nq.todos(args);',
       },
     ],
   },
