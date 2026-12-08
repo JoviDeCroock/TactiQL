@@ -753,9 +753,13 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       });
     }
 
-    // What the kept pages show is the server's pages with the overlays pending now.
+    // What the kept pages show is the server's pages with the overlays pending now. While the
+    // parent query keeps its previous data, the nested feed is handed the same object: it is
+    // still the feed on screen, and the failed change is taken back as in any feed on screen.
+    // These pin that path; a feed's own kept list (`site.previous` in pages.ts, a root feed's
+    // new arguments) is pinned in optimistic.ts ('... while new arguments load ...').
     for (const change of ['insert', 'remove'] as const) {
-      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages (${cacheName})`, async () => {
+      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages, the feed on screen under its parent's kept data (${cacheName})`, async () => {
         const server = createServer();
         const client = server.client(exchange());
         let mutate!: ReturnType<typeof startMutation>;
