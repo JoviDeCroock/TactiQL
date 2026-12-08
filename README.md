@@ -161,8 +161,11 @@ graphs; a definition a server component fetches holds what client components rea
 data, so both must get the same documents. With webpack, every compiler Next.js makes
 shares one nogql compiler. Turbopack runs `@nogql/next/loader` in worker processes, each
 with a compiler of the whole project. Both write the persisted manifest, with the
-operations of both graphs. Options: `config`, `root` (the directory `next` runs in) and
-`verify` (on in `next dev`). For the app router, set `serverComponents: true` in the config
+operations of both graphs: `next build` to `persisted.manifest` and to
+`<distDir>/nogql/persisted-operations.json`, `next dev` to the second only (its path is
+`process.env.NOGQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
+Options: `config`, `root` (the directory `next` runs in), `verify` (on in `next dev`) and
+`buildManifest` (instead of that path). For the app router, set `serverComponents: true` in the config
 ([Server components](#server-components)).
 
 #### Build caches
@@ -2499,7 +2502,28 @@ it ends without errors, operations of modules it does not bundle included. It go
 `persisted.manifest`. When that path is inside the build's output
 directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
 an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
-write it to the path. To send ids while keeping documents for a normalized cache, use
+write it to the path. A dev server never writes it: Vite's writes no manifest (it keeps
+the documents), and `next dev` writes its own, which follows the code as you edit it, to
+`<distDir>/nogql/persisted-operations.json`; `next build` writes that file too. So a
+server reads the manifest of the build that is running from
+`process.env.NOGQL_MANIFEST`, which `withNogql` sets to that path (relative to the
+project directory, where `next dev` and `next start` run):
+
+```ts
+// app/graphql/route.ts: answers operations sent by id from the build's own manifest
+import { readFileSync } from 'node:fs';
+
+export async function POST(request: Request) {
+  const { documentId, query, variables } = await request.json();
+  // Read per request: `next dev` rewrites it as you edit.
+  const manifest: Record<string, string> = JSON.parse(readFileSync(process.env.NOGQL_MANIFEST!, 'utf8'));
+  const document = query ?? manifest[documentId];
+  if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
+  return Response.json(await execute(document, variables)); // your GraphQL server
+}
+```
+
+To send ids while keeping documents for a normalized cache, use
 `@urql/exchange-persisted` with `generateHash: persistedHash`. With
 `fragmentArguments: 'native'` the id is the native document's, so a server must serve it
 from the manifest: one that registers the text a client sends on a miss would get the

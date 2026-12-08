@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Dirent } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
 import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
@@ -19,6 +19,14 @@ export interface BuildOptions {
    * ids are the same either way.
    */
   verify?: boolean;
+  /**
+   * Where every build of this tool, development builds included, writes the manifest of the
+   * build that is running, for a server of that build to read (`@nogql/next`:
+   * `<distDir>/nogql/persisted-operations.json`). With it, `persisted.manifest` is
+   * written by production builds only: a dev server never overwrites what a production
+   * build wrote.
+   */
+  buildManifest?: string;
 }
 
 export interface BuildMode {
@@ -372,13 +380,30 @@ export class BuildSession {
     return undefined;
   }
 
-  /** Writes the manifest to the configured path, when persisted operations are on. */
+  /**
+   * Writes the manifest, when persisted operations are on: to `buildManifest`, and to the
+   * configured path unless this is a development build with a `buildManifest` (see
+   * `BuildOptions`). A file that already holds it is left alone.
+   */
   writeManifest(): void {
-    const file = this.config.persisted?.manifest;
-    if (!file) return;
+    const configured = this.config.persisted?.manifest;
+    if (!configured) return;
+    const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
+    const files = [own, (!own || (this.mode.production && !this.mode.serve)) && configured].filter((file): file is string => !!file);
+    if (!files.length) return;
     const text = this.manifest();
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    for (const file of files) {
+      let current: string | undefined;
+      try {
+        current = readFileSync(file, 'utf8');
+      } catch {}
+      if (current === text) continue;
+      mkdirSync(dirname(file), { recursive: true });
+      // Whole or not at all, for a server reading it while it is written.
+      const temporary = `${file}.${process.pid}.tmp`;
+      writeFileSync(temporary, text);
+      renameSync(temporary, file);
+    }
   }
 
   /** A diagnostic as a build error or warning; `code` is the text of module `id`, for the frame. */

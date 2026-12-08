@@ -10,6 +10,7 @@
  * - Turbopack: `@nogql/next/loader` in `turbopack.rules`, for the project's modules. Turbopack
  *   runs loaders in worker processes, each with a compiler that sees the whole project.
  */
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
@@ -86,25 +87,38 @@ const INSERT_HTML = '@nogql/runtime/insert-html';
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
+/**
+ * Where the builds of a Next.js config write the manifest of the build that is running,
+ * relative to the root: in its build directory, so that `next dev` never writes the file a
+ * production build wrote. `process.env.NOGQL_MANIFEST` names it in the app's code.
+ */
+export function buildManifestOf(nextConfig: NextConfigLike): string {
+  const distDir = typeof nextConfig.distDir === 'string' && nextConfig.distDir ? nextConfig.distDir : '.next';
+  return join(distDir, 'nogql', 'persisted-operations.json');
+}
+
 export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, options: NogqlNextOptions = {}): C {
   const root = options.root ?? process.cwd();
+  const buildManifest = options.buildManifest ?? buildManifestOf(nextConfig);
   // One session for every webpack compiler of this process: the same documents on both sides.
   let session: BuildSession | undefined;
   const shared = (dev: boolean) => {
     if (!session) {
       // The session compiles, so it decides about the development checks: on in `next dev`
       // (webpack's compilers start it as a build, which would leave them out).
-      session = new BuildSession({ ...options, verify: options.verify ?? dev });
+      session = new BuildSession({ ...options, buildManifest, verify: options.verify ?? dev });
       const opened = session;
       process.once('exit', () => opened.close());
     }
     return session;
   };
-  const loader: LoaderOptions = { root };
+  const loader: LoaderOptions = { root, buildManifest };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   return {
     ...nextConfig,
+    // Inlined into the app's code: a route handler reads the manifest of its own build.
+    env: { ...(nextConfig.env as Record<string, string> | undefined), NOGQL_MANIFEST: buildManifest },
     turbopack: {
       ...nextConfig.turbopack,
       resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html' },
@@ -123,7 +137,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
       if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name: INSERT_HTML, alias: insertHtml, onlyModule: true });
       else config.resolve.alias = { ...config.resolve.alias, [`${INSERT_HTML}$`]: insertHtml };
       const current = shared(context.dev);
-      config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
+      config.plugins.push(nogqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
   };

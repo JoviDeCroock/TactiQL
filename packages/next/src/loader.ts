@@ -4,9 +4,8 @@
  * one compiler per project; every compiler sees the whole project, so all of them write
  * the same documents for the server graph and the client graph.
  */
-import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { BuildSession, manifestText, type NogqlConfig } from '@nogql/compiler';
+import { statSync } from 'node:fs';
+import { BuildSession, type NogqlConfig } from '@nogql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
 /** What `withNogql` passes the loader: plain data, as Turbopack requires. */
@@ -14,6 +13,8 @@ export interface LoaderOptions {
   root: string;
   config?: NogqlConfig | string;
   verify?: boolean;
+  /** The manifest of the build that is running (see `BuildOptions.buildManifest`). */
+  buildManifest?: string;
 }
 
 /** The part of webpack's loader context the loader uses; Turbopack implements it. */
@@ -50,7 +51,11 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
   let running = sessions.get(id);
   if (!running) {
     running = (async () => {
-      const session = new BuildSession({ ...(options.config !== undefined ? { config: options.config } : {}), ...(options.verify !== undefined ? { verify: options.verify } : {}) });
+      const session = new BuildSession({
+        ...(options.config !== undefined ? { config: options.config } : {}),
+        ...(options.verify !== undefined ? { verify: options.verify } : {}),
+        ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
+      });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
       process.once('exit', () => session.close());
@@ -87,30 +92,22 @@ function catchUp(running: Running): void {
 
 /**
  * The persisted manifest of the whole project, written when it changes: each worker
- * compiles a part of the modules, and every one of them writes the same file.
+ * compiles a part of the modules, and every one of them writes the same file (see
+ * `BuildSession.writeManifest`: `next dev` writes only the one in the build directory).
  */
 function writeManifest(running: Running): void {
   const { session } = running;
-  const file = session.config.persisted?.manifest;
-  if (!file || !session.compiler) return;
+  if (!session.config.persisted || !session.compiler) return;
   let text: string;
   try {
-    text = manifestText(session.compiler.check().operations);
+    text = session.manifest();
   } catch {
     // Two operations share a name: the module that has one reports NOGQL2001.
     return;
   }
   if (text === running.manifest) return;
   running.manifest = text;
-  let current: string | undefined;
-  try {
-    current = readFileSync(file, 'utf8');
-  } catch {}
-  if (current === text) return;
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, text);
-  renameSync(temporary, file);
+  session.writeManifest();
 }
 
 export default function nogqlLoader(this: LoaderContext, code: string): void {

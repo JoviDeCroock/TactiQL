@@ -1,21 +1,22 @@
 /**
- * The manifest a Vite build writes is the one `nogql persist` writes, byte for byte.
+ * The manifest a Vite build writes is the one `nogql persist` writes, byte for byte; and a
+ * dev server that compiles edited sources leaves it as the build wrote it.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
+import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql from '../src/index.ts';
-import { makeProject, scratch } from './served.ts';
+import { AVATAR, makeProject, scratch, write } from './served.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('the persisted manifest of a Vite build', () => {
-  it('is what nogql persist writes', { timeout: 240_000 }, async () => {
+  it('is what nogql persist writes, and a dev server never writes it', { timeout: 240_000 }, async () => {
     const root = makeProject('vite-manifest', 'typescript');
     const out = join(root, 'persist', 'operations.json');
     const persist = spawnSync(process.execPath, [cli, 'persist', out], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
@@ -31,5 +32,27 @@ describe('the persisted manifest of a Vite build', () => {
     const manifest = join(root, 'persisted-operations.json');
     const built = readFileSync(manifest, 'utf8');
     expect(built).toBe(readFileSync(out, 'utf8'));
+
+    // A dev server compiles the project, then edited sources: the build's manifest stays.
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      appType: 'custom',
+      plugins: [nogql()],
+      server: { middlewareMode: true, ws: false },
+      optimizeDeps: { noDiscovery: true, include: [] },
+    });
+    try {
+      await server.transformRequest('/src/pages/TodosPage.tsx');
+      write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
+      write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const code = (await server.transformRequest('/src/pages/TodosPage.tsx'))!.code;
+      expect(code).toContain('email');
+      expect(readFileSync(manifest, 'utf8')).toBe(built);
+    } finally {
+      await server.close();
+    }
   });
 });
