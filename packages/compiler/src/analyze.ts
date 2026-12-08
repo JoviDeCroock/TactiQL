@@ -4869,6 +4869,18 @@ export class ModuleAnalysis {
    * Empty for code out of sight.
    */
   private calleeBodies(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
+    const k = this.kind;
+    // `const run = makeHook().run; run(f)`: a const that holds what another expression names runs
+    // what that may be (`functionsRun`), not the one declaration the checker names for it.
+    const named = this.skipOuter(call.expression);
+    const held = call.kind === k.CallExpression && named.kind === k.Identifier ? this.declarationOf(named) : undefined;
+    if (held?.kind === k.VariableDeclaration && (held as Ast.VariableDeclaration).initializer && this.isConstName((held as Ast.VariableDeclaration).name)) {
+      const value = this.skipOuter((held as Ast.VariableDeclaration).initializer!);
+      if (value.kind === k.PropertyAccessExpression || value.kind === k.ElementAccessExpression) {
+        const found = this.functionsRun(value);
+        return found.unknown || found.params.length ? [] : found.fns;
+      }
+    }
     const symbol = this.calleeTarget(call.expression)?.symbol;
     const declarations = (symbol?.declarations ?? []).filter((handle) => !isExternalPath(handle.path));
     if (symbol && !declarations.length) return [];
@@ -13438,6 +13450,12 @@ export class ModuleAnalysis {
     // A callback parameter: what the functions bound to it return.
     const slot = this.callbackSlot(call);
     if (slot) return this.callbackResult(call, slot.param);
+    // A method whose receiver may be of several classes or objects of the project (an override, an
+    // implementation of an interface): what each one that may run returns.
+    {
+      const dispatched = this.dispatchedMethods(call);
+      if (dispatched) return dispatched;
+    }
 
 
     // A project function: what it returns says where the data comes from.
@@ -13900,6 +13918,31 @@ export class ModuleAnalysis {
    * The result of calling a project function: its summary replayed on what this call
    * passes, so reads of the result select on the caller's own data.
    */
+  /**
+   * What a method call returns when the method that runs may be one of several of the project
+   * (`functionsRun`): each one's result together. Undefined when it is the one declared, or
+   * not a method of the project.
+   */
+  private dispatchedMethods(call: Ast.CallExpression): Value | undefined {
+    const callee = this.skipOuter(call.expression);
+    if (this.calleeMember(callee)?.name === undefined || !this.memberImplementations(callee)) return undefined;
+    const found = this.functionsRun(callee);
+    const declared = this.calleeFunction(call);
+    if (!found.unknown && !found.params.length && found.fns.length === 1 && declared && same(declared, found.fns[0]!)) return undefined;
+    // No code of the project at all (an interface's method on a parameter): what the declaration says, below.
+    if (!found.fns.length) return undefined;
+    if (found.unknown || found.params.length) {
+      const what = found.unknown ? this.foreignText(found.unknown) : this.text(callee);
+      return {
+        targets: EMPTY.targets,
+        why: `"${this.text(call.expression)}" may run a method the compiler cannot see (${what}${found.unknown ? `, ${this.host.position(found.unknown)}` : ''}), ` +
+          'so it cannot tell where what it returns comes from. Have every class or object that may be the receiver declare the method with its code, ' +
+          'or pass the data itself instead of an object whose method returns it',
+      };
+    }
+    return this.mergeLost(found.fns.map((fn) => this.callResult(call, fn) ?? EMPTY));
+  }
+
   private callResult(call: Ast.CallExpression, fn: FnNode): Value | undefined {
     const summary = this.host.summaryFor(fn);
     if (!summary.length) return undefined;
@@ -17444,6 +17487,13 @@ export class ModuleAnalysis {
     for (const declaration of typed) {
       const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : undefined;
       if (fn?.body) add(fn);
+      else if (declaration.kind === k.PropertyDeclaration || declaration.kind === k.GetAccessor) {
+        // `render = (todo: Todo) => ...`: what the field holds.
+        const found = this.host.memberFunctions({ member: declaration, holder: declaration.parent!, value: (declaration as Ast.PropertyDeclaration).initializer });
+        for (const other of found.fns) add(other);
+        out.params.push(...found.params);
+        out.unknown ??= found.unknown;
+      }
     }
     for (const candidate of this.host.membersNamed(member.name)) {
       if (typed.some((declaration) => same(declaration, candidate.member))) continue;
@@ -17497,6 +17547,12 @@ export class ModuleAnalysis {
     if (holder.kind === k.ClassDeclaration || holder.kind === k.ClassExpression) {
       const name = (holder as Ast.ClassDeclaration).name;
       if (candidate.isStatic) return name ? this.typeAt(name) : undefined;
+      // A class expression (`const Done = class extends Base {}`, a mixin's `return class extends base {}`)
+      // types as its constructor: its instances are what that makes.
+      if (holder.kind === k.ClassExpression) {
+        const [made] = this.checker.getSignaturesOfType(this.typeAt(holder), this.host.backend.sync.SignatureKind.Construct);
+        return made ? this.checker.getReturnTypeOfSignature(made) : undefined;
+      }
       return this.typeAt(holder);
     }
     return this.withoutNullish(this.typeAt(holder));
@@ -17975,6 +18031,17 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Which functions a callee may run: the one decision every call, callback, JSX tag and
+   * summary of what a function runs goes through. A function is "the one that runs" only
+   * when the value it is taken from is followed to where it is made; otherwise the
+   * candidates are every function of the project the value's type admits
+   * (`memberImplementations`), or `unknown` names where following stopped.
+   */
+  private functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node } {
+    return this.callbacksIn(callee);
+  }
+
+  /**
    * The functions an expression handed over as a callback may be, the parameters of the
    * function around it that it passes on, and the first part the compiler cannot tell.
    */
@@ -18012,6 +18079,18 @@ export class ModuleAnalysis {
         for (const value of found.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...found.params);
         if (found.unknown) out.unknown ??= found.unknown;
+        return out;
+      }
+    }
+    // A member of a class, interface or object type whose receiver is not followed to where it is
+    // made (a factory's result, a field, a `let`, a hook's value): not the one declaration the checker
+    // names, but every implementation of the project the receiver's type admits.
+    if (member?.name !== undefined) {
+      const implemented = this.memberImplementations(node);
+      if (implemented) {
+        out.fns.push(...implemented.fns);
+        out.params.push(...implemented.params);
+        if (implemented.unknown) out.unknown ??= implemented.unknown;
         return out;
       }
     }

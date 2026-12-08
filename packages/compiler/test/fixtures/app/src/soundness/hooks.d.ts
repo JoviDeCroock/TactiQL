@@ -1,5 +1,6 @@
 // React's hooks, as a library declares them.
 export declare function useState<S>(initial: S | (() => S)): [S, (value: S) => void];
+export declare function useRef<T>(initial: T): { current: T };
 export declare function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
 export declare function useDeferredValue<T>(value: T): T;
 export declare function useReducer<S, A, I>(reducer: (state: S, action: A) => S, initial: I, init: (initial: I) => S): [S, (action: A) => void];

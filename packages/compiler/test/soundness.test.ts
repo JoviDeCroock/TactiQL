@@ -88,6 +88,7 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
 /** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
 const hooks = {
   useMemo: <T>(compute: () => T) => compute(),
+  useRef: <T>(initial: T) => ({ current: initial }),
   useState: <S>(initial: S | (() => S)) => [typeof initial === 'function' ? (initial as () => S)() : initial, () => {}],
   useReducer: <S, I>(_reducer: unknown, initial: I, init: (initial: I) => S) => [init(initial), () => {}],
   useSyncExternalStore: <T>(_subscribe: unknown, snapshot: () => T) => snapshot(),
@@ -217,7 +218,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
-        .replace(/\bexport\s+(?=(?:async\s+)?function|const|class|abstract\s+class)/g, ''),
+        .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
     const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
@@ -523,6 +524,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     for (const [fn, args, value] of table) expect([fn, args, (await run('overrides.ts', fn, ...args)).value]).toEqual([fn, args, value]);
     // An abstract method nothing implements; an override that writes what an argument was computed from.
     expect(errors('overridesErrors.ts')).toEqual(['30:3 NOGQL1004', '9:24 NOGQL1007']);
+  });
+
+  it('selects what every override reads wherever the receiver comes from, when the compiler does not follow it to where it is made', async () => {
+    // A factory or singleton of another module, a reassigned let, useMemo, useRef, useState, Map.get, a field, ??,
+    // a static factory, a getter, a module-level let, a class picked by a conditional, an identity function,
+    // an anonymous subclass, a subclass of a class implementing an interface; and what such a method returns.
+    const table: [string, unknown[], unknown][] = [
+      ['ImportedFactory', [], false], ['ImportedSingleton', [], false], ['Reassigned', [true], false], ['Memo', [true], false],
+      ['Ref', [], false], ['State', [], false], ['InMap', ['done'], false], ['Field', [], false], ['FieldInitializer', [], false],
+      ['Fallback', [true], false], ['StaticFactory', [], false], ['Getter', [], false], ['ModuleLet', [], false],
+      ['ConditionalClass', [true], false], ['Identity', [], false], ['Anonymous', [], false], ['InterfaceSubclass', [true], false],
+      ['Returned', [true], 'user 9'],
+    ];
+    expect(compile('receivers.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('receivers.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('receivers.ts', fn, ...args)).value]).toEqual([fn, value]);
   });
 
   it('reports a call of a function of an object another module changes, naming where', () => {
