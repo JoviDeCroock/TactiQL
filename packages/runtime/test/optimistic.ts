@@ -405,7 +405,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
 
   it('puts the old value back and rejects when the mutation fails', async () => {
     const server = createServer();
-    server.delay = (request) => (request.operation === 'ToggleMutation' ? 40 : 5);
+    // The failure waits for the refetch's answer on screen (Preact renders it after paint).
+    const failure = gate();
+    server.hold = (request) => (request.operation === 'ToggleMutation' ? failure.promise : undefined);
     server.fail = (request) => request.operation === 'ToggleMutation';
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
@@ -413,7 +415,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     // Data that arrives meanwhile is patched too, and refetch knows the patched root.
     await refetch(seen.query);
+    await sleep(50);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
+    failure.release();
     const error = await done.then(() => undefined, (reason: CombinedError) => reason);
     expect(error?.name).toBe('CombinedError');
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
