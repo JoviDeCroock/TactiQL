@@ -1,0 +1,100 @@
+# A help desk: tickets, their timeline, the members who work them and the bell menu.
+type Query {
+  viewer: Member!
+  ticket(id: ID!): Ticket
+  tickets(status: Status): [Ticket!]!
+  ticketPages(first: Int!, after: String): TicketConnection!
+  notifications(first: Int!): [Notification!]!
+  node(id: ID!): Node
+  search(text: String!): [SearchResult!]!
+  customers: [Customer!]!
+}
+
+interface Node {
+  id: ID!
+}
+
+enum Status {
+  OPEN
+  CLOSED
+}
+
+enum Priority {
+  LOW
+  HIGH
+}
+
+type Member implements Node {
+  id: ID!
+  name: String!
+  email: String!
+  role: String!
+  assignedTicket: Ticket
+}
+
+type Customer implements Node {
+  id: ID!
+  name: String!
+  company: String!
+  ticketCount: Int!
+}
+
+type Address {
+  city: String!
+}
+
+type Ticket implements Node {
+  id: ID!
+  number: Int!
+  subject: String!
+  status: Status!
+  priority: Priority!
+  updatedAt: String!
+  internalNote: String
+  assignee: Member
+  customer: Customer!
+  watchers: [Member!]!
+  address: Address
+  timeline(first: Int!): [TimelineEvent!]!
+}
+
+type TimelineEvent {
+  id: ID!
+  text: String!
+}
+
+type Notification {
+  id: ID!
+  read: Boolean!
+  text: String!
+  ticket: Ticket!
+}
+
+type TicketConnection {
+  edges: [TicketEdge!]!
+  pageInfo: PageInfo!
+}
+
+type TicketEdge {
+  cursor: String!
+  node: Ticket!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+union SearchResult = Ticket | Customer
+
+type StatusPayload {
+  ticket: Ticket
+}
+
+type Mutation {
+  setStatus(id: ID!, status: Status!): Ticket!
+  setStatusPayload(id: ID!, status: Status!): StatusPayload!
+  assignTicket(id: ID!, assignee: ID): Ticket!
+  closeAll: [Ticket!]!
+  markRead(id: ID!): Boolean!
+}

@@ -6,6 +6,8 @@ export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, LinkedRoute, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
 export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
+export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
+export type { NextOptions, NextRoutes } from './next.ts';
 export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export { skipCondition } from './skip.ts';
 export type { SkipInfo } from './skip.ts';
@@ -39,8 +41,26 @@ export type {
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, formatConditions, why, whyFile, whyLine } from './why.ts';
+export type { WhyOptions } from './why.ts';
+export {
+  answerFromProject,
+  answersFromProject,
+  inProjectOrder,
+  mayNameOperation,
+  modulesNamingFunction,
+  modulesNamingOperations,
+  noteProjectScope,
+  operationsIncluding,
+  operationsNamed,
+  projectReason,
+  questionScope,
+  resetQuestionScope,
+} from './scope.ts';
+export type { QuestionScope } from './scope.ts';
 export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, operationFields, readIndex } from './fields.ts';
 export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, queryPlaces } from './refetch-rule.ts';
+export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';

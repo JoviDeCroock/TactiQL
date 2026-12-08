@@ -15,6 +15,8 @@
  * - `feed`: the first page of a nested feed, sent with its parent (`first page of ...`);
  * - `entity`: how a feed's pages query finds its entity again (`node(id:)`, the key fields);
  * - `optimistic`: an optimistic value or a list insert writes it.
+ * - `siteKey`: its response key is one a JSX site has of its own, because another site (or the
+ *   component itself) reads the same field on that object with other arguments.
  *
  * Everything but `read`, `structural`, `key` and `typename` is what linking and analysis
  * note on the field (`FieldNode.note`): `BECAUSE_NOTES` maps each note to its kind, and a
@@ -22,9 +24,9 @@
  */
 import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { Compiler, LinkedOperation } from './compiler.ts';
-import { conditionsAt, formatConditions, structuralSites, whyFile } from './why.ts';
+import { conditionsAt, formatConditions, structuralSites, whyFile, type WhyOptions } from './why.ts';
 
-export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic'] as const;
+export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];
 
 /** The notes linking and analysis put on a field they add (`FieldNode.note`), as kinds; `$` is a name. */
@@ -34,6 +36,7 @@ export const BECAUSE_NOTES: readonly { note: RegExp; kind: BecauseKind }[] = [
   { note: /^first page of (\w+)$/, kind: 'feed' },
   { note: /^how (\w+) finds its entity$/, kind: 'entity' },
   { note: /^in an optimistic value$/, kind: 'optimistic' },
+  { note: /^own key of the site at /, kind: 'siteKey' },
 ];
 
 export interface IgnoredGuard {
@@ -83,22 +86,28 @@ export type ReadIndex = Map<string, Map<string, FieldBecause[]>>;
 /**
  * Every read of the project (`why` of each module), indexed for `operationFields`; of the
  * modules given, for some operations: their own and those of the fragments they include
- * (see `fieldModules`), where every read that lands in them is.
+ * (see `fieldModules`), where every read that lands in them is. With `options.operations`,
+ * what lands in those operations only (every operation of their names, for the same index).
  */
-export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles()): ReadIndex {
+export function readIndex(compiler: Compiler, files: readonly string[] = compiler.sourceFiles(), options: WhyOptions = {}): ReadIndex {
   const index: ReadIndex = new Map();
   for (const file of new Set(files)) {
     const analysis = compiler.analyze(file);
     if (!analysis || analysis.file !== file) continue;
-    for (const result of whyFile(compiler, file) ?? []) {
+    for (const result of whyFile(compiler, file, options) ?? []) {
       if (result.kind !== 'read' && result.kind !== 'structural') continue;
-      const context = result.read ? analysis.readContext(result.read.start) : { function: undefined };
-      const guard = context.ignoredGuard && { ...analysis.diagnostic('error', '', context.ignoredGuard.start, context.ignoredGuard.end, '') };
+      const context = result.read ? analysis.readContext(result.read.start) : { function: undefined, guards: [] };
       for (const inclusion of result.operations) {
-        const ignored: IgnoredGuard | undefined = context.ignoredGuard && guard
-          ? { text: context.ignoredGuard.text, file, line: guard.line, column: guard.column, why: context.ignoredGuard.why }
-          : undefined;
-        if (ignored && context.ignoredGuard?.positive !== undefined) branchOf.set(ignored, context.ignoredGuard.positive);
+        // A guard that is where a condition of the field comes from is kept (`@include`), whatever
+        // the walk thought of it: the innermost one left is reported.
+        const sources = inclusion.conditions.flat().flatMap((condition) => condition.sources).filter((source) => source.file === file);
+        const dropped = context.guards.find((guard) => !sources.some((source) => source.start < guard.end && guard.start < source.end));
+        let ignored: IgnoredGuard | undefined;
+        if (dropped) {
+          const at = analysis.diagnostic('error', '', dropped.start, dropped.end, '');
+          ignored = { text: dropped.text, file, line: at.line, column: at.column, why: dropped.why };
+          branchOf.set(ignored, dropped.positive);
+        }
         const because: FieldBecause = {
           kind: result.kind,
           file,
@@ -113,7 +122,7 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
       }
     }
     // What a structural type names is selected where the data is handed to it, read or not.
-    for (const site of structuralSites(compiler, file)) {
+    for (const site of structuralSites(compiler, file, options)) {
       const context = analysis.readContext(site.line > 0 ? positionOf(analysis.sourceText, site.line, site.column) : 0);
       for (const inclusion of site.operations) {
         record(index, inclusion.operation.name, inclusion.path, {
@@ -263,7 +272,9 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
       branches.set(at, (branches.get(at) ?? new Set()).add(branchOf.get(guard)));
     }
     const both = [...branches.values()].some((seen) => seen.has(true) && seen.has(false));
-    if (both || readers.some((entry) => !entry.ignoredGuard)) for (const entry of readers) delete entry.ignoredGuard;
+    // Nor one the compiler selects anyway: a key, `__typename`, the call, for the cache, ...
+    const anyway = because.some((entry) => entry.kind !== 'read' && entry.kind !== 'structural');
+    if (both || anyway || readers.some((entry) => !entry.ignoredGuard)) for (const entry of readers) delete entry.ignoredGuard;
     const when = formatConditions(conditionsAt(operation.document, path, cache));
     rows.set(id, { row: { path: path.join('.'), on, field, ...(when ? { when } : {}), because }, nodes: [node] });
   }

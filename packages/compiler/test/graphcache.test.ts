@@ -108,6 +108,14 @@ describe('graphql.cache.ts', () => {
     // `id` alone is Graphcache's own default: no function.
     expect(Object.keys(keys!).sort()).toEqual(['Both', 'BySlug', 'Neither', 'Underscore']);
     expect(keys!.BySlug!({ slug: 'nogql' })).toBe('nogql');
+    // Never empty (Graphcache takes a falsy key for an object without one, kept in its parent):
+    // an empty string, or one that starts with a quote, is written as JSON. Distinct values,
+    // distinct keys, as nogql's own matching tells them apart.
+    const slugs = ['', '""', '"', '"a"', 'a', '0', 'false'];
+    expect(slugs.map((slug) => keys!.BySlug!({ slug }))).toEqual(['""', '"\\"\\""', '"\\""', '"\\"a\\""', 'a', '0', 'false']);
+    expect(new Set(slugs.map((slug) => keys!.BySlug!({ slug }))).size).toBe(slugs.length);
+    expect(keys!.BySlug!({ slug: null })).toBeNull();
+    expect(keys!.BySlug!({})).toBeNull();
     // Several fields: a JSON array in the config's order, as the runtime tells objects apart.
     expect(keys!.Both!({ id: 1, slug: 'a' })).toBe('[1,"a"]');
     expect(keys!.Both!({ id: '1:a', slug: '' })).toBe('["1:a",""]');
@@ -121,6 +129,15 @@ describe('graphql.cache.ts', () => {
     // Graphcache finds `_id` by itself, unless there is an `id` it takes first.
     expect(underscore.keys!.Underscore).toBeUndefined();
     expect(underscore.keys!.UnderscoreAndId!({ id: '1', _id: '2' })).toBe('2');
+
+    // 0 and false are keys like any other value.
+    const scalars = await load(generateGraphcacheModule(SchemaModel.fromSDL(`
+      type Query { a: Counter b: Flag }
+      type Counter { number: Int! }
+      type Flag { on: Boolean! }
+    `), { keyFields: ['number', 'on'], schema: false }));
+    expect(scalars.keys!.Counter!({ number: 0 })).toBe('0');
+    expect(scalars.keys!.Flag!({ on: false })).toBe('false');
   });
 
   it('has no keys with keyFields: false', async () => {

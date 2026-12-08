@@ -501,6 +501,48 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
   });
 
+  // With the rule of what is asked again (see refetch-rule.ts) a mounted query the result
+  // patched in full is left alone; a first load sent before the result and answered after it
+  // still never shows data older than it, and is asked once more.
+  it('document cache: a first load answered after a result that patched another query in full is asked once more', async () => {
+    const server = createServer();
+    const listed: OperationArtifact = { ...todoQuery, name: 'ListedQuery', id: 'ListedQuery', document: todoQuery.document!.replace('TodoQuery', 'ListedQuery'), reads: { Todo: ['done'] } };
+    const loading: OperationArtifact = { ...listed, name: 'LoadingQuery', id: 'LoadingQuery', document: todoQuery.document!.replace('TodoQuery', 'LoadingQuery') };
+    const texts: string[] = [];
+    function Listed() {
+      const data = startQuery(listed, { id: 't1' }) as unknown as { todo: Todo };
+      return h('p', null, `listed ${show([data.todo])};`);
+    }
+    function Loading() {
+      const data = startQuery(loading, { id: 't1' }) as unknown as { todo: Todo };
+      texts.push(show([data.todo]));
+      return h('p', null, `loading ${show([data.todo])};`);
+    }
+    const answer = gate();
+    server.hold = (request) => (request.operation === 'LoadingQuery' && server.requests.filter((sent) => sent.operation === 'LoadingQuery').length === 1 ? answer.promise : undefined);
+    const client = server.client(cacheExchange);
+    start(client, h(Listed, { key: 'listed' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('listed t1:o;'));
+    // A mount's effects run (Preact runs them after the next frame).
+    await sleep(120);
+    // Its own boundary: the one around Listed would hide it while Loading suspends, and a hidden query is no view.
+    view.render(app(client, [h(Listed, { key: 'listed' }), h(Suspense, { key: 'loading', fallback: null }, h(Loading, null)), h(Mutator, { key: 'mutator' })]));
+    await until(() => expect(server.requests.some((request) => request.operation === 'LoadingQuery')).toBe(true));
+    const toggleListed = { ...toggleMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
+    try {
+      await seen.mutate(toggleListed, 'toggleTodo', { id: 't1' }, { optimistic: { id: 't1', done: true } });
+    } finally {
+      answer.release();
+    }
+    await until(() => expect(text()).toBe('listed t1:x;loading t1:x;'));
+    await sleep(60);
+    expect(text()).toBe('listed t1:x;loading t1:x;');
+    expect(texts).not.toContain('t1:o');
+    // The patched query was left alone; the first load was asked once more.
+    expect(server.requests.filter((request) => request.operation === 'ListedQuery')).toHaveLength(1);
+    expect(server.requests.filter((request) => request.operation === 'LoadingQuery')).toHaveLength(2);
+  });
+
   it('hands out the very data urql gave when no overlay is in use', async () => {
     const server = createServer();
     const client = start(server.client(), h(Todos, { key: 'todos' }));
@@ -1549,7 +1591,8 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             // again too: sent before the one asked again, urql drops that one (one is in
             // flight), which depends on when React renders.
             const lines = log.lines().join('\n');
-            const sent = log.filter((entry) => entry.outcome === 'network' && entry.kind !== 'mutation');
+            // One entry per request the server saw: `network`, or `failed` when Graphcache's answer had no data.
+            const sent = log.filter((entry) => (entry.outcome === 'network' || entry.outcome === 'failed') && entry.kind !== 'mutation');
             expect(sent.length, lines).toBe(server.requests.filter((request) => request.operation !== 'AddTodoMutation').length);
             const again = sent.filter((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
             if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);

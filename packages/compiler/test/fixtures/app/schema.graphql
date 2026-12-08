@@ -70,6 +70,8 @@ union Pinned = Board | Todo
 input TodoFilter {
   done: Boolean
   authorIds: [ID!]
+  """Todos every one of these filters matches: a recursive input type."""
+  and: [TodoFilter!]
 }
 
 enum Status {

@@ -20,6 +20,21 @@ export interface OperationArtifact {
    */
   typenames?: readonly string[];
   /**
+   * Set on a query: the keyed types it has an open place for, which a mutation's result
+   * cannot say it filled (`[Ticket]`: a list of them; `Ticket`: a link from an object its
+   * arguments do not name). After a mutation that returns one, urql's document cache asks the
+   * query again (see refetch-rule.ts).
+   */
+  open?: readonly string[];
+  /**
+   * Set on a query: per keyed type it holds by its own arguments (`ticket(id:)` and what that
+   * links to), what it reads there. A mutation's result that holds such an object and carries
+   * every one of them patched the query in full: it is not asked again. Marked: a field with
+   * arguments (`timeline(first:)`), a list of objects (`watchers[]`), an object without key
+   * fields (`address{}`), which a patch never writes.
+   */
+  reads?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Development builds only (the compiler's `verify` option): what the guard needs to
    * explain a read that does not match how the operation was started.
    */
@@ -28,9 +43,16 @@ export interface OperationArtifact {
     fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
     /**
      * Fragments spread with different values: each spread's response path (response
-     * keys, list indexes left out) and how it binds the fragment's arguments there.
+     * keys, list indexes left out) and how it binds the fragment's arguments there. A site
+     * that reads under response keys of its own (passed to the component in a hidden prop)
+     * maps each shared key to its own, and says where it is.
      */
-    spreads?: Readonly<Record<string, readonly { path: readonly string[]; args: Readonly<Record<string, { variable: string } | { value: unknown }>> }[]>>;
+    spreads?: Readonly<Record<string, readonly {
+      path: readonly string[];
+      args: Readonly<Record<string, { variable: string } | { value: unknown }>>;
+      keys?: Readonly<Record<string, string>>;
+      site?: string;
+    }[]>>;
     /** Defaults of the operation's variable definitions (`$n: Int = 2`): the value of a variable left out. */
     defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */

@@ -1,11 +1,17 @@
 import { refetch, startPages } from './graphql';
 import { TodoItem } from './TodoItem';
 
-/** Every todo, two at a time: each page is one request, and all of them stay current. */
+/**
+ * Every todo, two at a time: each page is one request, and all of them stay current. It
+ * polls: every 30 seconds each loaded page is asked for again (another tab's edits show).
+ * `feed.error` is either failure: a page that failed loads with "Load more" again; a poll that
+ * failed is asked again by the next tick, or now by "Refresh all" (`refetch(feed)`).
+ */
 export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+    { pollInterval: 30_000 },
   );
   return (
     <section>

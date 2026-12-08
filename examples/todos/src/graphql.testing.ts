@@ -2,12 +2,12 @@
 import { bindMockClient, type MockFixture, type SchemaTable } from '@nogql/runtime/testing';
 import type { Query, Mutation, Subscription } from './graphql.js';
 
-/** What the mock client knows of the schema: each object type's fields and types, and the possible types. */
+/** What the mock client knows of the schema: each object type's fields and types, the possible types, and the arguments and input fields with their defaults. */
 const table: SchemaTable = {
   roots: { query: 'Query', mutation: 'Mutation', subscription: 'Subscription' },
   types: {
     Comment: { id: 'ID!', body: 'String!', author: 'User!' },
-    Mutation: { addTodo: 'Todo!', toggleTodo: 'Todo!', deleteTodo: 'Boolean!' },
+    Mutation: { addTodo: 'Todo!', toggleTodo: 'Todo!', markDone: 'Boolean!', deleteTodo: 'Boolean!' },
     PageInfo: { hasNextPage: 'Boolean!', endCursor: 'String' },
     Query: { todos: '[Todo!]!', todoPages: 'TodoConnection!', search: '[SearchResult!]!', todo: 'Todo', node: 'Node', viewer: 'User!' },
     Subscription: { todoAdded: 'Todo!' },
@@ -20,6 +20,8 @@ const table: SchemaTable = {
     Node: ['Comment', 'Todo', 'User'],
     SearchResult: ['Todo', 'User'],
   },
+  arguments: {},
+  inputs: {},
 };
 
 /** The fixture of `mockClient()`: the schema's roots, with field names; a field is a value or a function of its arguments. */

@@ -1396,8 +1396,12 @@ export function scenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('t1,t2'));
       await seen.feed!.loadMore();
       await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      log.clear();
       server.revise('!');
       await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      // Every page a tick asks for, the first one too, is a refetch by the poll (not a mount).
+      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toContainEqual(['refetch', 'poll']);
+      expect(log.filter((entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'))).toEqual([]);
       // A row ahead of the list: the pages the poll brings are one list, each object once.
       server.todos.unshift({ id: 't0', text: 't0!' });
       await until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));

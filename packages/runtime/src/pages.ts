@@ -7,7 +7,7 @@
  * page before it, and no page comes from a request sent before the request of a
  * page ahead of it.
  */
-import { CombinedError, createRequest, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -15,6 +15,7 @@ import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { noteOf, type RouteNote } from './routes.ts';
+import { now } from './clock.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -1558,7 +1559,7 @@ export function createPages(host: PagesHost) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
     let stopped = false;
-    let last = Date.now();
+    let last = now();
     const schedule = (delay: number) => {
       if (stopped || busy || timer !== undefined) return;
       timer = setTimeout(tick, Math.max(0, delay));
@@ -1567,7 +1568,7 @@ export function createPages(host: PagesHost) {
       timer = undefined;
       // A hidden page waits; becoming visible resumes it.
       if (stopped || !visible()) return;
-      last = Date.now();
+      last = now();
       const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
       if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return schedule(interval);
       const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
@@ -1584,15 +1585,16 @@ export function createPages(host: PagesHost) {
         }, () => {})
         .finally(() => {
           busy = false;
-          schedule(interval - (Date.now() - last));
+          schedule(interval - (now() - last));
         });
-      settleOutside(feed);
+      // From a timer, so no caller's reason: every page it asks for, the first included, is the poll's.
+      because({ reason: 'refetch', cause: { name: 'poll' } }, () => settleOutside(feed));
     };
     const onVisibility = () => {
       if (!visible() || busy) return;
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
-      schedule(interval - (Date.now() - last));
+      schedule(interval - (now() - last));
     };
     doc?.addEventListener?.('visibilitychange', onVisibility);
     schedule(interval);
@@ -1745,7 +1747,7 @@ export function createPages(host: PagesHost) {
         // The call site showed a list of other arguments: its new first page is for them.
         const earlier = site.feed && site.feed !== feed ? site.feed.pages[0]?.variables : undefined;
         const why: Why | undefined = earlier
-          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => JSON.stringify(earlier[name]) !== JSON.stringify(first.variables[name])) } }
+          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])) } }
           : undefined;
         result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context));
       } catch (thrown) {

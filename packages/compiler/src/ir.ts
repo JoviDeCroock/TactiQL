@@ -4,6 +4,8 @@
  * that receives schema data).
  */
 
+import type { FnNode } from './analyze.ts';
+
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,
  * any of which being true requires the selection. In an operation the guards are
@@ -66,6 +68,12 @@ export interface SpreadNode {
   /** Range of the (first) place the fragment is spread from, in the root's file. */
   start: number;
   end: number;
+  /**
+   * The JSX elements rendering the function by name that spread it here (spreads passing the
+   * same values are one), by the offset after their attributes: where compiled code passes a
+   * site of its own response keys (see `KeyPlan` in link.ts). Absent for a call.
+   */
+  elements?: readonly number[] | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
   /**
@@ -91,6 +99,9 @@ export interface SpreadNode {
    */
   writes?: readonly AmbientWrite[] | undefined;
 }
+
+/** The name of the hidden prop a JSX site passes its own response keys in (see `KeyPlan` in link.ts). */
+export const KEYS_PROP = '$nogql';
 
 /** A write to a module-level value (see `SpreadNode.writes`). */
 export interface AmbientWrite {
@@ -321,6 +332,8 @@ export interface AmbientBinding {
   readonly export: string | undefined;
   /** The name it is declared with in its module (a global's name). */
   readonly local: string;
+  /** What declares it, when not a variable: a class whose static the value reads (`Config.size`). */
+  readonly declares?: 'class' | undefined;
 }
 
 /** Identifies a binding: the same one, however a module imports it. */
@@ -473,10 +486,24 @@ export interface InsertCheck {
   readonly type: string;
   readonly parents: readonly string[];
   key?: string | undefined;
-  /** `into: feed`: the start of the `startPages()` call whose pages hold the list. */
-  readonly pages?: { readonly file: string; readonly start: number } | undefined;
+  /** `into: feed`: where the feed comes from, asked once the module is resolved. */
+  readonly feed?: (() => FeedOrigin) | undefined;
+  /** Where `insert.into` is written, for a note when the feed cannot be followed. */
+  readonly at?: { readonly start: number; readonly end: number } | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
+}
+
+/**
+ * Where a feed comes from: the `startPages()` calls whose pages hold its list, and the
+ * parameters it is handed in as (`{ feed }: { feed: Feed }`), followed through the callers
+ * of their function once the project is linked (see `Compiler.feedsOf`).
+ */
+export interface FeedOrigin {
+  readonly pages: readonly { readonly file: string; readonly start: number }[];
+  readonly params: readonly { readonly fn: FnNode; readonly index: number; readonly path: readonly string[] }[];
+  /** Something it may come from that the compiler cannot follow (a context, a value it cannot see made), as written. */
+  readonly lost?: string | undefined;
 }
 
 /**
@@ -489,6 +516,8 @@ export interface OptimisticShape {
   keys: Record<string, readonly string[]>;
   fields?: Record<string, OptimisticShape>;
   typed?: Record<string, OptimisticShape>;
+  /** Lists of objects written from the list itself (`todo.labels.filter(...)`): references, with their items' key fields by typename. */
+  lists?: Record<string, Record<string, readonly string[]>>;
 }
 
 /** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */

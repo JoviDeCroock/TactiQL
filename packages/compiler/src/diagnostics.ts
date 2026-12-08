@@ -101,6 +101,7 @@ export const codes = {
   insertTarget: 'NOGQL1127',
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
+  insertFeedUnchecked: 'NOGQL1276',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -113,6 +114,7 @@ export const codes = {
   liveOwnResult: 'NOGQL1149',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
+  visitorWithoutVisitor: 'NOGQL1270',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
   nestedNoRefetchPath: 'NOGQL1165',
@@ -125,6 +127,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -881,10 +884,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1074: {
     title: 'The optimistic value writes a list of objects',
     explanation:
-      'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
-      'adding and removing items is written with `insert: { into, value }` and `remove: object`, which name the list and ' +
-      'the object. Lists refresh when the mutation returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
-      "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
+      'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
+      'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
+      '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
+      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
+      "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
         cause: "result",
@@ -894,7 +899,19 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
       {
         cause: "field",
-        title: "Leave the list out; insert and remove change lists",
+        title: "Remove or reorder objects already in the list: write it from the list itself",
+        before: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.map((label) => ({ id: label.id, name: label.name })).filter((label) => label.id !== id) } })",
+        after: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.filter((label) => label.id !== id) } })",
+      },
+      {
+        cause: "field",
+        title: "Add an object: insert it into the list",
+        before: "mutation.labelTodo({ id: todo.id, name: text }, { optimistic: { id: todo.id, labels: [...todo.labels, { id: temporaryId(), name: text }] } })",
+        after: "mutation.labelTodo({ id: todo.id, name: text }, { insert: { into: todo.labels, value: { id: temporaryId(), name: text } } })",
+      },
+      {
+        cause: "field",
+        title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
@@ -1357,6 +1374,27 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1276: {
+    title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    explanation:
+      'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
+      'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
+      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
+      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
+      'inserted into unchecked, and this warning says so.',
+    recipes: [
+      {
+        title: 'Hand the feed down as a prop from the component that starts it',
+        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
+      },
+      {
+        title: 'Or start the feed in a hook the component calls',
+        before: 'const feed = useContext(FeedContext);',
+        after: 'const feed = useFeed(); // returns startPages(...)',
+      },
+    ],
+  },
   NOGQL1135: {
     title: 'A value every query computes for itself is not exported',
     explanation:
@@ -1538,8 +1576,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
       'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
-      'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
-      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
+      'function: one a route exports or re-exports, a server action (the exports of a \'use server\' module, or a function ' +
+      'whose body starts with \'use server\', whoever imports it), or one a server component calls or renders through the ' +
+      'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
+      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
+      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
+      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
+      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
+      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
+      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
+      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {
         title: 'Await the definition in the server component, pass the data as props',
@@ -1564,6 +1610,32 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Wrap it in React's cache()",
         before: 'export const api = connect({ url: process.env.API_URL! });',
         after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
+      },
+    ],
+  },
+  NOGQL1270: {
+    title: "A client flagged as the visitor's made where no visitor is known",
+    explanation:
+      "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
+      "signed-in visitor's of this request: <Hydrate> lends them to the server's HTML pass, which sends client components' " +
+      'queries with them. A client made at a module\'s top level serves every request, and one made in a function that ' +
+      'neither reads cookies() or headers() nor takes a request rarely holds a visitor\'s credentials: often the server\'s ' +
+      'own token, which must never be lent to what a browser asked for. At run time <Hydrate> refuses such a client when it ' +
+      'sees it in two requests or in a prerender; this finds it before. Read the visitor where the client is made, or drop ' +
+      'the flag (an api with the server\'s own token never has it).',
+    recipes: [
+      {
+        title: 'Make it per request, from the request\'s cookies',
+        before: "export const api = connect({\n  url,\n  fetchOptions: { headers: { authorization: `Bearer ${token}` } },\n  clientComponentsAsVisitor: true,\n});",
+        after:
+          "import { cache } from 'react';\nimport { cookies } from 'next/headers';\n\nexport const getApi = cache(async () => {\n" +
+          "  const token = (await cookies()).get('session')?.value;\n  return connect({\n    url,\n" +
+          "    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },\n    clientComponentsAsVisitor: true,\n  });\n});",
+      },
+      {
+        title: "An api with the server's own token: no flag",
+        before: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),\n);",
+        after: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),\n);",
       },
     ],
   },
@@ -1760,6 +1832,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1245: {
+    title: 'connect() is given the value of a signal of clients, once',
+    explanation:
+      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
+      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
+      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
+      'still has no client, and after a sign-out it keeps the last user\'s.',
+    recipes: [
+      {
+        title: 'Pass the signal itself',
+        before: 'export const api = connect(session.value);',
+        after: 'export const api = connect(session);',
+      },
+    ],
+  },
   NOGQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
     explanation:
@@ -1834,15 +1921,17 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL2005: {
-    title: 'Same fragment spread with different arguments',
+    title: 'One field read with two sets of arguments on one object',
     explanation:
-      'Two renderings of one component in the same place read the same fields; with different argument values they ' +
-      'would need the same response key to hold two different results.',
+      'Two sites put the same field of the same object under one response key with different arguments, and a key holds one ' +
+      'value. A JSX site that renders its component by name gets keys of its own for such fields, passed in a hidden prop; this ' +
+      'site cannot (the message says why: a call, a rest parameter, props passed on whole, a read that is not in a component ' +
+      'the value is passed straight on to), or the read is in the component that starts the query itself.',
     recipes: [
       {
-        title: 'Pass the same values',
-        before: '<Item todo={todo} first={1} />\n<Item todo={todo} first={2} />',
-        after: '<Item todo={todo} first={2} />\n<Item todo={todo} first={2} />',
+        title: 'Read the field where both are rendered, and pass the value',
+        before: '<Avatar user={viewer} size={32} />\n<Avatar user={viewer} size={128} />',
+        after: '<Avatar user={viewer} src={viewer.avatar({ size: 32 })} />\n<Avatar user={viewer} src={viewer.avatar({ size: 128 })} />',
       },
       {
         title: 'Or render one of them from its own query',

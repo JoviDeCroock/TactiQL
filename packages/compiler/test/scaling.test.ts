@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
@@ -211,5 +211,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     const growing = await growth((count) => ((size = count), files(count)), 100, (compiler, root) => recompile(size)(compiler, root));
     expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
+  });
+  it('answers a question about one feature in the same round trips in a project twice the size', async () => {
+    // `why` and `print <Name>` analyse the modules that can reach what they are asked about
+    // (see scope.ts): a feature's row, its page and their imports, whatever else the project holds.
+    const files = (count: number) => {
+      const out: Record<string, string> = { 'Owner.ts': HOOK };
+      for (let n = 0; n < count; n++) {
+        out[`Row${n}.tsx`] = `import type { Todo } from './graphql';\nexport function Row${n}({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\n`;
+        out[`Page${n}.tsx`] = `import { startQuery } from './graphql';\nimport { Row${n} } from './Row${n}';\nexport function Page${n}() {\n  return <ul>{startQuery().todos({ limit: ${n + 1} }).map((todo) => <Row${n} key={todo.id} todo={todo} />)}</ul>;\n}\n`;
+      }
+      return out;
+    };
+    const { root, compiler } = await compilerFor(files(4));
+    try {
+      const read = why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20)!;
+      expect(read.operations.map((inclusion) => inclusion.operation.name)).toEqual(['Page0Query']);
+      expect(operationsNamed(compiler, ['Page0Query'], true)?.map((operation) => operation.name)).toEqual(['Page0Query']);
+    } finally {
+      compiler.close();
+    }
+    const growing = await growth(files, 40, (compiler, root) => {
+      why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20);
+      operationsNamed(compiler, ['Page0Query'], true);
+    });
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
   });
 });

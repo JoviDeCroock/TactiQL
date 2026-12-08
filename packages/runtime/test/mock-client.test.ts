@@ -3,7 +3,7 @@
  * level of urql: what is in the data (exactly what the document selects), what fails, and
  * how. The screens on top of it, in React and Preact, are in `mock-client-views.ts`.
  */
-import { gql, type Client } from '@urql/core';
+import { gql, type Client, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
@@ -106,6 +106,33 @@ describe('mockClient', () => {
     expect(other.data.viewer.project_a1).toBeNull();
   });
 
+  it('passes a field function the arguments a server would: schema defaults for what is omitted, input objects with their defaults', async () => {
+    const sdl = `
+      input Range { from: Int = 0 to: Int }
+      enum Order { NEWEST OLDEST }
+      type Query { greeting(name: String = "Ada", order: Order = NEWEST, range: Range = { to: 5 }, tags: [String] = "all"): String! }`;
+    const source = `query Greeting($name: String, $range: Range, $order: Order = OLDEST) {
+      omitted: greeting
+      unset: greeting(name: $name, range: $range)
+      ordered: greeting(order: $order)
+      given: greeting(name: null, range: { to: 9 }, tags: "mine")
+    }`;
+    const greeting = (args: Record<string, unknown>) => JSON.stringify(args);
+    const { buildSchema, graphql } = await import('graphql');
+    const server = await graphql({ schema: buildSchema(sdl), source, rootValue: { greeting } });
+    expect(server.errors).toBeUndefined();
+    expect(JSON.parse((server.data as Record<string, string>).omitted!)).toEqual({ name: 'Ada', order: 'NEWEST', range: { from: 0, to: 5 }, tags: ['all'] });
+    const client = mockClientOf(schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable, { query: { greeting } });
+    const result = await run(client, gql(source), {});
+    expect(result.error).toBeUndefined();
+    // The same arguments; the order of their keys is the server's own business.
+    const parsed = (data: Record<string, string>) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, JSON.parse(value)]));
+    expect(parsed(result.data)).toEqual(parsed(server.data as Record<string, string>));
+    // A variable given an input object gets the input's defaults too.
+    const given = await run(client, gql(source), { name: 'Grace', range: { to: 1 } });
+    expect(JSON.parse(given.data.unset)).toEqual({ name: 'Grace', order: 'NEWEST', range: { from: 0, to: 1 }, tags: ['all'] });
+  });
+
   it('names the operation, the path and the field a fixture lacks', async () => {
     const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: { id: 'p1', name: 'x' } } } });
     const { data, error } = await run(client, screen, { id: 'p1', details: false });
@@ -146,6 +173,21 @@ describe('mockClient', () => {
     const nested = await run(item, screen, { id: 'p1', details: false });
     expect(nested.data.viewer.project_a1).toBeNull();
     expect(nested.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'events', 0, 'reason']);
+  });
+
+  it('turns a null the fixture gives a non-null field into an error at its path, as a server does', async () => {
+    // Before, the null propagated without an error: the request failed with "neither data nor errors".
+    const named = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), name: null } } } });
+    const nonNull = await run(named, screen, { id: 'p1', details: false });
+    expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
+    expect(nonNull.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([
+      [['viewer', 'project_a1', 'name'], 'Cannot return null for non-null field viewer.project.name (String!): the fixture has null there.'],
+    ]);
+    // A null item of `[Event!]!`, at the item's index; one error, though it nulls the list and the project.
+    const item = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), events: [null] } } } });
+    const nested = await run(item, screen, { id: 'p1', details: false });
+    expect(nested.data.viewer.project_a1).toBeNull();
+    expect(nested.error!.graphQLErrors.map((error) => error.path)).toEqual([['viewer', 'project_a1', 'events', 0]]);
   });
 
   it('holds a request whose field function returns a promise until it settles', async () => {
@@ -203,6 +245,72 @@ describe('mockClient', () => {
     ]);
   });
 
+  it('ends a subscription when its events end, or with an error, as urql ends a stream: toPromise() and for await finish', async () => {
+    const document = 'subscription Drafts($projectId: ID!) { draftChanged(projectId: $projectId) { __typename id status } }';
+    const artifact = { kind: 'subscription' as const, name: 'Drafts', id: 'Drafts', document, typenames: ['Draft'] };
+    const ending = mockClientOf(table, { subscription: { draftChanged: async function* ({ projectId }: { projectId: string }) { yield { id: `${projectId}-1`, status: 'PENDING' }; yield { id: `${projectId}-2`, status: 'POSTED' }; } } });
+    const events: unknown[] = [];
+    const subscribe = connect(ending).subscription as unknown as (artifact: unknown, field: string, variables: object) => AsyncIterable<{ id: string }>;
+    for await (const event of subscribe(artifact, 'draftChanged', { projectId: 'p1' })) events.push(event.id);
+    expect(events).toEqual(['p1-1', 'p1-2']);
+    expect((await ending.subscription<any>(gql(document), { projectId: 'p2' }).toPromise()).data.draftChanged.id).toBe('p2-2');
+    // One value, not an iterable: one event.
+    const once = mockClientOf(table, { subscription: { draftChanged: { id: 'd1', status: 'POSTED' } } });
+    expect((await once.subscription<any>(gql(document), { projectId: 'p1' }).toPromise()).data.draftChanged.id).toBe('d1');
+    const failing = mockClientOf(table, { subscription: { draftChanged: () => { throw new Error('subscription unavailable'); } } });
+    const failed = await failing.subscription(gql(document), { projectId: 'p1' }).toPromise();
+    expect(failed.error!.graphQLErrors.map(({ message, path }) => ({ message, path }))).toEqual([{ message: 'subscription unavailable', path: ['draftChanged'] }]);
+  });
+
+  it("closes a subscription field's iterator when the subscription ends, also while it waits for an event", async () => {
+    let release!: (step: IteratorResult<Record<string, string>>) => void;
+    const waiting = new Promise<IteratorResult<Record<string, string>>>((resolve) => (release = resolve));
+    const asked: string[] = [];
+    const events: AsyncIterable<Record<string, string>> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => (asked.push('next'), waiting),
+        return: async () => {
+          asked.push('return');
+          release({ done: true, value: undefined });
+          return { done: true, value: undefined };
+        },
+      }),
+    };
+    const client = mockClientOf(table, { subscription: { draftChanged: () => events } });
+    const results: unknown[] = [];
+    const { unsubscribe } = pipe(client.subscription(gql`subscription Drafts { draftChanged(projectId: "p1") { __typename id } }`, {}), subscribe((result) => results.push(result)));
+    await until(() => expect(asked).toEqual(['next']));
+    unsubscribe();
+    await until(() => expect(asked).toEqual(['next', 'return']));
+    expect(results).toEqual([]);
+  });
+
+  it('turns a throwing subscription field into an error at its path, before its first event or after one; networkError() fails it', async () => {
+    const subscription = gql`subscription Drafts { changed: draftChanged(projectId: "p1") { __typename id } }`;
+    const first = (fixture: Parameters<typeof mockClientOf>[1]) => new Promise<OperationResult[]>((done) => {
+      const results: OperationResult[] = [];
+      pipe(mockClientOf(table, fixture).subscription(subscription, {}), subscribe((result) => {
+        results.push(result);
+        if (result.error) done(results);
+      }));
+    });
+    const errorOf = (result: OperationResult) => ({ graphQL: result.error!.graphQLErrors.map(({ message, path }) => ({ message, path })), network: result.error!.networkError?.message });
+    const before = await first({ subscription: { draftChanged: () => { throw new Error('subscription unavailable'); } } });
+    expect(before.map(errorOf)).toEqual([{ graphQL: [{ message: 'subscription unavailable', path: ['changed'] }], network: undefined }]);
+    const after = await first({
+      subscription: {
+        draftChanged: async function* () {
+          yield { id: 'd1' };
+          throw new Error('the stream broke');
+        },
+      },
+    });
+    expect(after[0]!.data).toEqual({ changed: { __typename: 'Draft', id: 'd1' } });
+    expect(after.slice(1).map(errorOf)).toEqual([{ graphQL: [{ message: 'the stream broke', path: ['changed'] }], network: undefined }]);
+    const network = await first({ subscription: { draftChanged: () => { throw networkError('offline'); } } });
+    expect(network.map(errorOf)).toEqual([{ graphQL: [], network: 'offline' }]);
+  });
+
   it('says tests need a development build when the documents were stripped', async () => {
     const client = mockClientOf(table, fixture);
     const stripped = { kind: 'Document', definitions: [], documentId: 'abc' } as never;
@@ -244,6 +352,37 @@ describe('mockClient', () => {
     };
     const viewer = await api.fetch(definition as never);
     expect(viewer).toEqual({ __typename: 'User', id: 'u1', name: 'Viewer' });
+  });
+
+  it('updates an object behind Graphcache whose key is an empty string, 0 or false, and only that one', async () => {
+    const model = SchemaModel.fromSDL(`
+      type Widget { slug: String! text: String! }
+      type Counter { number: Int! text: String! }
+      type Flag { on: Boolean! text: String! }
+      type Query { widgets: [Widget!]! counters: [Counter!]! flags: [Flag!]! }
+      type Mutation { renameWidget(slug: String!): Widget! renameCounter(number: Int!): Counter! renameFlag(on: Boolean!): Flag! }
+    `);
+    const code = generateGraphcacheModule(model, { keyFields: ['slug', 'number', 'on'], schema: false });
+    const { stripTypeScriptTypes } = await import('node:module');
+    const options = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+    const client = mockClientOf(schemaTable(model) as SchemaTable, {
+      query: {
+        widgets: [{ slug: '', text: 'old' }, { slug: 'other', text: 'old' }],
+        counters: [{ number: 0, text: 'old' }, { number: 1, text: 'old' }],
+        flags: [{ on: false, text: 'old' }, { on: true, text: 'old' }],
+      },
+      mutation: {
+        renameWidget: ({ slug }: { slug: string }) => ({ slug, text: 'new' }),
+        renameCounter: ({ number }: { number: number }) => ({ number, text: 'new' }),
+        renameFlag: ({ on }: { on: boolean }) => ({ on, text: 'new' }),
+      },
+    }, { exchanges: [graphcacheExchange(options)] });
+    const all = gql`query All { widgets { __typename slug text } counters { __typename number text } flags { __typename on text } }`;
+    const texts = (data: Record<string, { text: string }[]>) => Object.values(data).map((list) => list.map((item) => item.text).join(' '));
+    expect(texts((await run(client, all, {})).data)).toEqual(['old old', 'old old', 'old old']);
+    await client.mutation(gql`mutation { renameWidget(slug: "") { __typename slug text } renameCounter(number: 0) { __typename number text } renameFlag(on: false) { __typename on text } }`, {}).toPromise();
+    const cached = await client.query<any>(all, {}, { requestPolicy: 'cache-only' }).toPromise();
+    expect(texts(cached.data)).toEqual(['new old', 'new old', 'new old']);
   });
 
   it('answers a definition run live (api.live) and a mutation of connect(client), the fixture written by field names', async () => {
