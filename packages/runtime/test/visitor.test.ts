@@ -314,6 +314,39 @@ describe('an api that cannot be a visitor\'s', () => {
   });
 });
 
+describe('a prerender (Next.js Cache Components)', () => {
+  it('connect(), a fetch, <Hydrate> and the HTML pass read neither Date.now() nor Math.random() on a server: Next.js stops a prerender that does', async () => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    // Calls from nogql's code (urql's development build stamps its debug events with Date.now(); its production build does not).
+    const ours: string[] = [];
+    const record = (what: string, real: () => number) => () => {
+      const stack = new Error().stack!.split('\n').slice(2);
+      const caller = stack.find((frame) => !frame.includes('node_modules') && !frame.includes('visitor.test.ts'));
+      if (caller?.includes('/runtime/src/')) ours.push(`${what} at ${caller.trim()}`);
+      return real();
+    };
+    const [realNow, realRandom] = [Date.now.bind(Date), Math.random.bind(Math)];
+    const now = vi.spyOn(Date, 'now').mockImplementation(record('Date.now()', realNow));
+    const random = vi.spyOn(Math, 'random').mockImplementation(record('Math.random()', realRandom));
+    try {
+      framework.scope = { kind: 'prerender', id: {} };
+      expect(await service.fetch(viewer)).toEqual({ __typename: 'User', id: 'u-Service', name: 'Service' });
+      const element = await Hydrate({ api: service, url: '/api/graphql', children: page });
+      framework.scope = undefined;
+      // The client component reads what the server component fetched: no request, no fallback.
+      const { html, errors } = await htmlPass(element as ReactNode);
+      expect(errors).toEqual([]);
+      expect(html).toContain('<p id="me">Service</p>');
+    } finally {
+      now.mockRestore();
+      random.mockRestore();
+    }
+    expect(ours).toEqual([]);
+  });
+});
+
 describe('one api given to <Hydrate> in two requests', () => {
   it('development says so once, naming the fix; an api that says shared: true is left alone', async () => {
     const server = membersApi();

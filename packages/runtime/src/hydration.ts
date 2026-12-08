@@ -33,6 +33,7 @@ import {
   getOperationName,
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
+import { now, processUniqueId } from './clock.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -270,15 +271,15 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
         ),
       ),
       onPush((result) => {
-        const now = Date.now();
+        const at = now();
         const { kind, key } = result.operation;
         if (kind === 'query') {
-          hydration.latest.set(key, now);
+          hydration.latest.set(key, at);
           hydration.held.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
-          if (onServer() && !result.stale) hydration.fetched.set(key, serialize(result, now));
+          if (onServer() && !result.stale) hydration.fetched.set(key, serialize(result, at));
         } else if (kind === 'mutation') {
-          hydration.changed = now;
+          hydration.changed = at;
         }
       }),
     );
@@ -317,7 +318,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     latest: new Map(),
     held: new Map(),
     starts: new Map(),
-    request: { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, startedAt: Date.now() },
+    request: { id: processUniqueId(), startedAt: now() },
     changed: -Infinity,
     operations: new Map(),
     running: new Set(),
@@ -380,7 +381,7 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     results[key] = result;
   }
   const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
-  return { results, sentAt: Date.now(), request: hydration.request, config };
+  return { results, sentAt: now(), request: hydration.request, config };
 }
 
 /**
@@ -473,7 +474,7 @@ const arrivals = new WeakMap<object, number>();
 
 function arrival(results: object): number {
   let at = arrivals.get(results);
-  if (at === undefined) arrivals.set(results, (at = Date.now()));
+  if (at === undefined) arrivals.set(results, (at = now()));
   return at;
 }
 
@@ -511,7 +512,7 @@ export function isRestored(client: Client, key: number, hydrating = false): bool
 /** The tab changed data itself (an accepted mutation result): results fetched before it are older. */
 export function changedHere(client: Client): void {
   const hydration = hydrations.get(client);
-  if (hydration) hydration.changed = Date.now();
+  if (hydration) hydration.changed = now();
 }
 
 /** The tab's clients, by config: one per tab, whichever `<Hydrate>` renders first. */
@@ -578,13 +579,13 @@ function randomHandle(): string {
  * (undefined when the client is no visitor's). Entries older than `VISITOR_TTL` go first.
  * `release` is the framework's way to run something when the response ended.
  */
-export function fileVisitor(client: Client, release: (run: () => void) => boolean, now = Date.now()): string | undefined {
+export function fileVisitor(client: Client, release: (run: () => void) => boolean, at = now()): string | undefined {
   const options = hydrations.get(client)?.visitor;
   if (!options) return undefined;
   const registry = visitors();
-  for (const [handle, filed] of registry) if (now - filed.at > VISITOR_TTL) registry.delete(handle);
+  for (const [handle, filed] of registry) if (at - filed.at > VISITOR_TTL) registry.delete(handle);
   const handle = randomHandle();
-  registry.set(handle, { options, at: now });
+  registry.set(handle, { options, at });
   release(() => registry.delete(handle));
   return handle;
 }
@@ -730,6 +731,6 @@ export function streamedScript(client: Client, tab?: string): string | undefined
     any = true;
   }
   if (!any) return undefined;
-  const json = JSON.stringify({ tab: name, sentAt: Date.now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
+  const json = JSON.stringify({ tab: name, sentAt: now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
   return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
 }
