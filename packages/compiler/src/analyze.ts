@@ -18969,16 +18969,20 @@ export class ModuleAnalysis {
     if (!typed.length) return undefined;
     const receiver = this.constraintOf(this.withoutNullish(this.typeAt(member.receiver)));
     if (this.isLoose(receiver)) return undefined;
-    // Any module may add or drop an implementation, also one this module does not reach through imports (see `Compiler.dependenciesOf`).
-    this.typeDispatched = true;
     const key = `${keyOf(callee)}`;
-    if (this.implementations.has(key)) return this.implementations.get(key);
+    // A call that gets every implementation of the project depends on modules it does not reach through imports, which may add
+    // or drop one (see `Compiler.dependenciesOf`).
+    const dispatched = (passed: Passed | undefined) => {
+      if (passed) this.typeDispatched = true;
+      return passed;
+    };
+    if (this.implementations.has(key)) return dispatched(this.implementations.get(key));
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
     const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${this.host.testOnly(this.file)}`;
     if (this.host.implementationsByType.has(byType)) {
       const known = this.host.implementationsByType.get(byType);
       this.implementations.set(key, known);
-      return known;
+      return dispatched(known);
     }
     const out: Passed = { fns: [], params: [] };
     const add = (fn: FnNode) => {
@@ -19024,7 +19028,7 @@ export class ModuleAnalysis {
     }
     this.implementations.set(key, out);
     this.host.implementationsByType.set(byType, out);
-    return out;
+    return dispatched(out);
   }
 
   /**
