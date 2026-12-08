@@ -1419,7 +1419,7 @@ class OperationLink {
         this.problem(codes.unknownArgument,
           `"${computedText(computed)}" of ${child.name} is a field argument computed from "${label}", which ${root.name} gets as a prop, and from ` +
           `"${first.value.text}", a value every query computes for itself: ` + mixedArgumentAdvice(first.value.text, label),
-          site);
+          site, { recipe: 'ambient-or-prop' });
         return undefined;
       }
       return this.computedAmbient(arg, leaves, root);
@@ -1432,8 +1432,8 @@ class OperationLink {
       if (own) return variable(own.name);
       this.problem(codes.tooManyPassedThrough,
         `"${computedText(computed)}" of ${child.name} is computed from props ${root.name} passes on, but ${root.name} passes more than ${MAX_PASSED_THROUGH} ` +
-        'props on to the components it renders, which the query does not follow. Pass fewer parts of its props on, or compute the value in the component that starts the query.',
-        site);
+        'props on to the components it renders, which the query does not follow. Pass fewer parts of its props on, or render the component that reads it from the component that starts the query, and pass the value from there.',
+        site, { recipe: 'pass-from-start' });
       return undefined;
     }
     const texts: string[] = [];
@@ -1468,7 +1468,7 @@ class OperationLink {
       this.problem(codes.unknownArgument,
         `"${computedText(computed)}" of ${child.name} is ${value === undefined ? 'undefined' : JSON.stringify(value) ?? String(value)} with the values passed here, ` +
         `which is not a valid ${arg.type}. Pass values it computes a valid ${arg.type} from.`,
-        site);
+        site, { recipe: 'valid-value' });
       return undefined;
     }
     let expr = text;
@@ -1478,7 +1478,7 @@ class OperationLink {
         this.problem(codes.unknownArgument,
           `"${computedText(computed)}" of ${child.name} is a required field argument, but the call passing its props only runs behind a condition ` +
           'the query cannot evaluate when it starts, so it may have no value then. Pass values that are always defined.',
-          site);
+          site, { recipe: 'always-defined' });
         return undefined;
       }
       expr = `${whens.join(' && ')} ? ${expr} : ${JSON.stringify(placeholder)}`;
@@ -1598,7 +1598,7 @@ class OperationLink {
       case 'literal': {
         const value = literalToValue(passed.value, this.linker.inputType(arg.type));
         if (!value) {
-          this.problem(codes.unknownArgument, `The value passed as "${prop}" here is not a valid ${arg.type}.`, site);
+          this.problem(codes.unknownArgument, `The value passed as "${prop}" here is not a valid ${arg.type}. Pass a ${arg.type}.`, site, { recipe: 'valid-value' });
         }
         return value;
       }
@@ -1613,7 +1613,7 @@ class OperationLink {
             this.problem(codes.unknownArgument,
               `"${prop}" of ${child.name} is a required field argument, but the call passing it only runs behind a condition the query ` +
               `cannot evaluate when it starts, so it may have no value then. Give "${prop}" a literal default, or pass a value that is always defined.`,
-              site);
+              site, { recipe: 'always-defined' });
             return undefined;
           }
           expr = `${passed.when} ? ${/^[\w$.?]+$/.test(expr) ? expr : `(${expr})`} : ${placeholder}`;
@@ -1626,15 +1626,16 @@ class OperationLink {
         if (root.kind === 'fragment' && this.linker.overflowing.has(root)) {
           this.problem(codes.tooManyPassedThrough,
             `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${root.name} passes more than ${MAX_PASSED_THROUGH} props on to the ` +
-            'components it renders, which the query does not follow. Pass fewer parts of its props on, or compute the value in the component that starts the query.',
-            site);
+            'components it renders, which the query does not follow. Pass fewer parts of its props on, or render the component that reads it from the component that starts the query, and pass the value from there.',
+            site, { recipe: 'pass-from-start' });
           return undefined;
         }
         const leaf = passed.defaults.at(-1)!;
         const reason = leaf.kind === 'dynamic'
           ? `its default value (${leaf.text}) is not a literal. Use a literal default, or compute the value in the component that starts the query`
           : 'it is not known when the query starts';
-        this.problem(codes.unknownArgument, `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${reason}.`, site);
+        this.problem(codes.unknownArgument, `"${passed.label}" is passed on as "${prop}" of ${child.name}, but ${reason}.`, site,
+          { recipe: leaf.kind === 'dynamic' ? 'literal-default' : 'pass-literal-or-prop' });
         return undefined;
       }
       case 'ambient':
@@ -1661,7 +1662,18 @@ class OperationLink {
         const live = passed.reason === 'local' && passed.live &&
           `${what}, but "${passed.text}" is not one of this function's own parameters. ${passed.live} computes where it runs the arguments ` +
           `its readers read fields with directly: read the field here with "${passed.text}" as its argument, or pass a literal.`;
-        this.problem(codes.unknownArgument, live || messages[passed.reason], at);
+        // The data comes from a function of the module that starts the query (`const three = () => startQuery().todos(...)`):
+        // what the component that calls it has is not known there.
+        const helper = passed.reason === 'local' && !passed.live && passed.startsIn &&
+          `${what}, but "${passed.part ?? passed.text}" is not: this data comes from a query that starts in "${passed.startsIn}", a function ` +
+          `called here, and "${passed.part ?? passed.text}" is not known in "${passed.startsIn}". Start the query in this component ` +
+          `(startQuery() in place of the call of "${passed.startsIn}"), where "${passed.part ?? passed.text}" is known, or pass a literal.`;
+        const recipes = {
+          late: 'declare-before', throws: 'guard-or-property-reads', written: 'never-reassigned', local: 'pass-literal-or-prop',
+          definition: 'definition-argument', spread: 'pass-after-spread', computed: 'plain-key', opaque: 'call-directly', default: 'literal-default',
+        } as const;
+        this.problem(codes.unknownArgument, live || helper || messages[passed.reason], at,
+          { recipe: live ? 'read-in-reader' : helper ? 'start-in-component' : recipes[passed.reason] });
         return undefined;
       }
     }

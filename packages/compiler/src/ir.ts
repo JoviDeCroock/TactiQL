@@ -271,6 +271,8 @@ export type PassedValue =
       readonly live?: string | undefined;
       /** The part of it no query can compute where it starts (`local` only), when that is not all of it. */
       readonly part?: string | undefined;
+      /** The function of the module that starts the query this data comes from (`local` only), when it is not the one passing it. */
+      readonly startsIn?: string | undefined;
       readonly start: number;
       readonly end: number;
     };

@@ -723,6 +723,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     ]);
   });
 
+  it('compiles and runs the code the recipes of NOGQL1011, 1005, 1040, 1055, 1085 and 1139 suggest, written as they say', async () => {
+    const two = ['comment 0', 'comment 1'];
+    const table: [string, unknown[], unknown][] = [
+      ['PassProp', [], 'avatar-32'], ['LiteralDefault', [], 'avatar-32'],
+      ['TakeAsProp', [], two], ['PropDefault', [], ['comment 0']], ['ComputeInParent', [{ first: 0 }], ['comment 0']],
+      ['UnchangedParameter', [], two], ['MoveIntoHook', [1], ['comment 0']],
+      ['PassedFromStart', [{ n: 2, f1: true }], [['todo 1'], two]],
+      ['FunctionWritten', ['pick'], 'picked 1'], ['ByKey', ['done'], [false, 'todo 1']], ['WrittenOut', [], ['todo 1', false]],
+      ['ListWrittenHere', [], ['todo 1']],
+      ['ByTypename', [], ['todo 1', 'user 2']], ['ThroughAuthor', [], 'user 1'],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('adviceRecipes.ts').sort());
+    expect(compile('adviceRecipes.ts', true).diagnostics).toEqual([]);
+    const results: [string, unknown][] = [];
+    for (const [fn, args] of table) results.push([fn, (await run('adviceRecipes.ts', fn, ...args)).value]);
+    expect(results).toEqual(table.map(([fn, , value]) => [fn, value]));
+    // NOGQL1139: the readers of contextReaders.ts read what the provider's query fetched, with the guard on.
+    const provider = compile('adviceContext.tsx');
+    expect(provider.diagnostics).toEqual([]);
+    const operation = provider.operations[0]!;
+    const result = executeSync({ schema, document: parse(operation.document), rootValue: rootValue() });
+    expect(result.errors).toBeUndefined();
+    const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as { viewer: unknown };
+    try {
+      provided = { viewer: data.viewer, signOut: () => {} };
+      expect((await run('contextReaders.ts', 'Name')).value).toBe('user 0');
+      expect((await run('contextReaders.ts', 'Avatar')).value).toBe('avatar-40');
+    } finally {
+      provided = undefined;
+    }
+  });
+
   it('reads a non-null field whose arguments are optional as a plain property, without arguments', async () => {
     const { optionalArgs_PlainQuery: plain } = documents('optionalArgs.ts');
     expect(plain).toContain('    comments {\n      __typename\n      body\n    }');
