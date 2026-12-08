@@ -63,6 +63,8 @@ function createServer() {
     fail: 0,
     /** Mutations fail, without running. */
     failMutations: false,
+    /** Queries with this operation and variables are answered `{ "data": null }`: neither data nor errors. */
+    emptyIf: (_operation: string, _variables: Record<string, unknown>) => false,
     /** What `node(id:)` answers with: another issue makes the pages another issue's. */
     nodeOf: (id: string) => id,
     failNoteFor: undefined as string | undefined,
@@ -133,6 +135,7 @@ function createServer() {
     if (server.hold(body.operationName, variables)) await new Promise<void>((go) => server.held.push({ operation: body.operationName, go }));
     else await new Promise((resolve) => setTimeout(resolve, 3));
     if (body.query.trimStart().startsWith('mutation') && server.failMutations) return Response.json({ errors: [{ message: 'The mutation failed' }] });
+    if (!body.query.trimStart().startsWith('mutation') && server.emptyIf(body.operationName, variables)) return Response.json({ data: null });
     if (!body.query.trimStart().startsWith('mutation') && server.fail > 0) {
       server.fail--;
       return Response.json({ errors: [{ message: 'The server is down' }] });
@@ -621,8 +624,9 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
     });
 
-    for (const partial of [true, false]) {
-      it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought (${cacheName})`, async () => {
+    for (const [partial, wrapped] of [[true, false], [false, false], [true, true], [false, true]] as const) {
+      // A page function that returns an object holding the list: the same list's errors.
+      it(`a nested feed${partial ? ' with partial' : ''} ${partial ? 'reports' : 'throws'} the errors inside its list of the page its parent brought${wrapped ? ', its page function returning { list }' : ''} (${cacheName})`, async () => {
         const server = createServer();
         server.failNoteFor = '1c1';
         const client = server.client(exchange());
@@ -640,12 +644,16 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           queryErrors = errorsOf(data);
           const feed = startPages(
             pages, (after: string | null = null) => [{ after, id: data.issue.id }, after], data.issue,
-            (source: Record<string, unknown>) => source.comments_k,
-            (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined,
+            (source: Record<string, unknown>) => (wrapped ? { list: source.comments_k } : source.comments_k),
+            (page: unknown) => {
+              const connection = (wrapped ? (page as { list: Connection }).list : page) as Connection;
+              return connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : undefined;
+            },
             partial ? { partial: true } : undefined,
           );
           if (partial) firstPageErrors = errorsOf(feed);
-          return h('p', null, (feed.pages as Connection[])[0]!.edges.map(({ node }) => node.body).join(','));
+          const first = feed.pages[0] as Connection | { list: Connection };
+          return h('p', null, ('list' in first ? first.list : first).edges.map(({ node }) => node.body).join(','));
         }
         view.render(strictApp(client, h(Screen, null)));
         if (partial) {
@@ -700,6 +708,25 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       }
       await until(() => expect(view.text()).toBe('2c1,2c2 +'));
       for (const ids of seen.renders) expect(ids.every((id) => id.startsWith('1c')) || ids.every((id) => id.startsWith('2c'))).toBe(true);
+    });
+
+    it(`a later page of the pages operation answered with neither data nor errors is asked once, shows feed.error, and loadMore() asks again (${cacheName})`, async () => {
+      const server = createServer();
+      let empty = true;
+      server.emptyIf = (operation, variables) => empty && operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+      const client = server.client(exchange());
+      view.render(strictApp(client, h(Issue, { id: '1' })));
+      await until(() => expect(view.text()).toBe('1c1,1c2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(seen.feed!.error).toBeDefined());
+      await sleep(30);
+      expect(view.text()).toBe('1c1,1c2 + !');
+      const pages = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
+      expect(pages()).toBe(1);
+      empty = false;
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
+      expect(pages()).toBe(2);
     });
 
     // The list an insert or a remove goes to is the one its feed showed when the mutation
@@ -757,9 +784,13 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       });
     }
 
-    // What the kept pages show is the server's pages with the overlays pending now.
+    // What the kept pages show is the server's pages with the overlays pending now. While the
+    // parent query keeps its previous data, the nested feed is handed the same object: it is
+    // still the feed on screen, and the failed change is taken back as in any feed on screen.
+    // These pin that path; a feed's own kept list (`site.previous` in pages.ts, a root feed's
+    // new arguments) is pinned in optimistic.ts ('... while new arguments load ...').
     for (const change of ['insert', 'remove'] as const) {
-      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages (${cacheName})`, async () => {
+      it(`keepPrevious: an ${change} that fails while another issue loads is taken back in the previous issue's pages, the feed on screen under its parent's kept data (${cacheName})`, async () => {
         const server = createServer();
         const client = server.client(exchange());
         let mutate!: ReturnType<typeof startMutation>;

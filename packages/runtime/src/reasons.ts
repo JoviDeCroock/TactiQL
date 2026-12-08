@@ -29,8 +29,9 @@ import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type 
  * - `page`: `loadMore()` (`cause.name`: the feed, `cause.param`: the page parameter).
  * - `consistency`: a feed asked a page again to keep its pages one list (`cause.rule`:
  *   `page one changed`, `next parameter changed`, `order`, `overlap`).
- * - `stale`: data older than an optimistic patch, or `cache-and-network` asking the
- *   network after the cache answered (`cause.name`: `patch`, `cache-and-network`).
+ * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
+ *   after the cache answered, or an empty answer asked again (see `emptyAnswer` in
+ *   optimistic.ts) (`cause.name`: `patch`, `cache-and-network`, `empty`).
  * - `cache`: the urql cache asked again; nogql did not.
  */
 export type RequestReason = 'mount' | 'arguments' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';

@@ -3894,6 +3894,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('tells the runtime where the lists of keyed objects are in the pages, outside lists', () => {
+      const lists = (path: string) => {
+        const { code } = compiler.transform(file(path))!;
+        return [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"lists":(\[\[.*?\]\])/g)].map(([, name, found]) => `${name} ${found}`);
+      };
+      expect([...lists('pages/nested.tsx'), ...lists('pages/Feed.tsx')]).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery [["node_ddac779b","todoPages_6ff4bf27","edges"]]",
+          "nested_useUserTodosPagesQuery [["node_ddac779b","todoPages_de729563","edges"]]",
+          "nested_RootTodos_feedPagesQuery [["todoPages_2e050dfb","edges"]]",
+          "nested_BoardTodos_feedPagesQuery [["board_023fdf6d","todoPages_2e050dfb","edges"]]",
+          "Feed_feedPagesQuery [["todoPages_4c2f651e","edges"]]",
+          "Feed_Offsets_feedPagesQuery [["todos_dcffc55c"]]",
+          "Feed_Board_openPagesQuery [["todoPages_09cf8841","edges"]]",
+          "Feed_Board_donePagesQuery [["todoPages_87023aef","edges"]]",
+          "Feed_Discussed_feedPagesQuery [["todos_92e396f8"]]",
+        ]
+      `);
+    });
+
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
       const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
