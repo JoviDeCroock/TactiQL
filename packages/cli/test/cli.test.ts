@@ -50,7 +50,7 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       // The call the data comes from, which is what to change.
       related: [{ file: 'src/errors.ts', message: 'the data comes from here: "loadTodo()"', range: { start: { ...position, line: 6, column: 16 }, end: position } }],
     });
-    const fixable = json.diagnostics.find((diagnostic: { fix?: unknown }) => diagnostic.fix);
+    const fixable = json.diagnostics.find((diagnostic: { code: string; fix?: unknown }) => diagnostic.fix && diagnostic.code === 'NOGQL1002');
     expect(fixable).toMatchObject({
       code: 'NOGQL1002',
       fix: { description: 'Call note() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
