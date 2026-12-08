@@ -205,6 +205,29 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
+  it('print and why: a nested feed read again by the path each parent took', () => {
+    const { stdout } = nogql('print', 'src/derived/derived.tsx');
+    // The feed's own pages operation is never sent; each query that selects page one has its own.
+    expect(stdout).toContain('# derived_DerivedTodos_feedPagesQuery (query) in src/derived/derived.tsx\n# never sent\n');
+    expect(stdout).toContain('# its pages operations: derived_AfterBoard_DerivedTodos_feedPagesQuery, derived_NamedBoard_DerivedTodos_feedPagesQuery, ');
+    expect(stdout).toContain('# page one comes with derived_NamedBoardQuery; Board through the path board(name: $name)\n');
+    expect(stdout).toContain('# page one comes with derived_PinnedBoardQuery; Board through the path pinned on Board\n');
+    // A variable of the parent's, renamed: its value is the one the parent's request was sent with.
+    expect(stdout).toContain('# $after_: String! = $after of derived_AfterBoardQuery\n');
+    const { json } = nogql('print', 'src/derived/derived.tsx', '--json');
+    const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
+    expect(named('derived_DerivedTodos_feedPagesQuery')).toMatchObject({ sent: false, routes: expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']) });
+    expect(named('derived_NamedBoard_DerivedTodos_feedPagesQuery')).toMatchObject({
+      firstPageWith: 'derived_NamedBoardQuery',
+      refetch: { type: 'Board', via: 'path', path: 'board(name: $name)' },
+    });
+    // why names the pages operation of every route, at the path to its entity.
+    const why = nogql('why', 'src/derived/derived.tsx:10:75', '--json').json;
+    expect(why.operations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ operation: expect.objectContaining({ name: 'derived_ViewerBoard_DerivedTodos_feedPagesQuery' }), path: ['viewer', 'board', 'todoPages_2e050dfb', 'edges', 'node', 'text'] }),
+    ]));
+  });
+
   it('print: what modules read from a live query, merged into its definition\'s query', () => {
     const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
     const liveConfig = join(scratch, 'nogql.live.config.json');

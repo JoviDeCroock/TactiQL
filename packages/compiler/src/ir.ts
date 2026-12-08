@@ -51,6 +51,8 @@ export interface FieldNode {
   include?: string | undefined;
   /** Why the field is selected when no code reads it, shown by `nogql print`: `selected for the cache`. */
   note?: string | undefined;
+  /** The pages operation of the nested feed whose first page this field is (`first page of <name>`). */
+  firstPageOf?: OperationIR | undefined;
 }
 
 export interface SpreadNode {
@@ -403,10 +405,23 @@ export interface OperationIR {
   /**
    * Set on the pages operation of a feed whose first page comes with its parent: the
    * response keys from the root to the entity its pages are read from, the entity's key
-   * fields and type, how it is reached (`root`, `node`, `refetchFrom`, `config:<field>`),
+   * fields and type, how it is reached (`root`, `node`, `refetchFrom`, `config:<field>`, `path`),
    * and the operation or fragment page one is selected in.
    */
   feed?: { path: readonly string[]; keys: readonly string[]; type: string; via: string; parent: string } | undefined;
+  /**
+   * Set on the pages operation of a nested feed whose entity has no key lookup (`via:
+   * 'path'`): later pages read it again by the path each parent query took to it. The
+   * operation itself is never sent; linking a parent builds one per route (see
+   * `derivedRoutes` in link.ts) from `entity`, what the page function reads of the entity.
+   * `advice` is what NOGQL1165 says to write when a route cannot be replayed.
+   */
+  derived?: { entity: SelectionSet; advice: string } | undefined;
+  /**
+   * Set on a pages operation that linking built for a route (see `derived`): the feed's
+   * own pages operation, the parent and the path (`viewer.project(id: $id)`).
+   */
+  route?: { feed: OperationIR; parent: string; path: string } | undefined;
   /**
    * Why the operation's variables are not computed while a component renders (a
    * definition, `api.query()`, a mutation or subscription sent from a handler): no

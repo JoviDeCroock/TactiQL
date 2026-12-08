@@ -758,7 +758,7 @@ interface NestedPath {
   path: readonly string[];
   keys: readonly string[];
   type: string;
-  /** `root`, `node`, `refetchFrom` or `config:<field>`. */
+  /** `root`, `node`, `refetchFrom`, `config:<field>`, or `path`: each parent's path, replayed (see `OperationIR.derived`). */
   via: string;
 }
 
@@ -3251,16 +3251,24 @@ export class ModuleAnalysis {
     if (node && !refetchProblem(this.schema, type, 'node') && this.schema.possibleTypes(getNamedType(node.type).name).includes(typenames[0]!)) {
       return byKey('node', 'node');
     }
+    // No lookup by key: later pages read the entity again by the path each parent's query
+    // took to it, replayed with the values that request was sent with (see `derivedRoutes`
+    // in link.ts, which reports NOGQL1165 for a path it cannot replay). The entity's key
+    // fields are selected on both sides: the runtime checks later pages against page one.
     const candidate = Object.values(this.schema.schema.getQueryType()!.getFields()).find((field) =>
       this.schema.possibleTypes(getNamedType(field.type).name).includes(type));
     const name = candidate?.name ?? graphqlName(type[0]!.toLowerCase() + type.slice(1));
     const args = candidate?.args.length ? `{ ${candidate.args.map((arg) => `${arg.name}: ${text}.${arg.name}`).join(', ')} }` : `{ ... }`;
-    this.report('error', codes.nestedNoRefetchPath, call,
-      `Later pages of this list are read from ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node ` +
-      `with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { ${type}: '${name}' } ` +
-      `(a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
-      `{ refetchFrom: (query) => query.${name}(${args}) }.`);
-    return undefined;
+    const entity = createSelectionSet(type);
+    const keys = this.host.identityOf(type);
+    selectKeys(keys, entity);
+    operation.derived = {
+      entity,
+      advice: `${type} does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, ` +
+        `refetch: { ${type}: '${name}' } (a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
+        `{ refetchFrom: (query) => query.${name}(${args}) }.`,
+    };
+    return { entity, path: [], keys, type, via: 'path' };
   }
 
   /** The path `refetchFrom` returns: the entity of its type in the pages operation, with its key fields. */
@@ -12390,6 +12398,7 @@ export class ModuleAnalysis {
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
         if (note) field.note ??= note;
+        if (note && feed && feed.kind === 'operation') field.firstPageOf ??= feed;
         this.recordRead(access, { root: target.root, set, key, field: fieldName }, structural);
 
         const childType = this.schema.compositeFieldType(definition);

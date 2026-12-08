@@ -1628,7 +1628,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
       "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
-      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives.',
+      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives. Without ' +
+      "any of them, later pages replay the path each parent's query took to the entity, with the values its request was sent " +
+      'with: plain fields from the root, nullable ones too, with literal arguments or variables of the parent, and a type condition ' +
+      'only on the entity itself. A parent that reaches it through a list, under @include or @skip, or under an earlier type ' +
+      'condition has no path to replay: the error names that step.',
     recipes: [
       {
         title: 'Name the Query field that reads the type by its key in the config',

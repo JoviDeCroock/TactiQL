@@ -466,7 +466,7 @@ class Why {
       };
     }
     for (const land of read.lands) {
-      const inRoot = pathTo(land.root.set, land.set);
+      const inRoot = rootPath(land.root, land.set);
       if (!inRoot) continue;
       const path = [...inRoot, land.key];
       result.landings.push({
@@ -486,7 +486,7 @@ class Why {
     result.kind = 'structural';
     result.read = { field: read.field, text: this.text.slice(read.start, read.end), start: read.start, end: read.end, ...this.position(read.start) };
     for (const selection of this.selectionsOf(read)) {
-      const inRoot = pathTo(selection.root.set, selection.set);
+      const inRoot = rootPath(selection.root, selection.set);
       if (!inRoot) continue;
       const caller = this.files.get(selection)!;
       const path = [...inRoot, selection.key];
@@ -598,6 +598,13 @@ class Why {
   /** The operations whose document contains a field of a root at a path. */
   includedIn(root: RootIR, path: string[]): WhyInclusion[] {
     const { operations } = this.checked;
+    if (root.kind === 'operation' && root.derived) {
+      // A feed read again by each parent's path: the pages operation of every route, the path to the entity before \`path\`.
+      return operations.flatMap((parent) => (parent.routes ?? []).filter((route) => route.feed === root.name)).map((route) => {
+        const full = [...route.path, ...path];
+        return { operation: describeOperation(route.pages), via: [], path: full, conditions: this.conditions(route.pages, full), ...this.sent(route.pages, full) };
+      });
+    }
     if (root.kind === 'operation') {
       const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
       return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path), ...this.sent(operation, path) }] : [];
@@ -615,6 +622,14 @@ class Why {
     }
     return out;
   }
+}
+
+/**
+ * The response path from a root to a set in it; for the pages operation of a feed read again
+ * by each parent's path (\`OperationIR.derived\`), from the entity, which each route's path leads to.
+ */
+function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
+  return pathTo(root.set, set) ?? (root.kind === 'operation' && root.derived ? pathTo(root.derived.entity, set) : undefined);
 }
 
 /** The smallest of some ranges around an offset; a called read also covers its argument list. */
