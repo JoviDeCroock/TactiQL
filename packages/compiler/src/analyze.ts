@@ -1271,6 +1271,8 @@ export class ModuleAnalysis {
   private functions: FnNode[] = [];
   /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
   private notReads = new Set<string>();
+  /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
+  private placeOptions = new Set<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
   private keyReads: Ast.Node[] = [];
   /** Lists `insert.into` names with arguments known at runtime: read as usual, and named by the response key that gives. */
@@ -3757,6 +3759,7 @@ export class ModuleAnalysis {
       start: (node) => node.getStart(this.sourceFile),
       edit: (start, end, text) => void this.edits.push({ start, end, text }),
       notRead: (access) => void this.notReads.add(keyOf(access)),
+      place: (node) => void this.placeOptions.add(keyOf(this.skipOuter(node))),
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
@@ -18640,6 +18643,7 @@ export class ModuleAnalysis {
    */
   private checkSerialized(): void {
     for (const { expression, targets } of this.serialized) {
+      if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
       if (!empty) continue;
       const call = this.callAround(expression);

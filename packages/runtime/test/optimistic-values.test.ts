@@ -249,6 +249,25 @@ export function Assign({ id }: { id: string }) {
   ) : null;
 }
 `,
+  'Count.tsx': `import { startMutation, startQuery, temporaryId } from './graphql';
+
+// Only how many entries the timeline has is read: an insert still adds one.
+export function Count({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  const send = () =>
+    mutation.reply({ ticketId: id, body: 'Seen' }, {
+      insert: { into: ticket!.timeline({ first: 50 }), at: 'end', value: { __typename: 'AgentReply', id: temporaryId() } },
+    }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="count">{ticket.timeline({ first: 50 }).length} entries</p>
+      <button id="send" onClick={send}>send</button>
+    </section>
+  ) : null;
+}
+`,
 };
 
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
@@ -321,6 +340,21 @@ export function Wrong() {
     await until(() => expect(view.text('unread')).toBe('0 unread'));
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
+    await view.unmount();
+  });
+
+  it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {
+    const view = await mount('Count.js', 'Count', { id: 't1' });
+    await until(() => expect(view.text('count')).toBe('2 entries'));
+    await view.click('send');
+    await until(() => expect(view.text('count')).toBe('3 entries'));
+    await view.api.answer(true);
+    await until(() => expect(view.text('count')).toBe('2 entries'));
+    await view.click('send');
+    await until(() => expect(view.text('count')).toBe('3 entries'));
+    await view.api.answer();
+    await until(() => expect(view.state.replies).toBe(1));
+    await until(() => expect(view.text('count')).toBe('3 entries'));
     await view.unmount();
   });
 

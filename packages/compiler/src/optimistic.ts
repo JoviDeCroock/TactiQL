@@ -704,6 +704,11 @@ export interface ListOptionsHost extends OptimisticHost {
   edit(start: number, end: number, text: string): void;
   /** The list read in `into` (the field access, and the whole expression) is not a read: nothing is selected for it. */
   notRead(node: Ast.Node): void;
+  /**
+   * `insert.into` or `remove.from`: it names where the change goes, so it is not data handed
+   * to the mutation, whatever the options are typed as (no runtime types: \`any\`).
+   */
+  place(node: Ast.Node): void;
   /** Schema data whose key fields the runtime reads: they are selected wherever it comes from. */
   readsKeys(node: Ast.Node): void;
   /**
@@ -767,6 +772,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
   if (from) {
     const removed = propertyOf(host, node, 'value');
+    host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
     if (removed) removeTypes(host, removed, where, entities);
     return;
@@ -866,6 +872,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   const into = propertyOf(host, node, 'into');
   const value = propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
+  host.place(into);
   const target = host.skipOuter(into);
   const json = JSON.stringify;
   let element: string | undefined;
