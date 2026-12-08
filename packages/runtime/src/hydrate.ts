@@ -2,7 +2,7 @@
  * `<Hydrate api={api}>`: sends what a server's client fetched to the browser. Renders the
  * client component `HydrateClient` with the results, which restores them into the tab's client.
  */
-import { createElement, type ReactNode } from 'react';
+import { cache, createElement, type ReactNode } from 'react';
 import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's request store and `after()` here (see `request.ts`).
 import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
@@ -22,6 +22,12 @@ export interface HydrateProps {
   children?: ReactNode;
 }
 
+/**
+ * The render a server component is in: one object per React render (React's `cache()`
+ * scope, which is what keeps one api per request). Not the framework's store: `next dev`
+ * with Cache Components renders one request again with new stores, and the same scope.
+ */
+const thisRender = cache((): object => ({}));
 /** The render each api's client was first given to a `<Hydrate>` in. */
 const firstRender = new WeakMap<Client, object>();
 /** Clients seen in more than one render: made once for every request. */
@@ -38,13 +44,15 @@ function tell(client: Client, say: (message: string) => void, message: string): 
 /**
  * What the boundary gives the HTML pass besides the payload: the handle of the visitor's
  * options (`clientComponentsAsVisitor`), or in development the names of the options the
- * HTML pass goes without. Refuses to file an api that cannot be the visitor's.
+ * HTML pass goes without. Refuses to file an api that cannot be the visitor's. Outside a
+ * framework that says which render it is (`scope`), two requests are not told apart.
  */
 function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?: string; withheld?: boolean } {
   if (scope) {
+    const render = thisRender();
     const first = firstRender.get(client);
-    if (first === undefined) firstRender.set(client, scope.id);
-    else if (first !== scope.id) everyRequest.add(client);
+    if (first === undefined) firstRender.set(client, render);
+    else if (first !== render) everyRequest.add(client);
   }
   const visitor = isVisitorClient(client);
   if (everyRequest.has(client) && !isSharedClient(client)) {

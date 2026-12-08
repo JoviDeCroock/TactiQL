@@ -12,7 +12,6 @@ import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-asyn
 
 export interface RenderScope {
   kind: 'request' | 'prerender';
-  id: object;
 }
 
 export function currentRender(): RenderScope | undefined {
@@ -20,7 +19,7 @@ export function currentRender(): RenderScope | undefined {
   if (!store) return undefined;
   // Anything but a request has no visitor: a prerender (at build time, for revalidation,
   // the static shell of partial prerendering) or a cache scope.
-  return { kind: store.type === 'request' ? 'request' : 'prerender', id: store };
+  return { kind: store.type === 'request' ? 'request' : 'prerender' };
 }
 
 export function afterResponse(release: () => void): boolean {

@@ -10,8 +10,6 @@
 /** The render a server component is in: a request (a visitor's), or anything else (a prerender, a `'use cache'` scope). */
 export interface RenderScope {
   kind: 'request' | 'prerender';
-  /** The same object for every server component of one render, another for each render. */
-  id: object;
 }
 
 /** The render this server component is in, when the framework says. */

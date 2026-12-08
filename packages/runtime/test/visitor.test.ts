@@ -28,7 +28,7 @@ const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Insertin
 
 /** The framework's render store and `after()`, as `@nogql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
-  scope: undefined as { kind: 'request' | 'prerender'; id: object } | undefined,
+  scope: undefined as { kind: 'request' | 'prerender' } | undefined,
   /** What `after()` was given: run when the test ends the response. */
   released: [] as (() => void)[],
   hasAfter: true,
@@ -106,7 +106,7 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
 
 /** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
 async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'prerender' = 'request') {
-  framework.scope = { kind, id: {} };
+  framework.scope = { kind };
   const element = await Hydrate({ api, url: '/api/graphql', children: page });
   framework.scope = undefined;
   const props = (element as { props: Record<string, unknown> }).props;
@@ -218,7 +218,7 @@ describe('the HTML pass of a signed-in page', () => {
   it('ten thousand requests leave the registry empty', async () => {
     const server = membersApi();
     for (let index = 0; index < 10_000; index++) {
-      framework.scope = { kind: 'request', id: {} };
+      framework.scope = { kind: 'request' };
       await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), children: null });
       framework.released.splice(0).forEach((release) => release());
     }
@@ -247,7 +247,7 @@ describe('the HTML pass of a signed-in page', () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    framework.scope = { kind: 'request', id: {} };
+    framework.scope = { kind: 'request' };
     const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
     framework.scope = undefined;
     // The response ended before the boundary's HTML was rendered.
@@ -331,7 +331,7 @@ describe('a prerender (Next.js Cache Components)', () => {
     const now = vi.spyOn(Date, 'now').mockImplementation(record('Date.now()', realNow));
     const random = vi.spyOn(Math, 'random').mockImplementation(record('Math.random()', realRandom));
     try {
-      framework.scope = { kind: 'prerender', id: {} };
+      framework.scope = { kind: 'prerender' };
       expect(await service.fetch(viewer)).toEqual({ __typename: 'User', id: 'u-Service', name: 'Service' });
       const element = await Hydrate({ api: service, url: '/api/graphql', children: page });
       framework.scope = undefined;
@@ -373,12 +373,12 @@ describe('one api given to <Hydrate> in two requests', () => {
     let token = 'tok-ada';
     // One api for every request, whose options read "the current visitor" from somewhere global.
     const everyone = connect({ url: 'http://localhost/api/graphql', fetch: (url, init) => server.fetch(url, { ...init, headers: { authorization: `Bearer ${token}` } }), preferGetMethod: false });
-    framework.scope = { kind: 'request', id: {} };
+    framework.scope = { kind: 'request' };
     await everyone.preload(viewer);
     const first = (await Hydrate({ api: everyone, children: null })) as { props: { results: Record<string, { data: string }> } };
     expect(Object.values(first.props.results).map((result) => result.data).join()).toContain('Ada');
     token = 'tok-grace';
-    framework.scope = { kind: 'request', id: {} };
+    framework.scope = { kind: 'request' };
     await everyone.preload(viewer);
     const second = (await Hydrate({ api: everyone, children: null })) as { props: { results: Record<string, unknown> } };
     framework.scope = undefined;
