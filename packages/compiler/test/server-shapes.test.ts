@@ -97,8 +97,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a Next.js server runs, 
   });
 
   it('agrees with the runtime: what it reports, the server runs', () => {
-    // A case the server runs is flagged; code only the browser runs, or nothing runs, is not.
-    for (const shape of shapes) expect({ id: shape.id, flagged: shape.flagged.length > 0 }).toEqual({ id: shape.id, flagged: shape.runtime === 'error' });
+    // A case the server runs is flagged; code only client components run, or nothing runs, is not.
+    // A module Next.js refuses to compile is reported beside its error, as React would run it on the server.
+    for (const shape of shapes) {
+      expect({ id: shape.id, flagged: shape.flagged.length > 0 }).toEqual({ id: shape.id, flagged: shape.runtime === 'error' || shape.runtime === 'refused' });
+    }
   });
 });
 

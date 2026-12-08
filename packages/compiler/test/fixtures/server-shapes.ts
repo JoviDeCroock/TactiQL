@@ -6,10 +6,13 @@
  * compared the two (`c01` ... `c45` are its numbers).
  *
  * `flagged`: where NOGQL1185 must be, as `file:line` under `src/` (empty: nowhere in the case).
- * `runtime`: what the server did when the route was requested (or the action invoked):
- * `error` is the runtime's own error ("startQuery() runs in a client component, and this is
- * a server component"); `renders` is no error, the hook runs in the browser only; `never` is
- * code Next.js never runs.
+ * `runtime`: what `next dev` did, with NOGQL1185 off, when the route was requested (the
+ * action invoked by its id, the intercepting route by a client navigation's request, the
+ * proxy and instrumentation on any request): `error` is the runtime's own error on the
+ * server ("startQuery() runs in a client component, and this is a server component");
+ * `renders` is not that error: the hook runs in client components only (their HTML pass and
+ * the browser; with no provider in these routes, the HTML pass logs urql's "No client");
+ * `never` is code Next.js never runs; `refused` is a module Next.js does not compile.
  */
 import { dirname, join, relative } from 'node:path';
 
@@ -19,7 +22,7 @@ export interface Shape {
   shape: string;
   files: Record<string, string>;
   flagged: string[];
-  runtime: 'error' | 'renders' | 'never';
+  runtime: 'error' | 'renders' | 'never' | 'refused';
   /** What the runtime does, when it says more than `runtime`. */
   note?: string;
 }
@@ -95,7 +98,10 @@ add('c14', 'a parallel route: @slot/page.tsx', 'error', ['app/c14/@slot/Hook.tsx
 add('c15', 'an intercepting route: (.)photo/page.tsx', 'error', ['app/c15/(.)photo/Hook.tsx:4'], {
   'app/c15/(.)photo/Hook.tsx': hook('app/c15/(.)photo/Hook.tsx', 'Hook15'),
   'app/c15/(.)photo/page.tsx': `import { Hook15 } from './Hook';\nexport default function Page() { return <Hook15 />; }\n`,
-});
+  // Next.js refuses an interception route without the route it intercepts.
+  'app/c15/photo/page.tsx': `export default function Photo() { return <p>photo</p>; }\n`,
+  'app/c15/page.tsx': `import Link from 'next/link';\nexport default function Page() { return <Link href="/c15/photo">photo</Link>; }\n`,
+}, 'on a client navigation from /c15 to /c15/photo');
 add('c16', 'template.tsx', 'error', ['app/c16/template.tsx:5'], {
   'app/c16/template.tsx': direct('app/c16/template.tsx', 'Template'),
   'app/c16/page.tsx': `export default function Page() { return <p>c16</p>; }\n`,
@@ -200,12 +206,12 @@ add('c54', "an action passed as a prop to a client component", 'error', ['app/c5
   'app/c54/Form.tsx': `'use client';\nexport function Form({ action }: { action: () => Promise<void> }) { return <form action={action}><button>save</button></form>; }\n`,
   'app/c54/page.tsx': `import { save } from './actions';\nimport { Form } from './Form';\nexport default function Page() { return <Form action={save} />; }\n`,
 }, 'when the form is submitted');
-add('c77', "an inline 'use server' function in a module only a client component imports", 'error', ['app/c77/useTitles.ts:4'], {
+add('c77', "an inline 'use server' function in a module only a client component imports", 'refused', ['app/c77/useTitles.ts:4'], {
   'app/c77/useTitles.ts': useTitles('app/c77/useTitles.ts', 'useTitles77'),
   'app/c77/save.ts': `import { useTitles77 } from './useTitles';\nexport async function save77() {\n  'use server';\n  return useTitles77();\n}\n`,
   'app/c77/Button.tsx': `'use client';\nimport { save77 } from './save';\nexport function Button() { return <button onClick={() => save77()}>save</button>; }\n`,
   'app/c77/page.tsx': `import { Button } from './Button';\nexport default function Page() { return <Button />; }\n`,
-});
+}, "Next.js refuses it: inline 'use server' in a module client components import is a compile error; React runs such a function on the server, so it is reported");
 
 // --- lazy loading (item 4) ---------------------------------------------------------------------
 add('c05', 'await import() in an async page', 'error', ['app/c05/Hook.tsx:4'], {
