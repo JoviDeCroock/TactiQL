@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { Kind, parse, print, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -94,10 +94,39 @@ export interface TransformResult {
   operations: readonly LinkedOperation[];
   /**
    * The files this output is computed from besides the module's own text: when one
-   * changes, the module must be compiled again (see `Compiler.dependenciesOf`).
+   * changes, the module must be compiled again (`depends.files`, see `Compiler.dependencyOf`).
    */
   dependencies: readonly string[];
+  /** Everything this output depends on besides its own text (see `Compiler.dependencyOf`). */
+  depends: ModuleDependencies;
   diagnostics: readonly Diagnostic[];
+}
+
+/** What the compiled output of a module depends on besides its own text (see `Compiler.dependencyOf`). */
+export interface ModuleDependencies {
+  /** Files whose change can change it. */
+  readonly files: readonly string[];
+  /**
+   * Files whose importers it was computed from (callers, consumers, readers, providers,
+   * writers): a change of any file that reaches one of them through imports can change it.
+   */
+  readonly importersOf: readonly string[];
+  /** It was computed from what the whole project does (`mutationResults: 'shared'`): any change can change it. */
+  readonly anything: boolean;
+}
+
+/** What a module's analysis, or the linking of its operations, used of other modules (see `Compiler.dependencyOf`). */
+interface Uses {
+  /** Modules whose analysis it used: what their output depends on, its output depends on. */
+  readonly analyses: Set<string>;
+  /** Modules whose importers it searched. */
+  readonly importers: Set<string>;
+  /** What every module of the project does. */
+  anything: boolean;
+}
+
+function newUses(): Uses {
+  return { analyses: new Set(), importers: new Set(), anything: false };
 }
 
 export interface TransformOptions {
@@ -280,7 +309,13 @@ export class Compiler implements AnalysisHost {
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
-  /** Per snapshot: the project files each file reaches through imports (see `dependenciesOf`). */
+  /** Per snapshot: what each module's analysis used of other modules, by its file (see `hostFor`). */
+  private analysisUses = new Map<string, Uses>();
+  /** Per snapshot: what linking each module's operations used of other modules, by its file. */
+  private linkUses = new Map<string, Uses>();
+  /** The module whose operation is being linked: what the linker uses is recorded for it. */
+  private linking: string | undefined;
+  /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
   private closures = new Map<string, ReadonlySet<string>>();
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
   private reverseImports: Map<string, Set<string>> | undefined;
@@ -380,18 +415,29 @@ export class Compiler implements AnalysisHost {
     this.serverGraph = undefined;
     this.closures.clear();
     this.reverseImports = undefined;
+    this.analysisUses.clear();
+    this.linkUses.clear();
     this.indexFresh = false;
     this.keyFields.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
-      fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
+      fragmentOf: (spread) => {
+        this.linkUsesOf()?.analyses.add(spread.file);
+        return this.analyze(spread.file)?.fragments.get(spread.name);
+      },
       inProject: (file) => !!this.analyze(file),
       position: (file, offset) => {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
       keyFields: (type) => this.keyFieldsOf(type),
-      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? { sharedFields: (type: string) => this.sharedFields(type) } : {}),
+      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
+        sharedFields: (type: string) => {
+          const uses = this.linkUsesOf();
+          if (uses) uses.anything = true;
+          return this.sharedFields(type);
+        },
+      } : {}),
     });
   }
 
@@ -504,11 +550,94 @@ export class Compiler implements AnalysisHost {
     let analysis = this.analyses.get(file);
     if (analysis === undefined) {
       const sourceFile = this.program.getSourceFile(file);
-      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this, sourceFile) : null;
+      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile) : null;
       this.analyses.set(file, analysis);
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
     return analysis ?? undefined;
+  }
+
+  /**
+   * The compiler as one module's analysis sees it: everything it learns of other modules
+   * comes through here, and is recorded as what the module's output depends on (see
+   * `dependencyOf`). A new way for an analysis to look at other modules is a new method
+   * of `AnalysisHost`, which this object must then say the dependency of.
+   */
+  private hostFor(file: string): AnalysisHost {
+    const compiler = this;
+    let uses = this.analysisUses.get(file);
+    if (!uses) this.analysisUses.set(file, (uses = newUses()));
+    const { analyses, importers } = uses;
+    const fileOf = (node: Ast.Node) => node.getSourceFile().fileName;
+    const host: AnalysisHost = {
+      // The schema, the checker of the program and the config: every module depends on them.
+      get backend() { return compiler.backend; },
+      get checker() { return compiler.checker; },
+      get schema() { return compiler.schema; },
+      get facts() { return compiler.facts; },
+      get generatedPath() { return compiler.generatedPath; },
+      get signals() { return compiler.signals; },
+      batch: (requests) => compiler.batch(requests),
+      locate: (at, start, end, message) => compiler.locate(at, start, end, message),
+      position: (node) => compiler.position(node),
+      identityOf: (type) => compiler.identityOf(type),
+      keyFieldsOf: (type) => compiler.keyFieldsOf(type),
+      refetchFieldOf: (type) => compiler.refetchFieldOf(type),
+      // What another module's analysis says of its own functions and values.
+      entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
+      summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),
+      fieldWritesFor: (fn) => (analyses.add(fileOf(fn)), compiler.fieldWritesFor(fn)),
+      renderWritesFor: (fn) => (analyses.add(fileOf(fn)), compiler.renderWritesFor(fn)),
+      opaqueFor: (fn, depth) => (analyses.add(fileOf(fn)), compiler.opaqueFor(fn, depth)),
+      liveOf: (declaration) => (analyses.add(fileOf(declaration)), compiler.liveOf(declaration)),
+      computedOf: (declaration) => {
+        analyses.add(fileOf(declaration));
+        const fn = compiler.computedOf(declaration);
+        if (fn) analyses.add(fileOf(fn));
+        return fn;
+      },
+      // Searches of the modules that can name something: they change with any module that
+      // imports its module, and what each one found says, with that module's dependencies.
+      consumersOf: (fn) => {
+        importers.add(fileOf(fn));
+        const found = compiler.consumersOf(fn);
+        for (const consumer of found) analyses.add(consumer.file);
+        return found;
+      },
+      contextReadersOf: (declaration) => {
+        importers.add(fileOf(declaration));
+        const found = compiler.contextReadersOf(declaration);
+        for (const reader of found) analyses.add(reader.file);
+        return found;
+      },
+      contextProvidersOf: (declaration) => {
+        importers.add(fileOf(declaration));
+        const found = compiler.contextProvidersOf(declaration);
+        for (const provider of found) analyses.add(provider);
+        return found;
+      },
+      bindersOf: (fn, index, path) => {
+        importers.add(fileOf(fn));
+        const found = compiler.bindersOf(fn, index, path);
+        for (const bound of found.fns) analyses.add(fileOf(bound));
+        return found;
+      },
+      listWriter: (variable) => {
+        importers.add(fileOf(variable));
+        const found = compiler.listWriter(variable);
+        if (found) analyses.add(fileOf(found));
+        return found;
+      },
+    };
+    return host;
+  }
+
+  /** What linking the operation being linked uses, recorded for its module. */
+  private linkUsesOf(): Uses | undefined {
+    if (this.linking === undefined) return undefined;
+    let uses = this.linkUses.get(this.linking);
+    if (!uses) this.linkUses.set(this.linking, (uses = newUses()));
+    return uses;
   }
 
   /** Analyzes one module: its operations, fragments and diagnostics. */
@@ -1039,46 +1168,84 @@ export class Compiler implements AnalysisHost {
   /**
    * What the compiled output of a module depends on, besides its own text. This is the
    * rule every build tool integration follows (watch files, cache keys, hot updates,
-   * `nogql transform --json`), so it lives here alone:
+   * `nogql transform --json`), so it lives here alone.
    *
-   * The output is computed from what the type checker says about the module and about
-   * every module whose reads its operations contain (the components whose fragments it
-   * spreads, the readers of its definitions and data contexts, the callers of its hooks:
-   * `fragments` of its linked operations). What the checker says about a file can depend
-   * on every file that file reaches through imports of values or types (a constant's
-   * literal type, a type alias, the interface props extend, a re-export, an overload) and
-   * on every file that declares something without being imported (a script, `declare
-   * global`, `declare module`). Then there is the schema, the generated module and the
-   * tsconfig, which says what the project's files are.
+   * It is recorded, not listed: everything a module's analysis learns of other modules
+   * comes through its `AnalysisHost` (`hostFor`), and everything the linking of its
+   * operations takes from them through the linker's host. What was used is one of three:
    *
-   * So a module depends on the import closure of itself and of those modules, the global
-   * files, the schema, the generated module and the tsconfig. This bounds what can
-   * change its output; `BuildSession.affected` compiles the modules within the bound
-   * again and reports those whose output did change.
+   * - another module's analysis (the fragments its documents spread, a function it calls,
+   *   a value it reads): the output depends on what that module's output would depend on;
+   * - the modules that can name something (the callers of a hook, the readers of a
+   *   definition or a context, its providers, the writers of a list): a change of any file
+   *   that reaches that module through imports can change the output (`importersOf`);
+   * - what the whole project does (with `mutationResults: 'shared'`, what any query
+   *   selects on a type a mutation returns): any change can change it (`anything`).
    *
-   * One more way a change reaches another module's output: a module whose own text does
-   * not change can start (or stop) reading a definition, calling a hook, reading a
-   * context, because a file it imports changed. It is not among the dependencies of the
-   * module it starts feeding yet: `affectedBy` finds those.
+   * What the type checker says about a module can depend on every file it reaches through
+   * imports of values or types (a constant's literal type, a type alias, an overload) and on
+   * every file that declares something without being imported (a script, `declare global`,
+   * `declare module`). So the files are the import closures of the module and of every
+   * module whose analysis it used, the global files, the schema, the generated module and
+   * the tsconfig. With `serverComponents`, a module that
+   * calls a hook also depends on the modules importing it: whether one of them is a server
+   * module decides whether the call is an error (NOGQL1185).
    *
-   * With `serverComponents`, a module that calls a hook also depends on the modules that
-   * reach it through imports: whether one of them is a server module with no `'use
-   * client'` module on the way decides whether the call is an error (NOGQL1185). A module
-   * that starts importing it is not among them yet: `affectedBy` finds those too.
+   * Files that appear or disappear can change what any import resolves to: a build session
+   * compiles everything again then (see `BuildSession.affected`). Within these bounds, a
+   * session compiles a module again and reports it only when its output did change.
    */
-  dependenciesOf(file: string, operations: readonly LinkedOperation[]): string[] {
+  dependencyOf(file: string): ModuleDependencies {
     const self = this.analysisOf(file)?.file ?? file;
-    const contributors = new Set([self, ...operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.file))]);
+    const reached = new Set<string>([self]);
+    const queue = [self, ...(this.linkUses.get(self)?.analyses ?? [])];
+    const importersOf = new Set<string>(this.linkUses.get(self)?.importers ?? []);
+    let anything = this.linkUses.get(self)?.anything ?? false;
+    while (queue.length) {
+      const next = queue.pop()!;
+      const module = this.analysisOf(next)?.file ?? next;
+      if (module !== self && reached.has(module)) continue;
+      reached.add(module);
+      const uses = this.analysisUses.get(module);
+      if (!uses) continue;
+      if (uses.anything) anything = true;
+      for (const importer of uses.importers) importersOf.add(this.analysisOf(importer)?.file ?? importer);
+      for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
+    }
+    if (this.dependsOnImporters(self)) importersOf.add(self);
+    const files = new Set<string>();
+    for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
+    for (const global of this.callerIndex().globalFiles()) files.add(global);
+    for (const config of this.configFiles()) files.add(config);
+    files.delete(self);
+    files.delete(file);
+    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything };
+  }
+
+  /**
+   * The files besides the sources that every module's output depends on: the schema, the
+   * generated module and the tsconfig.
+   */
+  configFiles(): string[] {
+    return [...new Set<string>([...this.config.schema, this.config.output, this.config.tsconfig])];
+  }
+
+  /**
+   * Where the packages the project imports but that are not installed would appear (its
+   * root's `node_modules`): when one does, what its imports resolve to changes.
+   */
+  missingPackages(): string[] {
+    const names = this.callerIndex().unresolvedPackages().map((specifier) => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/'));
+    return [...new Set(names)].map((name) => join(this.config.root, 'node_modules', name)).filter((directory) => !existsSync(directory));
+  }
+
+
+  /** The files these files reach through imports, themselves included. */
+  reachedFrom(files: readonly string[]): Set<string> {
     const out = new Set<string>();
-    for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
-    if (this.dependsOnImporters(self)) for (const importer of this.importersOf([self])) out.add(importer);
-    for (const global of this.callerIndex().globalFiles()) out.add(global);
-    out.add(this.config.output);
-    out.add(this.config.tsconfig);
-    for (const schema of this.config.schema) out.add(schema);
-    out.delete(self);
-    out.delete(file);
-    return [...out].sort();
+    for (const file of files) for (const reached of this.importClosure(this.analysisOf(file)?.file ?? file)) out.add(reached);
+    for (const file of files) out.add(file);
+    return out;
   }
 
   /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */
@@ -1138,30 +1305,23 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The modules a change of these files can make another module's reads land in, besides
-   * the modules whose dependencies list them (see `dependenciesOf`): the operations fed
-   * by these files and by every module importing them, whose analysis can change with
-   * them. Not these files themselves.
+   * The modules of the project whose output a change of these files can change (see
+   * `dependencyOf`), these files aside. Every module is compiled to know: for tools that
+   * ask once (`nogql transform --json`); a build session keeps what it handed out instead.
    */
   affectedBy(files: readonly string[]): string[] {
-    const out = new Set<string>();
-    const project = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes('/node_modules/'));
-    for (const module of this.importersOf(project)) {
-      if (!this.isProjectSource(module) || /\.d\.[cm]?ts$/.test(module)) continue;
-      for (const dependent of this.dependentsOf(module)) out.add(dependent);
+    const changed = new Set(files.map((file) => this.analysisOf(file)?.file ?? file));
+    const reached = this.reachedFrom(files);
+    const out: string[] = [];
+    for (const module of this.sourceFiles()) {
+      if (changed.has(module) || !this.transform(module)) continue;
+      const depends = this.dependencyOf(module);
+      if (depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file))) out.push(module);
     }
-    // What these files import now, directly or not, may have become a server module or a client one.
-    if (this.config.serverComponents) {
-      for (const file of project) {
-        for (const reached of this.importClosure(file)) if (this.dependsOnImporters(reached)) out.add(reached);
-      }
-    }
-    // Their own text is what changes: whoever compiles them knows.
-    for (const file of files) out.delete(this.analysisOf(file)?.file ?? file);
-    return [...out].sort();
+    return out.sort();
   }
 
-  /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependenciesOf`). */
+  /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependencyOf`). */
   private dependsOnImporters(file: string): boolean {
     if (!this.config.serverComponents || !this.isProjectSource(file) || /\.d\.[cm]?ts$/.test(file)) return false;
     const sourceFile = this.sourceFileOf(file);
@@ -1296,7 +1456,16 @@ export class Compiler implements AnalysisHost {
     if (cached) return cached;
 
     const owner = this.analysisOf(operation.file)!;
-    const result = this.linker.link(operation, this.config.fragmentArguments);
+    const linking = this.linking;
+    this.linking = owner.file;
+    let result: LinkResult;
+    try {
+      result = this.linker.link(operation, this.config.fragmentArguments);
+      // What the document holds of other modules: their fragments, as their analyses say.
+      for (const fragment of result.fragments) this.linkUsesOf()!.analyses.add(fragment.file);
+    } finally {
+      this.linking = linking;
+    }
     // A read the analysis rejected (an argument it could not move to the query start, a
     // field called without its arguments) leaves the document incomplete: validating it
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
@@ -1372,20 +1541,24 @@ export class Compiler implements AnalysisHost {
 
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
-    const dependencies = this.dependenciesOf(file, operations);
+    // Computed when the module is done: rewriting it can still ask about other modules.
+    const done = <T extends object>(result: T) => {
+      const depends = this.dependencyOf(file);
+      return { ...result, dependencies: depends.files, depends };
+    };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(connectRuntimeOf(this.config));
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
     if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length) {
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return done({ code: undefined, map: undefined, operations, diagnostics });
     }
 
     // Code with errors is not rewritten: its edits may not even be well-formed (a field
     // call nested in another field call's arguments), and the diagnostics are what matter.
     if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return done({ code: undefined, map: undefined, operations, diagnostics });
     }
 
     const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
@@ -1450,7 +1623,7 @@ export class Compiler implements AnalysisHost {
       diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
         'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
         'variable (const result = ...;) and use the variable instead.'));
-      return { code: undefined, map: undefined, operations, dependencies, diagnostics };
+      return done({ code: undefined, map: undefined, operations, diagnostics });
     }
 
     if (declarations) {
@@ -1459,13 +1632,12 @@ export class Compiler implements AnalysisHost {
       output.appendRight(at, before + declarations + after);
     }
 
-    return {
+    return done({
       code: output.toString(),
       map: output.generateMap({ hires: true, source: analysis.file, includeContent: true }),
       operations,
-      dependencies,
       diagnostics,
-    };
+    });
   }
 
   /** The source file of a module of the project. */

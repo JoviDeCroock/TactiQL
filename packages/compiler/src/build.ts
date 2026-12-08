@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative } from 'node:path';
-import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
+import { Compiler, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
 import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 
@@ -61,7 +61,8 @@ interface Handed {
   code: string;
   /** A digest of the output and its diagnostics (see `digestOf`). */
   output: string;
-  dependencies: readonly string[];
+  /** What that output depends on (see `Compiler.dependencyOf`). */
+  depends: ModuleDependencies;
 }
 
 export class BuildSession {
@@ -76,7 +77,7 @@ export class BuildSession {
    * whose output is now different are the ones the build tool must transform again.
    */
   private handed = new Map<string, Handed>();
-  /** The modules handed out, by each file their output depends on (see `Compiler.dependenciesOf`). */
+  /** The modules handed out, by each file their output depends on (see `Compiler.dependencyOf`). */
   private dependents = new Map<string, Set<string>>();
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
@@ -88,6 +89,8 @@ export class BuildSession {
    * compiled once per change. Dropped on any change.
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
+  /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
+  private missing: string[] = [];
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -109,6 +112,7 @@ export class BuildSession {
     this.seen.clear();
     this.prepared.clear();
     for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
+    this.missing = this.compiler.missingPackages();
   }
 
   /**
@@ -119,12 +123,13 @@ export class BuildSession {
   rebuild(): string[] {
     this.failed = false;
     if (!this.compiler) return [];
-    const changes: { file: string; event: 'update' | 'delete' }[] = [];
+    const changes: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
     for (const [file, time] of this.seen) {
       const now = mtime(file);
       if (now === time) continue;
       changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     }
+    for (const directory of this.missing) if (mtime(directory) !== undefined) changes.push({ file: directory, event: 'create' });
     return this.changed(changes);
   }
 
@@ -141,6 +146,11 @@ export class BuildSession {
     return this.compiler?.watchDirectories() ?? [];
   }
 
+  /** Where packages the project imports but that are not installed would appear: for watchers to watch. */
+  missingPackages(): readonly string[] {
+    return this.missing;
+  }
+
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
     return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output;
@@ -148,7 +158,7 @@ export class BuildSession {
 
   /**
    * Compiles a module; undefined when it is not one of the project's. `dependencies` are
-   * the files its output depends on (see `Compiler.dependenciesOf`): the build tool's
+   * the files its output depends on (see `Compiler.dependencyOf`): the build tool's
    * watch files.
    */
   transform(id: string, code: string): SessionResult | undefined {
@@ -218,25 +228,42 @@ export class BuildSession {
       // served uncompiled until the next restart.
       else if (SOURCE.test(file) || file === this.config.tsconfig) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
     }
+    // A package that appears: the checker is told of its files, as created.
+    const packages = changes.filter((change) => change.event !== 'delete' && this.missing.includes(change.file)).map((change) => change.file);
+    for (const directory of packages) created.push(...packageFiles(directory));
+    // What the changed modules import, before and after: a module that searched the
+    // importers of one of them can find another caller, reader or writer, or lose one.
+    const modules = [...updated, ...deleted].filter((file) => SOURCE.test(file));
+    const reached = compiler.reachedFrom(modules);
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
-    return this.affected(changes.map((change) => change.file));
+    for (const file of compiler.reachedFrom([...updated, ...created].filter((file) => SOURCE.test(file)))) reached.add(file);
+    // A file that appears or disappears can change what any import resolves to (the
+    // module an import named before it existed, an index file, a declaration file next to
+    // a script).
+    const everything = created.length > 0 || deleted.length > 0;
+    this.missing = compiler.missingPackages();
+    return this.affected(changes.map((change) => change.file), { reached, everything });
   }
 
   /**
    * The modules handed out whose compiled output changes with these files (their own
-   * text aside, which the build tool sees change): within those that list one of them
-   * as a dependency, and those whose operations a module importing one of them can start
-   * feeding (see `Compiler.affectedBy`), the ones that compile to something else now.
+   * text aside, which the build tool sees change): within those whose output depends on
+   * them (see `Compiler.dependencyOf`: one that lists one of them, one that searched the
+   * importers of a module they `reached` through imports, one computed from the whole
+   * project; all of them for `everything`), the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
    */
-  affected(files: readonly string[]): string[] {
+  affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
     const compiler = this.compiler;
     if (!compiler) return [];
     const changed = new Set(files);
     const candidates = new Set<string>();
     for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
-    for (const id of compiler.affectedBy(files)) candidates.add(id);
+    const reached = options.reached ?? compiler.reachedFrom(files.filter((file) => SOURCE.test(file)));
+    for (const [id, last] of this.handed) {
+      if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
+    }
     const affected: string[] = [];
     for (const id of candidates) {
       if (changed.has(id)) continue;
@@ -330,8 +357,15 @@ export class BuildSession {
     });
     if (!result) return undefined;
     this.remember(id);
-    // A file first seen now: one whose time is known is brought up to date by `changed`.
-    for (const dependency of result.dependencies) if (!this.seen.has(dependency)) this.remember(dependency);
+    // The files whose change can change it, for `rebuild` to look at: those it lists, the
+    // modules importing those whose importers it searched, every one for a module computed
+    // from the whole project. A file first seen now: one whose time is known is brought
+    // up to date by `changed`.
+    const compiler = this.compiler!;
+    const watched = result.depends.anything
+      ? compiler.projectFiles()
+      : [...result.dependencies, ...(result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf) : [])];
+    for (const file of watched) if (!this.seen.has(file)) this.remember(file);
     return {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
@@ -342,7 +376,7 @@ export class BuildSession {
   /** Records what the build tool got for a module: what a later change is compared with. */
   private hand(id: string, code: string, result: SessionResult): void {
     this.forget(id);
-    this.handed.set(id, { code, output: digestOf(result), dependencies: result.dependencies });
+    this.handed.set(id, { code, output: digestOf(result), depends: result.depends });
     for (const dependency of result.dependencies) {
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));
@@ -354,7 +388,7 @@ export class BuildSession {
   private forget(id: string): void {
     const last = this.handed.get(id);
     if (!last) return;
-    for (const dependency of last.dependencies) this.dependents.get(dependency)?.delete(id);
+    for (const dependency of last.depends.files) this.dependents.get(dependency)?.delete(id);
     this.handed.delete(id);
     this.operations.delete(id);
   }
@@ -373,6 +407,23 @@ function digestOf(result: SessionResult | undefined): string {
     hash.update(`\0${diagnostic.severity}:${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`);
   }
   return hash.digest('hex');
+}
+
+/** A package's manifest and declaration and script files, for the checker to hear of. */
+function packageFiles(directory: string, depth = 0): string[] {
+  const out: string[] = [];
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory() && entry.name !== 'node_modules' && depth < 3) out.push(...packageFiles(path, depth + 1));
+    else if (entry.name === 'package.json' || SOURCE.test(entry.name)) out.push(path);
+  }
+  return out;
 }
 
 function readText(file: string): string | undefined {

@@ -177,8 +177,18 @@ of field names. So the output of a module depends on:
 
 - every project file reachable through imports from it and from each module whose reads
   its operations hold, and the files that declare globals or augment modules;
-- the schema, the generated module and the tsconfig (which says what the project's files are).
+- every module that imports one of the modules whose callers, readers, providers or
+  writers its operations hold (a new caller of a hook is one), and with
+  `mutationResults: 'shared'` (the default) every module of the project: a mutation's
+  document holds what any query selects on the types it returns;
+- the schema, the generated module and the tsconfig (which says what the project's files
+  are and how imports resolve);
+- what any import resolves to: a file created or deleted (an import saved before its
+  file, an `index.ts` or a `.d.ts` that appears, a file earlier in the resolution order)
+  and a package that appears in `node_modules` are changes of every module.
 
+The compiler records these as it analyzes: everything it asks about another module goes
+through one place, which notes the module, so a new kind of input cannot be left out.
 That bounds what a change can alter. After a change, the plugins compile again the modules
 within the bound (and the operations a module importing the changed file can start
 feeding), and report only those whose output did change: a dev server updates those
@@ -188,7 +198,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | Tool | Cache | How it stays correct |
 | --- | --- | --- |
 | Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
-| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. Files it does not watch (a tsconfig in `node_modules` the project extends, a package the project imports that is not installed yet) are polled. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |

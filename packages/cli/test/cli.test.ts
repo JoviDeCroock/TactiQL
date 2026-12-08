@@ -519,7 +519,7 @@ describe('nogql transform', () => {
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
       { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
-      { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [], output: 'out/src/todo.ts' },
+      { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
@@ -548,12 +548,14 @@ describe('nogql transform', () => {
     expect(json.files.map(({ file, dependencies, dependents }: Record<string, unknown>) => ({ file, dependencies, dependents }))).toEqual([
       // The definition holds what its readers read; the parent, its child's fragment. Every
       // output depends on the schema, the generated module, the tsconfig and what it imports.
-      { file: 'src/queries.ts', dependencies: ['schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: [] },
-      { file: 'src/card.ts', dependencies: ['schema.graphql', 'src/badge.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
-      // A reader: when it changes, the definition is transformed again, also before it lists it.
-      { file: 'src/contact.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'src/queries.ts', 'tsconfig.json'], dependents: ['src/queries.ts'] },
-      // A child: its parent lists it already.
-      { file: 'src/badge.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
+      // Its readers' output depends on it too, and the specs that run it.
+      { file: 'src/queries.ts', dependencies: ['schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/card.ts', dependencies: ['schema.graphql', 'src/badge.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
+      // A reader: when it changes, the definition is transformed again, also before it lists
+      // it; and what used the definition's analysis (its other readers) depends on it too.
+      { file: 'src/contact.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      // A child: its parent.
+      { file: 'src/badge.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
     ]);
   });
 

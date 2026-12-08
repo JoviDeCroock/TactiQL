@@ -1,0 +1,743 @@
+/**
+ * What a running dev server or watcher serves, against what a cold build of the same
+ * sources compiles. A scenario is a list of edits; after each, every module the tool has
+ * compiled must be what a new `BuildSession` compiles it to from the files on disk, and
+ * the manifest the tool wrote what that session writes for the modules the tool bundles.
+ * The project is generated (`generate`): queries, definitions, a hook, a context, a feed,
+ * a subscription, a mutation, and fragments spread four directories deep.
+ */
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BuildSession, manifestText, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
+
+const here = dirname(fileURLToPath(import.meta.url));
+/** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
+export const scratch = join(here, '.scratch', `served-${process.pid}`);
+
+export type Step = readonly [label: string, apply: (root: string) => void | Promise<void>, options?: StepOptions];
+export interface StepOptions {
+  /**
+   * What is served stays what the last step's cold build compiled (a config that does not
+   * load: the tool keeps the last one that did; a cold build fails).
+   */
+  keepsLast?: true;
+  /** It changes nothing a cold build compiles (otherwise a step that does is a mistake in the scenario). */
+  same?: true;
+}
+export interface Scenario {
+  readonly name: string;
+  readonly steps: readonly Step[];
+  /** The tools it runs with, when not all (one that cannot resolve what it needs). */
+  readonly tools?: readonly Tool[];
+}
+export type Tool = 'vite' | 'rollup' | 'esbuild';
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export const read = (root: string, file: string) => readFileSync(join(root, file), 'utf8');
+export function write(root: string, file: string, text: string): void {
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), text);
+}
+export function replace(root: string, file: string, from: string, to: string): void {
+  const text = read(root, file);
+  if (!text.includes(from)) throw new Error(`${file} does not contain ${from}`);
+  write(root, file, text.replace(from, to));
+}
+export const remove = (root: string, file: string) => rmSync(join(root, file), { recursive: true, force: true });
+export function rename(root: string, from: string, to: string): void {
+  mkdirSync(dirname(join(root, to)), { recursive: true });
+  renameSync(join(root, from), join(root, to));
+}
+
+/** The source modules of a project (from its root), the generated module and declaration files aside. */
+export function sources(root: string): string[] {
+  const out: string[] = [];
+  const visit = (directory: string) => {
+    if (!existsSync(directory)) return;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name) && path !== join(root, 'src', 'graphql.ts')) out.push(relative(root, path));
+    }
+  };
+  for (const directory of ['src', 'extra']) visit(join(root, directory));
+  return out.sort();
+}
+
+// ---------------------------------------------------------------------------
+// The project
+// ---------------------------------------------------------------------------
+
+/** A generated project at `name` for a backend, with React linked from the runtime's dependencies. */
+export function makeProject(name: string, backend: BackendName, lists = 2, widgets = 6): string {
+  const root = join(scratch, name);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  generate(root, backend, lists, widgets);
+  linkModules(root);
+  return realpathSync(root);
+}
+
+function linkModules(root: string): void {
+  const runtime = join(here, '..', '..', 'runtime', 'node_modules');
+  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true });
+  for (const dependency of ['react', 'react-dom', '@types/react', '@types/react-dom']) {
+    if (existsSync(join(runtime, dependency)) && !existsSync(join(root, 'node_modules', dependency))) {
+      symlinkSync(realpathSync(join(runtime, dependency)), join(root, 'node_modules', dependency), 'dir');
+    }
+  }
+}
+
+const SCHEMA = `type Query {
+  todos(limit: Int, offset: Int, status: Status): [Todo!]!
+  todoPages(first: Int!, after: String): TodoConnection!
+  search(text: String!): [SearchResult!]!
+  todo(id: ID!): Todo
+  viewer: User!
+}
+interface Node { id: ID! }
+type Todo implements Node {
+  id: ID!
+  text: String!
+  status: Status!
+  note: String
+  due: String
+  priority: Int!
+  tags: [String!]!
+  archived: Boolean!
+  author: User!
+}
+type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
+type TodoEdge { cursor: String! node: Todo! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+type User implements Node {
+  id: ID!
+  name: String!
+  email: String!
+  handle: String!
+  bio: String
+  avatar(size: Int!): String!
+}
+union SearchResult = Todo | User
+enum Status { OPEN DONE }
+type Mutation {
+  addTodo(text: String!): Todo!
+  toggleTodo(id: ID!): Todo!
+}
+type Subscription { todoAdded: Todo! }
+`;
+
+export const AVATAR = (reads: string) => `import { AVATAR } from '../../constants';
+import type { User } from '../../graphql';
+
+export function Avatar({ user }: { user: User }) {
+  return <img src={user.avatar({ size: AVATAR })} alt={${reads}} />;
+}
+`;
+
+const FIELDS = ['todo.text', 'todo.status', 'todo.note', 'todo.due', 'todo.priority', 'todo.tags.join()'];
+const groupOf = (n: number) => `g${n % 3}`;
+
+/** Writes the project: about `22 + lists + widgets` modules. */
+export function generate(root: string, backend: BackendName, lists: number, widgets: number): void {
+  const files: Record<string, string> = {};
+  const add = (file: string, text: string) => (files[file] = text);
+  add('schema.graphql', SCHEMA);
+  add('nogql.config.ts', `import { defineConfig } from '@nogql/compiler';
+
+export default defineConfig({
+  schema: 'schema.graphql',
+  output: 'src/graphql.ts',
+  backend: '${backend}',
+  persisted: { manifest: 'persisted-operations.json' },
+});
+`);
+  add('tsconfig.base.json', JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', lib: ['es2023', 'dom', 'dom.iterable'], module: 'esnext', moduleResolution: 'bundler',
+      jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true,
+    },
+  }, null, 2) + '\n');
+  add('tsconfig.json', JSON.stringify({ extends: './tsconfig.base.json', include: ['src'] }, null, 2) + '\n');
+  const listNames = Array.from({ length: lists }, (_, k) => `List${k}`);
+  add('src/main.tsx', `import { createRoot } from 'react-dom/client';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(<App />);
+`);
+  add('src/App.tsx', `import { QueryBoundary } from './graphql';
+import { AddTodo } from './actions/AddTodo';
+${listNames.map((name) => `import { ${name} } from './lists/${name}';`).join('\n')}
+import { DetailPage } from './pages/DetailPage';
+import { FeedPage } from './pages/FeedPage';
+import { Latest } from './pages/Latest';
+import { SearchPage } from './pages/SearchPage';
+import { TodosPage } from './pages/TodosPage';
+import { ViewerPage } from './pages/ViewerPage';
+
+export function App() {
+  return (
+    <QueryBoundary fallback={() => <p>failed</p>}>
+      <ViewerPage />
+      <TodosPage limit={3} />
+      <DetailPage id="t1" />
+      <FeedPage />
+      <Latest />
+      <SearchPage text="a" />
+      <AddTodo />
+${listNames.map((name) => `      <${name} />`).join('\n')}
+    </QueryBoundary>
+  );
+}
+`);
+  add('src/queries.ts', `import { defineQuery } from './graphql';
+
+export const viewer = defineQuery((query) => query.viewer);
+export const todoById = defineQuery((query, id: string) => query.todo({ id }));
+`);
+  add('src/constants.ts', `export const PAGE = 5;\nexport const AVATAR = 24;\n`);
+  add('src/types.ts', `import type { Todo } from './graphql';\n\nexport type RowFields = Pick<Todo, 'id' | 'text'>;\n`);
+  add('src/context.ts', `import { createContext } from 'react';\nimport type { User } from './graphql';\n\nexport const ViewerContext = createContext<User | null>(null);\n`);
+  add('src/hooks/useViewer.ts', `import { startQuery } from '../graphql';\n\nexport function useViewer() {\n  return startQuery().viewer;\n}\n`);
+  add('src/pages/TodosPage.tsx', `import { ViewerContext } from '../context';
+import { PAGE } from '../constants';
+import { startQuery } from '../graphql';
+import { TodoRow } from '../todos/TodoRow';
+import { ContextReader } from '../viewer/ContextReader';
+
+export function TodosPage({ limit }: { limit: number }) {
+  const query = startQuery();
+  const todos = query.todos({ limit });
+  const more = query.todos({ limit: PAGE, status: 'DONE' });
+  return (
+    <ViewerContext value={query.viewer}>
+      <ul>
+        {todos.map((todo) => <TodoRow key={todo.id} todo={todo} />)}
+      </ul>
+      <p>{more.length} done</p>
+      <ContextReader />
+    </ViewerContext>
+  );
+}
+`);
+  add('src/todos/TodoRow.tsx', `import type { Todo } from '../graphql';
+import { TodoMeta } from './meta/TodoMeta';
+
+export function TodoRow({ todo }: { todo: Todo }) {
+  return <li>{todo.text} <TodoMeta todo={todo} /></li>;
+}
+`);
+  add('src/todos/meta/TodoMeta.tsx', `import type { Todo } from '../../graphql';
+import { AuthorBadge } from '../../users/AuthorBadge';
+
+export function TodoMeta({ todo }: { todo: Todo }) {
+  return <small>{todo.status} <AuthorBadge user={todo.author} /></small>;
+}
+`);
+  add('src/users/AuthorBadge.tsx', `import type { User } from '../graphql';
+import { Avatar } from './avatar/Avatar';
+
+export function AuthorBadge({ user }: { user: User }) {
+  return <span><Avatar user={user} /> {user.name}</span>;
+}
+`);
+  add('src/users/avatar/Avatar.tsx', AVATAR('""'));
+  add('src/pages/ViewerPage.tsx', `import { startQuery } from '../graphql';
+import { viewer } from '../queries';
+import { ViewerCard } from '../viewer/ViewerCard';
+import { ViewerMail } from '../viewer/ViewerMail';
+import { ViewerName } from '../viewer/ViewerName';
+
+export function ViewerPage() {
+  const user = startQuery(viewer);
+  return <header><ViewerCard user={user} /><ViewerName /><ViewerMail /></header>;
+}
+`);
+  add('src/viewer/ViewerCard.tsx', `import type { User } from '../graphql';
+import { Avatar } from '../users/avatar/Avatar';
+
+export function ViewerCard({ user }: { user: User }) {
+  return <div><Avatar user={user} />{user.handle}</div>;
+}
+`);
+  add('src/viewer/ViewerName.tsx', `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerName() {\n  return <b>{useViewer().name}</b>;\n}\n`);
+  add('src/viewer/ViewerMail.tsx', `import { useViewer } from '../hooks/useViewer';\n\nexport function ViewerMail() {\n  return <i>{useViewer().email}</i>;\n}\n`);
+  add('src/viewer/ContextReader.tsx', `import { useContext } from 'react';\nimport { ViewerContext } from '../context';\n\nexport function ContextReader() {\n  return <em>{useContext(ViewerContext)?.handle}</em>;\n}\n`);
+  add('src/pages/DetailPage.tsx', `import { startQuery } from '../graphql';
+import { todoById } from '../queries';
+import { TodoRow } from '../todos/TodoRow';
+
+export function DetailPage({ id }: { id: string }) {
+  const todo = startQuery(todoById, id);
+  if (!todo) return null;
+  return <article><TodoRow todo={todo} />{todo.note}</article>;
+}
+`);
+  add('src/pages/FeedPage.tsx', `import { startPages } from '../graphql';
+import { TodoRow } from '../todos/TodoRow';
+
+export function FeedPage() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 2, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return <ol>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ol>;
+}
+`);
+  add('src/pages/Latest.tsx', `import { startSubscription } from '../graphql';
+import { TodoRow } from '../todos/TodoRow';
+
+export function Latest() {
+  const subscription = startSubscription();
+  const latest = subscription.todoAdded();
+  if (!latest) return <p>none</p>;
+  return <p><TodoRow todo={latest} /></p>;
+}
+`);
+  add('src/actions/AddTodo.tsx', `import { startMutation } from '../graphql';
+
+export function AddTodo() {
+  const mutation = startMutation();
+  return <button onClick={async () => { const todo = await mutation.addTodo({ text: 'new' }); console.log(todo.text, todo.author.name); }}>Add</button>;
+}
+`);
+  add('src/pages/SearchPage.tsx', `import { startQuery } from '../graphql';
+import { AuthorBadge } from '../users/AuthorBadge';
+
+export function SearchPage({ text, wide = false }: { text: string; wide?: boolean }) {
+  const query = startQuery();
+  const results = query.search({ text });
+  return (
+    <ul>
+      {results.map((result) => result.__typename === 'Todo'
+        ? <li key={result.id}>{result.text}{wide && result.note}</li>
+        : <li key={result.id}><AuthorBadge user={result} /></li>)}
+    </ul>
+  );
+}
+`);
+  for (let n = 0; n < widgets; n++) {
+    add(`src/widgets/${groupOf(n)}/W${n}.tsx`, `import type { Todo } from '../../graphql';
+
+export function W${n}({ todo }: { todo: Todo }) {
+  return <span>{${FIELDS[n % FIELDS.length]}}</span>;
+}
+`);
+  }
+  for (let k = 0; k < lists; k++) {
+    const per = Math.max(1, Math.floor(widgets / Math.max(1, lists)));
+    const mine = Array.from({ length: per }, (_, i) => k * per + i).filter((n) => n < widgets);
+    add(`src/lists/List${k}.tsx`, `import { startQuery } from '../graphql';
+${mine.map((n) => `import { W${n} } from '../widgets/${groupOf(n)}/W${n}';`).join('\n')}
+
+export function List${k}() {
+  const todos = startQuery().todos({ limit: ${k + 1}, offset: ${k} });
+  return <ul>{todos.map((todo) => <li key={todo.id}>${mine.map((n) => `<W${n} todo={todo} />`).join('')}</li>)}</ul>;
+}
+`);
+  }
+  for (const [file, text] of Object.entries(files)) write(root, file, text);
+}
+
+// ---------------------------------------------------------------------------
+// The cold build
+// ---------------------------------------------------------------------------
+
+/** What a module was compiled to: its text (the source for one nogql leaves alone), or `ERROR <codes>`. */
+export type Served = ReadonlyMap<string, string>;
+
+export interface Cold {
+  /** By module, from the root. */
+  readonly modules: Served;
+  /** The operations of each module, for the manifest of a set of them. */
+  readonly operations: ReadonlyMap<string, readonly LinkedOperation[]>;
+}
+
+const errorOf = (codes: readonly string[]) => `ERROR ${[...new Set(codes)].sort().join(',')}`;
+
+/** The diagnostic codes in a build tool's error, as a served module (see `Served`). */
+export function errorText(error: unknown): string {
+  const codes = String((error as Error)?.message ?? error).match(/NOGQL\d{4}/g) ?? [];
+  return codes.length ? errorOf(codes) : `THROWS ${String((error as Error)?.message ?? error).split('\n')[0]}`;
+}
+
+const colds = new Map<string, Cold>();
+let copies = 0;
+
+/**
+ * What a new session compiles every module of the project on disk to, in a copy of it
+ * (nothing the tool under test watches is written). Kept by the project's contents.
+ */
+export async function cold(root: string, mode: BuildMode): Promise<Cold> {
+  const key = `${root}:${JSON.stringify(mode)}:${digestOfTree(root)}`;
+  const known = colds.get(key);
+  if (known) return known;
+  // A directory of its own each time: the config module is imported by its path, once.
+  const copy = `${root}-cold-${++copies}`;
+  rmSync(copy, { recursive: true, force: true });
+  mkdirSync(copy, { recursive: true });
+  for (const entry of readdirSync(root)) {
+    if (['node_modules', 'dist', '.vite', 'persisted-operations.json'].includes(entry)) continue;
+    cpSync(join(root, entry), join(copy, entry), { recursive: true, dereference: true });
+  }
+  rmSync(join(copy, 'src', 'graphql.ts'), { force: true });
+  cpSync(join(root, 'node_modules'), join(copy, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+  const session = new BuildSession();
+  const modules = new Map<string, string>();
+  const operations = new Map<string, readonly LinkedOperation[]>();
+  try {
+    await session.start(copy, mode);
+    const real = realpathSync(copy);
+    // Compiled code may name files: by the project's root, not the copy's.
+    const named = (text: string) => text.replaceAll(real, root);
+    for (const file of sources(copy)) {
+      const text = readFileSync(join(copy, file), 'utf8');
+      const result = session.transform(join(real, file), text);
+      if (!result) continue;
+      modules.set(file, result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text));
+      operations.set(file, result.operations);
+    }
+  } catch (error) {
+    modules.set('(session)', errorText(error));
+  } finally {
+    session.close();
+    rmSync(copy, { recursive: true, force: true });
+  }
+  const result = { modules, operations };
+  colds.set(key, result);
+  return result;
+}
+
+/** Modification time and size of each file of the project (packages linked in aside). */
+function stamps(root: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (['dist', '.vite', '.cache', 'persisted-operations.json'].includes(entry.name) || entry.isSymbolicLink()) continue;
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else {
+        const stat = statSync(path);
+        out.set(relative(root, path), `${stat.mtimeMs}:${stat.size}`);
+      }
+    }
+  };
+  visit(root);
+  return out;
+}
+
+function digestOfTree(root: string): string {
+  const hash = createHash('sha256');
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      // Packages a scenario writes count; those linked in (React) do not change.
+      if (['dist', '.vite', '.cache', 'persisted-operations.json'].includes(entry.name) || entry.isSymbolicLink()) continue;
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else if (statSync(path).isFile()) hash.update(`${relative(root, path)}\0${readFileSync(path)}\0`);
+    }
+  };
+  visit(root);
+  return hash.digest('hex');
+}
+
+const digestOfCold = (reference: Cold) => JSON.stringify([...reference.modules].sort());
+
+/** The manifest a cold build writes: of every operation of the project (see `manifestText`). */
+export function coldManifest(reference: Cold): string {
+  const operations = [...reference.operations.values()].flat();
+  try {
+    return manifestText(operations);
+  } catch (error) {
+    return errorText(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Comparing
+// ---------------------------------------------------------------------------
+
+/** Every compiled operation of a module's text, by name. */
+function artifacts(code: string): Map<string, { document?: string }> {
+  const out = new Map<string, { document?: string }>();
+  for (const match of code.matchAll(/= (\{"kind":"(?:query|mutation|subscription)".*?\});/g)) {
+    try {
+      const artifact = JSON.parse(match[1]!) as { name: string; document?: string };
+      out.set(artifact.name, artifact);
+    } catch {
+      // Not an artifact after all.
+    }
+  }
+  return out;
+}
+
+/**
+ * How what a tool served differs from the cold build, one line per difference (none when
+ * they are the same): only modules the tool has compiled are compared.
+ */
+export function differences(served: Served, reference: Cold): string[] {
+  const lines: string[] = [];
+  for (const [file, live] of served) {
+    const expected = reference.modules.get(file);
+    if (expected === undefined || live === expected) continue;
+    // A tool stops at a module's first error: its codes are among the cold build's.
+    if (live.startsWith('ERROR ') && expected.startsWith('ERROR ')) {
+      const codes = new Set(expected.slice(6).split(','));
+      if (live.slice(6).split(',').every((code) => codes.has(code))) continue;
+    }
+    if (/^(ERROR|THROWS)/.test(live) || /^(ERROR|THROWS)/.test(expected)) {
+      lines.push(`${file}: served ${/^(ERROR|THROWS)/.test(live) ? live : 'code'}, cold ${/^(ERROR|THROWS)/.test(expected) ? expected : 'code'}`);
+      continue;
+    }
+    const a = artifacts(live);
+    const b = artifacts(expected);
+    let said = false;
+    for (const name of new Set([...a.keys(), ...b.keys()])) {
+      const x = a.get(name)?.document ?? '';
+      const y = b.get(name)?.document ?? '';
+      if (JSON.stringify(a.get(name)) === JSON.stringify(b.get(name))) continue;
+      said = true;
+      const xs = new Set(x.split('\n').map((line) => line.trim()));
+      const ys = new Set(y.split('\n').map((line) => line.trim()));
+      const missing = [...ys].filter((line) => !xs.has(line));
+      const surplus = [...xs].filter((line) => !ys.has(line));
+      lines.push(`${file}: ${name} is stale: lacks [${missing.join(' | ')}]${surplus.length ? `, has [${surplus.join(' | ')}]` : ''}`);
+    }
+    if (!said) {
+      const a = live.split('\n');
+      const b = expected.split('\n');
+      const at = a.findIndex((line, index) => line !== b[index]);
+      lines.push(`${file}: compiled code differs (operations equal) at line ${at + 1}: served ${JSON.stringify(a[at]?.slice(0, 160))}, cold ${JSON.stringify(b[at]?.slice(0, 160))}`);
+    }
+  }
+  if (reference.modules.has('(session)')) lines.push(`cold session: ${reference.modules.get('(session)')}`);
+  return lines;
+}
+
+/** How a manifest a tool wrote differs from the cold build's, by operation id. */
+export function manifestDifferences(written: string | undefined, expected: string): string[] {
+  if (written === expected) return [];
+  if (written === undefined) return ['manifest: not written'];
+  let a: Record<string, string>;
+  let b: Record<string, string>;
+  try {
+    a = JSON.parse(written) as Record<string, string>;
+    b = JSON.parse(expected) as Record<string, string>;
+  } catch {
+    return [`manifest: written ${written.slice(0, 80)}, cold ${expected.slice(0, 80)}`];
+  }
+  const name = (document: string) => /(?:query|mutation|subscription) (\w+)/.exec(document)?.[1] ?? document.slice(0, 40);
+  const missing = Object.keys(b).filter((id) => !(id in a)).map((id) => name(b[id]!));
+  const surplus = Object.keys(a).filter((id) => !(id in b)).map((id) => name(a[id]!));
+  if (!missing.length && !surplus.length) return ['manifest: same operations, different text (key order or format)'];
+  return [`manifest: lacks [${missing.join(', ')}], has [${surplus.join(', ')}]`];
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Polls `check` until it returns no differences or `timeout` passes; returns the last ones. */
+export async function settle(check: () => Promise<string[]>, timeout = 15_000): Promise<string[]> {
+  const started = Date.now();
+  for (;;) {
+    const lines = await check();
+    if (!lines.length || Date.now() - started > timeout) return lines;
+    await sleep(200);
+  }
+}
+
+/** A running dev server or watcher, as the scenarios see it. */
+export interface Live {
+  /** What it serves now, by module (see `Served`); undefined while it is building. */
+  served(): Promise<Served | undefined>;
+  /**
+   * The manifest it last wrote, for a tool that writes one; null when its last build
+   * failed (a build that fails writes none: an import that does not resolve yet).
+   */
+  manifest?(): string | undefined | null;
+  /** Waits until an edit will be seen (a watcher that starts watching late). */
+  ready?(): Promise<void>;
+  /** After an edit of these files (from the root): builds again, for a tool that is told to (esbuild's `rebuild()`). */
+  after?(files: readonly string[]): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * Plays a scenario against a running tool: after each edit, what it serves (and the
+ * manifest it writes) must become what a cold build of the files on disk compiles, and
+ * stay so. Returns the differences that remained, by step.
+ */
+export async function play(scenario: Scenario, root: string, live: Live, mode: BuildMode): Promise<string[]> {
+  const failures: string[] = [];
+  /** The cold build of the last step whose sources build. */
+  let last: Cold | undefined;
+  const check = (keepsLast: boolean) => async (): Promise<string[]> => {
+    const reference = keepsLast && last ? last : await cold(root, mode);
+    const served = await live.served();
+    if (!served) return ['(still building)'];
+    const lines = differences(served, reference);
+    const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
+    const written = live.manifest?.();
+    if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, coldManifest(reference)));
+    return lines;
+  };
+  const step = async (label: string, options: StepOptions = {}) => {
+    const keepsLast = !!options.keepsLast;
+    let lines = await settle(check(keepsLast));
+    // And it stays so: a build that was still to come serves the same.
+    if (!lines.length) {
+      await sleep(400);
+      lines = await settle(check(keepsLast));
+    }
+    if (!keepsLast) {
+      const now = await cold(root, mode);
+      // A step that changes nothing would test nothing.
+      if (last && !options.same && digestOfCold(now) === digestOfCold(last)) lines.push('(the step changes nothing a cold build compiles)');
+      last = now;
+    }
+    if (lines.length) failures.push(`${scenario.name} / ${label}:\n    ${lines.join('\n    ')}`);
+  };
+  await step('(start)');
+  for (const [label, apply, options] of scenario.steps) {
+    await live.ready?.();
+    const before = stamps(root);
+    await apply(root);
+    const after = stamps(root);
+    await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
+    await step(label, options);
+  }
+  return failures;
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios
+// ---------------------------------------------------------------------------
+
+const PRIO = `import type { Todo } from '../graphql';\n\nexport function Prio({ todo }: { todo: Todo }) {\n  return <b>{todo.priority}</b>;\n}\n`;
+const withPrio = (root: string) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+  .replace('import { TodoMeta }', "import { Prio } from './Prio';\nimport { TodoMeta }")
+  .replace('<TodoMeta todo={todo} />', '<TodoMeta todo={todo} /><Prio todo={todo} />'));
+
+export const scenarios: Scenario[] = [
+  {
+    name: 'a leaf three components down reads another field',
+    steps: [['Avatar also reads user.email', (root) => write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'))]],
+  },
+  {
+    name: 'a file deleted and restored',
+    steps: [
+      ['users/avatar/Avatar.tsx is deleted', (root) => remove(root, 'src/users/avatar/Avatar.tsx')],
+      ['it is written back as it was', (root) => write(root, 'src/users/avatar/Avatar.tsx', AVATAR('""'))],
+    ],
+  },
+  {
+    name: 'an import saved before its file exists',
+    steps: [
+      ['TodoRow imports and renders ./Prio, which does not exist yet', withPrio],
+      ['todos/Prio.tsx is created (reads todo.priority)', (root) => write(root, 'src/todos/Prio.tsx', PRIO)],
+    ],
+  },
+  {
+    name: 'a file created before its import',
+    steps: [
+      ['todos/Prio.tsx is created; nothing imports it', (root) => write(root, 'src/todos/Prio.tsx', PRIO)],
+      ['TodoRow imports and renders it', withPrio],
+    ],
+  },
+  {
+    name: 'a directory that appears',
+    steps: [
+      ['TodoRow imports ./prio/Prio, in a directory that does not exist', (root) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+        .replace('import { TodoMeta }', "import { Prio } from './prio/Prio';\nimport { TodoMeta }")
+        .replace('<TodoMeta todo={todo} />', '<TodoMeta todo={todo} /><Prio todo={todo} />'))],
+      ['the directory appears with the module', (root) => write(root, 'src/todos/prio/Prio.tsx', PRIO.replace("'../graphql'", "'../../graphql'"))],
+    ],
+  },
+  {
+    name: 'an index file that appears',
+    steps: [
+      ['TodoRow imports ./prio (a directory without an index)', (root) => {
+        write(root, 'src/todos/prio/Prio.tsx', PRIO.replace("'../graphql'", "'../../graphql'"));
+        write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+          .replace('import { TodoMeta }', "import { Prio } from './prio';\nimport { TodoMeta }")
+          .replace('<TodoMeta todo={todo} />', '<TodoMeta todo={todo} /><Prio todo={todo} />'));
+      }],
+      ['prio/index.ts appears', (root) => write(root, 'src/todos/prio/index.ts', "export { Prio } from './Prio';\n")],
+    ],
+  },
+  {
+    name: 'a declaration file that appears next to a script',
+    steps: [
+      ['a helper in plain JavaScript that Avatar calls with the user', (root) => {
+        write(root, 'src/users/avatar/label.js', 'export function label(user) {\n  return user.name;\n}\n');
+        write(root, 'src/users/avatar/Avatar.tsx', AVATAR('label(user)').replace("import type { User }", "import { label } from './label';\nimport type { User }"));
+      }],
+      ['label.d.ts appears: the helper reads the fields of a type', (root) => write(root, 'src/users/avatar/label.d.ts', "import type { User } from '../../graphql';\nexport function label(user: Pick<User, 'bio'>): string;\n")],
+    ],
+  },
+  {
+    name: 'a file that comes first in the resolution order',
+    steps: [
+      ['TodoRow imports ./Prio, which is Prio.tsx', withPrio, ],
+      ['Prio.tsx exists; then Prio.ts appears and reads todo.due', (root) => {
+        write(root, 'src/todos/Prio.tsx', PRIO);
+      }],
+      ['Prio.ts appears (it comes before .tsx) and reads todo.due', (root) => write(root, 'src/todos/Prio.ts', "import type { Todo } from '../graphql';\n\nexport function Prio({ todo }: { todo: Todo }) {\n  return todo.due;\n}\n")],
+    ],
+  },
+  {
+    name: 'two saves a few milliseconds apart',
+    steps: Array.from({ length: 4 }, (_, n) => [`Avatar reads user.email, then ${n % 2 ? 'user.handle' : 'user.bio'} ${n % 2 ? 3 : 8} ms later`, async (root: string) => {
+      write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
+      await new Promise((resolve) => setTimeout(resolve, n % 2 ? 3 : 8));
+      write(root, 'src/users/avatar/Avatar.tsx', AVATAR(n % 2 ? 'user.handle' : 'user.bio ?? ""'));
+    }] as const),
+  },
+  {
+    name: 'a syntax error, then fixed with one more read',
+    steps: [
+      ['TodoRow.tsx is saved with a syntax error', (root) => replace(root, 'src/todos/TodoRow.tsx', '{ todo }: { todo: Todo })', '{ todo }: { todo: Todo }')],
+      ['fixed, and it reads todo.priority', (root) => write(root, 'src/todos/TodoRow.tsx', read(root, 'src/todos/TodoRow.tsx')
+        .replace('{ todo }: { todo: Todo }', '{ todo }: { todo: Todo })').replace('<li>{todo.text}', '<li>{todo.text}{todo.priority}'))],
+    ],
+  },
+  {
+    name: 'a schema field removed and put back',
+    steps: [
+      ['Avatar reads user.bio', (root) => write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.bio ?? ""'))],
+      ['schema: User.bio removed', (root) => replace(root, 'schema.graphql', '  bio: String\n', '')],
+      ['schema: User.bio back', (root) => replace(root, 'schema.graphql', '  handle: String!\n', '  handle: String!\n  bio: String\n')],
+    ],
+  },
+  {
+    name: 'a diagnostic caused in another module',
+    steps: [
+      ['Avatar takes a required size used as a field argument; its callers do not pass it', (root) => write(root, 'src/users/avatar/Avatar.tsx', "import type { User } from '../../graphql';\n\nexport function Avatar({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size })} alt=\"\" />;\n}\n")],
+      ['the size gets a default again', (root) => write(root, 'src/users/avatar/Avatar.tsx', "import type { User } from '../../graphql';\n\nexport function Avatar({ user, size = 24 }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size })} alt=\"\" />;\n}\n")],
+    ],
+  },
+  {
+    name: 'a type alias in another module',
+    steps: [
+      ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],
+      ['RowFields picks status too', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'")],
+    ],
+  },
+  // V-1: a package that appears.
+  {
+    name: 'a package that appears in node_modules',
+    steps: [
+      ['Avatar labels the user with acme-label, which is not installed', (root) =>
+        write(root, 'src/users/avatar/Avatar.tsx', AVATAR('label(user)').replace("import type { User }", "import { label } from 'acme-label';\nimport type { User }"))],
+      ['acme-label is installed: its label takes a Pick<User, "bio">', (root) => {
+        write(root, 'node_modules/acme-label/package.json', JSON.stringify({ name: 'acme-label', version: '1.0.0', type: 'module', main: 'index.js', types: 'index.d.ts' }) + '\n');
+        write(root, 'node_modules/acme-label/index.js', 'export function label(user) {\n  return user.bio ?? "";\n}\n');
+        write(root, 'node_modules/acme-label/index.d.ts', "import type { User } from '../../src/graphql';\n\nexport declare function label(user: Pick<User, 'bio'>): string;\n");
+      }],
+    ],
+  },
+];

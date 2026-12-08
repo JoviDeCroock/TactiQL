@@ -1,7 +1,7 @@
-import { realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync, unwatchFile, watchFile } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
 import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
-import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig } from 'vite';
+import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 
 export type NogqlPluginOptions = BuildOptions;
 
@@ -37,6 +37,40 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     return affected;
   }
 
+  /** The dev server, and the files it does not watch whose change is a change of every module (see `watchOutside`). */
+  let server: ViteDevServer | undefined;
+  const outside = new Set<string>();
+
+  /**
+   * The tsconfig a project extends from a package, a config file outside the root, a
+   * package the project imports that is not installed yet: files whose change changes the
+   * output of every module, which the dev server's watcher does not see (it leaves out
+   * `node_modules`). They are polled, and a change goes to the
+   * dev server's watcher as one of its own, so it reaches `hotUpdate`.
+   */
+  function watchOutside(): void {
+    if (!server || !session.compiler) return;
+    const files = new Set([...session.compiler.configFiles().filter((file) => !watchedByServer(file)), ...session.missingPackages()]);
+    for (const file of outside) {
+      if (files.has(file)) continue;
+      unwatchFile(file);
+      outside.delete(file);
+    }
+    for (const file of files) {
+      if (outside.has(file)) continue;
+      outside.add(file);
+      const watcher = server.watcher;
+      watchFile(file, { interval: 300, persistent: false }, (now, before) => {
+        if (now.mtimeMs !== before.mtimeMs) watcher.emit(now.mtimeMs ? 'change' : 'unlink', file);
+      });
+    }
+  }
+
+  function unwatchOutside(): void {
+    for (const file of outside) unwatchFile(file);
+    outside.clear();
+  }
+
   /** Whether the dev server's own watcher sees a file: under its root, outside `node_modules`. */
   function watchedByServer(file: string): boolean {
     const path = relative(root, file);
@@ -46,6 +80,10 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
   const plugin: Plugin & { configureVitest(context: VitestContext): void } = {
     name: 'nogql',
     enforce: 'pre',
+
+    configureServer(devServer) {
+      server = devServer;
+    },
 
     configResolved(resolved) {
       vite = resolved;
@@ -68,6 +106,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       // does not bundle can feed a definition or context it does: the project's directories too.
       for (const file of session.schemaFiles) this.addWatchFile(file);
       if (watch) for (const directory of session.watchDirectories()) this.addWatchFile(directory);
+      watchOutside();
     },
 
     transform(code, id) {
@@ -93,6 +132,8 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     hotUpdate({ type, file }) {
       // The hook runs once per environment; the compiler only needs to hear it once.
       const affected = changed(file, type);
+      // What the tsconfig extends, or the config imports, may be other files now.
+      watchOutside();
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
       const graph = this.environment.moduleGraph;
@@ -148,10 +189,12 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     },
 
     closeBundle() {
+      if (vite.command === 'serve') unwatchOutside();
       if (vite.command === 'build' && !this.meta.watchMode) session.close();
     },
 
     closeWatcher() {
+      unwatchOutside();
       session.close();
     },
   };

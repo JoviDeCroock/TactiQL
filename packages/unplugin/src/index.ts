@@ -131,6 +131,8 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
       // bundle can feed a definition or context they do: the project's directories too.
       if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) {
         for (const directory of session.watchDirectories()) this.addWatchFile(directory);
+        // A package the project imports that is not installed yet: its imports resolve when it is.
+        for (const directory of session.missingPackages()) this.addWatchFile(directory);
       }
     },
 

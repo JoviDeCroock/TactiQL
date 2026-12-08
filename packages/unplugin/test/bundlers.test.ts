@@ -201,8 +201,9 @@ describe('webpack and Rspack', () => {
         expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.ts', 'src/settings.ts'].sort(), cacheable: [false] });
         // The parent: its child.
         expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts'].sort(), cacheable: [false] });
-        // A reader holds no operation: the modules it imports.
-        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/queries.ts'].sort(), cacheable: [] });
+        // A reader holds no operation: the modules it imports, and what the analysis of the
+        // definition it reads used (the definition's other readers).
+        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/queries.ts', 'src/settings.ts'].sort(), cacheable: [] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
       } finally {
         taps.get('done')!();

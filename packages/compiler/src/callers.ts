@@ -251,6 +251,23 @@ export class CallerIndex {
     return files;
   }
 
+  /**
+   * The bare specifiers of the project's imports that resolve to no file: a package not
+   * installed yet (or a module only declared, `declare module 'x'`, which costs a look).
+   */
+  unresolvedPackages(): string[] {
+    if (this.resolveImporters() === null) return [];
+    const out = new Set<string>();
+    for (const file of this.files.keys()) {
+      const resolution = this.resolutions.get(file);
+      resolution?.specifiers.forEach((specifier, index) => {
+        if (resolution.targets[index] !== undefined || specifier.startsWith('.') || specifier.startsWith('/') || specifier.includes(':')) return;
+        out.add(specifier);
+      });
+    }
+    return [...out].sort();
+  }
+
   private resolveImporters(): Importers | null {
     if (this.importers !== undefined) return this.importers;
     try {
