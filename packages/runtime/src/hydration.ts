@@ -556,6 +556,8 @@ export const VISITOR_TTL = 5 * 60_000;
 interface Filed {
   options: ConnectOptions;
   at: number;
+  /** The HTML pass's client, made from the options the first time a boundary asks: one per handle, however often React renders it again. */
+  client?: Client;
 }
 
 /** The registry, one per process: shared by both layers of a server render. */
@@ -607,7 +609,7 @@ export const serverOnlyOptions = (client: Client): string[] => hydrations.get(cl
 export function htmlPassClient(config: BrowserClientConfig, handle: string | undefined, withheld: string[] | undefined): Client {
   if (!onServer()) return tabClient(config);
   const filed = handle === undefined ? undefined : visitors().get(handle);
-  if (filed) return createClient(filed.options, tabId(config));
+  if (filed) return (filed.client ??= createClient(filed.options, tabId(config)));
   const client = tabClient(config);
   const hydration = hydrations.get(client);
   if (hydration && withheld?.length && process.env.NODE_ENV !== 'production') hydration.withheld = withheld;
