@@ -15,8 +15,9 @@
  * Only tests import it (through the generated `graphql.testing.ts`, which binds it to the
  * schema): nothing of it is in a production build.
  */
-import { cacheExchange, Client, makeErrorResult, makeResult, type Exchange, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
+import { createClient } from './hydration.ts';
 
 /** What `graphql.testing.ts` knows of the schema, from codegen. */
 export interface SchemaTable {
@@ -26,6 +27,16 @@ export interface SchemaTable {
   readonly types: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** Each interface and union with its object types (as in `graphql.cache.ts`). */
   readonly possibleTypes: Readonly<Record<string, readonly string[]>>;
+  /** The arguments a schema default reaches, by type and field: their types and defaults. Others pass as the document gives them. */
+  readonly arguments?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, InputSpec>>>>>>;
+  /** The input object types a default reaches, with those of their fields: types and defaults. */
+  readonly inputs?: Readonly<Record<string, Readonly<Record<string, InputSpec>>>>;
+}
+
+/** An argument or an input object's field: its GraphQL type and its default, when the schema gives one. */
+export interface InputSpec {
+  readonly type: string;
+  readonly default?: unknown;
 }
 
 /**
@@ -151,6 +162,43 @@ class Executor {
     return !condition || condition === typename || !!this.table.possibleTypes[condition]?.includes(typename);
   }
 
+  /**
+   * A field's arguments as a server gives them to its resolver: each one the document gives
+   * (a variable that was not given counts as not given), the schema's default for the others,
+   * input objects with their fields' defaults.
+   */
+  argumentsOf(run: Run, typename: string, node: Selection): Record<string, unknown> {
+    const specs = this.table.arguments?.[typename]?.[node.name!.value] ?? {};
+    const args: Record<string, unknown> = {};
+    for (const argument of node.arguments ?? []) {
+      const value = valueOf(argument.value, run.variables);
+      if (value !== undefined) args[argument.name.value] = value;
+    }
+    for (const [name, spec] of Object.entries(specs)) {
+      const value = name in args ? args[name] : spec.default;
+      if (value !== undefined) args[name] = this.coerce(spec.type, value);
+    }
+    return args;
+  }
+
+  private coerce(type: string, value: unknown): unknown {
+    if (value === null || value === undefined) return value;
+    if (type.endsWith('!')) return this.coerce(type.slice(0, -1), value);
+    if (type.startsWith('[')) {
+      const item = type.slice(1, -1);
+      return Array.isArray(value) ? value.map((entry) => this.coerce(item, entry)) : [this.coerce(item, value)];
+    }
+    const fields = this.table.inputs?.[type];
+    if (!fields || typeof value !== 'object' || Array.isArray(value)) return value;
+    const out: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(value)) if (entry !== undefined) out[name] = entry;
+    for (const [name, spec] of Object.entries(fields)) {
+      const entry = name in out ? out[name] : spec.default;
+      if (entry !== undefined) out[name] = this.coerce(spec.type, entry);
+    }
+    return out;
+  }
+
   /** The fields of a selection set for an object of a type, merged by response key (GraphQL's field collection). */
   private collect(run: Run, selections: readonly Selection[], typename: string, out: Map<string, Selection[]>, seen: Set<string>): void {
     for (const node of selections) {
@@ -195,7 +243,7 @@ class Executor {
           '`nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
       );
     }
-    const args = Object.fromEntries((nodes[0]!.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
+    const args = this.argumentsOf(run, typename, nodes[0]!);
     let value: unknown = (source as Record<string, unknown>)[name];
     try {
       if (typeof value === 'function') value = (value as (args: unknown) => unknown).call(source, args);
@@ -304,10 +352,13 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
   const executor = new Executor(table);
 
   /** The result of an operation over a root of the fixture: once, or once per event of a subscription. */
-  const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean) => {
+  const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean, onEnd: (end: () => void) => void) => {
     const prepared = prepare(operation);
     if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
     const { definition, run } = prepared;
+    /** The last result handed out: a subscription's end hands it out again, as urql's subscription exchange does. */
+    let last: OperationResult | undefined;
+    const send = (result: OperationResult) => emit((last = result));
     const respond = async (source: object, fresh: Run) => {
       try {
         let data: Record<string, unknown> | null;
@@ -317,11 +368,11 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
           if (!(error instanceof Bubble)) throw error;
           data = null;
         }
-        if (live()) emit(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
+        if (live()) send(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
       } catch (error) {
         if (!live()) return;
-        if (isNetworkError(error)) emit(makeErrorResult(operation, error as Error));
-        else emit(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
+        if (isNetworkError(error)) send(makeErrorResult(operation, error as Error));
+        else send(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
       }
     };
     if (kind !== 'subscription') return respond(root, run);
@@ -331,15 +382,51 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     if (!field || !name || !(name in root)) {
       return emit(makeResult(operation, { data: null, errors: [{ message: `nogql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
     }
+    // A function that throws, or events that fail, are an error at the field, as a server's
+    // subscribe resolver's are; `networkError()` fails the subscription.
+    // The error ends the stream (`hasNext: false`).
+    const failed = (error: unknown) => {
+      if (isNetworkError(error)) throw error;
+      if (live()) emit(makeResult(operation, { errors: [{ message: error instanceof Error ? error.message : String(error), path: [field.alias?.value ?? name] }], hasNext: false }));
+    };
     let events: unknown = (root as Record<string, unknown>)[name];
-    const args = Object.fromEntries((field.arguments ?? []).map((argument) => [argument.name.value, valueOf(argument.value, run.variables)]));
-    if (typeof events === 'function') events = (events as (args: unknown) => unknown)(args);
-    const iterable = asyncIterable(events);
-    if (!iterable) return respond({ ...root, [name]: events }, run);
-    for await (const event of iterable) {
-      if (!live()) return;
-      await respond({ ...root, [name]: event }, { ...run, errors: [] });
+    try {
+      if (typeof events === 'function') events = (events as (args: unknown) => unknown).call(root, executor.argumentsOf(run, rootType, field));
+    } catch (error) {
+      return failed(error);
     }
+    const iterable = asyncIterable(events);
+    /** The events ended: the last result again with `hasNext: false`, as urql's subscription exchange ends a stream (`for await` and `toPromise()` finish). */
+    const end = () => {
+      if (live() && last?.hasNext) emit({ ...last, hasNext: false });
+    };
+    if (!iterable) return respond({ ...root, [name]: events }, run).then(end);
+    // Each event in turn. When the subscription ends first, the iterator is closed at once,
+    // also while it waits for its next event, so what produces the events can stop.
+    const iterator = iterable[Symbol.asyncIterator]();
+    let finished = false;
+    const close = () => {
+      if (finished) return;
+      finished = true;
+      void Promise.resolve().then(() => iterator.return?.()).catch(() => {});
+    };
+    onEnd(close);
+    while (live()) {
+      let step: IteratorResult<unknown>;
+      try {
+        step = await iterator.next();
+      } catch (error) {
+        finished = true;
+        return failed(error);
+      }
+      if (step.done) {
+        finished = true;
+        return end();
+      }
+      if (!live()) break;
+      await respond({ ...root, [name]: step.value }, { ...run, errors: [] });
+    }
+    close();
   };
 
   const exchange: Exchange = () => (operations$) => {
@@ -350,6 +437,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
       mergeMap((operation) => pipe(
         make<OperationResult>((observer) => {
           let open = true;
+          let end: (() => void) | undefined;
           const kind = operation.kind as 'query' | 'mutation' | 'subscription';
           const root = fixture[kind] as object | undefined;
           const rootType = table.roots[kind];
@@ -361,7 +449,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
             if (!root || !rootType) {
               observer.next(makeResult(operation, { data: null, errors: [{ message: `nogql: ${operation.kind} ${(prepare(operation) as { run?: Run }).run?.name ?? ''} reached the mock client, and its fixture has no ${operation.kind}: give mockClient({ ${operation.kind}: { … } }).` }] }));
             } else {
-              await answer(operation, root, kind, rootType, (result) => observer.next(result), live);
+              await answer(operation, root, kind, rootType, (result) => observer.next(result), live, (close) => (end = close));
             }
             if (open) observer.complete();
           })().catch((error) => {
@@ -370,14 +458,19 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
               observer.complete();
             }
           });
-          return () => void (open = false);
+          return () => {
+            open = false;
+            end?.();
+          };
         }),
         takeUntil(pipe(shared, filter((other) => other.kind === 'teardown' && other.key === operation.key))),
       )),
     );
   };
 
-  return new Client({
+  // Made as connect(options) makes its client, the fixture where the network would be: <Hydrate api>
+  // sends what connect(mockClient()) fetched, and a mockClient() Provider restores what a server sent.
+  return createClient({
     url: 'http://nogql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),

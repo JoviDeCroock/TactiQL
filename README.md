@@ -1452,7 +1452,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
 - `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
   parent rather than warning "Invalid key"), and a function for a type keyed by anything
-  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value, of
+  else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
+  JSON when it is empty or starts with a quote: Graphcache takes an empty key for none), of
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
   Graphcache and nogql's own matching of results, optimistic values and feed items take the
   same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
@@ -2495,9 +2496,9 @@ A screen, a component that starts queries there or in the components it renders,
 rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
 client that answers each operation by reading its document over a fixture of the schema's
 roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
-`nogql print --fixture Header` prints the call with the smallest fixture for every operation
-the screen starts and every one started below it (the mutations its handlers send included),
-to paste as it is:
+`nogql print --fixture Header` prints the smallest fixture for every operation the screen
+starts and every one started below it (the mutations its handlers send included), as a
+`const` to paste as it is:
 
 ```tsx
 // src/Header.tsx
@@ -2513,13 +2514,19 @@ export function Header() {
 // src/Header.test.tsx
 import { Provider } from '@nogql/runtime/react';
 import { prerender } from 'react-dom/static';
-import { mockClient } from './graphql.testing';
+import { mockClient, type ClientFixture } from './graphql.testing';
 import { Header } from './Header';
 
-const client = mockClient({ query: { viewer: { id: '1', name: 'Ada' } } });
-const { prelude } = await prerender(<Provider value={client}><Header /></Provider>);
+const fixture = { query: { viewer: { id: '1', name: 'Ada' } } } satisfies ClientFixture;
+const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Header /></Provider>);
 export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
 ```
+
+- Written in the call, `mockClient({ ... })`, a fixture is checked as it is typed. Kept in a
+  `const`, it needs `satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
+  `__typename: 'Todo'` to `string`, which no schema type takes, and `satisfies` also catches
+  a misspelled field there. Without it the type error's first line says so (`… parameter of
+  type '"in a const, write: const fixture = { ... } satisfies ClientFixture" | ClientFixture'`).
 
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a
@@ -2528,12 +2535,17 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - A field with arguments is a plain value, which answers every argument, or a function of
   the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
   and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
-  sends. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
+  sends. They are the arguments a server's resolver gets: an argument the document leaves out
+  (or gives a variable that was not sent) has the schema's default, and an input object its
+  fields' defaults. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
 - A field function that throws is a GraphQL error at that path, nulling up to the nearest
   nullable field as a server does (the first load's error, or partial data with
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
   settles. `throw mockClient.networkError()` fails the whole request. A subscription field
   is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+  One that throws, at once or between events, is an error at that field and ends it; when
+  its events end, so does the subscription (`for await` finishes); when the subscription
+  ends first, its iterator is closed (`return()`), also while it waits for an event.
 - Mutations go through the real cache and the real optimistic code: urql's document cache
   by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
   React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
@@ -2565,10 +2577,25 @@ it('toggles the todo it is given', async () => {
 });
 ```
 
+A page with `<Hydrate api={api}>` renders the same way: `connect(mockClient(...))` sends what
+it fetched, as `connect(options)` does, and a `mockClient()` in a Provider above the page
+restores it as the tab's client would, asking its own fixture only for the rest. With one
+fixture, one client does both:
+
+```tsx fragment
+it('renders the todo page', async () => {
+  const client = mockClient(fixture);
+  api = connect(client);
+  const page = await TodoPage({ params: Promise.resolve({ id: 't1' }) });
+  const { prelude } = await prerender(<Provider value={client}>{page}</Provider>);
+  expect(await new Response(prelude).text()).toContain('<span id="status">OPEN</span>');
+});
+```
+
 A component that starts a query, a feed or a mutation with no Provider above it throws
 `nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
-`examples/next/test` has these tests: a server page, a server action, a live client component
-with an optimistic mutation, a feed.
+`examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
+a live client component with an optimistic mutation, a feed.
 
 ### Components given data
 
@@ -2626,8 +2653,9 @@ tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component
 the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
 `@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
 `{ loading, error }` sets those) without a client, and nothing is requested until it is
-undone: by the function it returns, `restoreLive()`, or after each test when the runner has
-a global `afterEach` (else `afterEach(restoreLive)`). `nogql print --fixture TodoTitle`
+undone: by the function it returns, `restoreLive()`, or when the test that called it
+finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
+Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
 prints that call, with what the component and the children it hands the data to read.
 
 ### With Vitest
@@ -2663,16 +2691,18 @@ after?, outcome?, detail? }`, where:
 - `kind` is `query`, `page`, `mutation` or `subscription`;
 - `operation` is the operation's name; for a mutation it is the field, as the code calls
   it;
-- `id` counts from 1 in this log, and `after` refers to an entry of this log;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log (none when
+  that one came before the log started, or `clear()` removed it);
 - `detail` is free text that may change between versions.
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
 answer it, and a component that suspends starts its operation again as the render starts
-over. `outcome` is `network`, `cache` (also nogql's own read of the cache) or `failed` once
-its answer arrives, and `cancelled` when urql let go of it before any answer (a request it
-sent was aborted), so a test that counts requests filters on `network`. `log.lines()` gives
-each entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one
-that was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
+read of the cache) or `failed` (no data, with errors or without: the call failed) once its
+answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
+was aborted), so a test that counts requests filters on `network`. `log.lines()` gives each
+entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one that
+was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment
@@ -2687,9 +2717,9 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 
 | Reason | What started it (`cause.name`) | What to change |
 | --- | --- | --- |
-| `mount` | A component, hook or live query mounted (the operation) | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `mount` | A component, hook or live query mounted (the operation), a component's `startSubscription()` too | Lift the query to a parent that stays mounted, or use `keepPrevious` |
 | `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
-| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or a subscription | Call it less often, or read the data from a query that has it |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
@@ -2905,7 +2935,13 @@ A read under a guard the query cannot compute where it starts has `ignoredGuard:
 file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
 needs the field whatever its guard says. In text, `print` comments each field no read
 selected with those reasons (`# key`, `# for the cache`), says
-`# N fields are fetched whatever their guard says`, and names the command. `check <files> --json` adds
+`# N fields are fetched whatever their guard says`, and names the command. With `--fields`
+the exit code is about the operations asked for: 0 when they compiled, whatever errors
+other modules have (`errors` counts them), 1 when none matches or a module they are built
+from (theirs, their fragments') has an error. A guard is reported wherever the read is
+followed: in a handler or a `computed` (`in onClick`), around one (`the read is in
+onClick`), in a helper; never one the document carries as `@include`, and never a feed's
+own `next` function (`hasNextPage ? endCursor : null`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules

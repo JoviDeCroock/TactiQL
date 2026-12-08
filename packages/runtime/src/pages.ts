@@ -7,7 +7,7 @@
  * page before it, and no page comes from a request sent before the request of a
  * page ahead of it.
  */
-import { createRequest, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { createRequest, stringifyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -1571,7 +1571,7 @@ export function createPages(host: PagesHost) {
         // The call site showed a list of other arguments: its new first page is for them.
         const earlier = site.feed && site.feed !== feed ? site.feed.pages[0]?.variables : undefined;
         const why: Why | undefined = earlier
-          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => JSON.stringify(earlier[name]) !== JSON.stringify(first.variables[name])) } }
+          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])) } }
           : undefined;
         result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context));
       } catch (thrown) {

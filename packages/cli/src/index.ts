@@ -96,7 +96,9 @@ const COMMANDS: Record<string, Command> = {
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       'A field no read selected is commented with why it is there (key, the call, for the cache, ...). --json --fields\n' +
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
-      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it.\n` +
+      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
+      'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
+      'count), 1 when none matches or a module they are built from has an error.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -108,8 +110,9 @@ const COMMANDS: Record<string, Command> = {
       'A function that starts a query (there or in the components it renders, the hooks it calls) prints the\n' +
       'mockClient({ query, subscription }) call of the generated graphql.testing.ts that answers every query below\n' +
       'it: what the documents select, each field once (a plain value answers every alias and argument), lists of\n' +
-      'one, the same placeholders; render <Provider value={mockClient(...)}><Screen /></Provider>. Files given\n' +
-      'narrow where the function is looked for. --json adds screen ({ code, operations, import }).',
+      'one, the same placeholders, as a const: const fixture = { ... } satisfies ClientFixture (satisfies keeps\n' +
+      'literal types a const alone widens); render <Provider value={mockClient(fixture)}><Screen /></Provider>. Files\n' +
+      'given narrow where the function is looked for. --json adds screen ({ code, const, operations, import }).',
     example: 'nogql print src/TodoList.tsx --json',
   },
   why: {
@@ -677,6 +680,8 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
           ...screen,
           file: context.display(screen.file),
           import: importOfTesting(context, compiler, screen.file),
+          // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
+          const: constFixture(screen.code),
           ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
         },
       } : {}),
@@ -694,21 +699,26 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
-        `${/^[A-Z]/.test(component) ? `<Provider value={...}><${component} /></Provider>, or ` : ''}connect(...) where it gets its api\n` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
-        `// ${importOfTesting(context, compiler, screen.file)}\n${screen.code}${needs}`,
+        `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
     );
   }
   console.log(parts.join('\n\n'));
   return 0;
 }
 
-/** The import of the generated `graphql.testing.ts`'s `mockClient`, from a module next to `file`. */
-function importOfTesting(context: Context, compiler: Compiler, file: string): string {
+/** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */
+function importOfTesting(context: Context, compiler: Compiler, file: string, type = false): string {
   const testing = companionPath(compiler.config.output, 'testing');
   let path = relative(dirname(file), testing).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
   if (!path.startsWith('.')) path = `./${path}`;
-  return `import { mockClient } from '${path}';`;
+  return `import { mockClient${type ? ', type ClientFixture' : ''} } from '${path}';`;
+}
+
+/** `mockClient({ ... })` as a const to hand to it: `const fixture = { ... } satisfies ClientFixture;`. */
+function constFixture(code: string): string {
+  return `const fixture = ${code.slice('mockClient('.length, -1)} satisfies ClientFixture;`;
 }
 
 /**
@@ -788,11 +798,18 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   });
 
   // Why each field is there: from the reads of the modules the operations are built from.
-  const reads = !context.json || withFields ? readIndex(compiler, fieldModules(selected)) : undefined;
+  const built = fieldModules(selected);
+  const reads = !context.json || withFields ? readIndex(compiler, built) : undefined;
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
+  // With --fields, the answer is about the operations asked for: it holds when they compiled,
+  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
+  // when a module they are built from (theirs, their fragments') has an error.
+  const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
   if (context.json) {
     context.emit({
-      ok,
+      ok: answered,
+      ...(withFields ? { errors: errors.length } : {}),
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
       operations: selected.map((operation) => ({
         ...context.operation(operation, compiler),
@@ -800,7 +817,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       })),
       fragments,
     });
-    return ok ? 0 : 1;
+    return answered ? 0 : 1;
   }
   // Every operation, for where a nested feed's first page is sent; checked when one is printed.
   let all: readonly LinkedOperation[] | undefined;
@@ -862,7 +879,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
-  return ok ? 0 : 1;
+  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
+  return answered ? 0 : 1;
 }
 
 /**

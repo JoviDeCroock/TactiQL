@@ -15,7 +15,7 @@
  * A custom scalar's value is not schema data: the fields named in `scalars` (as
  * `nogql print --fixture` lists them) are returned as they are given.
  */
-import type { Client, Operation } from '@urql/core';
+import type { Client, Operation, OperationResult } from '@urql/core';
 import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
@@ -126,15 +126,35 @@ export interface MockLiveState {
 }
 
 const mockedLives = new Set<object>();
-let restoring = false;
+
+/**
+ * Vitest's `onTestFinished`, when the tests run in Vitest: `mockLive()` undoes itself when the
+ * test that called it finishes, whether Vitest's hooks are globals or imported. (A hook added
+ * while a test runs is not run for it: `afterEach` there would be too late.)
+ */
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+const vitest = 'vitest';
+const onTestFinished = env?.VITEST
+  ? ((await import(/* @vite-ignore */ vitest).catch(() => undefined)) as { onTestFinished?: (fn: () => void) => void } | undefined)?.onTestFinished
+  : undefined;
+// Another runner with a global `afterEach` (Jest): `restoreLive` after each test, added once,
+// when the test file loads this module.
+const globalAfterEach = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
+if (!onTestFinished && typeof globalAfterEach === 'function') {
+  try {
+    globalAfterEach(restoreLive);
+  } catch {
+    // Loaded where hooks cannot be added: `restoreLive()` by hand.
+  }
+}
 
 /**
  * Puts data in a live query of `api.live()` for a test, without a client:
  * `mockLive(current, mock<Todo>({ text: 'Write tests' }))`. Its `data`, `loading` and `error`
  * show what is given (`loading` false unless given) and nothing is requested until it is
- * undone. Undone by the function it returns, by `restoreLive()`, and after each test where
- * the test runner has a global `afterEach` (Vitest with `globals: true`, Jest); with Vitest's
- * imported `afterEach`, call `afterEach(restoreLive)` once in the test file.
+ * undone. Undone by the function it returns, by `restoreLive()`, and when the test that
+ * called it finishes: in Vitest, with its hooks imported or globals; in another runner with a
+ * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
 export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveState = {}): () => void {
@@ -142,15 +162,16 @@ export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveS
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });
   mockedLives.add(live);
-  const hook = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
-  if (!restoring && typeof hook === 'function') {
-    restoring = true;
-    hook(restoreLive);
-  }
-  return () => {
+  const undo = () => {
     if (!mockedLives.delete(live)) return;
     set(undefined);
   };
+  try {
+    onTestFinished?.(undo);
+  } catch {
+    // Not in a test (a `beforeAll`, a `describe` body): undone by `restoreLive()` or `undo`.
+  }
+  return undo;
 }
 
 /** Undoes every `mockLive()`: the live queries show what their client answers again. */
@@ -162,11 +183,15 @@ export function restoreLive(): void {
 }
 
 export { networkError };
-export type { Answer, Answered, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+export type { Answer, Answered, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
-  (fixture: F, options?: MockClientOptions): import('@urql/core').Client;
+  /**
+   * A fixture kept in a `const` loses its literal types (`status: 'OPEN'` becomes `string`), and
+   * then is not one: the string in this union is what the type error's first line shows of it.
+   */
+  (fixture: F | 'in a const, write: const fixture = { ... } satisfies ClientFixture', options?: MockClientOptions): import('@urql/core').Client;
   /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
   networkError: typeof networkError;
 }
@@ -176,7 +201,11 @@ export interface MockClient<F> {
  * `export const mockClient = bindMockClient<$Fixture>(table)`. A test imports that one.
  */
 export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
-  return Object.assign((fixture: F, options?: MockClientOptions) => $mockClient(table, fixture, options), { networkError });
+  const bound = (fixture: F | string, options?: MockClientOptions) => {
+    if (typeof fixture !== 'object' || fixture === null) throw new TypeError('nogql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
+    return $mockClient(table, fixture, options);
+  };
+  return Object.assign(bound, { networkError });
 }
 
 /** The unbound form: `mockClient(table, fixture, options)`. */
@@ -225,6 +254,19 @@ export interface RequestLog extends Array<RequestEntry> {
 }
 
 /**
+ * What an answer says of its request: `failed` when it has no data, with errors or without
+ * (the call fails either way, see `failureOf`), unless it is a `cache-only` read that missed;
+ * `cache` when a cache gave it (a `cache-only` read never reaches the network); `network`
+ * otherwise.
+ */
+function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']> {
+  const data = typeof result.data === 'object' && result.data !== null;
+  const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
+  if (!data && (result.error || !cacheOnly)) return 'failed';
+  return cacheOnly || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+}
+
+/**
  * One line for an entry, in a stable form: `mutation approveDraft`,
  * `query ProjectDetailsQuery (refetch) after 1`,
  * `page DraftQueue_feedPagesQuery (consistency: page one changed) after 2`.
@@ -248,19 +290,19 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const log = [] as unknown as RequestLog;
   /** Entries by `context.nogql.id`. */
   const byId = new Map<number, RequestEntry>();
+  /** Tags whose entries `clear()` removed: their operations are not logged again, nor linked to. */
+  const cleared = new Set<number>();
   /**
-   * Answers that came before their entry: a cache answers an operation as it passes the
-   * exchanges, before the log hears of the operation.
+   * Outcomes of answers that came before their entry: a cache answers an operation as it
+   * passes the exchanges, before the log hears of the operation.
    */
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
     result(result) {
       const tag = tagOf(result.operation);
-      if (!tag || result.stale) return;
-      const outcome = result.error && result.data == null ? 'failed'
-        : result.operation.context.requestPolicy === 'cache-only' || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache'
-          : 'network';
+      if (!tag || result.stale || cleared.has(tag.id)) return;
+      const outcome = outcomeOf(result);
       const entry = byId.get(tag.id);
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
@@ -271,7 +313,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   });
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (!tag) return;
+    if (!tag || cleared.has(tag.id)) return;
     if (operation.kind === 'teardown') {
       const entry = byId.get(tag.id);
       if (entry && !entry.outcome) entry.outcome = 'cancelled';
@@ -299,7 +341,12 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     else log.push(entry);
   })(client.operations$);
   Object.defineProperties(log, {
-    clear: { value: () => void log.splice(0) },
+    clear: { value: () => {
+      log.splice(0);
+      for (const id of byId.keys()) cleared.add(id);
+      byId.clear();
+      early.clear();
+    } },
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
