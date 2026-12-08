@@ -1,0 +1,134 @@
+/**
+ * Machine fixes (`fix.edits`) whose program is not a recipe's: a fix in another module than the
+ * diagnostic (NOGQL1135, NOGQL1186), and a fix only offered when a module-level api is held
+ * (NOGQL1120). Each is applied as `nogql check --fix` applies it (applyFixes), and the project is
+ * checked again: the code is gone, no error is left where it was, and the same fields are selected.
+ * The fixes of the recipes are applied in recipes.test.ts.
+ */
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { applyFixes, Compiler, resolveConfig, type BackendName, type Diagnostic, type NogqlConfig } from '../src/index.ts';
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const show = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+
+describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backend) => {
+  const projects: string[] = [];
+  afterAll(() => {
+    for (const project of projects) rmSync(project, { recursive: true, force: true });
+  });
+  /** A copy of a fixture, its fixes of `code` applied once, and the checks before and after. */
+  const fixIn = async (fixture: string, code: string, config: NogqlConfig, change?: (root: string) => void) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), `nogql-fixes-${fixture}-`)));
+    projects.push(root);
+    cpSync(join(fixtures, fixture), root, { recursive: true });
+    change?.(root);
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config }));
+    try {
+      const before = compiler.check();
+      const fixable = before.diagnostics.filter((diagnostic) => diagnostic.code === code && diagnostic.fix);
+      const files = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
+      for (const { file, text } of files) writeFileSync(file, text);
+      compiler.update({ changed: files.map(({ file }) => file) });
+      const after = compiler.check();
+      return { root, before, fixable, files, after };
+    } finally {
+      compiler.close();
+    }
+  };
+  const fieldsOf = (operations: readonly { name: string; document: string }[]) =>
+    Object.fromEntries(operations.map((operation) => [operation.name, operation.document]));
+
+  it('NOGQL1135: exports the value a query of another module computes its argument from', async () => {
+    const { root, before, fixable, files, after } = await fixIn('app', 'NOGQL1135', {});
+    expect(show(fixable)).toEqual(['ambient/Themed.tsx:8:34 NOGQL1135']);
+    expect(files.map(({ file }) => file.slice(root.length))).toEqual(['/src/ambient/Themed.tsx']);
+    expect(readFileSync(join(root, 'src', 'ambient', 'Themed.tsx'), 'utf8')).toContain("\nexport const theme = signal('dark');\n");
+    expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1135'))).toEqual([]);
+    // Nothing new: the errors left are the fixture's others.
+    const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error' && diagnostic.code !== 'NOGQL1135')).sort();
+    expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
+    // The query that could not compute its argument now passes it: theme is a variable of it.
+    const passed = after.operations.filter((operation) => operation.document.includes('note(locale:'));
+    expect(passed.length).toBeGreaterThan(0);
+  });
+
+  it('NOGQL1186: makes a client per request with cache(), and calls it where it is used', async () => {
+    const { root, before, fixable, after } = await fixIn('rsc', 'NOGQL1186', { keyFields: false, serverComponents: true }, (root) => {
+      // A use of the api in another module, imported under another name.
+      writeFileSync(join(root, 'src', 'app', 'bad', 'Use.tsx'),
+        "import { api as shared } from './page';\nimport { todoById } from '../../queries';\n\n" +
+        "export async function Use({ id }: { id: string }) {\n  return <p>{(await shared.fetch(todoById, id))?.text}</p>;\n}\n");
+    });
+    expect(show(fixable)).toEqual(['app/bad/page.tsx:7:20 NOGQL1186']);
+    const page = readFileSync(join(root, 'src', 'app', 'bad', 'page.tsx'), 'utf8');
+    expect(page).toMatch(/^import \{ cache \} from 'react';\n/);
+    expect(page).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
+    expect(readFileSync(join(root, 'src', 'app', 'bad', 'Use.tsx'), 'utf8')).toContain('(await shared().fetch(todoById, id))?.text');
+    expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1186'))).toEqual([]);
+    const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).sort();
+    expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
+    // What Use reads of the todo is still selected through the api it now calls.
+    expect(Object.values(fieldsOf(after.operations)).some((document) => document.includes('todo(') && /\btext\b/.test(document))).toBe(true);
+  });
+
+  it('NOGQL1120: calls each method held off a module-level api on it, a round at a time', async () => {
+    const program = `import { connect, defineQuery } from './graphql';
+const api = connect({ url: 'http://localhost/graphql' });
+const todos = defineQuery((query, limit: number) => query.todos({ limit }));
+const { fetch, preload } = api;
+const run = api.fetch;
+export async function load() {
+  preload(todos, 2);
+  return [(await run(todos, 1))[0]?.text, (await fetch(todos, 1))[0]?.tags];
+}
+`;
+    const file = (root: string) => join(root, 'src', 'held.tsx');
+    const { root, fixable, after } = await fixIn('rsc', 'NOGQL1120', { keyFields: false }, (root) => writeFileSync(file(root), program));
+    // fetch and preload are taken off one pattern: their edits overlap, so one of them waits a round.
+    expect(show(fixable).sort()).toEqual(['held.tsx:4:16 NOGQL1120', 'held.tsx:4:9 NOGQL1120', 'held.tsx:5:13 NOGQL1120']);
+    expect(show(after.diagnostics.filter((diagnostic) => diagnostic.file === file(root) && diagnostic.code === 'NOGQL1120'))).toEqual(['held.tsx:4:9 NOGQL1120']);
+    const second = after.diagnostics.filter((diagnostic) => diagnostic.file === file(root) && diagnostic.code === 'NOGQL1120' && diagnostic.fix);
+    const [fixed] = applyFixes(second, (path) => readFileSync(path, 'utf8'));
+    expect(fixed!.text).toBe(`import { connect, defineQuery } from './graphql';
+const api = connect({ url: 'http://localhost/graphql' });
+const todos = defineQuery((query, limit: number) => query.todos({ limit }));
+export async function load() {
+  api.preload(todos, 2);
+  return [(await api.fetch(todos, 1))[0]?.text, (await api.fetch(todos, 1))[0]?.tags];
+}
+`);
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+    try {
+      const result = compiler.transform(file(root), fixed!.text, { verify: true })!;
+      expect(show(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'))).toEqual([]);
+      const documents = result.operations.map((operation) => operation.document).join('\n');
+      expect(documents).toMatch(/\btext\b/);
+      expect(documents).toMatch(/\btags\b/);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('NOGQL1120: offers no fix when a held method is used as a value, or the api is not one name of the module', async () => {
+    const program = `import { connect } from './graphql';
+import { todoById as todo } from './queries';
+const api = connect({ url: 'http://localhost/graphql' });
+const { fetch } = api;
+const again = fetch;
+export async function load(url: string) {
+  const { preload } = connect({ url });
+  preload(todo, '2');
+  return [(await fetch(todo, '1'))?.text, again];
+}
+`;
+    const file = (root: string) => join(root, 'src', 'held.tsx');
+    const { root, before } = await fixIn('rsc', 'NOGQL1120', { keyFields: false }, (root) => writeFileSync(file(root), program));
+    const mine = before.diagnostics.filter((diagnostic) => diagnostic.file === file(root) && diagnostic.code === 'NOGQL1120');
+    expect(show(mine).sort()).toEqual(['held.tsx:4:9 NOGQL1120', 'held.tsx:7:11 NOGQL1120']);
+    expect(mine.map((diagnostic) => diagnostic.fix)).toEqual([undefined, undefined]);
+  });
+});

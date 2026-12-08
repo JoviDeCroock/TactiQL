@@ -1716,7 +1716,7 @@ export class Compiler implements AnalysisHost {
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
       // The site's own advice replaces the recipe's text; the recipe it names stays.
-      const extra = [{ help: problem.help, recipe: problem.recipe }] as ExtraArgs<Code>;
+      const extra = [{ help: problem.help, recipe: problem.recipe, fix: problem.fix }] as ExtraArgs<Code>;
       const diagnostic = analysis && at
         ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message, ...extra)
         : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message, ...extra);
@@ -1903,7 +1903,7 @@ export class Compiler implements AnalysisHost {
         out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
           'This client is made once, when the server loads this module, and serves every request: its cache would hand one ' +
           "user's data to another, and <Hydrate> would send it to every browser. Make one per request with React's cache(): " +
-          "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
+          "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'.", finding.fix ? { fix: finding.fix } : undefined));
         continue;
       }
       const reach = finding.reach;

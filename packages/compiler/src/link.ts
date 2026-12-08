@@ -38,7 +38,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
-import { codes, type Code, type ExtraArgs } from './diagnostics.ts';
+import { codes, type Code, type ExtraArgs, type Fix } from './diagnostics.ts';
 import {
   atomicText,
   computedKey,
@@ -105,6 +105,8 @@ export interface LinkProblem {
   related?: { file: string; start: number; end: number; message: string }[] | undefined;
   /** How to fix it here, in the terms of the code involved; the registry's recipes otherwise. */
   help?: string | undefined;
+  /** A machine fix (see `Diagnostic.fix`). */
+  fix?: Fix | undefined;
   /** The registry's recipe for this cause (see `Diagnostic.recipe`). */
   recipe?: string | undefined;
   /** For an invalid document: the parts of it the error is about, to find the code they come from. */
@@ -1110,13 +1112,14 @@ class OperationLink {
   }
 
   /** A code with several causes names the recipe for this one (`extra.recipe`). */
-  private problem<C extends Code>(code: C, message: string, at?: LinkProblem['at'], ...[extra]: ExtraArgs<C, Pick<LinkProblem, 'related' | 'help'>>): LinkProblem {
+  private problem<C extends Code>(code: C, message: string, at?: LinkProblem['at'], ...[extra]: ExtraArgs<C, Pick<LinkProblem, 'related' | 'help' | 'fix'>>): LinkProblem {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
     const known = this.problems.get(id);
     if (known) return known;
     const problem: LinkProblem = { code, message, at };
     if (extra?.related) problem.related = extra.related;
     if (extra?.help) problem.help = extra.help;
+    if (extra?.fix) problem.fix = extra.fix;
     if (extra?.recipe) problem.recipe = extra.recipe;
     this.problems.set(id, problem);
     return problem;
@@ -1243,7 +1246,10 @@ class OperationLink {
       this.problem(codes.ambientNotExported,
         `"${value.text}" is computed again where ${operation.name} starts (${this.host.position(operation.file, operation.start)}), which imports ` +
         `"${binding.local}" from ${basename(binding.file)} for it, but that module does not export it. Export it: export const ${binding.local} = ...`,
-        at, { related: [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }] });
+        at, {
+          related: [{ file: operation.file, start: operation.start, end: operation.end, message: `${operation.name} starts here` }],
+          ...(binding.exportAt !== undefined ? { fix: { description: `Export "${binding.local}" from ${basename(binding.file)}`, edits: [{ file: binding.file, start: binding.exportAt, end: binding.exportAt, text: 'export ' }] } } : {}),
+        });
       return undefined;
     }
     const key = ambientKey(value);
@@ -1673,7 +1679,7 @@ class OperationLink {
           definition: 'definition-argument', spread: 'pass-after-spread', computed: 'plain-key', opaque: 'call-directly', default: 'literal-default',
         } as const;
         this.problem(codes.unknownArgument, live || helper || messages[passed.reason], at,
-          { recipe: live ? 'read-in-reader' : helper ? 'start-in-component' : recipes[passed.reason] });
+          { recipe: live ? 'read-in-reader' : helper ? 'start-in-component' : recipes[passed.reason], ...(passed.reason === 'spread' && passed.fix ? { fix: { description: passed.fix.description, edits: [...passed.fix.edits] } } : {}) });
         return undefined;
       }
     }

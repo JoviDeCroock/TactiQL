@@ -40,6 +40,7 @@ import {
   type FragmentIR,
   type JsLiteral,
   type OperationIR,
+  type PassedFix,
   type PassedValue,
   type PassedValues,
   type RootIR,
@@ -8787,6 +8788,24 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /**
+   * `<Avatar size={32} {...rest} />` → `<Avatar {...rest} size={32} />`: a prop (or an
+   * object's property) moved after the spread that may override it, so it is the one passed.
+   */
+  private moveAfterFix(name: string, at: Ast.Node, spread: Ast.Node, list: readonly Ast.Node[]): PassedFix | undefined {
+    const k = this.kind;
+    const next = list[list.findIndex((each) => same(each, at)) + 1];
+    if (!next) return undefined;
+    const jsx = at.kind === k.JsxAttribute;
+    return {
+      description: `Pass "${name}" after the spread`,
+      edits: [
+        { file: this.file, start: at.getStart(this.sourceFile), end: next.getStart(this.sourceFile), text: '' },
+        { file: this.file, start: spread.end, end: spread.end, text: `${jsx ? ' ' : ', '}${this.text(at)}` },
+      ],
+    };
+  }
+
   private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
@@ -9162,7 +9181,7 @@ export class ModuleAnalysis {
           for (const [name, at] of listed) {
             // Points at the property overridden; a computed key's message quotes the key.
             const unknown = this.unknownPassed(reason, at) as Extract<PassedValue, { kind: 'unknown' }>;
-            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : unknown);
+            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : { ...unknown, fix: this.moveAfterFix(name, at, node, list) });
           }
           return;
         }
@@ -10280,9 +10299,33 @@ export class ModuleAnalysis {
   private moduleBinding(name: Ast.Identifier, variable: Ast.VariableDeclaration): AmbientBinding | undefined {
     const file = variable.getSourceFile().fileName;
     const local = (variable.name as Ast.Identifier).text;
-    if (!isExternalPath(file)) return { file, export: this.exportedAs(variable), local };
+    if (!isExternalPath(file)) {
+      const exported = this.exportedAs(variable);
+      return { file, export: exported, local, ...(exported === undefined ? { exportAt: this.exportAt(variable) } : {}) };
+    }
     const imported = this.importOf(name);
     return imported && { module: imported.module, export: imported.name, local };
+  }
+
+  /**
+   * Where `export ` makes a top-level `const` exported under its own name: the start of its
+   * statement, when it declares that one name alone (`const a = 1, b = 2` would export b
+   * too) and nothing else in the module is exported under that name.
+   */
+  private exportAt(variable: Ast.VariableDeclaration): number | undefined {
+    const k = this.kind;
+    const list = variable.parent as Ast.VariableDeclarationList;
+    const statement = list?.parent as Ast.VariableStatement | undefined;
+    const file = variable.getSourceFile();
+    if (!statement || statement.kind !== k.VariableStatement || statement.parent?.kind !== k.SourceFile || list.declarations.length !== 1 || statement.modifiers?.length) return undefined;
+    const local = (variable.name as Ast.Identifier).text;
+    for (const other of file.statements) {
+      if (other.kind !== k.ExportDeclaration) continue;
+      const clause = (other as Ast.ExportDeclaration).exportClause;
+      if (!clause || clause.kind !== k.NamedExports) return undefined; // export * as ns: leave it to the author
+      if ((clause as Ast.NamedExports).elements.some((element) => this.nameOfProperty(element.name) === local)) return undefined;
+    }
+    return statement.getStart(file);
   }
 
   /** The name a module exports a top-level `const` under (`export const`, `export { x as y }`, `export default x`). */
@@ -20835,6 +20878,76 @@ export class ModuleAnalysis {
   }
 
   /**
+   * `const { fetch } = api; fetch(definition)` → `api.fetch(definition)` (and
+   * `const run = api.fetch` alike): every call of the name the method is held in, written as
+   * a call on the api, and the name taken out. Only when every use of the name is a call, it
+   * is not exported, and the api is a name the whole module sees (a module-level const, or
+   * an import) that nothing in the module declares again.
+   */
+  private methodFix(holder: Ast.VariableDeclaration | Ast.BindingElement, method: string, api: Ast.Node | undefined): Pick<Diagnostic, 'fix'> | undefined {
+    const k = this.kind;
+    const receiver = api && this.skipOuter(api);
+    const held = holder.name;
+    if (!receiver || receiver.kind !== k.Identifier || !held || held.kind !== k.Identifier) return undefined;
+    const apiSymbol = this.symbolAt(receiver);
+    const apiDeclaration = this.declarationOf(receiver);
+    const moduleWide = apiSymbol && (apiSymbol.flags & this.host.backend.sync.SymbolFlags.Alias ||
+      (apiDeclaration?.kind === k.VariableDeclaration && this.isModuleLevel(apiDeclaration as Ast.VariableDeclaration) && this.isConstName((apiDeclaration as Ast.VariableDeclaration).name)));
+    if (!moduleWide) return undefined;
+    // The statement the name is declared in, and what to take out of it.
+    let declaration: Ast.Node = holder;
+    while (declaration.kind !== k.VariableDeclaration) declaration = declaration.parent!;
+    const list = declaration.parent as Ast.VariableDeclarationList;
+    const statement = list.parent;
+    if (statement.kind !== k.VariableStatement || list.declarations.length !== 1 ||
+      (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return undefined;
+    let removal: { start: number; end: number };
+    if (holder.kind === k.BindingElement && ((holder.parent as Ast.ObjectBindingPattern).elements.length > 1)) {
+      const elements = (holder.parent as Ast.ObjectBindingPattern).elements;
+      const index = elements.findIndex((element) => same(element, holder));
+      removal = index < elements.length - 1
+        ? { start: holder.getStart(this.sourceFile), end: elements[index + 1]!.getStart(this.sourceFile) }
+        : { start: elements[index - 1]!.end, end: holder.end };
+    } else {
+      const text = this.sourceFile.text;
+      let end = statement.end;
+      while (text[end] === ' ' || text[end] === '\t') end++;
+      if (text[end] === '\n') end++;
+      removal = { start: statement.getStart(this.sourceFile), end };
+    }
+    const local = (held as Ast.Identifier).text;
+    const target = this.symbolAt(held);
+    const apiName = (receiver as Ast.Identifier).text;
+    const uses: Ast.Node[] = [];
+    let ok = !!target;
+    const visit = (node: Ast.Node) => {
+      if (!ok) return;
+      if (node.kind === k.Identifier && !same(node, held)) {
+        const text = (node as Ast.Identifier).text;
+        if (text === local && this.symbolAt(node)?.id === target!.id) {
+          const parent = node.parent;
+          if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, node)) uses.push(node);
+          else ok = false;
+        }
+        // A second declaration of the api's name would be what a call written elsewhere sees.
+        if (text === apiName && this.symbolAt(node) && this.symbolAt(node)!.id !== apiSymbol!.id) ok = false;
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    if (!ok || !uses.length) return undefined;
+    return {
+      fix: {
+        description: `Call ${method}() on ${apiName}`,
+        edits: [
+          { file: this.file, start: removal.start, end: removal.end, text: '' },
+          ...uses.map((use) => ({ file: this.file, start: use.getStart(this.sourceFile), end: use.end, text: `${apiName}.${method}` })),
+        ],
+      },
+    };
+  }
+
+  /**
    * `api.fetch`, `preload`, `watch` and `query` are compiled where they are called on
    * what `connect(client)` returned: the definition they run (or the ad-hoc callback) is
    * found at the call. A method taken off the object and called later is not seen as one.
@@ -20857,15 +20970,19 @@ export class ModuleAnalysis {
       while (callee.parent && this.isWrapper(callee.parent)) callee = callee.parent;
       if (callee.parent?.kind === k.CallExpression && same((callee.parent as Ast.CallExpression).expression, callee)) continue;
       if (!this.facts.isApi(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
-      this.report('error', codes.apiMethodNotCalled, access, message(name));
       const holder = callee.parent;
-      if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee)) this.takenMethods.add(keyOf(holder));
+      const held = holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee);
+      this.report('error', codes.apiMethodNotCalled, access, message(name),
+        held ? this.methodFix(holder as Ast.VariableDeclaration, name, (access as Ast.PropertyAccessExpression).expression) : undefined);
+      if (held) this.takenMethods.add(keyOf(holder));
     }
     for (const binding of bindings) {
       const name = this.nameOfProperty(binding.propertyName ?? binding.name);
       if (!name || !methods.has(name) || binding.parent.kind !== k.ObjectBindingPattern) continue;
       if (!this.facts.isApi(this.typeAt(binding.parent))) continue;
-      this.report('error', codes.apiMethodNotCalled, binding, message(name));
+      const declaration = binding.parent.parent;
+      this.report('error', codes.apiMethodNotCalled, binding, message(name),
+        declaration.kind === k.VariableDeclaration && !binding.dotDotDotToken ? this.methodFix(binding, name, (declaration as Ast.VariableDeclaration).initializer) : undefined);
       this.takenMethods.add(keyOf(binding));
     }
   }

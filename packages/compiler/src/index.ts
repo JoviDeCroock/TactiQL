@@ -24,6 +24,8 @@ export {
   useColor,
 } from './diagnostics.ts';
 export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
+export { applyFixes } from './fixes.ts';
+export type { FixedFile } from './fixes.ts';
 export { printFragment, printOperation } from './print.ts';
 export { ambientText } from './ir.ts';
 export type {
