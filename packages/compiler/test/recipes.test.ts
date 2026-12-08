@@ -26,6 +26,8 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1001/read-by-name': 'no program found that loses data at a computed key: the compiler follows keys typed as the names they can be, and reports others as NOGQL1013',
   'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
   'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
+  'NOGQL1007/narrow-with-typeof': 'no program found: data cast in a type guard is NOGQL1215, and other guards are followed',
+  'NOGQL1007/pass-only-values': 'no program found: a call that passes data where its declared function has no parameter is a type error first',
   'NOGQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
   'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
 };
@@ -43,6 +45,9 @@ export const rewrittenElsewhere = new Set(['NOGQL1070', 'NOGQL1071', 'NOGQL1072'
 const alsoReported: Record<string, string[]> = {
   // A function without a body is given the data (NOGQL1007) and returns data (NOGQL1001).
   'NOGQL1001/use-followed-code': ['NOGQL1007'],
+  // Props spread from a function whose code is out of sight: the prop (NOGQL1007) and the call's result (NOGQL1001).
+  // A higher-order component: what is passed to the wrapper (NOGQL1018) and what is rendered (NOGQL1007).
+  'NOGQL1007/render-wrapped': ['NOGQL1018'],
 };
 
 /**

@@ -8153,7 +8153,7 @@ export class ModuleAnalysis {
     if (fallback.kind === 'dynamic') {
       this.report('error', codes.dynamicInFragment, expression,
         `"${label}" cannot be a fragment argument because its default value (${fallback.text}) is not a literal. ` +
-        'Use a literal default, or compute the value in the parent and pass it in.');
+        'Use a literal default, or compute the value in the parent and pass it in.', { recipe: 'literal-default' });
       return undefined;
     }
     let defaultValue: ArgValue | undefined;
@@ -8161,7 +8161,8 @@ export class ModuleAnalysis {
       defaultValue = literalToValue(fallback.value, type);
       if (!defaultValue) {
         this.report('error', codes.dynamicInFragment, expression,
-          `The default value of "${label}" is not a valid ${String(type)}, so it cannot be a fragment argument.`);
+          `The default value of "${label}" is not a valid ${String(type)}, so it cannot be a fragment argument. Give it a literal default of that type.`,
+          { recipe: 'literal-default' });
         return undefined;
       }
     }
@@ -8175,7 +8176,7 @@ export class ModuleAnalysis {
     if (existing) {
       if (defaultsKey(existing.defaults) !== defaultsKey(defaults)) {
         this.report('error', codes.dynamicInFragment, expression,
-          `"${label}" is read with different default values in ${fragment.name}. Give it one default.`);
+          `"${label}" is read with different default values in ${fragment.name}. Give it one literal default.`, { recipe: 'literal-default' });
         return undefined;
       }
       return { kind: 'variable', name: existing.name };
@@ -9131,21 +9132,22 @@ export class ModuleAnalysis {
           `"${this.text(expression)}" is not a constant, and the fields read from ${context} are added to the query of every provider ` +
           'of it, which starts before this value is known. Read the field where the provided data comes from and put the result in ' +
           'the context\'s value, or use a value every query can compute for itself: a module-level const, a module-level signal\'s ' +
-          'value, useContext() of a module-level context.');
+          'value, useContext() of a module-level context.', { recipe: 'into-context-value' });
         return undefined;
       }
       if (hook !== undefined && this.definitionConsumers.has(root)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and the definition "${hook}" starts its query before it is known: reads of ` +
           'what a definition returns take constant arguments only. Make the value part of the definition\'s argument, ' +
-          `(query, arg) => ..., read the field with it there, and pass it where the definition runs: startQuery(${hook}, arg).`);
+          `(query, arg) => ..., read the field with it there, and pass it where the definition runs: startQuery(${hook}, arg).`, { recipe: 'definition-argument' });
         return undefined;
       }
       if (hook !== undefined) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and "${hook}" starts the query this data comes from before it is known. ` +
           `Move the argument into "${hook}" (read the field there, with the value passed to it as a parameter) and return the result. ` +
-          'A value every query can compute for itself is fine here: a module-level const, a module-level signal\'s value, useContext() of a module-level context.');
+          'A value every query can compute for itself is fine here: a module-level const, a module-level signal\'s value, useContext() of a module-level context.',
+          { recipe: 'move-into-hook' });
         return undefined;
       }
       const fn = this.fragmentFns.get(root);
@@ -9167,7 +9169,8 @@ export class ModuleAnalysis {
           same(this.resolve(reference).param?.fn, fn)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is a parameter of ${owner}, but ${owner} assigns to it or changes it through an alias, so it may not ` +
-          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.');
+          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.',
+          { recipe: 'unchanged-parameter' });
         return undefined;
       }
       const values = 'A value every query can compute for itself needs no prop: a module-level const, a module-level signal ' +
@@ -9188,7 +9191,17 @@ export class ModuleAnalysis {
             'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +
             `literals), not calls, locals or other values. Compute the value in the parent and pass the result as a prop of ${owner}.`;
         this.report('error', codes.dynamicInFragment, computed.fail,
-          `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`);
+          `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`, { recipe: 'compute-in-parent' });
+        return undefined;
+      }
+      // A parameter assigned to (`first = first + 1`): not what the caller passed.
+      const assigned = fn && this.reassignedBinding(expression);
+      const declaration = assigned && this.declarationOf(assigned);
+      if (fn && assigned && declaration && within(declaration, fn) && fn.parameters.some((parameter) => within(declaration, parameter))) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" reads the parameter "${assigned.text}" of ${owner}, but ${owner} assigns to it, so it may not hold what the ` +
+          'caller passed when the query starts. Read the parameter without changing it, and write the change in the argument itself ' +
+          `(${assigned.text} + 1, say), or compute the value in the parent and pass it in.`, { recipe: 'unchanged-parameter' });
         return undefined;
       }
       // Which part is the problem: something other than a prop (a local, a call).
@@ -9196,7 +9209,7 @@ export class ModuleAnalysis {
       const part = leaf && !same(this.skipOuter(leaf.node), this.skipOuter(expression)) ? `"${this.text(leaf.node)}" in ` : '';
       this.report('error', codes.dynamicInFragment, leaf && part ? leaf.node : expression,
         `${part}"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
-        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`);
+        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`, { recipe: 'take-as-prop' });
       return undefined;
     }
     // A context read of the component's own, after the query starts (`const settings = useContext(Ctx)`): read again where it starts.
@@ -18211,7 +18224,9 @@ export class ModuleAnalysis {
    */
   private spreadPassThrough(input: Input, overridden: ReadonlySet<string | undefined>, context: SinkContext): void {
     const { node, entry } = context;
-    const value = this.resolve(input.expression);
+    // Resolved only for a property that is passed on: one written after the spread is not read from it.
+    let resolved: Value | undefined;
+    const valueOf = () => resolved ??= this.resolve(input.expression);
     const given = this.withoutNullish(this.typeAt(input.expression));
     const expected = this.expectedAt(context, input.index, undefined, input.expression);
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
@@ -18225,6 +18240,7 @@ export class ModuleAnalysis {
       const type = this.checker.getTypeOfPropertyOfType(given, name);
       const carried = type ? this.facts.carried(type) : [];
       let member: Value;
+      const value = valueOf();
       if (value.param && !value.members?.has(name)) {
         // The caller's own props, passed on: their slots are the caller's fragments.
         const path: ParamPath = { ...value.param, path: [...value.param.path, name] };
@@ -18243,7 +18259,7 @@ export class ModuleAnalysis {
         if (held && !member.why && this.madeHere(held)) continue;
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
-          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`);
+          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`, { recipe: 'pass-explicitly' });
         continue;
       }
       if (slot) {
@@ -18373,9 +18389,38 @@ export class ModuleAnalysis {
       return `"${callee}" is declared without a body the compiler can see`;
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
+      // `ref.current(todo)` of `useRef(onSelect)`: a callback kept from an earlier render.
+      const held = this.isCallLike(node) ? this.refHolding(node.expression) : undefined;
+      if (held) {
+        return `"${callee}" holds "${held}" as it was in an earlier render, so the compiler cannot see which function runs. ` +
+          `Call "${held}" where it is passed in instead (${held}(...)), which the compiler follows to every function passed for it.`;
+      }
       return `"${callee}" is a value of a function type, so the compiler cannot see which function runs`;
     }
     return `the compiler cannot see the code of "${callee}"`;
+  }
+
+  /** `onSelect` of `ref.current` where `const ref = useRef(onSelect)`. */
+  private refHolding(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const access = this.skipOuter(callee);
+    if (access.kind !== k.PropertyAccessExpression || (access as Ast.PropertyAccessExpression).name.text !== 'current') return undefined;
+    const receiver = this.skipOuter((access as Ast.PropertyAccessExpression).expression);
+    const declaration = receiver.kind === k.Identifier ? this.declarationOf(receiver as Ast.Identifier) : undefined;
+    const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    const call = initializer && this.skipOuter(initializer);
+    if (call?.kind !== k.CallExpression || !/(^|\.)useRef$/.test(this.text((call as Ast.CallExpression).expression))) return undefined;
+    const [held] = (call as Ast.CallExpression).arguments;
+    return held && this.skipOuter(held).kind === k.Identifier ? this.text(held) : undefined;
+  }
+
+  /** The recipe of NOGQL1007 for a reason `unseen` gives. */
+  private unseenRecipe(reason: string): RecipeId<'NOGQL1007'> {
+    if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
+    if (/higher-order component/.test(reason)) return 'render-wrapped';
+    if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
+    if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
+    return 'type-with-fields';
   }
 
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
@@ -18389,7 +18434,8 @@ export class ModuleAnalysis {
       if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}` +
-          (this.unseen(context).endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or pass only the values it needs.'));
+          (this.unseen(context).endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or pass only the values it needs.'),
+          { recipe: this.unseen(context).endsWith('.') ? this.unseenRecipe(this.unseen(context)) : 'pass-only-values' });
       }
       return;
     }
@@ -18675,7 +18721,8 @@ export class ModuleAnalysis {
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
         // A reason that says what to do (a higher-order component) is the whole message.
         (unseen!.endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ' +
-          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`));
+          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`),
+        { recipe: this.unseenRecipe(unseen!) });
       return;
     }
     const properties = this.checker.getPropertiesOfType(type);
@@ -18725,7 +18772,7 @@ export class ModuleAnalysis {
     const where = `"${this.text(target)}" is a property, and reads of a property cannot be followed back to what is assigned to it`;
     if (carried.length && this.facts.carried(expected).length) {
       this.report('error', codes.slotNotTraceable, store.right,
-        `Cannot see what reads the ${carried.join(' | ')} data assigned here: ${where}. ${this.storageHint()}`);
+        `Cannot see what reads the ${carried.join(' | ')} data assigned here: ${where}. ${this.storageHint()}`, { recipe: 'keep-the-id' });
       return;
     }
     this.sink(store.right, expected, where);
@@ -18863,6 +18910,12 @@ export class ModuleAnalysis {
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node)))) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
+      // A spread into an element's props with attributes written after it: what it passes is checked property by
+      // property without those (`spreadPassThrough`), as what they override is not read from it.
+      if (node.parent?.kind === k.JsxSpreadAttribute) {
+        const attributes = (node.parent.parent as Ast.JsxAttributes).properties;
+        if (attributes.slice(attributes.indexOf(node.parent as Ast.JsxSpreadAttribute) + 1).some((other) => other.kind === k.JsxAttribute)) continue;
+      }
       const expected = this.checker.getContextualType(node as Ast.Expression);
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);

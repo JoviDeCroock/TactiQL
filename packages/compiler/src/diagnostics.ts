@@ -423,23 +423,84 @@ const entries = {
   },
   NOGQL1005: {
     title: 'Value in a fragment is not a fragment argument',
-    rule: 'Take the value as a prop',
+    rule: 'Field arguments in a component are literals, its own props, or what every query computes for itself',
     explanation:
       'A function that receives schema data is a fragment. Values it uses in field arguments become fragment arguments: ' +
       'they must be literals, the function\'s own parameters (props), with literal defaults if any, or operators over those ' +
       '(n * 2, big ? 64 : 32) that run none of the program\'s code, so that whoever spreads the fragment can compute them when the query starts.',
     recipes: [
       {
-        id: 'take-value-prop',
+        id: 'take-as-prop',
+        when: 'A field argument is a local or a call of the component',
         title: 'Take the value as a prop',
-        before: 'function Comments({ todo }: { todo: Todo }) {\n  const first = pageSize();\n  return todo.comments({ first });\n}',
-        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first });\n}',
+        before: 'function Comments({ todo }: { todo: Todo }) {\n  const first = pageSize();\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        setup: 'declare function pageSize(): number;\n{{recipe}}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={2} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
       },
       {
-        id: 'give-prop-literal',
+        id: 'literal-default',
+        when: 'The prop\'s default is not a literal (or not one of the argument\'s type)',
         title: 'Give the prop a literal default',
-        before: 'function Comments({ todo, first = PAGE * 2 }: Props)',
-        after: 'function Comments({ todo, first = 10 }: Props)',
+        before: 'function Comments({ todo, first = PAGE * 2 }: { todo: Todo; first?: number }) {',
+        after: 'function Comments({ todo, first = 10 }: { todo: Todo; first?: number }) {',
+        setup: "const PAGE = 5;\n{{recipe}}\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n" +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'compute-in-parent',
+        when: 'The argument is computed from props with a call, or from a prop holding an object',
+        title: 'Compute the value in the parent, and pass the result as a prop',
+        before: 'function Comments({ todo, sizes }: { todo: Todo; sizes: { first: number } }) {\n' +
+          '  return todo.comments({ first: Math.max(sizes.first, 1) }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} sizes={sizes} />;\n}",
+        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n' +
+          '  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const first = Math.max(sizes.first, 1);\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={first} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'unchanged-parameter',
+        when: 'The component assigns to the prop the argument reads',
+        title: 'Read the prop without changing it, and write the change in the argument',
+        before: 'first = first + 1;\nreturn todo.comments({ first }).map((comment) => <p>{comment.body}</p>);',
+        after: 'return todo.comments({ first: first + 1 }).map((comment) => <p>{comment.body}</p>);',
+        setup: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  {{recipe}}\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={2} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'move-into-hook',
+        when: 'The data comes from a hook that starts the query',
+        title: 'Read the field in the hook, with the value as its parameter',
+        before: "function useTodo() {\n  return startQuery().todo({ id: '1' });\n}\nexport function Comments({ first }: { first: number }) {\n  return useTodo()?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}",
+        after: "function useComments(first: number) {\n  return startQuery().todo({ id: '1' })?.comments({ first });\n}\nexport function Comments({ first }: { first: number }) {\n  return useComments(first)?.map((comment) => <p>{comment.body}</p>);\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'definition-argument',
+        when: 'The data comes from a definition (defineQuery)',
+        title: 'Make the value part of the definition\'s argument, and read the field there',
+        before: 'const todoQuery = defineQuery((query, id: string) => query.todo({ id }));\n' +
+          'export function Comments({ id, first }: { id: string; first: number }) {\n  return startQuery(todoQuery, id)?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        after: 'const commentsQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n' +
+          'export function Comments({ id, first }: { id: string; first: number }) {\n  return startQuery(commentsQuery, { id, first })?.map((comment) => <p>{comment.body}</p>);\n}',
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'into-context-value',
+        when: 'The data comes from a context, which every provider\'s query reads',
+        title: 'Read the field where the provided data comes from, and provide the result',
+        before: 'const TodoContext = createContext<Todo | null>(null);\nfunction Comments({ first }: { first: number }) {\n' +
+          '  return useContext(TodoContext)?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <TodoContext value={todo}><Comments first={2} /></TodoContext>;\n}",
+        after: 'const CommentsContext = createContext<readonly Comment[]>([]);\nfunction Comments() {\n' +
+          '  return useContext(CommentsContext).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <CommentsContext value={todo?.comments({ first: 2 }) ?? []}><Comments /></CommentsContext>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.comments', 'Comment.body'],
       },
     ],
   },
@@ -461,7 +522,7 @@ const entries = {
   },
   NOGQL1007: {
     title: 'Cannot see what is passed to a fragment prop, or what reads it',
-    rule: 'Call a callback where it is passed in, instead of keeping it to call later',
+    rule: 'Hand schema data only to code the compiler sees, or type the receiving side with the fields it reads',
     explanation:
       'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
@@ -472,22 +533,79 @@ const entries = {
       'parameter typed with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
       {
-        id: 'call-callback-passed',
-        title: 'Call a callback where it is passed in, instead of keeping it to call later',
-        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)} />;',
-        after: 'return <li onClick={() => onSelect(todo)} />;',
+        id: 'type-with-fields',
+        when: 'Data goes to a function the compiler cannot pick out (a declared function, a function-typed value from a map or a variable)',
+        title: 'Type the parameter with only the fields it reads',
+        before: 'declare function save(todo: Todo): void;',
+        after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
+        setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
       },
       {
-        id: 'pass-object-literal',
-        title: 'Pass an object literal at the call',
-        before: 'const props = { todo };\nrenderItem(props);',
-        after: 'renderItem({ todo });',
+        id: 'call-where-passed',
+        when: 'A callback prop is kept in a ref (or a variable) and called later',
+        title: 'Call the callback where it is passed in, instead of a copy kept for later',
+        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
+        after: 'return <li onClick={() => onSelect(todo)}>{todo.text}</li>;',
+        setup: 'function Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  {{recipe}}\n}\n' +
+          'export function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <Row todo={todo} onSelect={(picked) => console.log(picked.done)} />);\n}',
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'pass-explicitly',
+        when: 'An object the compiler cannot see into is spread into a component\'s props',
+        title: 'Pass the prop explicitly, after the spread',
+        before: '<Item {...getProps()} />',
+        after: '<Item {...getProps()} todo={todo} />',
+        setup: 'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\ndeclare function getProps(): { todo: Todo; className: string };\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'keep-the-id',
+        when: 'Data is assigned to a property of an object kept elsewhere',
+        title: 'Keep the id, and look the object up in the current data',
+        before: 'selection.todo = todo;',
+        after: 'selection.todoId = todo.id;',
+        setup: 'const selection: { todo?: Todo; todoId?: string } = {};\n' +
+          "export function Page() {\n  const todo = startQuery().todos({ limit: 3 })[0]!;\n  {{recipe}}\n  return <li>{todo.text}</li>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'render-wrapped',
+        when: 'Data is passed to what a higher-order component returns, which the compiler cannot see through',
+        title: 'Render the wrapped component where the data is passed to it',
+        before: 'const Themed = withTheme(Item);\nfunction Page() {\n  return <Themed todo={todo} />;\n}',
+        after: 'function Page() {\n  return <Theme><Item todo={todo} /></Theme>;\n}',
+        setup: 'declare function withTheme<P>(component: (props: P) => JSX.Element): (props: P & { theme?: string }) => JSX.Element;\n' +
+          'declare function Theme(props: { children: unknown }): JSX.Element;\n' +
+          'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\n' +
+          "const todo = startQuery().todo({ id: '1' })!;\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'destructure-run',
+        when: 'Data is passed to a useAction() run function the compiler cannot follow back to its call',
+        title: 'Destructure run where useAction() is called, and call it from there',
+        before: 'const chosen = pick([run]);\nreturn todo && <button onClick={() => chosen(todo)}>{todo.text}</button>;',
+        after: 'return todo && <button onClick={() => run(todo)}>{todo.text}</button>;',
+        setup: 'declare const pick: <T>(list: T[]) => T;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  const [run] = useAction(async (picked: Todo) => picked.done);\n  {{recipe}}\n}",
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'narrow-with-typeof',
+        when: 'Data is passed to a type guard',
+        title: 'Narrow the value with typeof, which the compiler follows',
+        before: 'if (isSession(value)) return value.viewer;',
+        after: "if (typeof value === 'object') return value.viewer;",
       },
       {
         id: 'pass-only-values',
-        title: 'Pass only the values code out of sight needs',
-        before: 'declare function save(todo: Todo): void;\nsave(todo);',
-        after: 'declare function save(todo: { id: string; text: string }): void;\nsave({ id: todo.id, text: todo.text });',
+        when: 'Data is passed where the callee declares no parameter for it',
+        title: 'Pass only the values the code out of sight needs',
+        before: 'track(todo);',
+        after: 'track({ id: todo.id, text: todo.text });',
       },
     ],
   },
