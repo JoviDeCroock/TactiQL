@@ -1254,8 +1254,22 @@ describe('a response requested before a mutation settled', () => {
     optimistic: { keys: { Todo: ['id'] } },
   };
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+  /**
+   * A response whose body arrives a while after its headers, as over a real network (the
+   * Next.js server's requests to its own route): urql delivers the answer once it is all in.
+   */
+  const bodyLater = (response: Response) =>
+    new Response(new ReadableStream({
+      async start(controller) {
+        const text = await response.text();
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }), { headers: response.headers });
   /** The first query is held until `release()`; the server answers it with the state it had when it arrived. */
-  const setup = (cache: () => Exchange) => {
+  const setup = (cache: () => Exchange, slowBodies = false) => {
+    const answer = (response: Response) => (slowBodies ? bodyLater(response) : response);
     const server = { queries: 0, archived: false, release: () => {} };
     const first = new Promise<void>((resolve) => (server.release = resolve));
     const todo = (done: boolean) => ({ __typename: 'Todo', id: 't1', done });
@@ -1266,19 +1280,20 @@ describe('a response requested before a mutation settled', () => {
       fetch: async (_url, init) => {
         if (JSON.parse(String(init?.body)).operationName === toggle.name) {
           server.archived = true;
-          return Response.json({ data: { toggleTodo: todo(server.archived) } });
+          return answer(Response.json({ data: { toggleTodo: todo(server.archived) } }));
         }
         const snapshot = todo(server.archived);
         if (++server.queries === 1) await first;
-        return Response.json({ data: { todo: snapshot } });
+        return answer(Response.json({ data: { todo: snapshot } }));
       },
     });
     const mutate = () => api.mutation(toggle, 'toggleTodo', {}, { optimistic: { id: 't1', done: true }, refetch: false });
     return { server, api, mutate };
   };
 
-  it.each(caches)('api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache) => {
-    const { server, api } = setup(cache);
+  it.each([...caches.map(([name, cache]) => [name, cache, false] as const), ...caches.map(([name, cache]) => [`${name}, bodies after their headers`, cache, true] as const)])(
+    'api.fetch after a mutation settled asks once: its request went out after it (%s)', async (_name, cache, slowBodies) => {
+    const { server, api } = setup(cache, slowBodies);
     server.release();
     expect(((await api.fetch(pending)) as Todo).done).toBe(false);
     await api.mutation(toggle, 'toggleTodo', {}, { refetch: false });

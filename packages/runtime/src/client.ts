@@ -851,13 +851,13 @@ export function connect(client: Client | ConnectOptions): Api {
     const sent = sentVariables(variables);
     const query = toDocument(artifact);
     const { key } = createRequest(query, variables);
-    const patchesBefore = optimism.patches(client);
     let result = carried(client, await firstResult(because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal));
     optimism.fetched(client, key, result);
-    // A mutation (or event) that changed one of its types settled while it was on its way:
-    // the answer may be older than that result, so the network is asked once more, as a view
-    // would. One that settled before the request went out is in its answer.
-    if (!result.error && optimism.patches(client) !== patchesBefore && optimism.outdated(client, key, artifact.typenames)) {
+    // Requested before a mutation (or event) that changed one of its types settled, or
+    // answered with an older request's response (a normalized cache hands it to the latest
+    // operation of the key): older than that result, so the network is asked once more, as a
+    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts).
+    if (!result.error && optimism.outdated(client, key, artifact.typenames)) {
       result = carried(client, await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal));
       optimism.fetched(client, key, result);
     }
