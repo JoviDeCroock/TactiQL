@@ -704,7 +704,7 @@ describe('nogql init', () => {
       "scalars: { DateTime: 'string' }.";
     expect(result.stdout).toContain(hint);
     const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
-    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\n${hint}\n`);
+    expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\nUp to date: src/graphql.testing.ts\n${hint}\n`);
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).not.toContain('signals');
   });
 
@@ -758,7 +758,7 @@ describe('graphql.cache.ts', () => {
     const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
     const check = run('--check', '--json');
     expect(check.status).toBe(1);
-    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts'], changed: false });
+    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts'], changed: false });
     expect(existsSync(join(dir, 'src', 'graphql.cache.ts'))).toBe(false);
     const write = run();
     expect(write.status).toBe(0);

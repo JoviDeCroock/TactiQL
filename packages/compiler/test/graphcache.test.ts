@@ -150,21 +150,22 @@ describe('when graphql.cache.ts is written', () => {
     const plain = project({ 'package.json': JSON.stringify({ dependencies: {} }), 'schema.graphql': sdl });
     const files = (root: string, graphcache?: boolean | 'schema') =>
       generatedFiles(resolveConfig({ root, schema: 'schema.graphql', ...(graphcache === undefined ? {} : { graphcache }) })).map((file) => file.path.slice(root.length));
-    expect(files(using)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts']);
-    expect(files(plain)).toEqual(['/src/graphql.ts']);
-    expect(files(plain, true)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts']);
-    expect(files(using, false)).toEqual(['/src/graphql.ts']);
+    // graphql.testing.ts (mockClient) is written for every project on @nogql/runtime.
+    expect(files(using)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
+    expect(files(plain)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);
+    expect(files(plain, true)).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
+    expect(files(using, false)).toEqual(['/src/graphql.ts', '/src/graphql.testing.ts']);
   });
 
   it('is kept current with the generated module, and stale files are found (codegen --check)', () => {
     const root = project({ 'package.json': '{}', 'schema.graphql': sdl });
     const config = resolveConfig({ root, schema: 'schema.graphql', graphcache: true });
-    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts']);
+    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
     expect(writeSchemaModule(config)).toBe(true);
     expect(staleGeneratedFiles(config)).toEqual([]);
     expect(writeSchemaModule(config)).toBe(false);
     writeFileSync(join(root, 'schema.graphql'), `${sdl} type B { id: ID! } union U = A | B`);
-    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts']);
+    expect(staleGeneratedFiles(config).map((path) => path.slice(root.length))).toEqual(['/src/graphql.ts', '/src/graphql.cache.ts', '/src/graphql.testing.ts']);
     writeSchemaModule(config);
     expect(readFileSync(join(root, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
   });
