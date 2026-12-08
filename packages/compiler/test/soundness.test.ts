@@ -582,6 +582,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('mapCopy.ts', 'SetOnCopy')).value).toEqual(['1', '2', '3']);
     expect((await run('mapCopy.ts', 'FillTemporary')).value).toEqual(texts);
     expect((await run('mapCopy.ts', 'FillLet')).value).toEqual([texts, 0]);
+    // A list set on the copy only: the original's reads are not selected on it.
+    expect((await run('mapCopy.ts', 'SetOnCopyOnly')).value).toEqual([texts, []]);
+    const document = documents('mapCopy.ts').mapCopy_SetOnCopyOnlyQuery!;
+    expect(document).toContain('viewer {\n    __typename\n    todos {\n      __typename\n      id\n    }\n  }');
   });
 
   it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {

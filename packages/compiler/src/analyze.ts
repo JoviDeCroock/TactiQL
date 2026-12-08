@@ -12645,7 +12645,13 @@ export class ModuleAnalysis {
         const declaration = this.declarationOf(node);
         if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
         const variable = declaration as Ast.VariableDeclaration;
-        return !!variable.initializer && this.isConstName(variable.name) && this.madeHere(variable.initializer, depth + 1);
+        if (!variable.initializer || !this.isConstName(variable.name)) return false;
+        // A collection made empty that nothing is put into or handed on from (`new Map<string, Todo[]>()`, copied by `new Map(empty)`).
+        const initializer = this.skipOuter(variable.initializer);
+        if (initializer.kind === k.NewExpression && this.isEmptyContainer(initializer) && variable.name.kind === k.Identifier) {
+          return this.fillsOf(variable.name as Ast.Identifier, (variable.name as Ast.Identifier).text, undefined, true) === undefined;
+        }
+        return this.madeHere(variable.initializer, depth + 1);
       }
       case k.ArrayLiteralExpression:
         return (node as Ast.ArrayLiteralExpression).elements.every((element) =>
@@ -12861,6 +12867,13 @@ export class ModuleAnalysis {
         const symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
         const declarations = symbol?.declarations ?? [];
         if (!declarations.length || !declarations.every((declaration) => isExternalPath(declaration.path))) return EMPTY;
+        // A copy of a collection made empty here that nothing is put into or handed on from (`new Map(empty)`): empty too.
+        // (What is put into the copy itself is the copy's: see `fillsOf`.)
+        const copied = this.isContainer(construct) && construct.arguments?.length === 1 ? this.skipOuter(construct.arguments[0]!) : undefined;
+        const held = copied?.kind === k.Identifier ? this.declarationOf(copied) : undefined;
+        if (held?.kind === k.VariableDeclaration && held.getSourceFile().fileName === this.file && (held as Ast.VariableDeclaration).name.kind === k.Identifier &&
+            (held as Ast.VariableDeclaration).initializer && this.isEmptyContainer(this.skipOuter((held as Ast.VariableDeclaration).initializer!)) &&
+            this.fillsOf((held as Ast.VariableDeclaration).name as Ast.Identifier, this.text(copied!), undefined, true) === undefined) return EMPTY;
         return this.libraryResult(construct, undefined);
       }
       case k.AsExpression:
@@ -15353,7 +15366,9 @@ export class ModuleAnalysis {
       // A Map's keys and values both: `[...map]` hands out pairs of them.
       else if (method === 'set') filled.push(...args.slice(0, 2));
     };
-    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number) => {
+    // `shared`: a copy of it (`new Map(groups)`), which shares the lists in it but not itself: what is put into those
+    // lists counts, and what is put into the copy itself (`copy.set(key, other)`) is the copy's alone.
+    const scan = (binding: Ast.Node, owner: Sync.Symbol, depth: number, shared = false) => {
       for (const handle of this.checker.getReferencesToSymbolInFile(this.file, owner)) {
         const reference = handle.resolve();
         if (!reference || same(reference, binding)) continue;
@@ -15374,7 +15389,7 @@ export class ModuleAnalysis {
             continue;
           }
         }
-        use(node, depth);
+        use(node, depth, shared);
       }
     };
     // A list in it, or taken out of it, is the container's own: what is put into it is put into the container.
@@ -15390,7 +15405,7 @@ export class ModuleAnalysis {
         }
       } else use(node, depth + 1);
     };
-    const use = (start: Ast.Node, depth: number): void => {
+    const use = (start: Ast.Node, depth: number, shared = false): void => {
       let node = start;
       if (!member) {
         // A list in it (`m.get(key)!.push(todo)`, `(rec[key] ??= []).push(todo)`, `const list = rec[key] ?? (rec[key] = [])`):
@@ -15418,6 +15433,7 @@ export class ModuleAnalysis {
       const parent = node.parent;
       if (!parent) return;
       if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+        if (shared) return;
         // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
         const outer = parent.parent;
         if (!member && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken && this.isRecordType(this.typeAt(node))) {
@@ -15435,7 +15451,7 @@ export class ModuleAnalysis {
       if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
         // `list[i] = todo` puts it in; `list[0]` reads.
         const outer = parent.parent;
-        if (outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
+        if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
         return;
       }
       // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
@@ -15470,19 +15486,19 @@ export class ModuleAnalysis {
         // Another name for it (`const out = list`): what goes through that name counts too.
         const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
         if (alias && depth < 8) {
-          scan(declared, alias, depth + 1);
+          scan(declared, alias, depth + 1, shared);
           return;
         }
       }
       // A copy (`const copy = new Map(groups)`, `new Map(groups).get(key)!.push(todo)`) holds the same lists: what is put
-      // into them through it is put into these. It is followed as this is (what is put into the copy itself counts too, which only adds).
+      // into them through it is put into these. What is put into the copy itself (`copy.set(key, other)`) is not (see `shared`).
       if (!member && parent.kind === k.NewExpression && this.isContainer(parent) && same((parent as Ast.NewExpression).arguments?.[0], node) && depth < 8) {
         // Held in a `let` too: what it holds later only adds.
         const copy = unwrap(parent);
         const declared = copy.parent?.kind === k.VariableDeclaration && same((copy.parent as Ast.VariableDeclaration).initializer, copy) ? (copy.parent as Ast.VariableDeclaration).name : undefined;
         const alias = declared?.kind === k.Identifier ? this.checker.getSymbolAtLocation(declared) : undefined;
-        if (alias) scan(declared!, alias, depth + 1);
-        else use(copy, depth + 1);
+        if (alias) scan(declared!, alias, depth + 1, true);
+        else use(copy, depth + 1, true);
         return;
       }
       if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
