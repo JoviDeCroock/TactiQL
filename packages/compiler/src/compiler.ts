@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { Kind, parse, print, type SelectionNode } from 'graphql';
 import MagicString, { type SourceMap } from 'magic-string';
@@ -1186,8 +1187,8 @@ export class Compiler implements AnalysisHost {
    * imports of values or types (a constant's literal type, a type alias, an overload) and on
    * every file that declares something without being imported (a script, `declare global`,
    * `declare module`). So the files are the import closures of the module and of every
-   * module whose analysis it used, the global files, the schema, the generated module and
-   * the tsconfig. With `serverComponents`, a module that
+   * module whose analysis it used, the global files, the schema, the generated module, the
+   * config and the tsconfig with what it extends. With `serverComponents`, a module that
    * calls a hook also depends on the modules importing it: whether one of them is a server
    * module decides whether the call is an error (NOGQL1185).
    *
@@ -1224,10 +1225,10 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The files besides the sources that every module's output depends on: the schema, the
-   * generated module and the tsconfig.
+   * generated module, the tsconfig and the files it extends.
    */
   configFiles(): string[] {
-    return [...new Set<string>([...this.config.schema, this.config.output, this.config.tsconfig])];
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles()])];
   }
 
   /**
@@ -1239,6 +1240,38 @@ export class Compiler implements AnalysisHost {
     return [...new Set(names)].map((name) => join(this.config.root, 'node_modules', name)).filter((directory) => !existsSync(directory));
   }
 
+  /**
+   * The tsconfig and the files that make it what it is: those it `extends` (a path, or a
+   * package in `node_modules`), and those of the projects it `references`, followed through
+   * theirs. A change of any is a change of the project's options and files.
+   */
+  tsconfigFiles(): string[] {
+    const out: string[] = [];
+    const queue = [this.config.tsconfig];
+    while (queue.length) {
+      const file = queue.shift()!;
+      if (out.includes(file)) continue;
+      out.push(file);
+      let raw: { extends?: unknown; references?: unknown } | undefined;
+      try {
+        raw = this.api.parseConfigFile(file).raw as typeof raw;
+      } catch {
+        continue;
+      }
+      const bases = typeof raw?.extends === 'string' ? [raw.extends] : Array.isArray(raw?.extends) ? raw.extends.filter((base): base is string => typeof base === 'string') : [];
+      for (const base of bases) {
+        const found = resolveTsconfig(file, base);
+        if (found) queue.push(found);
+      }
+      for (const reference of Array.isArray(raw?.references) ? raw.references : []) {
+        const path = (reference as { path?: unknown } | null)?.path;
+        if (typeof path !== 'string') continue;
+        const target = resolve(dirname(file), path);
+        queue.push(/\.json$/.test(target) ? target : join(target, 'tsconfig.json'));
+      }
+    }
+    return out;
+  }
 
   /** The files these files reach through imports, themselves included. */
   reachedFrom(files: readonly string[]): Set<string> {
@@ -1885,5 +1918,33 @@ export class Compiler implements AnalysisHost {
       }
     }
     return [...out];
+  }
+}
+
+/**
+ * The file a tsconfig's `extends` names, as TypeScript finds it: a path (`.json` may be left
+ * out), or a package's file or its `tsconfig.json`, looked up from the tsconfig's directory.
+ * Undefined when there is none (yet): the tsconfig itself is a dependency, and so is
+ * `node_modules` through it.
+ */
+function resolveTsconfig(from: string, base: string): string | undefined {
+  if (base.startsWith('.') || base.startsWith('/') || /^[A-Za-z]:[\\/]/.test(base)) {
+    const path = resolve(dirname(from), base);
+    return [path, `${path}.json`].find((candidate) => existsSync(candidate) && !isDirectory(candidate));
+  }
+  const require = createRequire(from);
+  for (const candidate of [base, `${base}.json`, `${base}/tsconfig.json`]) {
+    try {
+      return require.resolve(candidate);
+    } catch {}
+  }
+  return undefined;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
   }
 }

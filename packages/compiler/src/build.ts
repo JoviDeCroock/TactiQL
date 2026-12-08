@@ -111,7 +111,7 @@ export class BuildSession {
     this.operations.clear();
     this.seen.clear();
     this.prepared.clear();
-    for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
+    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles()]) this.remember(file);
     this.missing = this.compiler.missingPackages();
   }
 
@@ -212,6 +212,10 @@ export class BuildSession {
     for (const file of membership.deleted) if (!known.has(file)) changes.push({ file, event: 'delete' });
     if (!changes.length) return [];
     this.prepared.clear();
+    // The tsconfig, what it extends and the projects it references: a change of any is one
+    // of the project's options or files, which the checker reads from the tsconfig.
+    const tsconfigs = new Set(compiler.tsconfigFiles());
+    const options = changes.some((change) => tsconfigs.has(change.file));
     const created: string[] = [];
     const updated: string[] = [];
     const deleted: string[] = [];
@@ -226,8 +230,9 @@ export class BuildSession {
       if (this.config.schema.includes(file)) schema = true;
       // The checker only looks at files it was told about: a new file is otherwise
       // served uncompiled until the next restart.
-      else if (SOURCE.test(file) || file === this.config.tsconfig) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
+      else if (SOURCE.test(file) || tsconfigs.has(file)) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
     }
+    if (options && !updated.includes(this.config.tsconfig)) updated.push(this.config.tsconfig);
     // A package that appears: the checker is told of its files, as created.
     const packages = changes.filter((change) => change.event !== 'delete' && this.missing.includes(change.file)).map((change) => change.file);
     for (const directory of packages) created.push(...packageFiles(directory));
@@ -240,9 +245,11 @@ export class BuildSession {
     for (const file of compiler.reachedFrom([...updated, ...created].filter((file) => SOURCE.test(file)))) reached.add(file);
     // A file that appears or disappears can change what any import resolves to (the
     // module an import named before it existed, an index file, a declaration file next to
-    // a script).
-    const everything = created.length > 0 || deleted.length > 0;
+    // a script); a tsconfig what every module is compiled with.
+    const everything = created.length > 0 || deleted.length > 0 || options;
     this.missing = compiler.missingPackages();
+    // What it extends now.
+    if (options) for (const file of compiler.tsconfigFiles()) if (!this.seen.has(file)) this.remember(file);
     return this.affected(changes.map((change) => change.file), { reached, everything });
   }
 

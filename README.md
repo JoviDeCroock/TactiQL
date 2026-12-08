@@ -181,8 +181,9 @@ of field names. So the output of a module depends on:
   writers its operations hold (a new caller of a hook is one), and with
   `mutationResults: 'shared'` (the default) every module of the project: a mutation's
   document holds what any query selects on the types it returns;
-- the schema, the generated module and the tsconfig (which says what the project's files
-  are and how imports resolve);
+- the schema, the generated module, the tsconfig with what it `extends` (packages in
+  `node_modules` included) and the projects it `references` (which say what the
+  project's files are and how imports resolve);
 - what any import resolves to: a file created or deleted (an import saved before its
   file, an `index.ts` or a `.d.ts` that appears, a file earlier in the resolution order)
   and a package that appears in `node_modules` are changes of every module.

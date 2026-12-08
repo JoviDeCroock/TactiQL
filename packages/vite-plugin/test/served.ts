@@ -727,6 +727,44 @@ export const scenarios: Scenario[] = [
       ['RowFields picks status too', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'")],
     ],
   },
+  // V-5: the tsconfig it extends.
+  {
+    name: 'paths in the tsconfig the project extends',
+    tools: ['vite', 'esbuild'],
+    steps: [
+      ['the base maps @w/* to widgets/g0, and List0 imports @w/W0', (root) => {
+        replace(root, 'tsconfig.base.json', '"noEmit": true,', '"noEmit": true,\n    "paths": { "@w/*": ["./src/widgets/g0/*"] },');
+        replace(root, 'src/lists/List0.tsx', "from '../widgets/g0/W0'", "from '@w/W0'");
+        write(root, 'src/widgets/alt/W0.tsx', "import type { Todo } from '../../graphql';\n\nexport function W0({ todo }: { todo: Todo }) {\n  return <span>{todo.archived ? 'a' : todo.due}</span>;\n}\n");
+      }],
+      ['the base maps @w/* to widgets/alt instead', (root) => replace(root, 'tsconfig.base.json', './src/widgets/g0/*', './src/widgets/alt/*')],
+    ],
+  },
+  {
+    name: 'include in the tsconfig the project extends: a module enters and leaves',
+    steps: [
+      ['include moves to the base', (root) => {
+        write(root, 'tsconfig.json', JSON.stringify({ extends: './tsconfig.base.json' }, null, 2) + '\n');
+        replace(root, 'tsconfig.base.json', '  "compilerOptions"', '  "include": ["src"],\n  "compilerOptions"');
+        write(root, 'extra/Tag.tsx', "import { startQuery } from '../src/graphql';\nimport { todoById } from '../src/queries';\n\nexport function Tag() {\n  return <i>{startQuery(todoById, 't1')?.tags.join()}</i>;\n}\n");
+      }, { same: true }],
+      ['the base includes extra/ (Tag reads the definition)', (root) => replace(root, 'tsconfig.base.json', '"include": ["src"]', '"include": ["src", "extra"]')],
+      ['and no longer: Tag leaves the project, its file stays', (root) => replace(root, 'tsconfig.base.json', '"include": ["src", "extra"]', '"include": ["src"]')],
+    ],
+  },
+  {
+    name: 'a base tsconfig in node_modules',
+    steps: [
+      ['the project extends @acme/tsconfig/base.json', (root) => {
+        write(root, 'node_modules/@acme/tsconfig/package.json', JSON.stringify({ name: '@acme/tsconfig', version: '1.0.0' }) + '\n');
+        write(root, 'node_modules/@acme/tsconfig/base.json', read(root, 'tsconfig.base.json'));
+        write(root, 'tsconfig.json', JSON.stringify({ extends: '@acme/tsconfig/base.json', include: ['src'] }, null, 2) + '\n');
+      }, { same: true }],
+      ['List0 imports W0 as @w/W0, which nothing maps yet', (root) => replace(root, 'src/lists/List0.tsx', "from '../widgets/g0/W0'", "from '@w/W0'")],
+      ['the base in node_modules maps @w/* (from the project directory)', (root) =>
+        replace(root, 'node_modules/@acme/tsconfig/base.json', '"noEmit": true,', '"noEmit": true,\n    "paths": { "@w/*": ["${configDir}/src/widgets/g0/*"] },')],
+    ],
+  },
   // V-1: a package that appears.
   {
     name: 'a package that appears in node_modules',
