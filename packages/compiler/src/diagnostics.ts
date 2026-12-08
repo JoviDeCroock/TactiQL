@@ -1364,7 +1364,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
       'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
       'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
-      'forwardRef(A), createElement(A), and what a library function is handed (items.map(Row)). Not followed: a component ' +
+      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
+      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
       'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {

@@ -2176,7 +2176,9 @@ fragment Author_todo on Todo { author { id name } id }
   values on the way: `tabs.a` and `tabs[key]` of a constant object, `cond ? A : B`, a
   component passed as a prop or an argument and rendered where it is received, what a
   higher-order function returns or renders, `memo(A)`, `forwardRef(A)`, `createElement(A)`,
-  what a library function is handed: `items.map(Row)`), with no `'use client'` module on
+  what a library function is handed: `items.map(Row)`; and lazy loading: `await
+  import('./A')`, `lazy(() => import('./A'))`, `dynamic(() => import('./A'))` render the
+  module's export on the server, `dynamic(..., { ssr: false })` does not), with no `'use client'` module on
   the way; the error names where it is called or rendered. Not followed: a component kept
   where only the run decides (a `let` assigned later, an array or a `Map` filled at run
   time); React's own error reports that one when the page renders. A

@@ -81,7 +81,7 @@ interface Use {
 }
 
 /** Library functions that render what they are handed: `memo(A)`, `forwardRef(A)`, `createElement(A)`. */
-const RENDERS = new Set(['memo', 'forwardRef', 'createElement', 'cloneElement']);
+const RENDERS = new Set(['memo', 'forwardRef', 'createElement', 'lazy', 'dynamic', 'cloneElement']);
 
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
 type Unit = Ast.Node;
@@ -99,6 +99,8 @@ export class ServerGraph {
   private modules: Map<string, ModuleInfo> | undefined;
   /** Server modules, each with the import that reached it first (none for a root). */
   private server: Map<string, { file: string; node: Ast.Node } | null> | undefined;
+  /** The project module each `import('./x')` loads, by the key of its specifier (see `keyOf`). */
+  private loads = new Map<string, string>();
   /** The roots of the server modules, with what makes each one a root. */
   private roots: Map<string, RootKind> | undefined;
   /** The functions and top-level declarations the server runs, each with what reached it first, or the kind of root that runs it. */
@@ -130,7 +132,7 @@ export class ServerGraph {
     // The build directory holds what the framework writes (Next.js's type file per route imports the page): no module of the app.
     const next = this.host.config.next;
     const files = this.host.sourceFiles().filter((file) => !next || !inBuildDirectory(next, file));
-    const specifiers: { file: string; node: Ast.Node; star?: boolean }[] = [];
+    const specifiers: { file: string; node: Ast.Node; star?: boolean; load?: boolean }[] = [];
     const modules = new Map<string, ModuleInfo>();
     for (const file of files) {
       const sourceFile = this.host.sourceFileOf(file);
@@ -147,10 +149,10 @@ export class ServerGraph {
           if (declaration.moduleSpecifier && !declaration.isTypeOnly) specifiers.push({ file: sourceFile.fileName, node: declaration.moduleSpecifier, star: !declaration.exportClause });
           return;
         }
-        // `import('./Chart')`: loaded from here, on this side.
+        // `import('./Chart')`: loaded from here, on this side (not `dynamic(() => import('./Chart'), { ssr: false })`, in the browser only).
         if (node.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.ImportKeyword) {
           const [argument] = (node as Ast.CallExpression).arguments;
-          if (argument && argument.kind === k.StringLiteral) specifiers.push({ file: sourceFile.fileName, node: argument });
+          if (argument && argument.kind === k.StringLiteral) specifiers.push({ file: sourceFile.fileName, node: argument, load: !this.loadedInBrowser(node) });
         }
         node.forEachChild(visit);
       };
@@ -160,11 +162,24 @@ export class ServerGraph {
     specifiers.forEach((specifier, index) => {
       const target = symbols[index]?.declarations?.[0]?.resolve()?.getSourceFile().fileName;
       if (!target || !modules.has(target)) return;
+      if (specifier.load !== undefined) {
+        this.loads.set(this.keyOf(specifier.node), target);
+        if (!specifier.load) return;
+      }
       modules.get(specifier.file)!.imports.push({ file: target, node: specifier.node });
       if (specifier.star) modules.get(specifier.file)!.stars.push(target);
     });
     this.modules = modules;
     return modules;
+  }
+
+  /** An `import()` in a loader with `{ ssr: false }` (`next/dynamic`): the browser loads the module, the server does not. */
+  private loadedInBrowser(load: Ast.Node): boolean {
+    let at: Ast.Node | undefined = load.parent;
+    // `() => import('./x')`, `() => import('./x').then((mod) => mod.X)`, with a block body or not.
+    while (at && at.kind !== this.kind.ArrowFunction && at.kind !== this.kind.FunctionExpression && at.kind !== this.kind.SourceFile) at = at.parent;
+    const call = at?.parent;
+    return !!call && call.kind === this.kind.CallExpression && (call as Ast.CallExpression).arguments.some((argument) => this.isBrowserOnly(argument));
   }
 
   /** An import of types only, which the module does not load. */
@@ -248,8 +263,8 @@ export class ServerGraph {
    * top-level code of every server module), and follow what that code calls and renders:
    * project functions by name, and the values that name them on the way (`const Tab =
    * tabs.a`, `cond ? A : B`, a component passed as a prop or an argument and rendered where
-   * it is received, what a higher-order function returns, `memo(A)`, `createElement(A)`).
-   * What a library function is handed
+   * it is received, what a higher-order function returns, `memo(A)`, `createElement(A)`,
+   * `lazy(() => import('./A'))`, `await import('./A')`). What a library function is handed
    * (`items.map(Row)`) counts as called. Not followed: values kept where only the run
    * decides (a `let` assigned later, an array, a Map, a function's mutable state).
    */
@@ -326,6 +341,12 @@ export class ServerGraph {
           return;
         case k.CallExpression: {
           const call = node as Ast.CallExpression;
+          const target = this.loadOf(call);
+          // `await import('./Tabs')`: the module, whose export is taken.
+          if (target) {
+            if (path.length && path[0] !== '*') exportOf(target, path[0]!, { ...use, path: path.slice(1) });
+            return;
+          }
           // What the call returns: the callee's returned values (a higher-order function), or what a library makes of its arguments.
           value(call.expression, { ...use, site: call, result: true });
           return;
@@ -353,13 +374,20 @@ export class ServerGraph {
       }
     };
 
-    /** A call of something outside the project (or only declared): what it is handed runs. */
+    /** A call of something outside the project (or only declared): what it is handed runs, a module it loads is rendered. */
     const library = (use: Use) => {
       if (!use.site || use.site.kind !== k.CallExpression) return;
       const call = use.site as Ast.CallExpression;
       const callee = this.calleeName(call.expression);
       const renders = callee !== undefined && RENDERS.has(callee);
+      // `dynamic(() => import('./Chart'), { ssr: false })` loads it in the browser only.
+      const browserOnly = call.arguments.some((argument) => this.isBrowserOnly(argument));
       for (const argument of call.arguments) {
+        const loaded = this.loaderOf(argument);
+        if (loaded) {
+          if (!browserOnly) exportOf(loaded.file, loaded.name, { how: 'rendered', file: use.file, at: argument });
+          continue;
+        }
         value(argument, { how: renders ? 'rendered' : 'called', file: use.file, at: this.atOf(argument) });
       }
     };
@@ -396,6 +424,27 @@ export class ServerGraph {
         const expression = (jsx.initializer as Ast.JsxExpression).expression;
         if (expression) value(expression, { ...entry.use, path: rest });
       }
+    };
+
+    /** The export of a module (`default` or a name), as a module that loads it takes it. */
+    const exportOf = (file: string, name: string, use: Use) => {
+      const info = project.get(file);
+      const sourceFile = this.host.sourceFileOf(file);
+      if (!info || info.directive === 'use client' || !sourceFile || !once(`e|${file}|${name}|${useKey(use)}`)) return;
+      for (const statement of sourceFile.statements) {
+        if (statement.kind === k.ExportAssignment) {
+          if (name === 'default') value((statement as Ast.ExportAssignment).expression, use);
+        } else if (statement.kind === k.ExportDeclaration) {
+          const clause = (statement as Ast.ExportDeclaration).exportClause;
+          if (!clause || clause.kind !== k.NamedExports || (statement as Ast.ExportDeclaration).isTypeOnly) continue;
+          for (const element of (clause as Ast.NamedExports).elements) if (this.propertyName(element.name) === name) pending.push({ node: element.name, use });
+        } else if (this.isExported(statement)) {
+          for (const unit of this.unitsOf(statement)) {
+            if (name === 'default' ? this.isDefault(statement) : !this.isDefault(statement) && this.nameOf(unit) === name) declared(unit, use);
+          }
+        }
+      }
+      if (name !== 'default') for (const target of info.stars) exportOf(target, name, use);
     };
 
     /** What a declaration the server calls, renders or takes a member of makes run. */
@@ -589,6 +638,45 @@ export class ServerGraph {
     };
     body.forEachChild(visit);
     return out;
+  }
+
+  /** The module an `import('./x')` call loads, if it is a project module. */
+  private loadOf(call: Ast.Node): string | undefined {
+    if (call.kind !== this.kind.CallExpression || (call as Ast.CallExpression).expression.kind !== this.kind.ImportKeyword) return undefined;
+    const [argument] = (call as Ast.CallExpression).arguments;
+    return argument && this.loads.get(this.keyOf(argument));
+  }
+
+  /**
+   * A loader handed to `lazy()` or `dynamic()`: `() => import('./Chart')` (its default
+   * export), or `() => import('./Chart').then((mod) => mod.Chart)` (that export).
+   */
+  private loaderOf(argument: Ast.Node): { file: string; name: string } | undefined {
+    const k = this.kind;
+    if (argument.kind !== k.ArrowFunction && argument.kind !== k.FunctionExpression) return undefined;
+    const [returned] = this.returnsOf(argument);
+    if (!returned) return undefined;
+    const body = this.unwrap(returned);
+    const direct = this.loadOf(body);
+    if (direct) return { file: direct, name: 'default' };
+    if (body.kind !== k.CallExpression) return undefined;
+    const call = body as Ast.CallExpression;
+    if (call.expression.kind !== k.PropertyAccessExpression || (call.expression as Ast.PropertyAccessExpression).name.text !== 'then') return undefined;
+    const file = this.loadOf(this.unwrap((call.expression as Ast.PropertyAccessExpression).expression));
+    const [pick] = call.arguments;
+    const [picked] = pick ? this.returnsOf(pick) : [];
+    if (!file || !picked) return undefined;
+    const member = this.unwrap(picked);
+    return member.kind === k.PropertyAccessExpression ? { file, name: (member as Ast.PropertyAccessExpression).name.text } : undefined;
+  }
+
+  /** `{ ssr: false }`, the option of `next/dynamic` that loads a component in the browser only. */
+  private isBrowserOnly(argument: Ast.Node): boolean {
+    const k = this.kind;
+    if (argument.kind !== k.ObjectLiteralExpression) return false;
+    return (argument as Ast.ObjectLiteralExpression).properties.some((property) =>
+      property.kind === k.PropertyAssignment && this.propertyName(property.name!) === 'ssr' &&
+      (property as Ast.PropertyAssignment).initializer.kind === k.FalseKeyword);
   }
 
   /** The text of a property or binding name (`a`, `'a'`, `0`); none for a computed one. */

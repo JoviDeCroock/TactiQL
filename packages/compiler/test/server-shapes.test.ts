@@ -41,9 +41,6 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** Cases whose shape is not followed yet: no NOGQL1185 for them (each item that follows one takes it out). */
-const PENDING = new Set<string>(['c05', 'c06', 'c11', 'c57']); // lazy loading
-
 /** The NOGQL1185 of each case, as `file:line` under `src/`. */
 function flaggedByCase(diagnostics: readonly Diagnostic[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
@@ -67,7 +64,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a Next.js server runs, 
   it('reports each hook the server runs, and none it does not', () => {
     const { diagnostics } = compiler.check();
     expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'NOGQL1185').map((diagnostic) => `${diagnostic.code} ${diagnostic.file}: ${diagnostic.message}`)).toEqual([]);
-    const expected = Object.fromEntries(shapes.map((shape) => [shape.id, PENDING.has(shape.id) ? [] : [...shape.flagged].sort()]));
+    const expected = Object.fromEntries(shapes.map((shape) => [shape.id, [...shape.flagged].sort()]));
     expect(flaggedByCase(diagnostics)).toEqual(expected);
   });
 
