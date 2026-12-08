@@ -455,6 +455,8 @@ export class Compiler implements AnalysisHost {
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
+  /** Per snapshot: the tsconfig and the files that make it what it is (see `tsconfigFiles`). */
+  private tsconfigs: string[] | undefined;
   /** The `ServerGraph.signatures` of the last graph used before the last change. */
   private serverSignatures: Map<string, string> | undefined;
   /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
@@ -572,6 +574,7 @@ export class Compiler implements AnalysisHost {
     this.analyses.clear();
     this.links.clear();
     this.shared.rebind();
+    this.tsconfigs = undefined;
     this.listReads = undefined;
     this.binders.clear();
     this.contextFunctions.clear();
@@ -1784,6 +1787,9 @@ export class Compiler implements AnalysisHost {
    * theirs. A change of any is a change of the project's options and files.
    */
   tsconfigFiles(): string[] {
+    // Per snapshot: parsing a tsconfig is a request the checker spends milliseconds on, and
+    // every module's dependencies name these files.
+    if (this.tsconfigs) return [...this.tsconfigs];
     const out: string[] = [];
     const queue = [this.config.tsconfig];
     while (queue.length) {
@@ -1808,7 +1814,8 @@ export class Compiler implements AnalysisHost {
         queue.push(/\.json$/.test(target) ? target : join(target, 'tsconfig.json'));
       }
     }
-    return out;
+    this.tsconfigs = out;
+    return [...out];
   }
 
   /** The files these files reach through imports, themselves included. */
