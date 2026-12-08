@@ -4,7 +4,8 @@
  *   prints in the example's directory today (a change to the code or the compiler shows here
  *   as the new text to paste);
  * - every link to a file of the example (`[App](src/App.tsx#L10-L20)`) names a file that
- *   exists, and lines it has.
+ *   exists, and lines it has;
+ * - so does every link of the root README's Examples section, its feature index included.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -54,3 +55,11 @@ describe.each(names)('examples/%s/README.md', (name) => {
   });
 });
 
+it("the root README's examples table and feature index link to files that exist", () => {
+  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
+  const examplesSection = readme.slice(readme.indexOf('\n## Examples\n'));
+  const section = examplesSection.slice(0, examplesSection.indexOf('\n## ', 1));
+  expect(section).toContain('### Feature index');
+  expect(links(section).length).toBeGreaterThan(10);
+  checkLinks(repo, section);
+});
