@@ -2,10 +2,11 @@
 /**
  * Client components on a mockClient(): a definition run with startQuery() and a mutation
  * with an optimistic value (LiveStatus), a feed (Feed), answered by field names. A list prop
- * takes a pasted list fixture in either spelling.
+ * takes a pasted list fixture in either spelling. requestLog(client) on a mockClient: what a
+ * click sends, and why.
  */
 import { Provider } from '@nogql/runtime/react';
-import { mock } from '@nogql/runtime/testing';
+import { lineOf, mock, requestLog } from '@nogql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { prerender } from 'react-dom/static';
@@ -46,6 +47,28 @@ it('runs a definition and a mutation on the fixture, the optimistic value first'
   expect(container.querySelector('#status')!.textContent).toBe('DONE');
   await act(async () => release());
   expect(container.querySelector('#status')!.textContent).toBe('DONE');
+});
+
+it('logs what a click sends, and why, on the mock client', async () => {
+  const todo = { id: 't1', text: 'Write tests', status: 'OPEN' as 'OPEN' | 'DONE', author: { avatar: 'avatar', id: 'u1', name: 'Ada' } };
+  const client = mockClient({
+    query: { todo: ({ id }) => ({ ...todo, id }) },
+    mutation: { toggleTodo: ({ id }) => ({ ...todo, id, status: (todo.status = todo.status === 'OPEN' ? 'DONE' : 'OPEN') }) },
+  });
+  const log = requestLog(client);
+  const container = await mount(<Provider value={client}><Suspense fallback="loading"><LiveStatus id="t1" /></Suspense></Provider>);
+  // What reached the mock client: an entry is an operation started (a suspended render starts it again), not a request.
+  const sent = () => log.filter((entry) => entry.outcome === 'network').map(lineOf);
+  expect(sent()).toEqual(['query queries_todoByIdQuery (mount)']);
+  log.clear();
+  await act(async () => (container.querySelector('#toggle') as HTMLButtonElement).click());
+  for (let i = 0; i < 50 && sent().length < 2; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  // The mutation, then the query of the type it returned, asked again by urql's document cache
+  // (ids go on counting after clear(): the mutation is entry 4).
+  expect(sent()).toEqual(['mutation toggleTodo', 'query queries_todoByIdQuery (mutation: toggleTodo) after 4']);
+  expect(log.find((entry) => entry.kind === 'mutation')).toMatchObject({ operation: 'toggleTodo', variables: { id: 't1' }, reason: 'call', outcome: 'network' });
+  expect(container.querySelector('#status')!.textContent).toBe('DONE');
+  log.stop();
 });
 
 it('loads a feed\'s pages from one field function', async () => {

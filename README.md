@@ -2400,6 +2400,9 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
   `live`, `mutation`) run on it unchanged. Documents must be kept: with persisted operations
   only (a production build), it throws saying tests need a development build.
+- `requestLog(client)` ([Why did it fetch?](#why-did-it-fetch)) on it lists what a click
+  sends and why: the mutation, then what the cache asks again
+  (`query TodoQuery (mutation: toggleTodo) after 1`); count requests by `outcome: 'network'`.
 
 A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
