@@ -92,13 +92,18 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
     if (!analysis || analysis.file !== file) continue;
     for (const result of whyFile(compiler, file) ?? []) {
       if (result.kind !== 'read' && result.kind !== 'structural') continue;
-      const context = result.read ? analysis.readContext(result.read.start) : { function: undefined };
-      const guard = context.ignoredGuard && { ...analysis.diagnostic('error', '', context.ignoredGuard.start, context.ignoredGuard.end, '') };
+      const context = result.read ? analysis.readContext(result.read.start) : { function: undefined, guards: [] };
       for (const inclusion of result.operations) {
-        const ignored: IgnoredGuard | undefined = context.ignoredGuard && guard
-          ? { text: context.ignoredGuard.text, file, line: guard.line, column: guard.column, why: context.ignoredGuard.why }
-          : undefined;
-        if (ignored && context.ignoredGuard?.positive !== undefined) branchOf.set(ignored, context.ignoredGuard.positive);
+        // A guard that is where a condition of the field comes from is kept (`@include`), whatever
+        // the walk thought of it: the innermost one left is reported.
+        const sources = inclusion.conditions.flat().flatMap((condition) => condition.sources).filter((source) => source.file === file);
+        const dropped = context.guards.find((guard) => !sources.some((source) => source.start < guard.end && guard.start < source.end));
+        let ignored: IgnoredGuard | undefined;
+        if (dropped) {
+          const at = analysis.diagnostic('error', '', dropped.start, dropped.end, '');
+          ignored = { text: dropped.text, file, line: at.line, column: at.column, why: dropped.why };
+          branchOf.set(ignored, dropped.positive);
+        }
         const because: FieldBecause = {
           kind: result.kind,
           file,
@@ -261,7 +266,9 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
       branches.set(at, (branches.get(at) ?? new Set()).add(branchOf.get(guard)));
     }
     const both = [...branches.values()].some((seen) => seen.has(true) && seen.has(false));
-    if (both || readers.some((entry) => !entry.ignoredGuard)) for (const entry of readers) delete entry.ignoredGuard;
+    // Nor one the compiler selects anyway: a key, `__typename`, the call, for the cache, ...
+    const anyway = because.some((entry) => entry.kind !== 'read' && entry.kind !== 'structural');
+    if (both || anyway || readers.some((entry) => !entry.ignoredGuard)) for (const entry of readers) delete entry.ignoredGuard;
     const when = formatConditions(conditionsAt(operation.document, path, cache));
     rows.set(id, { row: { path: path.join('.'), on, field, ...(when ? { when } : {}), because }, nodes: [node] });
   }
