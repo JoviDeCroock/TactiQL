@@ -2800,7 +2800,13 @@ A read under a guard the query cannot compute where it starts has `ignoredGuard:
 file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
 needs the field whatever its guard says. In text, `print` comments each field no read
 selected with those reasons (`# key`, `# for the cache`), says
-`# N fields are fetched whatever their guard says`, and names the command. `check <files> --json` adds
+`# N fields are fetched whatever their guard says`, and names the command. With `--fields`
+the exit code is about the operations asked for: 0 when they compiled, whatever errors
+other modules have (`errors` counts them), 1 when none matches or a module they are built
+from (theirs, their fragments') has an error. A guard is reported wherever the read is
+followed: in a handler or a `computed` (`in onClick`), around one (`the read is in
+onClick`), in a helper; never one the document carries as `@include`, and never a feed's
+own `next` function (`hasNextPage ? endCursor : null`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules

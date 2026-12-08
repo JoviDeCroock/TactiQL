@@ -96,7 +96,9 @@ const COMMANDS: Record<string, Command> = {
       'arguments in the syntax of the fragment arguments RFC) and as sent (sent).\n' +
       'A field no read selected is commented with why it is there (key, the call, for the cache, ...). --json --fields\n' +
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
-      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it.\n` +
+      `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
+      'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
+      'count), 1 when none matches or a module they are built from has an error.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -788,11 +790,18 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   });
 
   // Why each field is there: from the reads of the modules the operations are built from.
-  const reads = !context.json || withFields ? readIndex(compiler, fieldModules(selected)) : undefined;
+  const built = fieldModules(selected);
+  const reads = !context.json || withFields ? readIndex(compiler, built) : undefined;
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
+  // With --fields, the answer is about the operations asked for: it holds when they compiled,
+  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
+  // when a module they are built from (theirs, their fragments') has an error.
+  const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
   if (context.json) {
     context.emit({
-      ok,
+      ok: answered,
+      ...(withFields ? { errors: errors.length } : {}),
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
       operations: selected.map((operation) => ({
         ...context.operation(operation, compiler),
@@ -800,7 +809,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       })),
       fragments,
     });
-    return ok ? 0 : 1;
+    return answered ? 0 : 1;
   }
   // Every operation, for where a nested feed's first page is sent; checked when one is printed.
   let all: readonly LinkedOperation[] | undefined;
@@ -862,7 +871,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
   }
   if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
-  return ok ? 0 : 1;
+  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
+  return answered ? 0 : 1;
 }
 
 /**

@@ -232,8 +232,11 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
   });
 
   it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', () => {
-    // By name, the whole fixture app is checked (its deliberate errors make the status 1).
-    const { json } = nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+    // By name, the whole fixture app is checked: its deliberate errors are elsewhere, counted, and the answer holds.
+    const { status, json } = nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
+    expect(json.errors).toBeGreaterThan(0);
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['conditions_ConditionalQuery']);
     const [operation] = json.operations;
     type Row = { path: string; on: string; field: string; when?: string; because: { kind: string; file?: string; line?: number; column?: number }[] };
@@ -263,6 +266,22 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
     }));
     expect(nogql('print', 'policy_UndecidedQuery').stdout).toContain('# 2 fields are fetched whatever their guard says\n');
+  });
+
+  it('print --fields: exits 1 only when the operation asked for could not be built or is not there', () => {
+    // An error in the operation's own module: the answer would be about a document that is not right.
+    const broken = nogql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
+    expect(broken.status).toBe(1);
+    expect(broken.json.ok).toBe(false);
+    expect(broken.json.diagnostics.some((diagnostic: { file: string; severity: string }) => diagnostic.file === 'src/argBindingErrors.tsx' && diagnostic.severity === 'error')).toBe(true);
+    expect(nogql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
+    // Text, the same rule: the document and why, and a line saying the errors are elsewhere.
+    const text = nogql('print', 'conditions_ConditionalQuery', '--fields');
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain('# why each field: nogql print conditions_ConditionalQuery --json --fields\n');
+    expect(text.stderr).toMatch(/\d+ error\(s\) in modules these operations are not built from: nogql check/);
+    // Without --fields, print is as it was: any error in the project fails it.
+    expect(nogql('print', 'conditions_ConditionalQuery', '--json').status).toBe(1);
   });
 
   it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
