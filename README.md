@@ -814,7 +814,7 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 |---|---|
 | first page | suspends; its error goes to the `QueryBoundary`, and its retry asks again |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed (or one before it failed), never rejects; calls while loading share it |
-| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry |
+| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry (a response with neither data nor errors is a failure too, asked again only then) |
 | `error` clears | when `loadMore()` or `refetch(feed)` is called |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
@@ -1043,7 +1043,7 @@ result patches it there too, see [the cache](#the-cache).)
 | `options.refetch` | `false`, or the types whose queries refetch when it succeeds, instead of those in its result ([the cache](#the-cache)) |
 | `options.context` | urql's operation context for this request (`fetchOptions`, `url`, `additionalTypenames`, ...) |
 | resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
-| rejects with | urql's `CombinedError`: a network error, or GraphQL errors (also with partial data); an `optimistic` value is taken back first |
+| rejects with | urql's `CombinedError`: a network error, GraphQL errors (also with partial data), or a response with neither data nor errors (`{ "data": null }`; `{ "data": { "field": null } }` is an answer); an `optimistic` value is taken back first |
 
 A field without arguments takes only the options: `mutation.markAllRead({ optimistic })`,
 not `markAllRead({}, { optimistic })`, which the runtime would read as empty options.
@@ -1227,17 +1227,24 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   mutation, or data that agrees with it and no older request still on its way: a
   refetch that answers with data from before the mutation does not flash the old value
   back, and a query that has nothing newer coming is asked for once more. A first load
-  whose request went out before the mutation returned keeps to this too in `api.live()`,
-  `api.watch()` and `api.fetch()`: the data they show or resolve with is never older
-  than the mutation's result (`api.fetch()` asks once more when it would be).
+  whose request went out before the mutation returned keeps to this too, in components
+  (`startQuery()`, a definition, a feed's first page), `api.live()`, `api.watch()` and
+  `api.fetch()`: the data they show or resolve with is never older than the mutation's
+  result (a component's first load and `api.fetch()` ask once more when it would be,
+  reason `stale`, cause `patch`).
 - Data kept on screen while something else loads (`keepPrevious`, a live query's data
   while new variables load, the data a failed refresh kept) is the server's data with the
   values pending now, in components, `api.live()` and `api.watch()` alike: a value taken back leaves it
   at once, and a confirmed value or a subscription event's shows in it.
 - Mutations that overlap stack: the later one wins a field, and each is taken back or
   confirmed on its own. A later one that succeeded keeps covering an earlier one still
-  running; when that one settles, what stays is the server's value from a request
-  after it.
+  running. Once all of them have answered, what shows is the server's last word and no
+  value of theirs stays over it. A result is the server's state when it answered, so of
+  two results for one field the one that arrived last shows. A request from after both
+  (the refetch) then says what the server holds, whichever order it ran them in. With
+  `refetch: false` nothing does: the result that arrived last stays, as one mutation's
+  would (urql's document cache keeps it over its data while the query is on screen;
+  Graphcache has it).
 - In a `startPages()` feed it changes what the pages show, not which pages are loaded:
   the second callback reads the server's data. A feed that holds a page's new data back
   (the pages before it are still on their way) keeps the values on the list it shows
@@ -1392,7 +1399,9 @@ updates them.
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
   of exactly those types. A subscription's events patch and refetch nothing, unless its
-  options say `refetch: ['Todo']`, which refetches on each event.
+  options say `refetch: ['Todo']`, which refetches on each event: the option given with
+  the variables that opened the stream (an event of the previous variables' stream,
+  arriving before Preact cleans it up, does not use the new variables' option).
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
@@ -1596,7 +1605,7 @@ query never shows data that came with errors, so there are none to read.
 | `requestPolicy` | yes | | `'cache-first'` (default), `'cache-and-network'` or `'network-only'`, see [Request policies](#request-policies) |
 | `partial` | yes | yes | Show data that came with errors, see [Partial data](#partial-data) |
 | `keepPrevious` | yes | yes | Keep the data on screen while new variables load, see [Keeping data on screen](#keeping-data-on-screen) |
-| `pollInterval` | yes | | Refetch every so many milliseconds, see [Polling](#polling) |
+| `pollInterval` | yes | yes | Refetch every so many milliseconds, see [Polling](#polling) |
 
 There is no `pause`: write the condition around the reads ([Not running a query](#not-running-a-query)).
 A definition rendered with `startQuery(definition, arg, options)` takes the same options and
@@ -1642,7 +1651,13 @@ query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id na
 mounted and the page is visible, one request at a time; a refetch that fails is ignored and
 the data stays. A page that becomes visible again after an interval passed refetches at
 once. It starts over when the variables change and stops when the component unmounts.
-Feeds do not poll; call `refetch(feed)` from a timer.
+
+`startPages(page, next, { pollInterval })` polls a feed the same way. Each tick asks for
+every loaded page again, as after a mutation: the list stays on screen until they are in,
+and pages that overlap show each object once. A tick while `loadMore()`, a refresh or a
+page's request is running is skipped. A poll that fails keeps the list and sets
+`feed.error`; the next tick asks again, and clears the error when it gets the pages. The
+request log tags its requests `refetch` with cause `poll`.
 
 ### Keeping data on screen
 
@@ -1816,11 +1831,18 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   shows once, at its first place. Pages that overlap (the server's list changed between
   their requests: a row added ahead of an offset, a row that moved) are of different
   lists, so the feed asks for its loaded pages again, once, showing each object once
-  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. An offset
+  meanwhile with `isStale(feed)` true; when they still overlap, that list stays. When that
+  refresh fails, the list stays and `error` is set (`refetch(feed)` asks again); a
+  `refetch(feed)` called while it runs shares it, and its promise rejects instead. An offset
   feed that asks for one more than it shows (`limit: 11`, next offset `offset + 10`) has that
   one in both pages by design: no overlap, both keep it. Which those are is read from the
   server's pages, so an optimistic `insert` or `remove` changes neither. Objects of types
-  without key fields show as the server sent them.
+  without key fields show as the server sent them. The list is the one the page function
+  returns, or holds (`{ list }`, `{ items, total }`, a tuple, an object of the data that
+  holds lists), or makes of its items (`list.filter(...)`); each list of a page that has
+  two counts on its own. A page function that makes new objects
+  (`list.map((todo) => ({ ...todo }))`) is read at the lists of key-field types its query
+  selects, outside lists. A nested feed's page one has its parent's errors inside that list.
 - No page is shown from a request sent before the request of a page ahead of it: such a
   page may predate an insertion or removal that moved items across its boundary, so it is
   requested again first. Pages refreshed together (by the cache, after a mutation) are
@@ -2617,9 +2639,12 @@ after?, outcome?, detail? }`, where:
 - `detail` is free text that may change between versions.
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
-answer it. `outcome` is `network`, `cache` or `failed` once its answer arrives, so a test
-that counts requests filters on `network`. `log.lines()` gives each entry as one line in a
-stable form, `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+answer it, and a component that suspends starts its operation again as the render starts
+over. `outcome` is `network`, `cache` (also nogql's own read of the cache) or `failed` once
+its answer arrives, and `cancelled` when urql let go of it before any answer (a request it
+sent was aborted), so a test that counts requests filters on `network`. `log.lines()` gives
+each entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one
+that was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment
@@ -2642,7 +2667,7 @@ expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, or `cache-and-network` asking the network after the cache answered (`patch`, `cache-and-network`) | Use `cache-first` where data shown from the cache is fine |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, or an answer Graphcache lost to a mutation asked again (`patch`, `cache-and-network`, `empty`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache
@@ -2682,6 +2707,12 @@ how the cache learns about a mutation.
   Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query
   it has only in part (a nullable field it lacks is `null`); nogql shows that only to a
   query with `partial: true` (see [The cache](#the-cache)).
+- **A query sent while a mutation runs**: Graphcache (9.0.3) answers it with `null` data
+  and no error when the response comes after the mutation's, the mutation returns an
+  object and the cache has the same field with other arguments; it keeps nothing of the
+  response and does not ask again. nogql shows such an answer as loading, not as a
+  failure, and asks the network once more when no mutation runs (reason `stale`, cause
+  `empty`); an answer to that request without data fails.
 
 ## Coming from Relay
 
