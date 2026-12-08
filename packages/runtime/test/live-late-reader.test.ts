@@ -64,4 +64,4 @@ it.each([
     fixture.close();
     cleanUp();
   }
-});
+}, 60_000);

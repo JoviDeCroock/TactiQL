@@ -1105,12 +1105,19 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1126: {
-    title: 'remove does not name an object',
+    title: 'remove does not name an object, or remove.from is not a feed',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
       'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
-      'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those.',
+      'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those. ' +
+      '`remove: { from: feed, value }` hides them from one feed only: `from` is what `startPages()` returned, resolved at ' +
+      'compile time like `insert.into`.',
     recipes: [
+      {
+        title: 'Name the feed, or hide the object everywhere',
+        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
+        after: "mutation.deleteTodo({ id: todo.id }, { remove: { from: feed, value: todo } })",
+      },
       {
         title: 'Pass the object from the query',
         before: "mutation.deleteTodo({ id }, { remove: { id } })",
@@ -1212,7 +1219,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
       'response would hold the field for the wrong one. The compiler reports the providers it sees on the way (components ' +
       'between, a hook\'s caller, a function or component the element is handed to as children or another prop, one inside ' +
-      'the provider of the data around its reader; with a `value`, without one or with its props spread); the development ' +
+      'the provider of the data around its reader, however far down and in whichever module; with a `value`, without one or with its props spread); the development ' +
       'check catches the others at the read, naming the context.',
     recipes: [
       {

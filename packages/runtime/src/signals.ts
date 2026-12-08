@@ -24,9 +24,11 @@ import { createRequest, type Client, type OperationContext, type OperationResult
 import {
   carried,
   connect as connectCore,
+  answerOf,
+  cachePartial,
+  abortableResult,
   consumePreload,
   emptyRoot,
-  firstResult,
   isDefinition,
   onNetworkAnswer,
   onPreload,
@@ -292,7 +294,8 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     }
     // With the errors a cache kept the data of (see `carried`); nothing after a failure, which asks again.
     const cached = readCache(client, query, variables, base);
-    if (cached && cached.data != null && (!cached.error || partial)) {
+    // What a cache has of the query in part is not in the cache, unless it shows partial data (see `cachePartial`).
+    if (cached && cached.data != null && (!cached.error || partial) && (partial || !cachePartial(cached))) {
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(key, cached.data, param, sent), loading: false, error: undefined, key, variables: sent, stale: false, errors, param };
     }
@@ -406,9 +409,12 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     };
     const received = (answer: OperationResult) => {
       if (!current_()) return;
+      // What a cache has of the query in part is no answer, unless it shows partial data: the
+      // rest is on its way. Under `cache-only` it is not in the cache (see `cachePartial`).
+      if (!partial && cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
       // The errors a cache kept the data of come back with it, and an answer with neither
       // data nor errors is a failure: the same code as every other way of running a query.
-      const result = carried(client, answer);
+      const result = carried(client, partial ? answer : answerOf(answer));
       answered = true;
       optimism.received(client, key, result);
       watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
@@ -537,9 +543,11 @@ function live(client: Client, compiled: CompiledDefinition, argument: unknown, o
     const owner = active ? active.refetches : refetches;
     const controller = new AbortController();
     owner.add(controller);
-    return firstResult(client.query(query, variables, { ...base, requestPolicy }), controller.signal)
+    return abortableResult(client.query(query, variables, { ...base, requestPolicy }), controller.signal)
       .finally(() => owner.delete(controller))
       .then((answer) => {
+        // Ended without an answer: another reader tore the request down.
+        if (!answer) return;
         const result = carried(client, answer);
         optimism.answered(client, key, result);
         sync();

@@ -24,17 +24,6 @@ function setTarget(value: Item) {
 function bumpTarget(_strings: TemplateStringsArray) {
   target.n++;
 }
-class Base {
-  change(_value: Item) {}
-}
-class Derived extends Base {
-  override change(value: Item) {
-    value.n++;
-  }
-}
-export function makeDerived(): Base {
-  return new Derived();
-}
 class Ticker {
   input: Item;
   constructor(input: Item) {
@@ -93,12 +82,6 @@ export function TaggedTemplate(p: Item) {
   const q = startQuery();
   setTarget(p);
   bumpTarget`go`;
-  return q.todos({ limit: p.n }).length;
-}
-
-export function VirtualMethod(p: { holder: Base; n: number }) {
-  const q = startQuery();
-  p.holder.change(p);
   return q.todos({ limit: p.n }).length;
 }
 

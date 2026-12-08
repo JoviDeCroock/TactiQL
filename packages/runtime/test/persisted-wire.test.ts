@@ -50,7 +50,7 @@ const answer = (payload: unknown) => new Response(JSON.stringify(payload), { hea
 async function send(operation: LinkedOperation, preferGetMethod: boolean, cache: Cache, persisted: boolean): Promise<Received[]> {
   const received: Received[] = [];
   const make = CACHES[cache];
-  const persist = persistedExchange({ generateHash: persistedHash, enableForMutation: true, enableForSubscriptions: true, preferGetForPersistedQueries: preferGetMethod });
+  const persist = persistedExchange({ generateHash: persistedHash as never, enableForMutation: true, enableForSubscriptions: true, preferGetForPersistedQueries: preferGetMethod });
   const client = new Client({
     url: 'http://localhost/graphql',
     exchanges: [...(make ? [make()] : []), ...(persisted ? [persist] : []), fetchExchange],

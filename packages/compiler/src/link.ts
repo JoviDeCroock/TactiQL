@@ -46,6 +46,7 @@ import {
   createSelectionSet,
   defaultsKey,
   passedValueKey,
+  mixedArgumentAdvice,
   slotKey,
   walkSelectionSets,
   type Argument,
@@ -410,6 +411,12 @@ function follow(spread: SpreadNode, arg: FragmentArgument, level: number, value:
       }
       return level === path.length ? value : { kind: 'ambient', value: { ...value.value, template, text, expr: text, hint: rest.at(-1) ?? value.value.hint } };
     }
+    case 'object': {
+      // The object as a whole is no argument's value: only its members are followed.
+      if (!rest.length) return { kind: 'unknown', reason: 'local', text: value.text, start: value.start, end: value.end };
+      const member = value.members.find(([name]) => name === path[level]);
+      return member ? follow(spread, arg, level + 1, member[1]) : fromLevel(spread, arg, level + 1, undefined);
+    }
     case 'unknown':
       return value;
   }
@@ -506,6 +513,18 @@ function composed(spread: SpreadNode, arg: FragmentArgument):
 const asComputed = (arg: FragmentArgument): FragmentArgument =>
   ({ ...arg, computed: { template: [0], leaves: [{ slot: arg.slot, defaults: arg.defaults, label: propOf(arg) }] } });
 
+/**
+ * A value every query can compute passed for a child's prop, with the prop's literal
+ * default where the value is `undefined`, as when the child destructures it.
+ */
+function ambientDefaulted(value: Extract<PassedValue, { kind: 'ambient' }>['value'], leaf: SlotDefault): Extract<PassedValue, { kind: 'ambient' }>['value'] {
+  if (leaf.kind !== 'literal') return value;
+  const instead = atomicText(JSON.stringify(leaf.value));
+  const text = atomicText(value.text);
+  const defaulted = `(${text} === undefined ? ${instead} : ${text})`;
+  return { ...value, template: ['((', ...value.template, `) === undefined ? ${instead} : (`, ...value.template, '))'], text: defaulted, expr: defaulted };
+}
+
 /** A leaf's value as JavaScript text, when it is a literal or left to a literal default. */
 function leafText(passed: PassedValue | undefined, leaf: ComputedArgument['leaves'][number]): string | undefined {
   if (passed?.kind === 'literal') return atomicText(JSON.stringify(passed.value));
@@ -590,9 +609,11 @@ function ambientRead(fragment: FragmentIR): readonly Pick<AmbientValue, 'text' |
   const out: Pick<AmbientValue, 'text' | 'contextKeys' | 'places' | 'file' | 'start' | 'end'>[] = [...(fragment.ambient ?? [])];
   walkSelectionSets(fragment.set, (set) => {
     for (const spread of set.spreads.values()) {
-      for (const passed of spread.passed.values.values()) {
+      const add = (passed: PassedValue): void => {
+        if (passed.kind === 'object') for (const [, member] of passed.members) add(member);
         if (passed.kind === 'ambient' && !out.some((other) => other.start === passed.value.start && other.file === passed.value.file)) out.push(passed.value);
-      }
+      };
+      for (const passed of spread.passed.values.values()) add(passed);
     }
   });
   return out;
@@ -752,6 +773,8 @@ class OperationLink {
   private readonly mergedRoots = new Map<string, Set<string>>();
   /** Fields that only callers of a hook read, merged in from consumer fragments (see `isMerged`). */
   private readonly consumerFields = new WeakSet<FieldNode>();
+  /** Fragments that select nothing (see `selectsNothing`). */
+  private readonly empty = new Map<FragmentIR, boolean>();
   /** Each fragment's ambient values, bound to the operation's variables (see `ambientEnv`). */
   private readonly ambientEnvs = new Map<FragmentIR, Map<string, ArgValue | undefined>>();
 
@@ -1227,7 +1250,9 @@ class OperationLink {
           `but a provider of ${provider.name} at ${this.host.position(provider.file, provider.start)}` +
           (provider.spread ? ' (its props are spread, so whatever they hold, it provides a value)' : '') +
           ' is between them and gives this component another value. ' +
-          `Provide ${provider.name} above the component that starts the query, or pass the value as a prop.`,
+          // A reader of a hook's or a context's data takes no prop for its field arguments (NOGQL1005).
+          `Provide ${provider.name} above the component that starts the query, or ` +
+          (child.consumer ? `render this component outside the provider at ${this.host.position(provider.file, provider.start)}.` : 'pass the value as a prop.'),
           { file: value.file, start: value.start, end: value.end },
           [{ file: provider.file, start: provider.start, end: provider.end, message: `the provider of ${provider.name}` }]);
       }
@@ -1326,10 +1351,11 @@ class OperationLink {
         return own ? variable(own.name) : TRUE;
       }
       case 'ambient': {
-        // An `@include` the operation computes where it starts, as when the child tests the value itself.
-        const template = [negate ? '!(' : '!!(', ...passed.value.template, ')'];
-        const expr = `${negate ? '!' : '!!'}(${passed.value.text})`;
-        return this.passedAmbient({ ...passed.value, name: '', template, expr, hint: (negate ? 'not_' : '') + (passed.value.hint || arg.name), type: 'Boolean!', guard: true }, root);
+        // An `@include` the operation computes where it starts, as when the child tests the value itself (after its default).
+        const value = ambientDefaulted(passed.value, arg.defaults.at(-1)!);
+        const template = [negate ? '!(' : '!!(', ...value.template, ')'];
+        const expr = `${negate ? '!' : '!!'}(${value.text})`;
+        return this.passedAmbient({ ...value, name: '', template, expr, hint: (negate ? 'not_' : '') + (value.hint || arg.name), type: 'Boolean!', guard: true }, root);
       }
       case 'computed':
       case 'unknown':
@@ -1362,8 +1388,7 @@ class OperationLink {
         const label = own.kind === 'slot' ? own.label : own.kind === 'computed' ? computedText(own.computed) : '';
         this.problem(codes.unknownArgument,
           `"${computedText(computed)}" of ${child.name} is a field argument computed from "${label}", which ${root.name} gets as a prop, and from ` +
-          `"${first.value.text}", which every query computes where it starts: a field argument is computed from one or the other, not both. ` +
-          `Read "${first.value.text}" where ${root.name} is rendered and pass it to ${root.name} as a prop too, or compute the value in the component that starts the query.`,
+          `"${first.value.text}", a value every query computes for itself: ` + mixedArgumentAdvice(first.value.text, label),
           site);
         return undefined;
       }
@@ -1583,7 +1608,7 @@ class OperationLink {
         return undefined;
       }
       case 'ambient':
-        return this.passedAmbient({ ...passed.value, name: '', type: arg.type, hint: passed.value.hint || prop }, root);
+        return this.passedAmbient({ ...ambientDefaulted(passed.value, arg.defaults.at(-1)!), name: '', type: arg.type, hint: passed.value.hint || prop }, root);
       case 'unknown': {
         const at = { file: root.file, start: passed.start, end: passed.end };
         const what = `"${prop}" of ${child.name} is a field argument, so its value must be known when the query starts`;
@@ -1694,6 +1719,9 @@ class OperationLink {
         this.inline(child.set, child, ambient, [...stack, child.name], this.mergeTarget(out, child), seen, true);
         continue;
       }
+      // A fragment that selects nothing (a helper that hands its parameters back, `({ viewer, todos })`)
+      // adds only what every selection prints anyway: left out, as the same object written in place.
+      if (this.selectsNothing(child, new Set())) continue;
       this.printedNames.add(child.name);
       const args = this.linker.argumentsOf(child);
       const bindings = this.bindingsOf(spread, child, root);
@@ -1728,6 +1756,22 @@ class OperationLink {
       out.spreads.set(spreadKey(node), node);
     }
     return out;
+  }
+
+  /** Whether a fragment selects no field, at any depth of what it spreads, and takes no argument or value of its own. */
+  private selectsNothing(fragment: FragmentIR, seen: Set<string>): boolean {
+    const known = this.empty.get(fragment);
+    if (known !== undefined) return known;
+    if (seen.has(fragment.name)) return false;
+    seen.add(fragment.name);
+    const { set } = fragment;
+    const empty = !set.fields.size && !set.inline.size && !fragment.ambient?.length && !this.linker.argumentsOf(fragment).length &&
+      [...set.spreads.values()].every((spread) => {
+        const child = this.host.fragmentOf(spread);
+        return !!child && spread.include === undefined && this.selectsNothing(child, seen);
+      });
+    this.empty.set(fragment, empty);
+    return empty;
   }
 
   /**

@@ -526,10 +526,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
     // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
     const generics = compiler.transform(file('registry/generics.ts'))!;
-    expect(generics.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['36 NOGQL1001', '42 NOGQL1007']);
-    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
-    expect(generics.diagnostics[0]!.message).toContain('the code of "getter.get" is out of sight');
+    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was NOGQL1007 "only named functions do").
+    expect(generics.diagnostics).toEqual([]);
     expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain('text');
+    expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain('...generics_holderText_holder');
+    // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
+    const got = compiler.transform(file('registry/genericsErrors.ts'))!;
+    expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 NOGQL1001']);
+    expect(got.diagnostics[0]!.message).toContain('"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself');
     const formatters = compiler.transform(file('registry/formatters.tsx'))!;
     // A formatter a call makes is no data (was NOGQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
     expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 NOGQL1055']);
@@ -1544,12 +1548,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           author {
             __typename
           }
-          ...reducers_pick__
         }
-      }
-
-      fragment reducers_pick__ on Todo {
-        __typename
       }
 
       subscription reducers_Closure_todoAddedSubscription {
@@ -1559,17 +1558,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         }
       }
 
-      fragment reducers_pick__ on Todo {
-        __typename
-      }
-
       fragment reducers_pick_event on Todo {
         __typename
         author {
           __typename
         }
         done
-        ...reducers_pick__
       }
 
       query reducers_PreviousFromElsewhereQuery {
@@ -2129,21 +2123,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         todos_c05b16f7: todos(limit: 5) {
           __typename
           text
-          ...helpers_useData_todos
         }
         viewer {
           __typename
           name
-          ...helpers_useData_viewer
         }
-      }
-
-      fragment helpers_useData_todos on Todo {
-        __typename
-      }
-
-      fragment helpers_useData_viewer on User {
-        __typename
       }
 
       query returns_RenderedQuery {
@@ -2550,7 +2534,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" runs "useTodos", which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
@@ -2986,7 +2970,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(operation!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n\s+todos \{/);
   });
 
-  it('takes a provider value made with useMemo, a const, a spread or a conditional apart by member, like the literal', () => {
+  it('takes a provider value made with useMemo, a const, a spread, a conditional or a helper apart by member, like the literal', () => {
     const result = compiler.transform(file('context/values/values.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     // The document without its name (and the condition the conditional form adds on viewer).
@@ -2994,15 +2978,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const [literal, ...others] = result.operations;
     expect(literal!.name).toBe('values_LiteralQuery');
     expect(literal!.document).not.toMatch(/viewer \{[^}]*todos/);
-    expect(others.map((operation) => operation.name)).toEqual(['values_MemoQuery', 'values_MemoBodyQuery', 'values_HeldQuery', 'values_SpreadQuery', 'values_EitherQuery']);
+    expect(others.map((operation) => operation.name)).toEqual([
+      'values_MemoQuery', 'values_MemoBodyQuery', 'values_HeldQuery', 'values_SpreadQuery', 'values_EitherQuery',
+      'values_DeclaredQuery', 'values_ImportedQuery', 'values_ExtendedQuery', 'values_ReturnedQuery',
+    ]);
     for (const operation of others) expect(body(operation.document)).toBe(body(literal!.document));
   });
 
   it('names the context and its type when the value type is one it does not follow', () => {
     const { diagnostics } = compiler.transform(file('context/shapes/unfollowed.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:50 NOGQL1001', '10:70 NOGQL1001']);
-    expect(diagnostics[0]!.message).toContain('the value of Mixed is typed string | { viewer: User | null; }, which the compiler does not follow');
-    expect(diagnostics[1]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:14 NOGQL1001']);
+    expect(diagnostics[0]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null, which the compiler does not follow');
     for (const diagnostic of diagnostics) {
       expect(diagnostic.message).not.toContain('is not a module-level const');
       expect(diagnostic.message).toContain('Change the type of');
@@ -3011,6 +2997,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const followed = compiler.transform(file('context/shapes/followed.tsx'))!;
     expect(followed.diagnostics).toEqual([]);
     expect(followed.operations[0]!.document).toContain('name');
+  });
+
+  it('follows a context typed as an object or a primitive, which readers narrow with typeof, and says a type guard is not followed', () => {
+    const result = compiler.transform(file('context/shapes/either.tsx'))!;
+    expect(result.diagnostics).toEqual([]);
+    const [either, signedOut] = result.operations;
+    expect(either!.document).toMatch(/todos_\w+: todos\(limit: 2\) \{\n\s+__typename\n(\s+id\n)?\s+text\n/);
+    expect(either!.document).toMatch(/viewer \{\n\s+__typename\n\s+avatar_\w+: avatar\(size: 8\)\n(\s+id\n)?\s+name\n/);
+    // A provider of a string gives its readers nothing to read: no query.
+    expect(signedOut).toBeUndefined();
+    const guarded = compiler.transform(file('context/shapes/eitherGuard.tsx'))!.diagnostics;
+    expect(guarded.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['13:24 NOGQL1007']);
+    expect(guarded[0]!.message).toContain('"isSession" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead');
   });
 
   it('follows a context hook by what it is: a renamed import, a namespace call, Preact\'s under another name', () => {
@@ -3044,7 +3043,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // One of the component's own props next to such a value, in one computation: named, with what to change.
     const errors = compiler.transform(file('computed/computedAmbientErrors.tsx'))!.diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:36 NOGQL1012']);
-    expect(errors[0]!.message).toContain('computed from "extra", which computedAmbientErrors_Mixed_todo gets as a prop, and from "SIZES.avatar", which every query computes where it starts');
+    expect(errors[0]!.message).toContain('computed from "extra", which computedAmbientErrors_Mixed_todo gets as a prop, and from "SIZES.avatar", a value every query computes for itself');
+    // The same advice, in the same words, as when the child computes it from a prop and such a value (ambient/operators, NOGQL1005).
+    const advice = 'not from both. Pass "SIZES.avatar" in as a prop too, from the component that starts the query as "extra" is, or compute the value there and pass the result as a prop.';
+    expect(errors[0]!.message).toContain(advice);
+    expect(compiler.transform(file('ambient/operators/operators.tsx'))!.diagnostics[0]!.message)
+      .toContain(advice.replace('SIZES.avatar', 'CFG.size').replace('"extra"', '"n"'));
+    // The advice applied.
+    const fine = compiler.transform(file('computed/computedAmbientFine.tsx'))!;
+    expect(fine.diagnostics).toEqual([]);
+    expect(fine.operations.map((operation) => operation.variables.map((variable) => `$${variable.name} = ${variable.expr}`))).toEqual([
+      ['$size = 4 + SIZES.avatar'], ['$size = n + SIZES.avatar'],
+    ]);
   });
 
   it('computes a field argument a fragment computes from its props where the fragment is spread, through each level up to the query', () => {
@@ -3088,6 +3098,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
+  it('reports one child spread twice on one object with different arguments, computed or not, and compiles the same values or other objects', () => {
+    // The child reads its field under one key (`user.avatar_8958ccf1`), which holds one value per object.
+    const { diagnostics, operations } = compiler.transform(file('computed/twice.tsx'))!;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '15:64 NOGQL2005', '19:64 NOGQL2005', '23:68 NOGQL2005', '27:68 NOGQL2005',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/with (.*?), and here with (.*?)\./)!.slice(1).join(' / '))).toEqual([
+      'n: 2 / n: 3', 'n: $a / n: $b', 'n * 2: 4 / n * 2: 6', 'n * 2: $size / n * 2: 6',
+    ]);
+    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document.replace(/\s+/g, ' ');
+    expect(document('DifferentObjects')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
+    expect(document('DifferentObjects')).toContain('avatar(size: 4)');
+    expect(document('DifferentObjects')).toContain('avatar(size: 6)');
+  });
+
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
     const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
@@ -3095,7 +3120,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     // Props alone are computed where the fragment is spread (see computed/); with a module-level value, the message names both.
     expect(result.diagnostics[0]!.message).toContain('computes a value from the prop "n" of Added with "CFG.size", a value every query computes for itself');
-    expect(result.diagnostics[0]!.message).toContain('Pass "CFG.size" in as a prop of Added too');
+    expect(result.diagnostics[0]!.message).toContain('Pass "CFG.size" in as a prop too, from the component that starts the query as "n" is');
     expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$size = CFG[KEY]', '$size_2 = n * 2']);
   });
 
@@ -3148,6 +3173,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics[1]!.message).toContain('(its props are spread, so whatever they hold, it provides a value)');
     // The advice applied: the provider above the component that starts the query, or the value as a prop.
     expect(compiler.transform(file('ambient/sight/sightFine.tsx'))!.diagnostics).toEqual([]);
+  });
+
+  it('reports a provider further down inside the data\'s provider: through components, in another module, as children, a render prop, a list', () => {
+    const { diagnostics } = compiler.transform(file('ambient/sight/deep.tsx'))!;
+    expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
+      [12, 'NOGQL1137', 'deep_TwoBetweenQuery', 'deep.tsx:22:30'],
+      [28, 'NOGQL1137', 'deep_InOtherModuleQuery', 'french.tsx:6:10'],
+      [38, 'NOGQL1137', 'deep_AsChildrenQuery', 'deep.tsx:45:30'],
+      [51, 'NOGQL1137', 'deep_RenderPropQuery', 'french.tsx:9:10'],
+      [61, 'NOGQL1137', 'deep_InListQuery', 'deep.tsx:64:10'],
+    ]);
+    // A reader of a context's data takes no prop for a field argument: the advice says what works for it.
+    expect(diagnostics[0]!.message).toContain('Provide Locale above the component that starts the query, or render this component outside the provider at deep.tsx:22:30.');
+    // The advice applied, and providers around something else: fine.
+    expect(compiler.transform(file('ambient/sight/deepFine.tsx'))!.diagnostics).toEqual([]);
   });
 
   it('reports ambient values that a query cannot compute where it starts', () => {
@@ -3928,6 +3968,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics } = compiler.transform(file('pages/nestedInsert.tsx'))!;
       expect(diagnostics).toEqual([]);
       expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
+    });
+
+    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and reports a list that is not a feed', () => {
+      const { code, diagnostics, operations } = compiler.transform(file('executors/removeFrom.tsx'))!;
+      expect(diagnostics).toEqual([]);
+      const errors = compiler.transform(file('executors/removeFromErrors.tsx'))!.diagnostics;
+      expect(errors.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([
+        'NOGQL1126 "todos" is not what startPages() returned, so deleteTodo() cannot remove from it: remove: { from: feed, value } names a feed; to hide the object from every list, write remove: value.',
+      ]);
+      expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
+      // The key fields of what is removed are selected where it is read.
+      for (const name of ['removeFrom_UserTodosRemove_feedPagesQuery', 'removeFrom_RootTodosRemove_feedPagesQuery']) {
+        const document = operations.find((operation) => operation.name === name)?.document ?? '';
+        expect(document).toMatch(/node \{[^}]*\bid\b/);
+      }
     });
 
     it("reads a type again through the config's refetch field", async () => {
