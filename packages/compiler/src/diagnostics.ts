@@ -2625,12 +2625,24 @@ const entries = {
     recipes: [
       {
         id: 'pass-as-prop',
+        when: 'The other data is an argument of its own (first: viewer.todos.length)',
         title: 'Read what it needs of other data outside the page function, and pass the value in as a prop',
         before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: viewer.todos.length, after }), ' + NEXT + ');\n' +
           '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
         after: 'export function Feed({ user, first }: { user: User; first: number }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first, after }), ' + NEXT + ');\n' +
           '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} first={10} />;\n}',
         reads: ['User.todoPages'],
+      },
+      {
+        id: 'own-query',
+        when: 'It is combined with the page parameter, as where the list starts (after: after ?? viewer.name)',
+        title: 'Start the list as a query of its own, with the value as a prop',
+        before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after: after ?? viewer.name }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
+        after: 'export function Feed({ start }: { start: string }) {\n  const feed = startPages((query, after: string | null = null) => query.viewer?.todoPages({ first: 10, after: after ?? start }),\n' +
+          '    (page) => (page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed start={user.name} />;\n}',
+        reads: ['User.todoPages', 'PageInfo.endCursor', 'User.name'],
       },
     ],
   },

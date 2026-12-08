@@ -13634,11 +13634,39 @@ export class ModuleAnalysis {
       const name = node.text;
       if (reported.has(name)) continue;
       reported.add(name);
+      const combined = this.withPageParameter(node, meta);
       this.report('error', codes.pagesForeignData, node,
         `The page function reads "${name}", data from outside its first parameter${first ? ` ("${this.text(first.name)}")` : ''}: page one is ` +
         `read where the function reads ${this.text(nested.source)}, and later pages from ${this.text(nested.source)} read again, so "${name}" is in ` +
-        'neither. Read what you need of it outside the page function and pass the value in as a prop.');
+        (combined
+          ? `neither. Here it is where the list starts (${this.text(combined)}), and page one is part of the parent's query, which cannot start ` +
+            'at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.'
+          : 'neither. Read what you need of it outside the page function and pass the value in as a prop.'),
+        { recipe: combined ? 'own-query' : 'pass-as-prop' });
     }
+  }
+
+  /**
+   * The argument value of the page function that reads `node` together with the page
+   * parameter (`after ?? viewer.name`): where page one starts is the outside value.
+   */
+  private withPageParameter(node: Ast.Node, meta: PagesMeta): Ast.Node | undefined {
+    const k = this.kind;
+    const param = meta.param;
+    if (!param || param.name.kind !== k.Identifier) return undefined;
+    const target = this.symbolAt(param.name);
+    // The value of the argument the read is in: a property of the arguments object, or an argument.
+    let value: Ast.Node = node;
+    while (value.parent && !same(value.parent, meta.page) && value.parent.kind !== k.PropertyAssignment && value.parent.kind !== k.CallExpression) value = value.parent;
+    if (!value.parent || same(value.parent, meta.page)) return undefined;
+    let reads = false;
+    const visit = (child: Ast.Node) => {
+      if (reads) return;
+      if (child.kind === k.Identifier && target && this.symbolAt(child)?.id === target.id) reads = true;
+      child.forEachChild(visit);
+    };
+    visit(value);
+    return reads ? value : undefined;
   }
 
   /** References under `node` to schema data declared outside a nested feed's page function. */
