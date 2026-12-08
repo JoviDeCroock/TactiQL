@@ -154,6 +154,8 @@ interface Refresh extends Deferred {
    * shows in `feed.error`, and `refetch(feed)` asks again.
    */
   asked?: boolean;
+  /** Started by `pollInterval`: its requests say so; nobody waits on it either. */
+  poll?: boolean;
 }
 
 /** The pages loaded since the first page, for one client, document and set of variables. Replaced when they change. */
@@ -773,6 +775,7 @@ export function createPages(host: PagesHost) {
     const before = feed.pages[index - 1];
     const after = before?.given ? givenBy(feed) : tagOf(before?.good?.operation)?.id;
     const refresh = feed.refresh;
+    if (refresh?.poll) return { reason: 'refetch', cause: { name: 'poll' }, after };
     if (refresh && !refresh.overlap) return { reason: 'refetch', cause: { name: 'refetch' }, after };
     return { reason: 'consistency', cause: { name: feed.artifact.name, rule: refresh?.overlap ? 'overlap' : rule }, after };
   };
@@ -1368,6 +1371,66 @@ export function createPages(host: PagesHost) {
     return refresh.promise;
   };
 
+  /**
+   * `pollInterval`: refreshes the feed every `interval` milliseconds while it is shown and
+   * the page is visible, as a mutation's refresh does: every loaded page, each object once,
+   * the list on screen kept until they are in. A tick while `loadMore()`, a refresh or a
+   * page's request runs is skipped. A failure shows in `feed.error` and the next tick asks
+   * again; a poll that succeeds clears it. When the page becomes visible again after an
+   * interval passed, it refreshes at once.
+   */
+  const poll = (site: Site, feed: Feed, interval: number | undefined): (() => void) => {
+    if (!interval || interval <= 0 || !Number.isFinite(interval)) return () => {};
+    const doc = typeof document === 'undefined' ? undefined : (document as { visibilityState?: string; addEventListener?: Function; removeEventListener?: Function });
+    const visible = () => doc?.visibilityState !== 'hidden';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let stopped = false;
+    let last = Date.now();
+    const schedule = (delay: number) => {
+      if (stopped || busy || timer !== undefined) return;
+      timer = setTimeout(tick, Math.max(0, delay));
+    };
+    const tick = () => {
+      timer = undefined;
+      // A hidden page waits; becoming visible resumes it.
+      if (stopped || !visible()) return;
+      last = Date.now();
+      const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
+      if (site.feed !== feed || !feed.active || feed.skipped || feed.thrown || running) return schedule(interval);
+      const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
+      feed.refresh = refresh;
+      for (const page of feed.pages) page.failed = undefined;
+      busy = true;
+      refresh.promise
+        .then(() => {
+          // In again: what failed before does not any more.
+          if (feed.error !== NO_ERROR && !feed.pages.some((page) => page.failed)) {
+            feed.error = NO_ERROR;
+            site.update();
+          }
+        }, () => {})
+        .finally(() => {
+          busy = false;
+          schedule(interval - (Date.now() - last));
+        });
+      settleOutside(feed);
+    };
+    const onVisibility = () => {
+      if (!visible() || busy) return;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      schedule(interval - (Date.now() - last));
+    };
+    doc?.addEventListener?.('visibilitychange', onVisibility);
+    schedule(interval);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
+    };
+  };
+
   const startPages = (
     artifact: OperationArtifact,
     variables: PageVariables,
@@ -1445,6 +1508,9 @@ export function createPages(host: PagesHost) {
       };
     }, [site, current]);
     host.useLayoutEffect(() => watch(current), [current]);
+    // Stopped when the commit no longer shows the feed: Preact runs passive cleanups after paint, also on unmount.
+    const interval = options?.pollInterval;
+    host.useLayoutEffect(() => poll(site, current, interval), [site, current, interval]);
     // The second callback runs with this render's closure: when what it says about the
     // loaded pages changed (a lower cap), the chain is reloaded or cut where it differs.
     host.useEffect(() => {

@@ -9,6 +9,7 @@ import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
+import { requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 
 export interface Bindings {
@@ -1317,6 +1318,92 @@ export function scenarios(view: View, bindings: Bindings): void {
         });
       }
     }
+  }
+
+  // `pollInterval` on a feed: every loaded page is asked for again on each tick, as after a
+  // mutation, the list kept on screen meanwhile, each object once; never while `loadMore()`
+  // or a refresh runs; a failure in `feed.error`, the next tick asking again; only while shown.
+  for (const cacheName of ['document cache', 'Graphcache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+    function Polled({ interval }: { interval: number }) {
+      const feed = startPages<Todo[]>(
+        listQuery,
+        (offset = 0) => [{ offset, limit: 2 }, offset],
+        (query) => (query as { todoList: Todo[] }).todoList,
+        (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : undefined),
+        { pollInterval: interval },
+      );
+      seen.feed = feed as Pages<unknown>;
+      const text = feed.pages.flat().map((todo) => todo.text).join(',');
+      seen.renders.push(text.split(','));
+      return h('p', null, `${text}${feed.error ? ' !' : ''}`);
+    }
+    const offsets = (server: ReturnType<typeof createServer>, from: number) => server.requests.slice(from).map(({ variables }) => variables.offset);
+
+    it(`${cacheName}: pollInterval refreshes every loaded page, each object once, and stops when the feed is not shown`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      const log = requestLog(client);
+      seen.renders = [];
+      view.render(app(client, h(Polled, { interval: 40 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      server.revise('!');
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      // A row ahead of the list: the pages the poll brings are one list, each object once.
+      server.todos.unshift({ id: 't0', text: 't0!' });
+      await until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));
+      expect(seen.renders.filter((items) => new Set(items).size !== items.length)).toEqual([]);
+      expect(log.filter((entry) => entry.reason === 'refetch').every((entry) => (entry.cause as { name: string }).name === 'poll')).toBe(true);
+      expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
+      log.stop();
+      view.unmount();
+      await sleep(20);
+      const after = server.requests.length;
+      await sleep(100);
+      expect(server.requests.length).toBe(after);
+    });
+
+    it(`${cacheName}: pollInterval skips a tick while loadMore() runs, and a failed poll shows in feed.error until the next tick is in`, async () => {
+      const server = createServer();
+      seen.renders = [];
+      view.render(app(clientOf(server), h(Polled, { interval: 30 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      // A slow second page: no poll is sent while it loads.
+      server.delay = (_number, variables) => (variables.offset === 2 ? 150 : 5);
+      const before = server.requests.length;
+      const more = seen.feed!.loadMore();
+      await sleep(120);
+      expect(offsets(server, before)).toEqual([2]);
+      await more;
+      server.delay = () => 5;
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+      // A failing poll: the list stays, with the error; the next one clears it.
+      let failing = true;
+      server.failIf = (variables) => failing && variables.offset === 0;
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 !'));
+      server.revise('!');
+      failing = false;
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+    });
+
+    it(`${cacheName}: pollInterval waits while the page is hidden, and refreshes at once on becoming visible after an interval`, async () => {
+      const server = createServer();
+      view.render(app(clientOf(server), h(Polled, { interval: 80 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      try {
+        const before = server.requests.length;
+        await sleep(200);
+        expect(server.requests.length).toBe(before);
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new (globalThis as unknown as { Event: typeof Event }).Event('visibilitychange'));
+        await until(() => expect(server.requests.length).toBe(before + 1), 40);
+      } finally {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      }
+    });
   }
 
   it('treats a partially failed later page as a failed loadMore', async () => {

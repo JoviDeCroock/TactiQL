@@ -1500,7 +1500,7 @@ query never shows data that came with errors, so there are none to read.
 | `requestPolicy` | yes | | `'cache-first'` (default), `'cache-and-network'` or `'network-only'`, see [Request policies](#request-policies) |
 | `partial` | yes | yes | Show data that came with errors, see [Partial data](#partial-data) |
 | `keepPrevious` | yes | yes | Keep the data on screen while new variables load, see [Keeping data on screen](#keeping-data-on-screen) |
-| `pollInterval` | yes | | Refetch every so many milliseconds, see [Polling](#polling) |
+| `pollInterval` | yes | yes | Refetch every so many milliseconds, see [Polling](#polling) |
 
 There is no `pause`: write the condition around the reads ([Not running a query](#not-running-a-query)).
 A definition rendered with `startQuery(definition, arg, options)` takes the same options and
@@ -1546,7 +1546,13 @@ query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id na
 mounted and the page is visible, one request at a time; a refetch that fails is ignored and
 the data stays. A page that becomes visible again after an interval passed refetches at
 once. It starts over when the variables change and stops when the component unmounts.
-Feeds do not poll; call `refetch(feed)` from a timer.
+
+`startPages(page, next, { pollInterval })` polls a feed the same way. Each tick asks for
+every loaded page again, as after a mutation: the list stays on screen until they are in,
+and pages that overlap show each object once. A tick while `loadMore()`, a refresh or a
+page's request is running is skipped. A poll that fails keeps the list and sets
+`feed.error`; the next tick asks again, and clears the error when it gets the pages. The
+request log tags its requests `refetch` with cause `poll`.
 
 ### Keeping data on screen
 

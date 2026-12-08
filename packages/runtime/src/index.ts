@@ -243,6 +243,8 @@ export interface PagesOptions {
   partial?: boolean;
   /** Keep the pages of the previous arguments on screen until the new first page is in; see `QueryOptions.keepPrevious`. */
   keepPrevious?: boolean;
+  /** Refresh every loaded page every so many milliseconds while the feed is shown; see `QueryOptions.pollInterval`. */
+  pollInterval?: number;
 }
 
 /** One GraphQL error of a result: where it happened, by field names (not response keys). */
