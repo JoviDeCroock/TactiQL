@@ -52,6 +52,7 @@ import { isRestored } from './hydration.ts';
 import { because, becauseUnless, tagOf, tagRequests, type RequestCause } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
+import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
 
@@ -363,13 +364,13 @@ const waited = new WeakMap<Client, Map<number, number>>();
 export function waitedFor(client: Client, key: number): void {
   let byKey = waited.get(client);
   if (!byKey) waited.set(client, (byKey = new Map()));
-  byKey.set(key, Date.now());
+  byKey.set(key, now());
 }
 
 /** Whether a render waited for this request moments ago and none has mounted with it since. */
 function justWaited(client: Client, key: number): boolean {
   const at = waited.get(client)?.get(key);
-  return at !== undefined && Date.now() - at < 30_000;
+  return at !== undefined && now() - at < 30_000;
 }
 
 /** A render that mounted with what was waited for committed: the next request follows its policy. */
@@ -440,7 +441,7 @@ export function holdFailures(ms: number): void {
 
 /** Whether a failure first handed out then is let go now (see `moment`). */
 function released(failed: Moment): boolean {
-  return failed.moment < moment || Date.now() - failed.at > failureHeld;
+  return failed.moment < moment || now() - failed.at > failureHeld;
 }
 
 /**
@@ -450,7 +451,7 @@ function released(failed: Moment): boolean {
  */
 function failedNow(): Moment {
   const failed: Moment = { moment, at: Infinity };
-  setTimeout(() => void (failed.at = Date.now()), 0);
+  setTimeout(() => void (failed.at = now()), 0);
   return failed;
 }
 
@@ -811,7 +812,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let busy = false;
       let stopped = false;
-      let last = Date.now();
+      let last = now();
       const schedule = (delay: number) => {
         if (stopped || busy || timer !== undefined) return;
         timer = setTimeout(tick, Math.max(0, delay));
@@ -823,19 +824,19 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         const request = site.request;
         if (!request) return schedule(interval);
         busy = true;
-        last = Date.now();
+        last = now();
         because({ reason: 'refetch', cause: { name: 'poll' } }, () => execute(request, 'network-only'))
           .catch(() => {})
           .finally(() => {
             busy = false;
-            schedule(interval - (Date.now() - last));
+            schedule(interval - (now() - last));
           });
       };
       const onVisibility = () => {
         if (!visible() || busy) return;
         if (timer !== undefined) clearTimeout(timer);
         timer = undefined;
-        schedule(interval - (Date.now() - last));
+        schedule(interval - (now() - last));
       };
       doc?.addEventListener?.('visibilitychange', onVisibility);
       schedule(interval);

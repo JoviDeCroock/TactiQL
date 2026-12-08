@@ -27,6 +27,10 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
+    "./request": {
+      "types": "./dist/request.d.ts",
+      "default": "./dist/request.js"
+    },
     "./insert-html": {
       "types": "./dist/insert-html.d.ts",
       "default": "./dist/insert-html.js"

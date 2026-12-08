@@ -136,6 +136,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     expect(diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001' || diagnostic.file.includes('/app/routes/'))).toEqual([]);
   });
 
+  it("reports a client flagged as the visitor's (clientComponentsAsVisitor) made where no visitor is known, and no NOGQL1186 for shared: true", () => {
+    const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'));
+    const [top, service] = [...found].sort((a, b) => a.line - b.line);
+    expect(top!.message).toContain("made once, when the server loads this module, for every request");
+    expect(service!.message).toContain('the function that makes it neither reads cookies() or headers() nor takes a request');
+    expect(service!.message).toContain("An api with the server's own token never has the flag.");
+    // Without serverComponents, nothing (as NOGQL1185 and 1186).
+    expect(plain.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'))).toEqual([]);
+  });
+
   it('reports a hook in a server module, and a client made at the top of one', () => {
     const { diagnostics } = compiler.check();
     const found = diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity}`);
@@ -148,6 +158,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'NOGQL1185 app/mixed/Shared.tsx:19:14 error',
       'NOGQL1186 app/bad/page.tsx:7:20 warning',
       'NOGQL1186 app/session/page.tsx:13:20 warning',
+      'NOGQL1270 app/visitor/api.ts:15:3 warning',
+      'NOGQL1270 app/visitor/api.ts:8:25 warning',
     ]);
     // connect(signal) is a browser session's: what a server does instead.
     const session = diagnostics.find((diagnostic) => diagnostic.file.endsWith('session/page.tsx'))!;
