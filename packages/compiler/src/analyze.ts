@@ -9414,13 +9414,18 @@ export class ModuleAnalysis {
   private moduleConstMember(node: Ast.Node): boolean {
     const k = this.kind;
     let current = this.skipOuter(node);
+    let inner: Ast.Node | undefined;
     while (current.kind === k.PropertyAccessExpression || current.kind === k.ElementAccessExpression) {
       if (current.kind === k.PropertyAccessExpression) {
         if (this.isSignalMember((current as Ast.PropertyAccessExpression).name)) return false;
       } else if (this.literalKey((current as Ast.ElementAccessExpression).argumentExpression) === undefined) return false;
+      inner = current;
       current = this.skipOuter((current as Ast.PropertyAccessExpression).expression);
     }
     if (current.kind !== k.Identifier) return false;
+    // A const read through a namespace import, a static of a module-level class, a member of a default export
+    // (`settings.AVATAR.size`, `Config.size`, `defaults.size`): read in the definition's module, as a component reads it.
+    if (inner?.kind === k.PropertyAccessExpression && this.ambientModuleMember(inner as Ast.PropertyAccessExpression, () => 0)) return true;
     const declaration = this.declarationOf(current);
     if (declaration?.kind !== k.VariableDeclaration || isExternalPath(declaration.getSourceFile().fileName)) return false;
     const variable = declaration as Ast.VariableDeclaration;

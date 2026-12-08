@@ -250,7 +250,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect(result.errors).toBeUndefined();
       return guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables);
     };
-    const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => execute(artifact, variables);
+    // A definition (`startQuery(defined, arg)`) runs as the runtime runs it: its variables from the argument, then its read.
+    type Definition = { artifact: Artifact; variables: (arg: unknown) => [Record<string, unknown>, unknown]; read: (data: unknown, captured: unknown) => unknown };
+    const startQuery = (artifact: Artifact | Definition, variables?: Record<string, unknown>) => {
+      if (!('artifact' in artifact)) return execute(artifact, variables);
+      const [values, captured] = artifact.variables(variables);
+      return artifact.read(execute(artifact.artifact, values), captured);
+    };
     const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
       (execute(artifact, variables) as Record<string, unknown>)[field];
     const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>) => {
@@ -290,6 +296,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
+        .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|class|abstract\s+class)/g, ''),
@@ -309,7 +317,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
-    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=(?:async\s+)?function|class|const)/g, ''));
+    const source = stripTypeScriptTypes(objectImports(code!).replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=(?:async\s+)?function|class|const)/g, ''));
     const sent: Record<string, unknown>[] = [];
     const connect = () => ({
       async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
@@ -450,6 +458,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(failures(self.diagnostics)).toEqual([]);
     expect(self.code).toContain('import { default as $nogql_default } from "./moduleSelf";');
     expect(self.code).toContain('{ size: $nogql_default.size }');
+  });
+
+  it('computes module values read through a namespace import, a static of a class or a default export inside a definition, api.query() and a page function', async () => {
+    expect(errors('moduleValuesDefined.ts')).toEqual([]);
+    // defineQuery(): in its body, and as an argument's default.
+    const defined = await run('moduleValuesDefined.ts', 'Defined');
+    expect(defined.value).toEqual([['avatar-32'], ['avatar-48'], ['avatar-99'], ['avatar-48']]);
+    expect(defined.sent.map((each) => each.variables)).toEqual([{ size: 32 }, { size: 48 }, { size: 99 }, { size: 48 }]);
+    const { call, sent } = adhoc('moduleValuesDefined.ts');
+    expect(await call('adhoc')).toEqual([['avatar-32', 'avatar-48', 'avatar-99']]);
+    expect(sent).toEqual([{ size: 32, size_2: 48, size_3: 99 }]);
+    // A feed: its page's argument and what is read of its pages.
+    const feed = await run('moduleValuesDefined.ts', 'Feed');
+    expect(feed.value).toEqual([['todo 1', 'avatar-32', 'avatar-99'], ['todo 2', 'avatar-32', 'avatar-99']]);
+    expect(feed.sent[0]!.variables).toEqual({ first: 2, after: null, size: 32, size_2: 99 });
   });
 
   it('says to declare in the class a method put on its prototype that reads data, and the method declared there runs', async () => {

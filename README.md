@@ -1920,7 +1920,9 @@ query queries_todoQuery($id: ID!) {
   them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
   spread on the data is included as usual.
 - The callback may read only the query root, its argument, module constants (and members
-  of one its module never writes, `page.limit`) and `const` locals computed from them:
+  of one its module never writes, `page.limit`; also read through a namespace import, a
+  `static` of a module-level class or a member of a default export, as in [Values every query
+  can compute](#values-every-query-can-compute)) and `const` locals computed from them:
   state, signals and stores (an object its module writes) become the argument. Several
   values are one object, defaults included: `(query, { status = null, page = 0 }: Filter = {}) => ...`.
   It compiles to plain data: the operation and a function computing the variables from
