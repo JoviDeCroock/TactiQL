@@ -1469,7 +1469,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true }, not "value": the compiler selects every field written in it, so it has to see them.",
+          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
           "8:46 NOGQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
           "9:60 NOGQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
           "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
@@ -1478,7 +1478,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
           "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
           "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)",
-          "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, not "1", so the compiler sees which type it is and which fields it writes.",
+          "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
           "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
           "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
@@ -3894,6 +3894,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('tells the runtime where the lists of keyed objects are in the pages, outside lists', () => {
+      const lists = (path: string) => {
+        const { code } = compiler.transform(file(path))!;
+        return [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"lists":(\[\[.*?\]\])/g)].map(([, name, found]) => `${name} ${found}`);
+      };
+      expect([...lists('pages/nested.tsx'), ...lists('pages/Feed.tsx')]).toMatchInlineSnapshot(`
+        [
+          "nested_UserTodos_feedPagesQuery [["node_ddac779b","todoPages_6ff4bf27","edges"]]",
+          "nested_useUserTodosPagesQuery [["node_ddac779b","todoPages_de729563","edges"]]",
+          "nested_RootTodos_feedPagesQuery [["todoPages_2e050dfb","edges"]]",
+          "nested_BoardTodos_feedPagesQuery [["board_023fdf6d","todoPages_2e050dfb","edges"]]",
+          "Feed_feedPagesQuery [["todoPages_4c2f651e","edges"]]",
+          "Feed_Offsets_feedPagesQuery [["todos_dcffc55c"]]",
+          "Feed_Board_openPagesQuery [["todoPages_09cf8841","edges"]]",
+          "Feed_Board_donePagesQuery [["todoPages_87023aef","edges"]]",
+          "Feed_Discussed_feedPagesQuery [["todos_92e396f8"]]",
+        ]
+      `);
+    });
+
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
       const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
@@ -3913,8 +3933,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
       expect(notes).toMatchInlineSnapshot(`
         [
+          "nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how nested_UserTodos_feedPagesQuery finds its entity",
+          "nested_UserTodos_feedPagesQuery: id  # how nested_UserTodos_feedPagesQuery finds its entity",
           "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
           "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
+          "nested_useUserTodosPagesQuery: node_ddac779b: node(id: $id) {  # how nested_useUserTodosPagesQuery finds its entity",
+          "nested_useUserTodosPagesQuery: id  # how nested_useUserTodosPagesQuery finds its entity",
           "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
           "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
           "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",
@@ -4534,8 +4558,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/ and src/computed/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/, src/patches/, src/choices/, src/calls/ and src/fields/ (fields.test.ts) are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches|choices|calls|fields)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

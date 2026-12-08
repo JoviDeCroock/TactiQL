@@ -12,7 +12,7 @@
  */
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, type BuildOptions } from '@nogql/compiler';
+import { BuildSession, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
 import type { LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
@@ -100,19 +100,22 @@ export function buildManifestOf(nextConfig: NextConfigLike): string {
 export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, options: NogqlNextOptions = {}): C {
   const root = options.root ?? process.cwd();
   const buildManifest = options.buildManifest ?? buildManifestOf(nextConfig);
+  // With serverComponents, the route files are where the server starts running the project's
+  // code; `nogql check` reads the same options of next.config.* with the same function.
+  const next = nextOptionsOf(nextConfig);
   // One session for every webpack compiler of this process: the same documents on both sides.
   let session: BuildSession | undefined;
   const shared = (dev: boolean) => {
     if (!session) {
       // The session compiles, so it decides about the development checks: on in `next dev`
       // (webpack's compilers start it as a build, which would leave them out).
-      session = new BuildSession({ ...options, buildManifest, verify: options.verify ?? dev });
+      session = new BuildSession({ ...options, buildManifest, next, verify: options.verify ?? dev });
       const opened = session;
       process.once('exit', () => opened.close());
     }
     return session;
   };
-  const loader: LoaderOptions = { root, buildManifest };
+  const loader: LoaderOptions = { root, buildManifest, next };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   return {

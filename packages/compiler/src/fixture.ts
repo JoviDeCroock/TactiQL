@@ -19,9 +19,21 @@
  * A function that reads a live query itself gets `mockLive(current, mock<Todo>({ ... }))`
  * with what it and the children it hands the data to read.
  */
-import { getNamedType, getNullableType, isEnumType, isListType, isNonNullType, type GraphQLOutputType } from 'graphql';
+import {
+  getNamedType,
+  getNullableType,
+  isEnumType,
+  isListType,
+  isNonNullType,
+  Kind,
+  parse,
+  type FragmentDefinitionNode,
+  type GraphQLOutputType,
+  type SelectionNode,
+  type SelectionSetNode,
+} from 'graphql';
 import type { Compiler } from './compiler.ts';
-import type { FragmentIR, SelectionSet } from './ir.ts';
+import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
 
 /** A field of the fixture: a printed value, or an object of fields; in a list when `list`. A custom scalar's value is `scalar`. */
 type Value = { kind: 'leaf'; text: string; list: number; scalar?: true } | { kind: 'object'; fields: Map<string, Value>; list: number };
@@ -437,4 +449,177 @@ function print(value: Value, indent: string): string {
   }
   for (let level = 0; level < value.list; level++) text = `[${text}]`;
   return text;
+}
+
+/** `print --fixture` of a function that starts queries: the `mockClient()` call to render it on. */
+export interface ScreenFixture {
+  component: string;
+  file: string;
+  /** `mockClient({ query: { ... }, mutation: { ... }, subscription: { ... } })`, from the generated `graphql.testing.ts`. */
+  code: string;
+  /** The operations the fixture answers: the function's and those started below it. */
+  operations: string[];
+  needs?: string[];
+  types?: string[];
+  /** Other modules with a screen of this name: name the module to print one of them. */
+  others?: string[];
+}
+
+export interface ScreenFixtureOptions extends FixtureOptions {
+  /** The modules to look for the function in (another module's function of the same name is a different screen); every module when absent. */
+  files?: readonly string[] | undefined;
+}
+
+/**
+ * The fixture of a screen: the smallest roots that answer every operation the function
+ * starts and every one started below it, in the functions it renders or calls (components,
+ * hooks, definitions it runs, mutations its handlers send), as one `mockClient({ ... })`
+ * call. Read off the documents the operations send, so it has what the mock client will
+ * select: each field by its name
+ * (a plain value answers every alias and argument), lists of one, the placeholders of
+ * `mock()` fixtures; an interface or union as one of its types, with `__typename` and a
+ * comment naming the others. A subscription's field yields one event. Undefined when the
+ * function starts nothing, there or below.
+ */
+export function screenFixtureOf(compiler: Compiler, name: string, options: ScreenFixtureOptions = {}): ScreenFixture | undefined {
+  if (options.files?.length) return screenFrom(compiler, name, options.files, options);
+  // Each module's function of this name is a screen of its own: the first that starts a query, the others named.
+  const screens = compiler.sourceFiles().flatMap((file) => {
+    if (!compiler.analyze(file)?.screenOf(name)) return [];
+    const screen = screenFrom(compiler, name, [file], options);
+    return screen ? [screen] : [];
+  });
+  const [first, ...others] = screens;
+  return first && (others.length ? { ...first, others: others.map((screen) => screen.file) } : first);
+}
+
+function screenFrom(compiler: Compiler, name: string, starts: readonly string[], options: FixtureOptions): ScreenFixture | undefined {
+  const queue: { file: string; name: string }[] = starts.map((file) => ({ file, name }));
+  const seen = new Set<string>();
+  const operations = new Map<string, OperationIR>();
+  let file: string | undefined;
+  for (let index = 0; index < queue.length; index++) {
+    const entry = queue[index]!;
+    const key = `${entry.file}#${entry.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const analysis = compiler.analyze(entry.file);
+    const screen = analysis?.screenOf(entry.name);
+    if (!screen) continue;
+    if (index < starts.length) file ??= entry.file;
+    for (const operation of screen.operations) operations.set(operation.name, operation);
+    for (const reference of screen.references) {
+      if (!reference.definition) {
+        queue.push({ file: reference.file, name: reference.name });
+        continue;
+      }
+      const operation = compiler.analyze(reference.file)?.operations.find((candidate) => candidate.definition === reference.name);
+      if (operation) operations.set(operation.name, operation);
+    }
+  }
+  // Queries, mutations and subscriptions; a nested feed's later pages are not asked for by rendering (page one rides in its parent).
+  const started = [...operations.values()].filter((operation) => operation.operation !== 'query' || !operation.feed);
+  if (!file || !started.length) return undefined;
+  const roots = new Map<string, Map<string, Value>>();
+  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap(), types: new Set(), needs: [] };
+  for (const operation of started.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const document = parse(compiler.link(operation).document);
+    const fragments = new Map(document.definitions.filter((definition) => definition.kind === Kind.FRAGMENT_DEFINITION).map((definition) => [definition.name.value, definition]));
+    const definition = document.definitions.find((candidate) => candidate.kind === Kind.OPERATION_DEFINITION);
+    const rootType = { query: compiler.schema.queryType, mutation: compiler.schema.mutationType, subscription: compiler.schema.subscriptionType }[operation.operation];
+    if (!definition || !rootType) continue;
+    const root = roots.get(operation.operation) ?? new Map<string, Value>();
+    roots.set(operation.operation, root);
+    collectDocument(context, definition.selectionSet, rootType, root, fragments, []);
+  }
+  const top = new Map<string, Value>();
+  const query = roots.get('query');
+  if (query) top.set('query', { kind: 'object', fields: query, list: 0 });
+  const mutation = roots.get('mutation');
+  if (mutation) top.set('mutation', { kind: 'object', fields: mutation, list: 0 });
+  const subscription = roots.get('subscription');
+  if (subscription) {
+    // Each subscription field yields one event, then waits: what a screen shows once one came in.
+    const events = new Map<string, Value>();
+    for (const [field, value] of subscription) events.set(field, { kind: 'leaf', text: `async function* () { yield ${print({ ...value, list: value.list }, '    ')}; }`, list: 0 });
+    top.set('subscription', { kind: 'object', fields: events, list: 0 });
+  }
+  return {
+    component: name,
+    file,
+    code: `mockClient(${print({ kind: 'object', fields: top, list: 0 }, '')})`,
+    operations: started.map((operation) => operation.name),
+    ...(context.needs.length ? { needs: context.needs } : {}),
+    ...(context.types.size ? { types: [...context.types].sort() } : {}),
+  };
+}
+
+/** The object type a fixture's object of `declared` is printed as: itself, the one asked for, the first a type condition in the selection names. */
+function chooseDocumentType(context: Collecting, declared: string, selections: readonly SelectionNode[], fragments: ReadonlyMap<string, FragmentDefinitionNode>): string {
+  const { schema } = context.compiler;
+  const possible = schema.possibleTypes(declared);
+  if (!schema.isAbstract(declared) || !possible.length) return declared;
+  for (const type of possible) context.types.add(type);
+  const asked = context.options.type;
+  if (asked !== undefined && possible.includes(asked)) return asked;
+  const conditions = (nodes: readonly SelectionNode[], depth = 0): string[] => nodes.flatMap((node) => {
+    if (node.kind === Kind.INLINE_FRAGMENT) return [...(node.typeCondition ? [node.typeCondition.name.value] : []), ...conditions(node.selectionSet.selections, depth + 1)];
+    if (node.kind === Kind.FRAGMENT_SPREAD && depth < 8) {
+      const fragment = fragments.get(node.name.value);
+      return fragment ? [fragment.typeCondition.name.value, ...conditions(fragment.selectionSet.selections, depth + 1)] : [];
+    }
+    return [];
+  });
+  return conditions(selections).find((condition) => possible.includes(condition)) ?? possible[0]!;
+}
+
+function collectDocument(
+  context: Collecting,
+  set: SelectionSetNode,
+  declared: string,
+  into: Map<string, Value>,
+  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+  path: readonly string[],
+): void {
+  const { schema } = context.compiler;
+  let type = context.typeOf.get(into);
+  if (type === undefined) {
+    type = chooseDocumentType(context, declared, set.selections, fragments);
+    context.typeOf.set(into, type);
+    if (schema.isAbstract(declared)) into.set('__typename', typename(context, declared, type));
+  }
+  const visited = new Set<string>();
+  const walk = (selections: readonly SelectionNode[]) => {
+    for (const node of selections) {
+      if (node.kind === Kind.INLINE_FRAGMENT) {
+        if (!node.typeCondition || applies(context, node.typeCondition.name.value, type)) walk(node.selectionSet.selections);
+        continue;
+      }
+      if (node.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments.get(node.name.value);
+        if (fragment && !visited.has(fragment.name.value) && applies(context, fragment.typeCondition.name.value, type)) {
+          visited.add(fragment.name.value);
+          walk(fragment.selectionSet.selections);
+        }
+        continue;
+      }
+      const name = node.name.value;
+      // The mock client writes `__typename` of a type that can be only one.
+      if (name === '__typename') continue;
+      const definition = schema.field(type, name);
+      if (!definition) continue;
+      const list = depth(definition.type);
+      if (node.selectionSet) {
+        const existing = into.get(name);
+        const fields = existing?.kind === 'object' ? existing.fields : new Map<string, Value>();
+        collectDocument(context, node.selectionSet, getNamedType(definition.type).name, fields, fragments, [...path, name]);
+        into.set(name, { kind: 'object', fields, list });
+      } else if (!into.has(name)) {
+        const value = placeholder(context.compiler, name, definition.type);
+        if (value.needs) context.needs.push(`${[...path, name].join('.')}: ${value.needs}`);
+        into.set(name, { kind: 'leaf', text: value.text, list });
+      }
+    }
+  };
+  walk(set.selections);
 }

@@ -70,9 +70,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     it('uses an in-flight preload once when a network-only reader mounts', async () => {
       const { bindings, render, text } = await mount();
       const server = createServer(2);
-      // Long enough that the reader mounts while the preload is still out, also on a machine
-      // busy with other test runs: the test is about the request in flight.
-      server.delay = () => 600;
+      // The preload's answer waits until the reader has mounted: the test is about the request in flight.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      server.hold = () => held;
       const client = server.client(cache());
       const limit = ++id;
       function List() {
@@ -83,6 +84,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await until(() => expect(server.requests).toHaveLength(1));
       render(client, List);
       await until(() => expect(text()).toBe('Loading'));
+      expect(server.requests).toHaveLength(1);
+      release();
       await preloading;
       await until(() => expect(text()).toBe('t1,t2'));
       await sleep(125);

@@ -55,10 +55,10 @@
  * A patch also makes the cached results of its types older than it: a query or feed that
  * mounts later with such a result asks the network once (see `watch`).
  */
-import { makeOperation, stringifyVariables, type Client, type Operation } from '@urql/core';
+import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -334,6 +334,13 @@ interface Store {
   wrapped: Wrapped | undefined;
   /** Temporary keys of inserted objects the server returned an object for, while the insert's overlay lives (see `follow`). */
   readonly aliases: Map<string, Alias>;
+  /** Mutations started and not settled, and what waits until none is (see `emptyAnswer`). */
+  mutations: number;
+  idle: (() => void)[];
+  /** Query keys a request went to the network for while a mutation ran, until an answer with data (see `emptyAnswer`). */
+  readonly during: Set<number>;
+  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
+  readonly reasked: Map<number, 'waiting' | 'sent'>;
 }
 
 type DocumentNode = Operation['query'];
@@ -428,6 +435,10 @@ function storeOf(client: Client): Store {
       tracking: false,
       wrapped: undefined,
       aliases: new Map(),
+      mutations: 0,
+      idle: [],
+      during: new Set(),
+      reasked: new Map(),
     };
     stores.set(client, store);
   }
@@ -489,6 +500,7 @@ function mark(store: Store, operation: Operation): Operation {
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
+      if (store.mutations) store.during.add(key);
       let wire = store.wire.get(key);
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
@@ -546,6 +558,9 @@ function typenamesIn(data: unknown, out = new Set<string>()): Set<string> {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A response key the compiler gave a field read with arguments: the field's name and a hash of the arguments. */
+const ALIAS = /^(.+)_[0-9a-f]{8}$/;
+
 const entityKey = (typename: string, values: readonly unknown[]) => `${typename}:${JSON.stringify(values)}`;
 
 /**
@@ -583,6 +598,10 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     } else if (isObject(value) && '__typename' in value && !isObject(literal[name])) {
       // Written as `null`, the field selects only `__typename`: the object the server
       // returned instead is not one the screen can show, so the query's data stays.
+      continue;
+    } else if (nested && value !== null && !isObject(value)) {
+      // An object field written as a condition whose arm is not an object (`c && { ... }`
+      // with c false): only null or an object can stand there.
       continue;
     } else {
       entity.fields.set(name, value);
@@ -889,14 +908,22 @@ function apply(
     // Removed by a call made after the one that inserts it.
     if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
     if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
-    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename) ??
-      list.find((item) => isObject(item));
-    const form = isObject(sample) ? sample : shapes?.[path];
-    if (!form) {
+    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
+    // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
+    const typed = `${path}|${typename}`;
+    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[path] ?? list.find((item) => isObject(item));
+    if (!isObject(form)) {
       inserted.missing ??= '(the query selects nothing the runtime knows of on its items)';
       return list;
     }
     let missing: string | undefined;
+    /** What a value gives for a response key: the field, or for a field read with arguments (`avatar_1a2b3c4d`), the value written once for all of them. */
+    const valueAt = (value: Record<string, unknown>, name: string): unknown => {
+      // `in` first: a value may be query data, whose development guard throws on fields it does not select.
+      if (name in value) return value[name];
+      const alias = ALIAS.exec(name);
+      return alias && alias[1]! in value ? value[alias[1]!] : undefined;
+    };
     const build = (value: Record<string, unknown>, template: Readonly<Record<string, unknown>>, where: string, type: string): Record<string, unknown> | undefined => {
       const out: Record<string, unknown> = {};
       for (const name of Object.keys(template)) {
@@ -904,8 +931,7 @@ function apply(
           out[name] = typeof value.__typename === 'string' ? value.__typename : type;
           continue;
         }
-        // `in` first: a value may be query data, whose development guard throws on fields it does not select.
-        const given = name in value ? value[name] : undefined;
+        const given = valueAt(value, name);
         if (given === undefined) {
           missing ??= name;
           return undefined;
@@ -922,9 +948,21 @@ function apply(
           if (!built && (built = found(given, form))) missing = before;
           if (!built) return undefined;
           out[name] = built;
-        } else if (Array.isArray(nested) && nested.some((item) => isObject(item)) && !(Array.isArray(given) && !given.length)) {
-          missing ??= name;
-          return undefined;
+        } else if (Array.isArray(given) && given.some((item) => isObject(item))) {
+          // A list of objects: each item built to what the list's items select, like the value itself.
+          const items: Record<string, unknown>[] = [];
+          for (const item of given) {
+            const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
+            const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
+            const itemForm = shapes?.[`${child}|${itemType}`] ?? shapes?.[child] ?? (isObject(sample) ? sample : undefined);
+            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType) : undefined;
+            if (!built) {
+              missing ??= name;
+              return undefined;
+            }
+            items.push(built);
+          }
+          out[name] = items;
         } else out[name] = given;
       }
       return out;
@@ -947,7 +985,7 @@ function apply(
     };
     const itemForm = edges ? (isObject(form.node) ? form.node : shapes?.[at(path, 'node')]) : form;
     let item: Record<string, unknown> | undefined;
-    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : path, typename);
+    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : !isObject(sample) && shapes?.[typed] ? typed : path, typename);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
@@ -1377,6 +1415,64 @@ function track(store: Store): void {
   if (store.tracking) return;
   store.tracking = true;
   instrument(store);
+  listen(store.client, { result: (result) => emptyAnswer(store, result) });
+}
+
+/**
+ * Graphcache (9.0.3) answers a query whose request went to the network while a mutation
+ * that returns an object ran, and whose response came after that mutation's, with
+ * `data: null`, no error and `cacheOutcome: 'miss'`, when it had another query of the same
+ * field (another page size) already: the response's data is not in its cache, and it does
+ * not ask again. Such an answer is not one: the query is asked again once, from the
+ * network, when no mutation runs any more (tagged `stale`, cause `empty`). Bindings that
+ * see it meanwhile treat it as no answer (see `reasking`).
+ */
+function emptyAnswer(store: Store, result: OperationResult): void {
+  const operation = result.operation;
+  // A `cache-only` read of the same request (see `readCached`) answers nothing of its request.
+  if (operation.kind !== 'query' || result.stale || operation.context.requestPolicy === 'cache-only') return;
+  const key = operation.key;
+  if (result.data != null || result.error) {
+    store.during.delete(key);
+    store.reasked.delete(key);
+    return;
+  }
+  // The answer to the request asked again is empty too: that is the answer.
+  if (store.reasked.get(key) === 'sent') {
+    store.reasked.delete(key);
+    unanswered.delete(operation);
+    return;
+  }
+  // Each reader of the request sees the answer pass (another source of the same request).
+  if (store.reasked.get(key) === 'waiting') return void unanswered.add(operation);
+  if (!store.during.delete(key)) return;
+  unanswered.add(operation);
+  store.reasked.set(key, 'waiting');
+  const ask = () => {
+    // An answer with data came meanwhile (the cache asked again by itself).
+    if (store.reasked.get(key) !== 'waiting') return;
+    store.reasked.set(key, 'sent');
+    const tag = tagOf(operation);
+    because({ reason: 'stale', cause: { name: 'empty' }, after: tag?.id, page: tag?.page }, () =>
+      store.client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' })));
+  };
+  if (store.mutations) store.idle.push(ask);
+  else setTimeout(ask, 0);
+}
+
+/**
+ * The operations of empty answers asked again (see `emptyAnswer`): urql's hook hands out a
+ * copy of each result, with the same operation.
+ */
+const unanswered = new WeakSet<Operation>();
+
+/**
+ * Whether an answer without data or an error is asked again (see `emptyAnswer`): it is not
+ * the query's answer, and a reader waits for the next one as for a stale result. It is known
+ * before any reader sees it (the client's listeners see a result first, see reasons.ts).
+ */
+export function reasking(result: Received): boolean {
+  return !!result.operation && result.data == null && !result.error && unanswered.has(result.operation);
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
@@ -1513,6 +1609,14 @@ export function received(client: Client, key: number, result: Received): void {
     at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
     state.pending.delete(at);
     seen(state, at);
+    // Older answers that reached the cache without the view (see `answered`) are not on
+    // their way any more: the view shows a newer one, which replaced them in the cache.
+    for (const answer of [...state.inCache]) {
+      if (answer >= at) continue;
+      seen(state, answer);
+      if (answer < 0) state.unknown = false;
+      else state.pending.delete(answer);
+    }
     if (!result.error && result.data != null) state.cached = Math.max(state.cached, at);
   } else {
     // From before this run of overlays, or sent past the client's methods: from before.
@@ -1643,8 +1747,10 @@ function review(store: Store, key: number, data: unknown): void {
     // render as another) holds an overlay only until a second answer from after.
     if (before(state, overlay) && (overlay.later.get(key) ?? 0) < 2) continue;
     // A request on its way to the network (a normalized cache refetching a query of the
-    // result's types sends one with its own policy) answers before anything is asked.
-    const coming = [...state.pending].some((at) => at > overlay.settled) || store.wire.has(key);
+    // result's types sends one with its own policy) answers before anything is asked. One
+    // whose answer reached the cache (see `answered`) is not on its way: a later answer
+    // from before can have overwritten it there.
+    const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || store.wire.has(key);
     if (state.answer > overlay.settled || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
@@ -1669,7 +1775,16 @@ function review(store: Store, key: number, data: unknown): void {
  * contested overlay needs data from after it wherever the data shows its objects.
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
-  agrees(store, overlay, key, data) && !((overlay.contested || overlay.strict) && contains(data, overlay.entities, store.typenames));
+  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames));
+
+/**
+ * Whether the overlay's contest still keeps data that agrees from letting it go: while a
+ * mutation it was with runs, and after, where the key is asked again (a request from after
+ * them all tells the order the server ran them in). Where nothing asks, the last result
+ * is the last word (rule 5).
+ */
+const contested = (store: Store, overlay: Overlay, key: number): boolean =>
+  overlay.contested && (overlay.asks(key) || running(store, overlay));
 
 /** Whether a request sent before the overlay settled may still answer for the key. */
 const before = (state: KeyState, overlay: Overlay): boolean =>
@@ -1999,6 +2114,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   // The requests a mutation's result causes are sent while it passes the exchanges: from now on they are tracked.
   track(store);
   const overlay = overlayFor(store, artifact, request);
+  store.mutations++;
   const filtering = request.refetch !== undefined;
   if (filtering) {
     store.filtering++;
@@ -2019,6 +2135,11 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   let done = false;
   const settle = () => {
     done = true;
+    if (!--store.mutations && store.idle.length) {
+      // After the result passed the exchanges: what waited for it asks now.
+      const waiting = store.idle.splice(0);
+      setTimeout(() => waiting.forEach((ask) => ask()), 0);
+    }
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.
@@ -2080,6 +2201,8 @@ function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, va
   overlay.entities = entities;
   overlay.confirmed = true;
   overlay.why ??= currentReason();
+  // Rule 5: the results that answered before this one lose the fields it writes to it.
+  if (pending) outdate(store, overlay);
   if (pending && overlay.inserts.length) {
     overlay.inserts = overlay.inserts.map((inserted) => {
       const next = reconciled(inserted, value, artifact.entities);
@@ -2226,6 +2349,45 @@ function shadow(store: Store, overlay: Overlay): void {
   }
 }
 
+/**
+ * Rule 5: a mutation's result is the server's state when it answered. Of the results of
+ * mutations that ran at the same time and write the same field of an object (contested),
+ * the one that arrived last is the latest the client knows of, whatever order the calls
+ * were made in: the overlays of those that arrived before it lose that field to it (one
+ * left with nothing to show goes). A subscription's event is not one of them: it came
+ * after the server changed, and stays over a reply that comes later (by call order). The
+ * server may have run the calls in another order than they answered in, and only a
+ * request from after them all can tell: where the key is asked again (rule 4), data that
+ * agrees does not let the overlay go, newer data does. Where nothing asks
+ * (`refetch: false`), once no mutation that writes those fields is running any more, the
+ * last result is the last word: its overlay is let go like one that ran alone, by data
+ * that agrees with it (a normalized cache shows the result that answered last) or by
+ * data from after it.
+ */
+function outdate(store: Store, overlay: Overlay): void {
+  if (!overlay.contested) return;
+  let dropped = false;
+  for (const older of store.overlays) {
+    if (older === overlay || !older.confirmed || !older.contested) continue;
+    for (const [key, entity] of overlay.entities) {
+      const outdated = older.entities.get(key);
+      if (!outdated) continue;
+      const fields = new Map([...outdated.fields].filter(([name]) => !entity.fields.has(name)));
+      if (fields.size === outdated.fields.size) continue;
+      if (fields.size) older.entities.set(key, { ...outdated, fields });
+      else older.entities.delete(key);
+    }
+    if (!changes(older)) dropped = true;
+  }
+  if (dropped) {
+    store.overlays = store.overlays.filter((candidate) => candidate === overlay || !candidate.confirmed || changes(candidate));
+    forget(store);
+  }
+}
+
+/** Whether a mutation that writes a field the overlay writes is still running. */
+const running = (store: Store, overlay: Overlay): boolean => store.overlays.some((other) => !other.confirmed && other !== overlay && overlaps(other, overlay));
+
 /** The confirmed later overlays that kept covering this one's fields while it ran. */
 const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>
   store.overlays.filter((other) => other.seq > overlay.seq && other.confirmed && overlaps(overlay, other));
@@ -2259,7 +2421,8 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
 }
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
-  if (overlay.literal !== undefined && !overlay.entities.size) {
+  // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
+  if (asArray(overlay.literal).some(isObject) && !overlay.entities.size) {
     console.warn(
       `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',

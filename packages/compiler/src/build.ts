@@ -3,7 +3,9 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSyn
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
 import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
+import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
+import { companionPath } from './companions.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -27,6 +29,12 @@ export interface BuildOptions {
    * build wrote.
    */
   buildManifest?: string;
+  /**
+   * What of the Next.js config decides where its routes are, from `withNogql()`: with
+   * `serverComponents`, route files are where the server starts running the project's code.
+   * Without it, `next.config.*` is read for them.
+   */
+  next?: NextOptions;
 }
 
 export interface BuildMode {
@@ -123,7 +131,7 @@ export class BuildSession {
     const { config } = this.options;
     // Bundlers name modules by their real path; the project's files must have the same names.
     const real = realpath(root);
-    this.config = typeof config === 'object' ? resolveConfig(config, real) : await loadConfig(real, config);
+    this.config = typeof config === 'object' ? resolveConfig(config, real, this.options.next) : await loadConfig(real, config, this.options.next);
     this.compiler?.close();
     this.compiler = await Compiler.create(this.config);
     this.handed.clear();
@@ -174,7 +182,8 @@ export class BuildSession {
 
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
-    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output;
+    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output &&
+      id !== companionPath(this.config.output, 'cache') && id !== companionPath(this.config.output, 'testing');
   }
 
   /**
@@ -297,7 +306,7 @@ export class BuildSession {
     let compiler: Compiler;
     let config: ResolvedConfig;
     try {
-      config = file === undefined ? this.config : reloadConfig(file);
+      config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
       compiler = previous.restart(config);
     } catch (error) {
       this.configError = (error as Error).message;
@@ -325,7 +334,8 @@ export class BuildSession {
    * text aside, which the build tool sees change): within those whose output depends on
    * them (see `Compiler.dependencyOf`: one that lists one of them, one that searched the
    * importers of a module they `reached` through imports, one computed from the whole
-   * project; all of them for `everything`), the ones that compile to something else now.
+   * project, one whose part of what the server runs changed; all of them for `everything`),
+   * the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
    */
   affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
@@ -338,6 +348,8 @@ export class BuildSession {
     for (const [id, last] of this.handed) {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
     }
+    // What the server runs can reach a module through values, which no import records.
+    for (const id of compiler.serverChanges()) if (this.handed.has(id)) candidates.add(id);
     const affected: string[] = [];
     for (const id of candidates) {
       if (changed.has(id)) continue;
