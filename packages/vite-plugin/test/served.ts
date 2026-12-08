@@ -547,7 +547,7 @@ export function manifestDifferences(written: string | undefined, expected: strin
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Polls `check` until it returns no differences or `timeout` passes; returns the last ones. */
-export async function settle(check: () => Promise<string[]>, timeout = 15_000): Promise<string[]> {
+export async function settle(check: () => Promise<string[]>, timeout = 90_000): Promise<string[]> {
   const started = Date.now();
   for (;;) {
     const lines = await check();

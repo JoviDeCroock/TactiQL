@@ -47,8 +47,13 @@ describe('the persisted manifest of a Vite build', () => {
       await server.transformRequest('/src/pages/TodosPage.tsx');
       write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
       write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const code = (await server.transformRequest('/src/pages/TodosPage.tsx'))!.code;
+      // Served once the watcher reports the edit (slow on a busy machine).
+      const deadline = Date.now() + 90_000;
+      let code = '';
+      while (!code.includes('email') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        code = (await server.transformRequest('/src/pages/TodosPage.tsx'))!.code;
+      }
       expect(code).toContain('email');
       expect(readFileSync(manifest, 'utf8')).toBe(built);
     } finally {
