@@ -355,6 +355,9 @@ export class BuildSession {
       const result = this.compile(id, last.code);
       this.prepared.set(id, { code: last.code, result });
       if (digestOf(result) !== last.output) affected.push(id);
+      // The same output, from what it depends on now: a module it did not depend on before
+      // the change (one a module it reads from imports now) can change it next.
+      else if (result) this.hand(id, last.code, result);
     }
     return affected.sort();
   }
