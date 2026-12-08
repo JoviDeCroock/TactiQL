@@ -24,3 +24,13 @@ export function whole(client: Client) {
   paging.limit = 3;
   return promise;
 }
+
+// A nested input object changed while the request is in flight: the read checks the arguments as sent.
+type Query = { limit: number; filter: { done: boolean; authorIds: string[] } };
+export function nested(client: Client) {
+  const args: Query = { limit: 2, filter: { done: true, authorIds: ['u1'] } };
+  const promise = connect(client).query((query) => query.todos(args).map((todo) => todo.id));
+  args.filter.done = false;
+  args.filter.authorIds.push('u2');
+  return promise;
+}

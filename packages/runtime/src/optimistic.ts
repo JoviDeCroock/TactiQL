@@ -77,6 +77,11 @@ export interface OptimisticShape {
   readonly fields?: Readonly<Record<string, OptimisticShape>>;
   /** On a mutation that returns a scalar: the shape of each object the literal names, by its `__typename`. */
   readonly typed?: Readonly<Record<string, OptimisticShape>>;
+  /**
+   * Lists of objects written from the list itself (`todo.labels.filter(...)`), with their items' key
+   * fields by typename: references to objects on screen, which each query shows from its own items.
+   */
+  readonly lists?: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
 }
 
 /** What the compiler lists per typename for patching results: key fields, and the fields a result's object patches. */
@@ -95,6 +100,20 @@ class Ref {
   readonly entity: string;
   constructor(entity: string) {
     this.entity = entity;
+  }
+}
+
+/**
+ * A list field written from the list itself: the entity keys of its objects, in order. Each
+ * query shows it from its own objects of the list, where it has every one of them.
+ */
+class Refs {
+  readonly entities: readonly string[];
+  /** The key fields of the items' typenames. */
+  readonly typenames: Readonly<Record<string, readonly string[]>>;
+  constructor(entities: readonly string[], typenames: Readonly<Record<string, readonly string[]>>) {
+    this.entities = entities;
+    this.typenames = typenames;
   }
 }
 
@@ -505,17 +524,46 @@ function mark(store: Store, operation: Operation): Operation {
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
       const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
-      // Off the wire once its answer was delivered (see `fresh`), or soon after it settled:
-      // an answer urql drops (a teardown) never is.
+      // Off the wire once its answer was delivered (see `fresh`), or soon after its body was
+      // read to the end: an answer urql drops (a teardown) never is.
       const off = () => {
         sent.settled = true;
         setTimeout(() => unwire(store, key, sent), 0);
       };
-      response.then(off, off);
-      return response;
+      return readThrough(response, args[1]?.signal, off);
     }) as typeof globalThis.fetch;
   }
   return makeOperation(operation.kind, operation, context);
+}
+
+/**
+ * The response, with `done` called once its body was read to the end, or the request failed
+ * or was let go of. urql delivers an answer once the whole body is in: over a real network
+ * that is a macrotask or more after the headers, and a request settled at the headers would
+ * leave the wire before its answer is delivered (`fresh` then counts that answer for no
+ * request, and the key looks older than a mutation that settled before it was sent).
+ */
+function readThrough(response: Promise<Response>, signal: AbortSignal | null | undefined, done: () => void): Promise<Response> {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    done();
+  };
+  signal?.addEventListener('abort', finish, { once: true });
+  return response.then((received) => {
+    if (!received.body || typeof TransformStream !== 'function' || received.status < 200 || received.status > 599) {
+      finish();
+      return received;
+    }
+    const { readable, writable } = new TransformStream({ flush: finish });
+    // A body that fails, or that its reader cancels (a teardown), settles it too.
+    received.body.pipeTo(writable).catch(finish);
+    return new Response(readable, { status: received.status, statusText: received.statusText, headers: received.headers });
+  }, (error: unknown) => {
+    finish();
+    throw error;
+  });
 }
 
 function flush(store: Store): void {
@@ -592,6 +640,20 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     if (name === '__typename' || keyNames.includes(name) || literal[name] === undefined || !(name in source)) continue;
     const nested = shape.fields?.[name];
     const value = source[name];
+    const items = shape.lists?.[name];
+    if (items) {
+      // References: each object's key; an object without them (or not an object) and the list is not written.
+      const types = Object.keys(items);
+      const entities = Array.isArray(value) ? value.map((item) => {
+        if (!isObject(item)) return undefined;
+        const typename = typeof item.__typename === 'string' ? item.__typename : types.length === 1 ? types[0]! : undefined;
+        const keys = typename === undefined ? undefined : items[typename];
+        const values = keys?.map((key) => item[key]);
+        return values && !values.some((each) => each === undefined || each === null) ? entityKey(typename!, values) : undefined;
+      }) : [undefined];
+      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as string[], items));
+      continue;
+    }
     if (nested && isObject(literal[name]) && isObject(value)) {
       const child = collect(literal[name], value, nested, out);
       if (child) entity.fields.set(name, new Ref(child));
@@ -659,7 +721,14 @@ function keyOf(object: unknown, fields: EntityFields | undefined, fallback?: str
 function rebuildTypenames(store: Store): void {
   store.typenames = new Map();
   for (const overlay of store.overlays) {
-    for (const entity of overlay.entities.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
+    for (const entity of overlay.entities.values()) {
+      store.typenames.set(entity.typename, Object.keys(entity.keys));
+      // The items of a list written as references: found by their keys in each query's list.
+      for (const field of entity.fields.values()) {
+        if (!(field instanceof Refs)) continue;
+        for (const [typename, keys] of Object.entries(field.typenames)) if (!store.typenames.has(typename)) store.typenames.set(typename, keys);
+      }
+    }
     for (const entity of overlay.removed.values()) store.typenames.set(entity.typename, Object.keys(entity.keys));
     for (const scoped of overlay.scoped) {
       store.typenames.set(scoped.typename, Object.keys(scoped.keys));
@@ -799,6 +868,7 @@ function apply(
       let next: unknown;
       if (!fields?.has(name)) next = visit(current, at(path, name), trail && [...trail, name]);
       else if (field instanceof Ref) next = point(field, current, at(path, name));
+      else if (field instanceof Refs) next = arrange(field, current, at(path, name), trail && [...trail, name]) ?? visit(current, at(path, name), trail && [...trail, name]);
       else {
         used.push(own, name, field);
         next = equal(field, current) ? current : field;
@@ -823,7 +893,7 @@ function apply(
       // A feed's page: the one list of its root, or for a nested feed the list it names in the entity.
       const lists = target.list !== undefined ? [target.list].filter((field) => field in object) : Object.keys(object).filter((field) => {
         const value = object[field];
-        return Array.isArray(value) || (isObject(value) && Array.isArray(value.edges));
+        return Array.isArray(value) || (isObject(value) && (Array.isArray(value.edges) || Array.isArray(value.nodes)));
       });
       return lists.length === 1 ? lists[0] : undefined;
     }
@@ -859,9 +929,16 @@ function apply(
         if (Array.isArray(list)) {
           const kept = list.filter(other);
           next = kept.length === list.length ? list : kept;
-        } else if (isObject(list) && Array.isArray(list.edges)) {
-          const kept = list.edges.filter(other);
-          next = kept.length === list.edges.length ? list : { ...list, edges: kept };
+        } else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+          // A connection: its edges and its nodes, whichever the query reads.
+          let connection = list;
+          for (const field of ['edges', 'nodes'] as const) {
+            const items = connection[field];
+            if (!Array.isArray(items)) continue;
+            const kept = items.filter(other);
+            if (kept.length !== items.length) connection = { ...connection, [field]: kept };
+          }
+          next = connection;
         } else continue;
         if (next === list) continue;
         used.push('removed', at(path, name), scoped.entity);
@@ -890,9 +967,18 @@ function apply(
       const where = at(path, name);
       let next: unknown;
       if (Array.isArray(list)) next = add(list, where, inserted, false);
-      else if (isObject(list) && Array.isArray(list.edges)) {
-        const edges = add(list.edges, at(where, 'edges'), inserted, true);
-        next = edges === list.edges ? list : { ...list, edges };
+      else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
+        // A connection: its edges and its nodes, whichever the query reads, each gain the object.
+        let connection = list;
+        if (Array.isArray(list.edges)) {
+          const edges = add(list.edges, at(where, 'edges'), inserted, true);
+          if (edges !== list.edges) connection = { ...connection, edges };
+        }
+        if (Array.isArray(list.nodes)) {
+          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false);
+          if (nodes !== list.nodes) connection = { ...connection, nodes };
+        }
+        next = connection;
       } else continue;
       if (next === list) continue;
       if (out === object) out = { ...object };
@@ -983,9 +1069,17 @@ function apply(
       search(data);
       return match;
     };
-    const itemForm = edges ? (isObject(form.node) ? form.node : shapes?.[at(path, 'node')]) : form;
+    // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
+    // interface or union has one per type), or the node of another edge only when it is of this type.
+    const node = at(path, 'node');
+    const nodeTyped = `${node}|${typename}`;
+    const edgeNode = isObject(sample) ? sample.node : undefined;
+    const itemForm = edges
+      ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
+      : form;
+    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : path;
     let item: Record<string, unknown> | undefined;
-    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : !isObject(sample) && shapes?.[typed] ? typed : path, typename);
+    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
@@ -1015,6 +1109,23 @@ function apply(
   const keyOfTypename = (object: Record<string, unknown>): string | undefined =>
     typeof object.__typename === 'string' && object.id != null ? entityKey(object.__typename, [object.id]) : undefined;
 
+  /**
+   * A list written as references, from this query's own objects of the list: undefined where it
+   * does not have each of them (it shows what it has until the mutation returns).
+   */
+  const arrange = (field: Refs, current: unknown, path: string, trail: readonly (string | number)[] | undefined): unknown[] | undefined => {
+    if (!Array.isArray(current)) return undefined;
+    const byKey = new Map<string, unknown>();
+    for (const item of current) {
+      const key = isObject(item) ? entityOf(item, typenames) : undefined;
+      if (key !== undefined) byKey.set(key, item);
+    }
+    if (!field.entities.every((key) => byKey.has(key))) return undefined;
+    used.push(field);
+    const out = field.entities.map((key, index) => visit(byKey.get(key), path, trail && [...trail, index]));
+    return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
+  };
+
   const point = (field: Ref, current: unknown, path: string): unknown => {
     const target = field.entity;
     const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[path] : undefined;
@@ -1042,7 +1153,12 @@ function apply(
         if (!fields?.has(name)) return undefined;
         const field = fields.get(name);
         used.push(target, name, field);
-        if (!(field instanceof Ref)) out[name] = field;
+        if (field instanceof Refs) {
+          // From the list the data shows of the object; a shape has none.
+          const arranged = arrange(field, template[name], at(path, name), undefined);
+          if (arranged === undefined) return undefined;
+          out[name] = arranged;
+        } else if (!(field instanceof Ref)) out[name] = field;
         else {
           const where = at(path, name);
           const nested = template[name];
@@ -1369,7 +1485,10 @@ export function outdated(client: Client, key: number, typenames: readonly string
   return !!store && stale(store, key, typenames);
 }
 
-/** How many patches the client's queries saw so far: a caller compares it before and after a request. */
+/**
+ * How many patches the client's queries saw so far: a first load compares it before and
+ * after its request (see `awaitResult` and the hooks' first load in bindings.ts).
+ */
 export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
 }

@@ -730,6 +730,15 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // Whether a component takes keys of its own depends on the sites rendering it (see `keysPassedTo`).
+    name: 'a site that starts passing keys of its own',
+    steps: [
+      ['Avatar takes its size as a prop, read as the field argument', (root) => write(root, 'src/users/avatar/Avatar.tsx', "import { AVATAR } from '../../constants';\nimport type { User } from '../../graphql';\n\nexport function Avatar({ user, size = AVATAR }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size })} alt=\"\" />;\n}\n")],
+      ['ViewerMail, which rendered no Avatar, renders two of the viewer with two sizes', (root) => write(root, 'src/viewer/ViewerMail.tsx', "import { useViewer } from '../hooks/useViewer';\nimport { Avatar } from '../users/avatar/Avatar';\n\nexport function ViewerMail() {\n  const viewer = useViewer();\n  return <i><Avatar user={viewer} size={24} /><Avatar user={viewer} size={96} />{viewer.email}</i>;\n}\n")],
+      ['and one again', (root) => replace(root, 'src/viewer/ViewerMail.tsx', '<Avatar user={viewer} size={24} /><Avatar user={viewer} size={96} />', '<Avatar user={viewer} />')],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],

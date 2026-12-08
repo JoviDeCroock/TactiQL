@@ -41,6 +41,22 @@ export type {
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, formatConditions, why, whyFile, whyLine } from './why.ts';
+export type { WhyOptions } from './why.ts';
+export {
+  answerFromProject,
+  answersFromProject,
+  inProjectOrder,
+  mayNameOperation,
+  modulesNamingFunction,
+  modulesNamingOperations,
+  noteProjectScope,
+  operationsIncluding,
+  operationsNamed,
+  projectReason,
+  questionScope,
+  resetQuestionScope,
+} from './scope.ts';
+export type { QuestionScope } from './scope.ts';
 export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, operationFields, readIndex } from './fields.ts';
 export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';

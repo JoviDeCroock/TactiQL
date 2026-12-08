@@ -28,9 +28,16 @@ export interface OperationArtifact {
     fragments?: Readonly<Record<string, Readonly<Record<string, { variable: string } | { value: unknown }>>>>;
     /**
      * Fragments spread with different values: each spread's response path (response
-     * keys, list indexes left out) and how it binds the fragment's arguments there.
+     * keys, list indexes left out) and how it binds the fragment's arguments there. A site
+     * that reads under response keys of its own (passed to the component in a hidden prop)
+     * maps each shared key to its own, and says where it is.
      */
-    spreads?: Readonly<Record<string, readonly { path: readonly string[]; args: Readonly<Record<string, { variable: string } | { value: unknown }>> }[]>>;
+    spreads?: Readonly<Record<string, readonly {
+      path: readonly string[];
+      args: Readonly<Record<string, { variable: string } | { value: unknown }>>;
+      keys?: Readonly<Record<string, string>>;
+      site?: string;
+    }[]>>;
     /** Defaults of the operation's variable definitions (`$n: Int = 2`): the value of a variable left out. */
     defaults?: Readonly<Record<string, unknown>>;
     /** Response keys selected under `@include`/`@skip`, with the variables of their conditions. */

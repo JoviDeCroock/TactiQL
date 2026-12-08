@@ -5,12 +5,6 @@ type Settings = { limit: number; theme: string };
 const SMALL = { limit: 1 };
 const make = (paging: Paging) => ({ limit: paging.limit + 1 });
 
-// A spread that may or may not hold a member written before it.
-export function SpreadOver(base: Paging) {
-  const q = startQuery();
-  return q.todos({ offset: 1, ...base }).map((todo) => todo.id);
-}
-
 // A spread of what a call returns.
 export function SpreadCall(paging: Paging) {
   const q = startQuery();
