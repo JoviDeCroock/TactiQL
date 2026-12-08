@@ -538,6 +538,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(messages[4]).toContain('"loaded" is changed at changedRegistriesWriter.ts:11:6 (`import(\'./changedRegistries\')`)');
   });
 
+  it('reports a call of a function of an object its own module changes, naming where', () => {
+    // Before, the call was followed through the literal alone (a replaced function's reads were not
+    // selected), or reported as a function type (NOGQL1007) with the assigned function untraced (NOGQL1001).
+    expect(compile('changedHere.ts').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
+      .toEqual(['13:10 NOGQL1055[write-holder-out]', '16:10 NOGQL1055[write-holder-out]']);
+    const messages = compile('changedHere.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('but "cells" is changed at changedHere.ts:7:1 (`cells.done = (todo: Todo) => todo.done`)');
+    expect(messages[1]).toContain('but "replaced" is changed at changedHere.ts:10:1 (`replaced[\'text\'] = (todo: Todo) => todo.done`)');
+  });
+
+  it('reports a function handed inside a list or object written in the call to code out of sight', () => {
+    // Was: nothing, and what "show" reads (text) never selected.
+    const { diagnostics, operations } = compile('nestedCallbacks.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
+      .toEqual(['20:20 NOGQL1018[make-callee-generic]', '26:27 NOGQL1018[make-callee-generic]']);
+    expect(diagnostics[0]!.message).toContain('"schedule" may call "show" with Todo data from anywhere');
+    // A callee generic in the data calls it with the items passed alongside: what it reads is selected on them.
+    expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
+  });
+
   it('selects what every function a call may return reads, or reports the call', async () => {
     // A function a call returns, called with data; a function whose result is read that may
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
@@ -1026,6 +1046,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '91:27 NOGQL1004',
       '98:27 NOGQL1004',
       '105:27 NOGQL1004',
+      // A member of a local object made with a prop: changed directly, replaced whole, and through another name.
+      '115:27 NOGQL1004',
+      '122:27 NOGQL1004',
+      '130:27 NOGQL1004',
       // The required argument then has no value, which is not repeated as an invalid document (NOGQL2003).
     ]);
     const diagnostics = compile('writeErrors.ts').diagnostics;
@@ -1042,6 +1066,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
+    expect((await run('writes.ts', 'LocalOtherMember', { size: 2 })).value).toBe(3);
     // Changes before the query starts are done by then, through calls and other names too.
     expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { n: 2 } }]);
     expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { n: 2 } }]);

@@ -932,6 +932,8 @@ interface Input {
   expression: Ast.Node;
   /** `{...expression}`: passes whatever properties it has. */
   spread: boolean;
+  /** Inside a list or object written in an argument (`schedule([{ run: show }])`): the way to it from the argument or property (`*`: an element). */
+  nested?: readonly string[];
 }
 
 interface SinkContext {
@@ -2046,6 +2048,9 @@ export class ModuleAnalysis {
         case k.PropertyAssignment:
         case k.PropertyDeclaration:
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        case k.BinaryExpression:
+          // `cells.done = (todo) => ...`: the property it is put in, as when it is written in the object.
+          return this.assignedProperty(parent as Ast.BinaryExpression, node);
         case k.ExportAssignment:
           return this.moduleName;
         case k.ReturnStatement: {
@@ -2057,6 +2062,16 @@ export class ModuleAnalysis {
       }
       return undefined;
     }
+    return undefined;
+  }
+
+  /** `done` of `cells.done = value` or `cells['done'] = value`, where `value` is the right side. */
+  private assignedProperty(binary: Ast.BinaryExpression, value: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (binary.operatorToken.kind !== k.EqualsToken || !same(binary.right, value)) return undefined;
+    const left = this.skipOuter(binary.left);
+    if (left.kind === k.PropertyAccessExpression) return this.nameOfProperty((left as Ast.PropertyAccessExpression).name);
+    if (left.kind === k.ElementAccessExpression) return this.stringKey((left as Ast.ElementAccessExpression).argumentExpression);
     return undefined;
   }
 
@@ -2569,7 +2584,7 @@ export class ModuleAnalysis {
 
   /**
    * The name of a function literal or method written as a property (`{ cell: (todo) =>
-   * ... }`, `{ cell(todo) { ... } }`) when another one before it in this module goes by the
+   * ... }`, `{ cell(todo) { ... } }`, `cells.cell = (todo) => ...`) when another one before it in this module goes by the
    * same name: with an ordinal, `cell_2`, so the items of a list of them (`[{ cell: ... },
    * { cell: ... }]`) each own a fragment. Only syntax goes into it.
    */
@@ -2580,7 +2595,7 @@ export class ModuleAnalysis {
       if (!this.isFunctionLiteral(candidate) || !candidate.parameters.length) return undefined;
       let node: Ast.Node = candidate;
       while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
-      return node.parent?.kind === k.PropertyAssignment ? this.functionName(candidate) : undefined;
+      return node.parent?.kind === k.PropertyAssignment || node.parent?.kind === k.BinaryExpression ? this.functionName(candidate) : undefined;
     };
     const name = named(fn);
     if (name === undefined) return undefined;
@@ -5454,13 +5469,20 @@ export class ModuleAnalysis {
     // Most functions write nothing after the query starts: then where the value is does not matter.
     const sites = this.windowSites(this.readRoots(target), meta.boundary).filter((site) => !site.binding && !site.assumed);
     if (!sites.length) return undefined;
-    const read = this.readPlace(target);
-    if (!read) return undefined;
+    const deep = this.readPlace(target);
+    // Where the read starts, before members of a literal are followed (`filter.limit` of
+    // `const filter = { limit: size }` is the slot of the literal, which `filter.limit++`
+    // writes, as well as what `size` holds): a write's place is found the same way.
+    const shallow = this.slotPlace(target);
+    const places = [deep, shallow].filter((place, index, all): place is Place =>
+      !!place && all.findIndex((other) => other?.root === place.root && other.path.join('\0') === place.path.join('\0')) === index);
+    if (!places.length) return undefined;
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
     for (const site of sites) {
       const written = this.sitePlace(site);
-      if (!written || written.root !== read.root) continue;
+      const read = written && places.find((place) => place.root === written.root);
+      if (!written || !read) continue;
       const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(target)));
       if (name === undefined || !this.inWindow(site, reference, meta, once, 'argument')) continue;
       // Some elements only (`rows[index]`, a write under a condition in a callback of
@@ -5470,6 +5492,26 @@ export class ModuleAnalysis {
       return { reference, site, name, ...(same(target, reference) ? {} : { through: target }) };
     }
     return undefined;
+  }
+
+  /**
+   * The place of a property read (`filter.limit`, `filter['opts'].limit`) at the object its
+   * chain starts from, found as a write's receiver is (see `sitePlace`): the members of a
+   * literal on the way are not followed to what they were made with.
+   */
+  private slotPlace(reference: Ast.Node): Place | undefined {
+    const k = this.kind;
+    const path: string[] = [];
+    let node = this.skipOuter(reference);
+    while (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+      path.unshift(node.kind === k.PropertyAccessExpression
+        ? (node as Ast.PropertyAccessExpression).name.text
+        : this.literalKey((node as Ast.ElementAccessExpression).argumentExpression) ?? '*');
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    if (!path.length) return undefined;
+    const base = this.placeOf(node);
+    return base && { root: base.root, path: [...base.path, ...path] };
   }
 
   /** The place a reference reads; for `count.peek()`, the signal's `value`, which it returns. */
@@ -16587,8 +16629,10 @@ export class ModuleAnalysis {
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
         const variable = declaration as Ast.VariableDeclaration;
         if (variable.initializer && this.isConstName(variable.name)) {
-          // An object of this module another module may change (`registry.cell = ...` there): see `importedRegistry`.
-          if (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable)) return { ...none, unknown: node };
+          // An object this module changes (`cells.done = ...`), or another module may (`registry.cell = ...` there):
+          // see `importedRegistry`. What it holds is not all written in its literal.
+          if (this.mutatedList(variable) ||
+            (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable))) return { ...none, unknown: node };
           return this.propertyValues(variable.initializer, name, depth + 1);
         }
       }
@@ -17318,6 +17362,60 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Function references inside lists and objects written in the arguments, below what
+   * `callInputs` lists (`schedule([{ run: show }])`, `{ tasks: [show] }`).
+   */
+  private nestedInputs(inputs: readonly Input[]): Input[] {
+    const k = this.kind;
+    const out: Input[] = [];
+    const visit = (input: Input, node: Ast.Node, path: readonly string[]) => {
+      const value = this.skipOuter(node);
+      if (path.length && (value.kind === k.Identifier || value.kind === k.PropertyAccessExpression)) {
+        out.push({ index: input.index, name: input.name, expression: node, spread: false, nested: path });
+        return;
+      }
+      if (path.length > 4) return;
+      if (value.kind === k.ArrayLiteralExpression) {
+        for (const element of (value as Ast.ArrayLiteralExpression).elements) {
+          if (element.kind !== k.SpreadElement && element.kind !== k.OmittedExpression) visit(input, element, [...path, '*']);
+        }
+      } else if (value.kind === k.ObjectLiteralExpression) {
+        for (const property of (value as Ast.ObjectLiteralExpression).properties) {
+          const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+            ? this.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
+          if (name === undefined) continue;
+          visit(input, property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name, [...path, name]);
+        }
+      }
+    };
+    for (const input of inputs) if (!input.spread) visit(input, input.expression, []);
+    return out;
+  }
+
+  /**
+   * The type the callee declares for a value inside a list or object written in its
+   * arguments (see `nestedInputs`), before it is instantiated: `(item: T) => void` of
+   * `tasks: { run: (item: T) => void }[]`, so a callee generic in the data is told apart.
+   */
+  private nestedExpected(node: CallLike, input: Input, path: readonly string[]): Sync.Type | undefined {
+    const signature = this.signatureOf(node);
+    if (this.checker.isUnknownSignature(signature)) return undefined;
+    const declaration = signature.declaration?.resolve();
+    let type: Sync.Type | undefined = declaration
+      ? this.checker.getParameterType(this.checker.getSignatureFromDeclaration(declaration), input.index)
+      : undefined;
+    if (type && input.name !== undefined) type = this.checker.getTypeOfPropertyOfType(this.withoutNullish(type), input.name);
+    for (const step of path) {
+      if (!type) return undefined;
+      const base = this.withoutNullish(type);
+      type = step === '*'
+        ? (this.facts.isList(base) ? this.checker.getTypeArguments(base as Sync.TypeReference)[0] : undefined)
+        : this.checker.getTypeOfPropertyOfType(base, step);
+    }
+    return type;
+  }
+
+  /**
    * A function with fragments passed by reference (`todos.map(renderTodo)`,
    * `renderItem={TodoRow}`) is called with data the callee chooses, so its fragments
    * are spread on the data passed alongside it. That is only sound when the callee
@@ -17330,7 +17428,7 @@ export class ModuleAnalysis {
     // Reducers of subscriptions are spread on events (see `spreadReducer`).
     if (node.kind === k.CallExpression && this.operationsByCall.get(keyOf(node))) return;
     let external: boolean | undefined;
-    for (const input of inputs) {
+    for (const input of [...inputs, ...this.nestedInputs(inputs)]) {
       const expression = this.skipOuter(input.expression);
       if (input.spread || (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression)) continue;
       if (this.carriedAt(expression).length) continue;
@@ -17343,13 +17441,13 @@ export class ModuleAnalysis {
       external ??= this.isExternalCallLike(node);
       if (external) {
         // Library callees: what they call it with is what they were given.
-        if (!this.isCallLike(node) || input.name !== undefined) continue;
+        if (!this.isCallLike(node) || input.name !== undefined || input.nested) continue;
         const targets = this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]).targets;
         for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
         continue;
       }
       const context: SinkContext = { node, fn: undefined, entry: undefined };
-      const declared = this.expectedAt(context, input.index, input.name, input.expression);
+      const declared = input.nested ? this.nestedExpected(node, input, input.nested) : this.expectedAt(context, input.index, input.name, input.expression);
       const callable = declared && this.constraintOf(this.withoutNullish(declared));
       // Typed loosely (`<F>(fn: F) => F`, `unknown`): the callee cannot call it with typed data.
       if (!callable || this.isLoose(callable)) continue;
@@ -17886,9 +17984,29 @@ export class ModuleAnalysis {
     // type was made from. A function value it names none for: see `sink`.
     const declared = !fns.length && !found.params.length ? this.calleeFunction(node) : undefined;
     if (!fns.length && !found.params.length &&
-        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression))) return undefined;
+        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown)) return undefined;
     this.reportUnresolved(call, unknown);
     return { fixed };
+  }
+
+  /**
+   * The `const` object or list of the project a callee is read from (`cells` of `cells[key]`)
+   * when some module changes what it holds (`cells.done = ...`, `Object.assign`, `import()`),
+   * with where it does.
+   */
+  private changedHolder(unknown: Ast.Node): { writer: Ast.Node; holder: Ast.Node } | undefined {
+    const k = this.kind;
+    let holder: Ast.Node | undefined = this.skipOuter(unknown);
+    for (let depth = 0; holder && depth < 8; depth++) {
+      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
+      const declared = name && this.declarationOf(name);
+      const writer = declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
+        this.isConstName((declared as Ast.VariableDeclaration).name) ? this.host.listWriter(declared as Ast.VariableDeclaration) : undefined;
+      if (writer) return { writer, holder };
+      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression || holder.kind === k.NonNullExpression
+        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
+    }
+    return undefined;
   }
 
   /** NOGQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
@@ -17897,19 +18015,7 @@ export class ModuleAnalysis {
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
     const returned = this.skipOuter(unknown);
-    // An object of the project some module changes (`cells.text = other` where it is imported, `Object.assign`, `import()`).
-    let writer: Ast.Node | undefined;
-    let holder: Ast.Node | undefined = returned;
-    for (let depth = 0; holder && !writer && depth < 8; depth++) {
-      const k = this.kind;
-      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
-      const declared = name && this.declarationOf(name);
-      if (declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
-          this.exportedAs(declared as Ast.VariableDeclaration) !== undefined) writer = this.host.listWriter(declared as Ast.VariableDeclaration);
-      if (writer) break;
-      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression
-        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
-    }
+    const { writer, holder } = this.changedHolder(unknown) ?? {};
     if (writer && holder) {
       const name = this.text(holder);
       this.report('error', codes.callbackUnbound, call.expression,

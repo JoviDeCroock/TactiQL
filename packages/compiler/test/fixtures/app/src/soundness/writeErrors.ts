@@ -104,3 +104,28 @@ export function ImportedObject() {
   defaults.n++;
   return q.todos({ limit: defaults.n })[0]?.text;
 }
+
+// A local object made with a prop, its member changed after the query starts: the member is
+// a slot of the literal, which the write replaces (the prop itself is unchanged), directly,
+// a whole object member, and through another name.
+export function LocalSlot({ size }: { size: number }) {
+  const filter = { limit: size };
+  const q = startQuery();
+  filter.limit++;
+  return q.todos({ limit: filter.limit })[0]?.text;
+}
+
+export function LocalMember(p: { opts: { limit: number } }) {
+  const filter = { opts: p.opts };
+  const q = startQuery();
+  filter.opts = { limit: 3 };
+  return q.todos({ limit: filter.opts.limit })[0]?.text;
+}
+
+export function LocalAlias({ size }: { size: number }) {
+  const filter = { limit: size };
+  const other = filter;
+  const q = startQuery();
+  other.limit = 9;
+  return q.todos({ limit: filter.limit })[0]?.text;
+}
