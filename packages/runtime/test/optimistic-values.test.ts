@@ -1,0 +1,254 @@
+/**
+ * Optimistic values an app writes the natural way, compiled by the nogql compiler and run
+ * on this runtime with Preact against an in-process GraphQL server that holds each
+ * mutation's answer until the test lets it go: what shows while it runs, and after.
+ *
+ * The schema is a help desk's: a ticket's timeline is a list of a union whose replies carry
+ * a list of attachments, notifications are marked read all at once by a mutation that
+ * returns a Boolean, and assigning a ticket may clear its assignee.
+ */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Window } from 'happy-dom';
+import { buildSchema, graphql } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+const { h, render } = await import('preact');
+const { act } = await import('preact/test-utils');
+const { Suspense } = await import('preact/compat');
+
+const here = dirname(fileURLToPath(import.meta.url));
+const sources = join(here, '..', 'src');
+const scratch = join(here, '.scratch', `values-${process.pid}`);
+
+const SDL = `
+type Query {
+  ticket(id: ID!): Ticket
+  viewer: Member!
+  notifications: [Notification!]!
+}
+type Ticket {
+  id: ID!
+  subject: String!
+  assignee: Member
+  timeline(first: Int): [TimelineItem!]!
+}
+union TimelineItem = CustomerMessage | AgentReply | SystemEvent
+type CustomerMessage { id: ID! body: String! author: Customer! attachments: [Attachment!]! }
+type AgentReply { id: ID! body: String! author: Member! attachments: [Attachment!]! }
+type SystemEvent { id: ID! text: String! }
+type Attachment { id: ID! filename: String! size: Int! }
+type Customer { id: ID! name: String! }
+type Member { id: ID! name: String! }
+type Notification { id: ID! text: String! read: Boolean! }
+input AttachmentInput { filename: String! size: Int! }
+type Mutation {
+  reply(ticketId: ID!, body: String!, attachments: [AttachmentInput!]): AgentReply!
+  assignTicket(id: ID!, assigneeId: ID): Ticket!
+  markNotificationsRead: Boolean!
+}
+`;
+const schema = buildSchema(SDL);
+
+/** The server's state, which each test starts from anew. */
+function serverState() {
+  const members = [{ id: 'm1', name: 'Mia' }, { id: 'm2', name: 'Max' }];
+  const state = {
+    members,
+    ticket: {
+      id: 't1',
+      subject: 'Printer on fire',
+      assignee: members[1] as { id: string; name: string } | null,
+      timeline: [
+        { __typename: 'CustomerMessage', id: 'c1', body: 'Help', author: { id: 'k1', name: 'Kim' }, attachments: [{ id: 'a1', filename: 'fire.jpg', size: 3 }] },
+        { __typename: 'SystemEvent', id: 'e1', text: 'opened' },
+      ] as Record<string, unknown>[],
+    },
+    notifications: [
+      { id: 'n1', text: 'new ticket', read: false },
+      { id: 'n2', text: 'reply', read: false },
+      { id: 'n3', text: 'old', read: true },
+    ],
+    replies: 0,
+  };
+  return state;
+}
+
+/** A project of `files` under `src/`, compiled module by module and loaded from a build directory. */
+async function project(backend: BackendName, files: Record<string, string>) {
+  const root = join(scratch, backend);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), SDL);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: 'preact',
+      strict: true, noEmit: true, skipLibCheck: true, types: [],
+      paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] },
+    },
+    include: ['src'],
+  }));
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact' });
+  const compiler = await Compiler.create(config);
+  compiler.writeSchemaModule();
+  compiler.update({ created: [config.output] });
+  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
+  const out = join(root, 'out', 'src');
+  mkdirSync(out, { recursive: true });
+  for (const file of ['graphql.ts', ...Object.keys(files)]) {
+    const path = join(root, 'src', file);
+    const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
+    const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+    writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
+  }
+  compiler.close();
+  return { diagnostics, load: async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T };
+}
+
+/** A client of a server on `state` whose mutations answer when the test calls `release()` (or fail with `fail: true`). */
+async function server(state: ReturnType<typeof serverState>) {
+  const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
+  const held: { release: () => void; fail: boolean }[] = [];
+  const rootValue = {
+    ticket: ({ id }: { id: string }) => (id === state.ticket.id ? { ...state.ticket, timeline: ({ first }: { first?: number | null }) => state.ticket.timeline.slice(0, first ?? undefined) } : null),
+    viewer: () => state.members[0],
+    notifications: () => state.notifications,
+    reply: ({ body, attachments }: { body: string; attachments?: { filename: string; size: number }[] | null }) => {
+      const reply = { __typename: 'AgentReply', id: `r${++state.replies}`, body, author: state.members[0], attachments: (attachments ?? []).map((file, index) => ({ id: `r${state.replies}a${index}`, ...file })) };
+      state.ticket.timeline.push(reply);
+      return reply;
+    },
+    assignTicket: ({ assigneeId }: { assigneeId?: string | null }) => {
+      state.ticket.assignee = state.members.find((member) => member.id === assigneeId) ?? null;
+      return { ...state.ticket, timeline: () => state.ticket.timeline };
+    },
+    markNotificationsRead: () => {
+      for (const notification of state.notifications) notification.read = true;
+      return true;
+    },
+  };
+  const fetch = async (_url: unknown, init?: { body?: unknown }) => {
+    const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
+    if (body.query.trimStart().startsWith('mutation')) {
+      const gate = { release: () => {}, fail: false };
+      const released = new Promise<void>((resolve) => (gate.release = resolve));
+      held.push(gate);
+      await released;
+      if (gate.fail) return Response.json({ errors: [{ message: 'The server is down' }] });
+    }
+    return Response.json(await graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
+  };
+  const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
+  return {
+    client,
+    /** Lets the oldest held mutation answer (or fail). */
+    async answer(fail = false) {
+      await until(() => expect(held.length).toBeGreaterThan(0));
+      const gate = held.shift()!;
+      gate.fail = fail;
+      gate.release();
+    },
+  };
+}
+
+const FILES: Record<string, string> = {
+  'Conversation.tsx': `import { startMutation, startQuery, temporaryId, type Attachment, type TimelineItem } from './graphql';
+
+function Files({ attachments }: { attachments: readonly Attachment[] }) {
+  return <span>{attachments.map((file) => \` [\${file.filename} \${file.size}]\`).join('')}</span>;
+}
+
+function Item({ item }: { item: TimelineItem }) {
+  if (item.__typename === 'SystemEvent') return <li>event {item.text}</li>;
+  if (item.__typename === 'AgentReply') return <li>{item.author.name}: {item.body}<Files attachments={item.attachments} /></li>;
+  return <li>{item.author.name}: {item.body}<Files attachments={item.attachments} /></li>;
+}
+
+export function Conversation({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  const viewer = query.viewer;
+  const send = (body: string, files: { filename: string; size: number }[]) =>
+    mutation.reply({ ticketId: id, body, attachments: files }, {
+      insert: {
+        into: ticket!.timeline({ first: 100 }),
+        at: 'end',
+        value: {
+          __typename: 'AgentReply',
+          id: temporaryId(),
+          body,
+          author: viewer,
+          attachments: files.map((file) => ({ id: temporaryId(), filename: file.filename, size: file.size })),
+        },
+      },
+    }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="me">{viewer.name}</p>
+      <ul id="timeline">{ticket.timeline({ first: 100 }).map((item) => <Item key={item.id} item={item} />)}</ul>
+      <button id="send" onClick={() => send('On it', [{ filename: 'log.txt', size: 12 }, { filename: 'shot.png', size: 40 }])}>send</button>
+      <button id="plain" onClick={() => send('Thanks', [])}>plain</button>
+    </section>
+  ) : <p>none</p>;
+}
+`,
+};
+
+const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
+const setup = (backend: BackendName) => {
+  let built = setups.get(backend);
+  if (!built) setups.set(backend, (built = project(backend, FILES)));
+  return built;
+};
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled (%s)', (backend) => {
+  let built: Awaited<ReturnType<typeof project>>;
+  beforeAll(async () => {
+    built = await setup(backend);
+  }, 240_000);
+
+  async function mount(entry: string, component: string, props: Record<string, unknown>) {
+    const { Provider } = await import('../src/preact.ts');
+    const state = serverState();
+    const api = await server(state);
+    const module = await built.load<Record<string, (props: unknown) => unknown>>(entry);
+    const root = window.document.createElement('div');
+    await act(() => render(h(Provider, { value: api.client }, h(Suspense as never, { fallback: h('p', null, 'Loading') }, h(module[component] as never, props))), root as never));
+    const text = (id: string) => root.querySelector(`#${id}`)?.textContent ?? '';
+    const click = (id: string) => act(() => void (root.querySelector(`#${id}`) as unknown as { click(): void }).click());
+    return { state, api, root, text, click, unmount: () => act(() => render(null, root as never)) };
+  }
+
+  it('compiles the help desk without diagnostics', () => {
+    expect(built.diagnostics.map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+  });
+
+  it('shows an inserted reply with its list of attachments while the mutation runs, then the server\'s', async () => {
+    const view = await mount('Conversation.js', 'Conversation', { id: 't1' });
+    await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event opened'));
+    await view.click('send');
+    // Before the server answers: the reply, built to what the timeline reads of an AgentReply, with its two attachments.
+    await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'));
+    await view.api.answer();
+    await until(() => expect(view.state.replies).toBe(1));
+    await until(() => expect(view.text('timeline')).toBe('Kim: Help [fire.jpg 3]event openedMia: On it [log.txt 12] [shot.png 40]'));
+    // With no attachments: an empty list, shown at once too; taken back when the mutation fails.
+    await view.click('plain');
+    await until(() => expect(view.text('timeline')).toContain('Mia: Thanks'));
+    await view.api.answer(true);
+    await until(() => expect(view.text('timeline')).not.toContain('Mia: Thanks'));
+    await view.unmount();
+  });
+
+});

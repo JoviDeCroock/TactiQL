@@ -1278,10 +1278,17 @@ export function TodoLines({ limit }: { limit: number }) {
   call site shows it again when it comes back. A list made in the
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
-  that cannot collide) and shows only in lists whose items it has every selected field
-  of; a nested object can be query data, like the viewer, found where the list has it,
-  or a literal (the compiler writes its `__typename`). In development, a list it is
-  missing a field for says which. Fields with arguments cannot be written.
+  that cannot collide) and every field the items of the list `into` names read, in any
+  query or feed of the project that shows that list: a field left out is NOGQL1129 naming
+  the component that reads it, so the list always shows the new object at once. Write
+  `null` or `[]` for what it has none of yet. A list of objects is `[]`, a list of
+  literals, or `files.map((file) => ({ id: temporaryId(), name: file.name }))` (`flatMap`
+  too), each item checked like the value; a nested object is a literal (the compiler writes
+  its `__typename`) or query data, like the viewer, whose own query has to select what the
+  list reads of it (the error names the read to add). A field with arguments
+  (`avatar(size)`, `comments(first)`) is written once: the new object's value whatever the
+  arguments. Other lists of the same type (other arguments, another field) show it where it
+  has every field their items read; in development, one it is missing a field for says which.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. An insert always refetches its list then (the

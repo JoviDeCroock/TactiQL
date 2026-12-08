@@ -3466,14 +3466,14 @@ export class ModuleAnalysis {
       const read = readOptions(host, options, `${field.name}()`);
       if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
       const entities: NonNullable<OperationIR['entities']> = {};
-      listOptions(this.listOptionsHost(host), field, read, entities);
+      listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
   }
 
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
-  private listOptionsHost(host: OptimisticHost): ListOptionsHost {
+  private listOptionsHost(host: OptimisticHost, operation: OperationIR): ListOptionsHost {
     const { TypeFlags } = this.host.backend.sync;
     return {
       ...host,
@@ -3493,6 +3493,20 @@ export class ModuleAnalysis {
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
+      pagesOf: (node) => {
+        const declaration = this.skipOuter(node).kind === this.kind.Identifier ? this.declarationOf(node) : undefined;
+        if (declaration?.kind !== this.kind.VariableDeclaration) return undefined;
+        const initializer = (declaration as Ast.VariableDeclaration).initializer;
+        const call = initializer && this.skipOuter(initializer);
+        if (call?.kind !== this.kind.CallExpression) return undefined;
+        const source = declaration.getSourceFile();
+        return { file: source.fileName, start: call.getStart(source) };
+      },
+      insertCheck: (check) => void (operation.inserts ??= []).push(check),
+      dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
+        const path = responsePath(target.root.set, target.set);
+        return path ? [{ root: target.root, path }] : [];
+      }),
     };
   }
 
@@ -3545,7 +3559,7 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
-      report: (code, node, message) => this.report('error', code, node, message),
+      report: (code, node, message, help) => this.report('error', code, node, message, help === undefined ? undefined : { help }),
     };
   }
 

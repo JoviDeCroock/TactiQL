@@ -213,7 +213,7 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(removed.operations.find((operation) => operation.name === 'Diagnostic12_deleteTodoMutation')!.entities).toEqual({ Todo: { keys: ['id'], fields: [] } });
     const inserted = compiler.transform(file('executors/review/Diagnostic15.tsx'))!;
     expect(inserted.diagnostics).toEqual([]);
-    expect(inserted.code).toContain('{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo" }, value: { id } } }');
+    expect(inserted.code).toContain(`{ [props.insertName]: { into: { parent: null, key: "todos_40b2a072", type: "Todo" }, value: { id, text: 'a', done: false, author: null, comments: [] } } }`);
   });
 });
 

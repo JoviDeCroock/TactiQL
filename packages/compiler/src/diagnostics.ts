@@ -141,6 +141,11 @@ export interface Recipe {
   title: string;
   before: string;
   after: string;
+  /**
+   * Which of the code's causes it fixes, where a code has several: a diagnostic of that
+   * cause shows only its recipes (see `helpFor`), `nogql explain` shows them all.
+   */
+  cause?: string;
 }
 
 export interface CodeInfo {
@@ -1169,17 +1174,57 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL1129: {
-    title: 'insert.value is not an object of the list',
+    title: 'insert.value is not an object of the list, or lacks a field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
       'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
-      'holds an interface or union. Fields with arguments and lists of objects cannot be written. A nested object can be ' +
-      'data from a query, like the current user. It shows only in lists whose selection it satisfies.',
+      'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
+      'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
+      'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
+      'that list\'s items read (`null` or `[]` where the type allows them): a field left out is an error naming the component ' +
+      'that reads it. Other lists of the same type show it where it has every field their items read.',
     recipes: [
       {
+        cause: 'key',
         title: 'Give the new object a temporary id',
-        before: "{ insert: { into: list.todos, value: { text, done: false } } }",
-        after: "{ insert: { into: list.todos, value: { id: temporaryId(), text, done: false } } }",
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { text, done: false, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [] } } })",
+      },
+      {
+        cause: 'fill',
+        title: 'Write every field the list\'s items read: null or [] for what the new object has none of yet',
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [] } } })",
+      },
+      {
+        cause: 'data',
+        title: 'Read what the list shows of query data where it comes from, or write it as a literal',
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [], author: viewer } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [], author: { id: viewer.id, name: viewer.name } } } })",
+      },
+      {
+        cause: 'list',
+        title: 'Write a list of objects as [], a list of literals, or a map that returns one',
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: picked } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: picked.map((name) => ({ id: temporaryId(), name })) } } })",
+      },
+      {
+        cause: 'field',
+        title: 'Write fields of the list\'s item type that take no arguments',
+        before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, isDone: false, labels: [] } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [] } } })",
+      },
+      {
+        cause: 'type',
+        title: 'Say which type an object of an interface or union is',
+        before: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { id: temporaryId(), text } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { __typename: 'Todo', id: temporaryId(), text } } })",
+      },
+      {
+        cause: 'literal',
+        title: 'Write the value as an object literal in the call',
+        before: "const value = { id: temporaryId(), text, done: false, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value } })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, labels: [] } } })",
       },
     ],
   },
@@ -1665,6 +1710,17 @@ export function formatRecipes(info: CodeInfo): string {
   return info.recipes
     .map((recipe) => `${recipe.title}:\n${indent(recipe.before, '  - ')}\n${indent(recipe.after, '  + ')}`)
     .join('\n');
+}
+
+/**
+ * The help of a diagnostic whose code has several causes: the recipes of this one. Every
+ * cause a call site names has recipes (a test compiles each `before` and `after`).
+ */
+export function helpFor(code: string, cause: string): string {
+  const info = infoOf(code);
+  const recipes = info?.recipes.filter((recipe) => recipe.cause === cause) ?? [];
+  if (!recipes.length) throw new Error(`nogql: ${code} has no recipe for the cause "${cause}"`);
+  return formatRecipes({ ...info!, recipes });
 }
 
 const indent = (text: string, prefix: string) =>

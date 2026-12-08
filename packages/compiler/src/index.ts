@@ -14,6 +14,7 @@ export {
   formatDiagnostic,
   formatExplanation,
   formatRecipes,
+  helpFor,
   infoOf,
   registry,
   undocumentedCodes,

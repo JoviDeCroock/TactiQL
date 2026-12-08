@@ -27,8 +27,18 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
-import { codes } from './diagnostics.ts';
-import { createSelectionSet, type ArgValue, type Argument, type NullableShape, type OptimisticShape, type SelectionSet } from './ir.ts';
+import { codes, helpFor } from './diagnostics.ts';
+import {
+  createSelectionSet,
+  type ArgValue,
+  type Argument,
+  type DataSource,
+  type InsertCheck,
+  type NullableShape,
+  type OptimisticShape,
+  type SelectionSet,
+  type WrittenObject,
+} from './ir.ts';
 import { printValue } from './print.ts';
 import type { SchemaModel } from './schema.ts';
 
@@ -47,7 +57,8 @@ export interface OptimisticHost {
   skipOuter(node: Ast.Node): Ast.Node;
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
-  report(code: string, node: Ast.Node, message: string): void;
+  /** `help` replaces the registry's recipes when the code has several causes: the one that fits this message. */
+  report(code: string, node: Ast.Node, message: string, help?: string): void;
 }
 
 /**
@@ -541,7 +552,9 @@ function inlineSet(set: SelectionSet, type: string): SelectionSet {
  *
  * Also, at the path of a list `insert` can add to (lists of objects of the root or of an
  * object with key fields, and a connection's `edges`), what each item selects: the
- * runtime builds the new item to it, also where the list is empty.
+ * runtime builds the new item to it, also where the list is empty. A list of an interface
+ * or union has one per type its items can be, at `path|Type`, and the paths below it start
+ * there (`ticket.timeline|AgentReply.attachments`).
  */
 export function nullableShapes(
   schema: SchemaModel,
@@ -600,8 +613,22 @@ export function nullableShapes(
     for (const [key, fields] of collect(type, sets)) {
       const definition = type.getFields()[fields[0]!.name.value];
       const named = definition && getNamedType(definition.type);
-      if (!named || !isObjectType(named)) continue;
+      if (!named || !isCompositeType(named)) continue;
       const at = path ? `${path}.${key}` : key;
+      if (!isObjectType(named)) {
+        // A list of an interface or union insert can add to: what its items select per type they
+        // can be (`timeline|AgentReply`), and the lists below, by those paths.
+        if (isListType(getNullableType(definition.type)) && (keyed || !path)) {
+          for (const possible of schema.possibleTypes(named.name)) {
+            const object = schema.schema.getType(possible);
+            if (!isObjectType(object)) continue;
+            const shape = shapeOf(object, fields);
+            if (shape) shapes[`${at}|${possible}`] = shape;
+            walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`);
+          }
+        }
+        continue;
+      }
       if (keyed && !definition.args.length && !isNonNullType(definition.type) && !isListType(definition.type) && keyFieldsOf(named.name).length) {
         const shape = shapeOf(named, fields);
         if (shape) shapes[at] = shape;
@@ -650,6 +677,12 @@ export interface ListOptionsHost extends OptimisticHost {
   keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void): void;
   /** The first call in an expression, outside the functions written in it. */
   firstCall(node: Ast.Node): Ast.Node | undefined;
+  /** The `startPages()` call a feed comes from, when it is a variable declared with one. */
+  pagesOf(node: Ast.Node): { file: string; start: number } | undefined;
+  /** Where query data comes from, asked once the module is resolved. */
+  dataSources(node: Ast.Node): () => readonly DataSource[];
+  /** An insert to check against what its list's items read, once the project is linked. */
+  insertCheck(check: InsertCheck): void;
 }
 
 /** A property of an object literal by name, the last one written. */
@@ -801,10 +834,13 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   const json = JSON.stringify;
   let element: string | undefined;
 
+  let check: { -readonly [K in keyof InsertCheck]: InsertCheck[K] } | undefined;
   if (host.isFeed(host.typeAt(target))) {
     // A feed: the runtime finds the list in its first or last page.
     element = feedTarget(host, into, where, 'insert');
     if (!element) return;
+    const pages = host.pagesOf(target);
+    if (pages) check = { where, into: host.text(into), field: '', type: element, parents: [], pages, values: [] };
   } else {
     let access: Ast.Node | undefined;
     let call: Ast.CallExpression | undefined;
@@ -839,6 +875,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
             `${keyless.join(', ')} objects. ${LIST_HELP}.`);
       return;
     }
+    check = { where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, values: [] };
     // The arguments as the read prints them, so the response key is the one the queries use.
     const args: Argument[] = [];
     let constant = true;
@@ -860,6 +897,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       }
     }
     const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
+      check!.key = key;
       const fields = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''}`;
       const argument = (paths || argumentPaths) && call?.arguments[0];
       // The runtime reads the values of the variables at `paths` from the argument, or for a
@@ -914,13 +952,83 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     }
   }
 
-  if (value) insertValue(host, value, element, where, entities);
+  if (!value) return;
+  const written = insertValue(host, value, element, where, entities);
+  // Reported where it is wrong: what it writes is checked against the list only once it is right.
+  if (written && check) host.insertCheck(Object.assign(check, { values: [written] }));
+}
+
+/**
+ * The object literals a list in an inserted value is written as: the items of an array
+ * literal (spreading such lists too), or what the callback of `xs.map(...)` (`flatMap`,
+ * after `filter(...)` or anything else) returns. Undefined when it is written some other
+ * way, which the compiler cannot see the items of.
+ */
+export function listItems(host: OptimisticHost, value: Ast.Node): Ast.Node[] | undefined {
+  const k = host.kind;
+  const node = host.skipOuter(value);
+  if (node.kind === k.ArrayLiteralExpression) {
+    const items: Ast.Node[] = [];
+    for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+      if (element.kind !== k.SpreadElement) {
+        items.push(element);
+        continue;
+      }
+      const spread = listItems(host, (element as Ast.SpreadElement).expression);
+      if (!spread) return undefined;
+      items.push(...spread);
+    }
+    return items;
+  }
+  if (node.kind !== k.CallExpression) return undefined;
+  const call = node as Ast.CallExpression;
+  const callee = host.skipOuter(call.expression);
+  const method = callee.kind === k.PropertyAccessExpression ? host.nameOfProperty((callee as Ast.PropertyAccessExpression).name) : undefined;
+  if (method !== 'map' && method !== 'flatMap') return undefined;
+  const fn = call.arguments[0] && host.skipOuter(call.arguments[0]);
+  if (!fn || (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression)) return undefined;
+  const returned = returnedExpressions(host, fn as Ast.ArrowFunction);
+  if (!returned?.length) return undefined;
+  if (method === 'map') return returned;
+  // `flatMap`: each callback returns a list of items (or one item).
+  const items: Ast.Node[] = [];
+  for (const each of returned) {
+    const inner = host.skipOuter(each).kind === k.ArrayLiteralExpression ? listItems(host, each) : [each];
+    if (!inner) return undefined;
+    items.push(...inner);
+  }
+  return items;
+}
+
+/** What a function literal returns: its expression body, or each `return` of its own body (none without a value). */
+function returnedExpressions(host: OptimisticHost, fn: Ast.ArrowFunction | Ast.FunctionExpression): Ast.Node[] | undefined {
+  const k = host.kind;
+  const body = fn.body as Ast.Node | undefined;
+  if (!body) return undefined;
+  if (body.kind !== k.Block) return [body];
+  const out: Ast.Node[] = [];
+  let ok = true;
+  const visit = (node: Ast.Node): void => {
+    if (node.kind === k.ArrowFunction || node.kind === k.FunctionExpression || node.kind === k.FunctionDeclaration ||
+      node.kind === k.MethodDeclaration || node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
+    if (node.kind === k.ReturnStatement) {
+      const expression = (node as Ast.ReturnStatement).expression;
+      if (expression) out.push(expression);
+      else ok = false;
+      return;
+    }
+    node.forEachChild(visit);
+  };
+  body.forEachChild(visit);
+  return ok ? out : undefined;
 }
 
 /**
  * The object `insert` shows: written in the call, with the key fields of its type (a new
  * one gets `temporaryId()`), and fields of that type without arguments. Nested objects may
- * be literals too, or query data (`author: viewer`).
+ * be literals too, or query data (`author: viewer`); a list of objects is `[]`, a list of
+ * literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Returns what it
+ * writes, for the check against what the list's items read, or undefined where it is reported.
  */
 function insertValue(
   host: ListOptionsHost,
@@ -928,17 +1036,17 @@ function insertValue(
   type: string,
   where: string,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
-  nested = false,
-): void {
+  nested?: string,
+): WrittenObject | undefined {
   const k = host.kind;
   const node = host.skipOuter(value);
-  const what = `the value ${where} inserts`;
-  const What = `The value ${where} inserts`;
+  const what = nested ? `the ${nested} in the value ${where} inserts` : `the value ${where} inserts`;
+  const What = what[0]!.toUpperCase() + what.slice(1);
   if (node.kind !== k.ObjectLiteralExpression) {
     host.report(codes.insertValue, value,
       `Write ${what} as an object literal, like { id: temporaryId(), text }, not "${host.text(value)}": the compiler checks it has ` +
-      'the fields of the list\'s items, and the runtime shows it only in lists whose queries it has every field of.');
-    return;
+      'the fields the list\'s items read.', helpFor(codes.insertValue, 'literal'));
+    return undefined;
   }
   const written = new Map<string, { property: Ast.Node; value: Ast.Node }>();
   for (const property of (node as Ast.ObjectLiteralExpression).properties) {
@@ -948,7 +1056,7 @@ function insertValue(
       host.report(codes.insertValue, property,
         `Write each field of ${what} as "name: value"${property.kind === k.SpreadAssignment ? ' instead of spreading' : ''}: the ` +
         'compiler checks each field against the type of the list\'s items.');
-      return;
+      return undefined;
     }
     written.set(name, { property, value: property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name });
   }
@@ -959,8 +1067,8 @@ function insertValue(
   if (!host.schema.possibleTypes(type).includes(concrete) || host.schema.isAbstract(concrete)) {
     host.report(codes.insertValue, typename?.value ?? node,
       `${What} is a ${type}, which can be ${host.schema.possibleTypes(type).join(' or ')}: write which one it is, ` +
-      `{ __typename: '${host.schema.possibleTypes(type)[0] ?? type}', ... }.`);
-    return;
+      `{ __typename: '${host.schema.possibleTypes(type)[0] ?? type}', ... }.`, helpFor(codes.insertValue, 'type'));
+    return undefined;
   }
   // A nested object's type is the field's, which only the compiler knows: the runtime builds
   // the item from what is written, so it is written in (the list's item type the runtime has).
@@ -968,33 +1076,62 @@ function insertValue(
   const keys = host.keyFieldsOf(concrete);
   if (keys.length) entities[concrete] ??= { keys, fields: [] };
   const missing = keys.filter((key) => !written.has(key));
+  let ok = true;
   if (missing.length) {
+    ok = false;
     host.report(codes.insertValue, node,
       `${What} has no ${missing.join(', ')}: write ${missing.map((key) => `${key}: temporaryId()`).join(', ')} for an object the ` +
-      'server has not made yet (temporaryId() from the runtime makes one that cannot collide).');
+      'server has not made yet (temporaryId() from the runtime makes one that cannot collide).',
+      helpFor(codes.insertValue, 'key'));
   }
+  const fields = new Map<string, readonly WrittenObject[]>();
+  const data = new Map<string, { text: string; sources: () => readonly DataSource[] }>();
   for (const [name, entry] of written) {
     if (name === '__typename') continue;
     const definition = host.schema.field(concrete, name);
     if (!definition) {
-      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}", so ${what} cannot have one.`);
+      ok = false;
+      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}", so ${what} cannot have one.`, helpFor(codes.insertValue, 'field'));
       continue;
     }
-    if (definition.args.length) {
-      host.report(codes.insertValue, entry.property,
-        `"${name}" takes arguments, and the queries read it by theirs: ${what} cannot give it. Leave it out; lists whose items read it ` +
-        'show the object once they are refetched.');
-      continue;
-    }
+    // A field with arguments (`avatar(size)`, `comments(first)`) is written once: a new object's
+    // value for every set of arguments, which the runtime gives each read of it in the list.
     const named = getNamedType(definition.type);
-    if (isCompositeType(named) && isListType(getNullableType(definition.type))) {
-      host.report(codes.insertValue, entry.property,
-        `"${name}" is a list of ${named.name}: ${what} cannot give one. Leave it out; lists whose items read it show the object ` +
-        'once they are refetched.');
+    const given = host.skipOuter(entry.value);
+    if (!isCompositeType(named) || given.kind === k.NullKeyword) {
+      fields.set(name, []);
       continue;
     }
-    const nested = host.skipOuter(entry.value);
-    if (isCompositeType(named) && nested.kind === k.ObjectLiteralExpression) insertValue(host, entry.value, named.name, where, entities, true);
-    else if (isCompositeType(named) && nested.kind !== k.NullKeyword) host.readsKeys(nested);
+    if (isListType(getNullableType(definition.type))) {
+      const items = listItems(host, entry.value);
+      if (!items) {
+        ok = false;
+        host.report(codes.insertValue, entry.value,
+          `Write "${name}" of ${what} as a list the compiler can see the items of: [] for none yet, a list of object literals ` +
+          `([{ ${host.keyFieldsOf(named.name).length && !host.schema.isAbstract(named.name) ? `${host.keyFieldsOf(named.name)[0]}: temporaryId(), ` : ''}... }]) ` +
+          `or ${host.text(entry.value).length < 40 ? host.text(entry.value) : 'items'}.map((item) => ({ ... })), not "${host.text(entry.value)}": ` +
+          `each ${named.name} is checked like the value, against what the list's items read of it.`, helpFor(codes.insertValue, 'list'));
+        continue;
+      }
+      const out: WrittenObject[] = [];
+      for (const item of items) {
+        const each = insertValue(host, item, named.name, where, entities, `${named.name} in ${name}`);
+        if (each) out.push(each);
+        else ok = false;
+      }
+      fields.set(name, out);
+      continue;
+    }
+    if (given.kind === k.ObjectLiteralExpression) {
+      const each = insertValue(host, entry.value, named.name, where, entities, `${name}`);
+      if (each) fields.set(name, [each]);
+      else ok = false;
+      continue;
+    }
+    // Query data, like the viewer: it has to have what the list's items read of it.
+    host.readsKeys(given);
+    fields.set(name, []);
+    data.set(name, { text: host.text(entry.value), sources: host.dataSources(given) });
   }
+  return ok ? { type: concrete, start: host.start(node), end: node.end, fields, ...(data.size ? { data } : {}) } : undefined;
 }
