@@ -27,6 +27,19 @@ const timings: string[] = [];
 // Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
 const tsconfig = readFileSync(join(root, 'tsconfig.json'), 'utf8');
 const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfig);
+/**
+ * Next.js adds its build directory's types to tsconfig.json when `next dev` starts, and
+ * webpack's `next dev` can miss a route directory created while it does (404 until a restart,
+ * with or without nogql: see the README's Next.js section). Written before it starts, there is
+ * nothing to add.
+ */
+function includeTypesOf(distDir: string): void {
+  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
+  const missing = [`${distDir}/types/**/*.ts`, `${distDir}/dev/types/**/*.ts`].filter((entry) => !config.include.includes(entry));
+  if (!missing.length) return;
+  config.include.push(...missing);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(config, null, 2) + '\n');
+}
 
 interface Logged {
   operation: string;
@@ -501,6 +514,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
+  if (command === 'dev') includeTypesOf(distDir);
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
@@ -513,6 +527,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
       running.delete(server);
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
+      restoreTsconfig();
     },
   };
   running.add(server);
@@ -1088,8 +1103,8 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   });
 
   it("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", async () => {
-    // A build directory of its own: after this many routes compiled in one, webpack's next dev
-    // started again on it missed a route added later (see the report of this round).
+    // A build directory of its own, so the routes it compiles leave the others' as they were.
+    // (A route webpack's next dev missed later came from Next.js adding to tsconfig.json: see `includeTypesOf`.)
     const server = await serve('dev', bundler, `.next-e2e-dev-pages-${bundler}`);
     try {
       await nothingOfTheServersOptions(server);
