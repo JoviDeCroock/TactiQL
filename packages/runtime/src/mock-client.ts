@@ -352,7 +352,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
   const executor = new Executor(table);
 
   /** The result of an operation over a root of the fixture: once, or once per event of a subscription. */
-  const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean) => {
+  const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean, onEnd: (end: () => void) => void) => {
     const prepared = prepare(operation);
     if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
     const { definition, run } = prepared;
@@ -379,15 +379,43 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     if (!field || !name || !(name in root)) {
       return emit(makeResult(operation, { data: null, errors: [{ message: `nogql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
     }
+    // A function that throws, or events that fail, are an error at the field, as a server's
+    // subscribe resolver's are; `networkError()` fails the subscription.
+    const failed = (error: unknown) => {
+      if (isNetworkError(error)) throw error;
+      if (live()) emit(makeResult(operation, { errors: [{ message: error instanceof Error ? error.message : String(error), path: [field.alias?.value ?? name] }] }));
+    };
     let events: unknown = (root as Record<string, unknown>)[name];
-    const args = executor.argumentsOf(run, rootType, field);
-    if (typeof events === 'function') events = (events as (args: unknown) => unknown)(args);
+    try {
+      if (typeof events === 'function') events = (events as (args: unknown) => unknown).call(root, executor.argumentsOf(run, rootType, field));
+    } catch (error) {
+      return failed(error);
+    }
     const iterable = asyncIterable(events);
     if (!iterable) return respond({ ...root, [name]: events }, run);
-    for await (const event of iterable) {
-      if (!live()) return;
-      await respond({ ...root, [name]: event }, { ...run, errors: [] });
+    // Each event in turn. When the subscription ends first, the iterator is closed at once,
+    // also while it waits for its next event, so what produces the events can stop.
+    const iterator = iterable[Symbol.asyncIterator]();
+    let finished = false;
+    const close = () => {
+      if (finished) return;
+      finished = true;
+      void Promise.resolve().then(() => iterator.return?.()).catch(() => {});
+    };
+    onEnd(close);
+    while (live()) {
+      let step: IteratorResult<unknown>;
+      try {
+        step = await iterator.next();
+      } catch (error) {
+        finished = true;
+        return failed(error);
+      }
+      if (step.done) return void (finished = true);
+      if (!live()) break;
+      await respond({ ...root, [name]: step.value }, { ...run, errors: [] });
     }
+    close();
   };
 
   const exchange: Exchange = () => (operations$) => {
@@ -398,6 +426,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
       mergeMap((operation) => pipe(
         make<OperationResult>((observer) => {
           let open = true;
+          let end: (() => void) | undefined;
           const kind = operation.kind as 'query' | 'mutation' | 'subscription';
           const root = fixture[kind] as object | undefined;
           const rootType = table.roots[kind];
@@ -409,7 +438,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
             if (!root || !rootType) {
               observer.next(makeResult(operation, { data: null, errors: [{ message: `nogql: ${operation.kind} ${(prepare(operation) as { run?: Run }).run?.name ?? ''} reached the mock client, and its fixture has no ${operation.kind}: give mockClient({ ${operation.kind}: { … } }).` }] }));
             } else {
-              await answer(operation, root, kind, rootType, (result) => observer.next(result), live);
+              await answer(operation, root, kind, rootType, (result) => observer.next(result), live, (close) => (end = close));
             }
             if (open) observer.complete();
           })().catch((error) => {
@@ -418,7 +447,10 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
               observer.complete();
             }
           });
-          return () => void (open = false);
+          return () => {
+            open = false;
+            end?.();
+          };
         }),
         takeUntil(pipe(shared, filter((other) => other.kind === 'teardown' && other.key === operation.key))),
       )),

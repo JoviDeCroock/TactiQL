@@ -3,7 +3,7 @@
  * level of urql: what is in the data (exactly what the document selects), what fails, and
  * how. The screens on top of it, in React and Preact, are in `mock-client-views.ts`.
  */
-import { gql, type Client } from '@urql/core';
+import { gql, type Client, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
@@ -228,6 +228,55 @@ describe('mockClient', () => {
       { draftChanged: { __typename: 'Draft', id: 'p1-1', status: 'PENDING' } },
       { draftChanged: { __typename: 'Draft', id: 'p1-2', status: 'POSTED' } },
     ]);
+  });
+
+  it("closes a subscription field's iterator when the subscription ends, also while it waits for an event", async () => {
+    let release!: (step: IteratorResult<Record<string, string>>) => void;
+    const waiting = new Promise<IteratorResult<Record<string, string>>>((resolve) => (release = resolve));
+    const asked: string[] = [];
+    const events: AsyncIterable<Record<string, string>> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => (asked.push('next'), waiting),
+        return: async () => {
+          asked.push('return');
+          release({ done: true, value: undefined });
+          return { done: true, value: undefined };
+        },
+      }),
+    };
+    const client = mockClientOf(table, { subscription: { draftChanged: () => events } });
+    const results: unknown[] = [];
+    const { unsubscribe } = pipe(client.subscription(gql`subscription Drafts { draftChanged(projectId: "p1") { __typename id } }`, {}), subscribe((result) => results.push(result)));
+    await until(() => expect(asked).toEqual(['next']));
+    unsubscribe();
+    await until(() => expect(asked).toEqual(['next', 'return']));
+    expect(results).toEqual([]);
+  });
+
+  it('turns a throwing subscription field into an error at its path, before its first event or after one; networkError() fails it', async () => {
+    const subscription = gql`subscription Drafts { changed: draftChanged(projectId: "p1") { __typename id } }`;
+    const first = (fixture: Parameters<typeof mockClientOf>[1]) => new Promise<OperationResult[]>((done) => {
+      const results: OperationResult[] = [];
+      pipe(mockClientOf(table, fixture).subscription(subscription, {}), subscribe((result) => {
+        results.push(result);
+        if (result.error) done(results);
+      }));
+    });
+    const errorOf = (result: OperationResult) => ({ graphQL: result.error!.graphQLErrors.map(({ message, path }) => ({ message, path })), network: result.error!.networkError?.message });
+    const before = await first({ subscription: { draftChanged: () => { throw new Error('subscription unavailable'); } } });
+    expect(before.map(errorOf)).toEqual([{ graphQL: [{ message: 'subscription unavailable', path: ['changed'] }], network: undefined }]);
+    const after = await first({
+      subscription: {
+        draftChanged: async function* () {
+          yield { id: 'd1' };
+          throw new Error('the stream broke');
+        },
+      },
+    });
+    expect(after[0]!.data).toEqual({ changed: { __typename: 'Draft', id: 'd1' } });
+    expect(after.slice(1).map(errorOf)).toEqual([{ graphQL: [{ message: 'the stream broke', path: ['changed'] }], network: undefined }]);
+    const network = await first({ subscription: { draftChanged: () => { throw networkError('offline'); } } });
+    expect(network.map(errorOf)).toEqual([{ graphQL: [], network: 'offline' }]);
   });
 
   it('says tests need a development build when the documents were stripped', async () => {
