@@ -548,6 +548,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(messages[1]).toContain('but "replaced" is changed at changedHere.ts:10:1 (`replaced[\'text\'] = (todo: Todo) => todo.done`)');
   });
 
+  it('selects what a container built of the data is read as where its type comes from the place it is written', async () => {
+    // Was: only the key fields, the text and done read from the container never selected.
+    expect(compile('typedContainers.ts').diagnostics).toEqual([]);
+    for (const fn of ['AnnotatedMap', 'FromEntries', 'GroupBy']) {
+      expect((await run('typedContainers.ts', fn)).value).toEqual([expect.any(String), expect.any(String)]);
+    }
+    expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
+  });
+
+  it('warns when data is handed to code that reads it by any key and nothing selects a field of it', () => {
+    // Was: nothing, and the fields read by key never fetched (each cell undefined).
+    const { diagnostics } = compile('keyedReads.ts');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
+      .toEqual(['10:35 NOGQL1096[send-fields]', '15:43 NOGQL1096[send-fields]']);
+    expect(diagnostics[0]!.message).toContain('code that reads it by any key (cell) reads no field the compiler can see');
+  });
+
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
     // Was: nothing, and what "show" reads (text) never selected.
     const { diagnostics, operations } = compile('nestedCallbacks.ts');

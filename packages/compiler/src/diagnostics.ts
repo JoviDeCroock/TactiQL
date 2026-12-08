@@ -285,8 +285,11 @@ const entries = {
         id: 'read-by-name',
         when: 'A computed key does not name the property the compiler should follow',
         title: 'Read the property by name, or type the key as the names it can be',
-        before: 'const todo = picked[name];',
-        after: "const todo = name === 'first' ? picked.first : picked.last;",
+        before: 'const people = todo as unknown as Record<string, User | null>;\nconst person = people[role];',
+        after: "const person = role === 'author' ? todo.author : null;",
+        setup: "export function Page({ role }: { role: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n" +
+          '  {{recipe}}\n  return <li>{person?.name}</li>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
@@ -616,13 +619,6 @@ const entries = {
         title: 'Narrow the value with typeof, which the compiler follows',
         before: 'if (isSession(value)) return value.viewer;',
         after: "if (typeof value === 'object') return value.viewer;",
-      },
-      {
-        id: 'pass-only-values',
-        when: 'Data is passed where the callee declares no parameter for it',
-        title: 'Pass only the values the code out of sight needs',
-        before: 'track(todo);',
-        after: 'track({ id: todo.id, text: todo.text });',
       },
     ],
   },
@@ -1229,8 +1225,13 @@ const entries = {
         id: 'call-items-here',
         when: 'A list of another module is handed to a function out of sight that calls its functions with the data',
         title: 'Call the functions of its items here, where the data is, and hand on the results',
-        before: 'renderTable(todo, columns)',
-        after: 'renderRow(columns.map((column) => column.cell(todo)))',
+        before: 'renderTable(todos, columns)',
+        after: 'renderRows(todos.map((todo) => columns.map((column) => column.cell(todo))))',
+        setup: "import { columns } from './columns';\n" +
+          'declare function renderTable<T>(rows: T[], columns: { title: string; cell: (row: T) => unknown }[]): string;\n' +
+          'declare function renderRows(rows: unknown[][]): string;\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  return {{recipe}};\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },
@@ -1728,11 +1729,12 @@ const entries = {
     ],
   },
   NOGQL1096: {
-    title: 'Schema data is serialized without reading its fields',
+    title: 'Schema data is serialized, or read by any key, without reading its fields',
     rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
+      'any value and read every field the object has at runtime, which the compiler cannot see; so does code that takes the ' +
+      'data as an object any key may be read from (`row: Record<string, unknown>`, `row[column]`): when nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',

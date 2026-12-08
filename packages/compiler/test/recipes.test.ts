@@ -31,12 +31,10 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
-  'NOGQL1001/read-by-name': 'no program found that loses data at a computed key: the compiler follows keys typed as the names they can be, and reports others as NOGQL1013',
   'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
   'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1006/name-function': 'not reported today: the reads in an anonymous function are NOGQL1001',
   'NOGQL1007/narrow-with-typeof': 'no program found: data cast in a type guard is NOGQL1215, and other guards are followed',
-  'NOGQL1007/pass-only-values': 'no program found: a call that passes data where its declared function has no parameter is a type error first',
   'NOGQL1012/guard-or-property-reads': 'no program found: values that may throw are hoisted behind the guards the compiler can evaluate, and others are NOGQL1012/declare-before',
   'NOGQL1012/plain-key': 'no program found: an object with a computed key is not hoisted, and is NOGQL1012/declare-before',
   'NOGQL1012/call-directly': 'no program found: a rest parameter read in a field argument is NOGQL1005',
@@ -61,7 +59,6 @@ export const notCompiled: Record<string, string> = {
   'NOGQL2001/rename': 'two modules or functions of one name: compiler.test.ts "reports colliding fragment names and response keys, unknown keys and guards it cannot hoist"',
   'NOGQL1040/pass-from-start': 'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
   'NOGQL1015/child-with-value': 'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
-  'NOGQL1055/call-items-here': 'no program found: a list of another module passed to a component of the project is followed (src/recipes/columns.ts), and one passed to a library is reported only when the library calls its functions with data',
   'NOGQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
   'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',

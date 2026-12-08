@@ -2967,7 +2967,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
 | NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
-| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call; hand code out of sight only the values it needs |
+| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
@@ -3006,7 +3006,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
 | NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
 | NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
-| NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
+| NOGQL1096 | Schema data is serialized, or read by any key, without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |

@@ -4522,7 +4522,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         ]
       `);
       // A definition's data: other readers decide what is sent, so the message does not claim only keys are.
-      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: await connect(client).fetch(todo, 'y').text }, or pass it where it is typed with the fields it needs."`);
+      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: (await connect(client).fetch(todo, 'y')).text }, or pass it where it is typed with the fields it needs."`);
       expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
     });
 

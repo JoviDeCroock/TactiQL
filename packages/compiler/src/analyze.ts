@@ -1271,7 +1271,8 @@ export class ModuleAnalysis {
   /** The `this` an `api.query()` callback reads that is copied at the call: the name of the copy, and each `this` to rename. */
   private thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
-  private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
+  /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
+  private serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
   private inPlace = new Map<VariableDef, Ast.Node>();
@@ -13115,6 +13116,15 @@ export class ModuleAnalysis {
               ...[...(base.lazy?.values() ?? []), ...(base.computed ?? []).map((member) => member.get)].map((member) => member()),
             ]);
           }
+          // Schema data typed so that any key may be read (`(todo as unknown as Record<string, User>)[key]`): what the
+          // access is typed to hold is no type of the data, so it is a field of it, but which one the key does not say.
+          // (A record of lists, `rec[key]` of `Record<string, Todo[]>`, holds the data's own types: its items.)
+          if (base.targets.length && !base.page && !base.feed && base !== CYCLE) {
+            const held = this.heldTypenames(this.typeAt(access));
+            if (held.length && !this.compatible(base.targets, held).length) {
+              return { targets: EMPTY.targets, why: `"${this.text(access)}" reads a property of schema data by "${this.text(access.argumentExpression)}": the key does not name the property the compiler should follow` };
+            }
+          }
         }
         // Indexing into a list keeps reading from the same selection.
         const list = this.resolve(access.expression);
@@ -14018,6 +14028,35 @@ export class ModuleAnalysis {
     return targets.length ? { targets } : given.why && !given.targets.length ? { targets, why: given.why } : EMPTY;
   }
 
+  /** Whether a type is or holds (in type arguments, elements, properties and index signatures, 3 levels) a function. */
+  private holdsFunctions(type: Sync.Type | undefined, depth: number): boolean {
+    const { TypeFlags, ObjectFlags, SignatureKind } = this.host.backend.sync;
+    if (!type || depth > 3) return false;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsFunctions(member, depth));
+    if (!(type.flags & TypeFlags.Object)) return false;
+    if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return true;
+    if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsFunctions(argument, depth + 1));
+    }
+    if (this.checker.getIndexInfosOfType(type).some((info) => this.holdsFunctions(info.valueType, depth + 1))) return true;
+    const properties = this.checker.getPropertiesOfType(type);
+    return properties.length <= 64 && this.checker.getTypeOfSymbol(properties).some((property) => this.holdsFunctions(property, depth + 1));
+  }
+
+  /** Whether a type is or holds (in type arguments, elements, properties and index signatures, 4 levels) an object that is not a function. */
+  private holdsObjects(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags, ObjectFlags, SignatureKind } = this.host.backend.sync;
+    if (depth > 4) return false;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsObjects(member, depth));
+    if (!(type.flags & TypeFlags.Object) || this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return false;
+    if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsObjects(argument, depth + 1));
+    }
+    const indexes = this.checker.getIndexInfosOfType(type);
+    if (indexes.length) return indexes.some((info) => this.holdsObjects(info.valueType, depth + 1));
+    return this.checker.getPropertiesOfType(type).length > 0;
+  }
+
   /**
    * In a generic function (`uniq<T>(items: T[]) { return new Set(items); }`), what a
    * library call returns of a value of a type parameter is that value's data: whatever
@@ -14188,12 +14227,17 @@ export class ModuleAnalysis {
     return holds;
   }
 
-  /** `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature. */
+  /**
+   * `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature.
+   * Of a library's types, only a type literal that is nothing but index signatures (`{ [k: string]: T }`, what
+   * `Object.fromEntries` returns): its members are the data. (Not `Record<K, T>`, a mapped type.)
+   */
   private indexHolds(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
     if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
     const symbol = type.getSymbol();
-    if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return false;
+    const library = symbol?.declarations.filter((declaration) => declaration.path.includes('/node_modules/')) ?? [];
+    if (library.length && (this.checker.getPropertiesOfType(type).length || library.some((declaration) => declaration.kind !== this.kind.TypeLiteral))) return false;
     return this.checker.getIndexInfosOfType(type).some((info) => this.facts.carried(info.valueType).length > 0);
   }
 
@@ -17432,6 +17476,7 @@ export class ModuleAnalysis {
       const expression = this.skipOuter(input.expression);
       if (input.spread || (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression)) continue;
       if (this.carriedAt(expression).length) continue;
+      if (!input.nested && this.registryHandedOut(node, input, expression)) continue;
       const fn = this.functionFromExpression(expression);
       const entry = fn && this.host.entryFor(fn);
       if (!entry) continue;
@@ -17491,6 +17536,38 @@ export class ModuleAnalysis {
         this.addSpread(this.compatible(this.union(sources).targets, this.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
       }
     }
+  }
+
+  /**
+   * A list or object of functions of another module (see `importedRegistry`) whose functions take schema data, handed
+   * to code out of sight (`renderTable(todos, columns)`): what they read where that code calls them is not followed from
+   * here, generic in the data or not. Reported as `sink` reports it, once; true when it is.
+   */
+  private registryHandedOut(node: CallLike, input: Input, expression: Ast.Node): boolean {
+    if (expression.kind !== this.kind.Identifier || !this.isCallLike(node) || (!this.isExternalCallLike(node) && this.calleeFunction(node))) return false;
+    // Only where the callee is declared to take functions (`columns: { cell: (row: T) => unknown }[]`): `Object.values(cells)` calls none.
+    const signature = this.signatureOf(node);
+    const calleeDeclaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    const declared = calleeDeclaration && this.checker.getParameterType(this.checker.getSignatureFromDeclaration(calleeDeclaration), input.index);
+    if (!declared || !this.holdsFunctions(input.name !== undefined ? this.checker.getTypeOfPropertyOfType(this.withoutNullish(declared), input.name) : declared, 0)) return false;
+    const declaration = this.declarationOf(expression);
+    if (!declaration || !this.importedRegistry(declaration)) return false;
+    const type = this.withoutNullish(this.typeAt(expression));
+    const items = this.facts.isList(type) ? this.checker.getTypeArguments(type as Sync.TypeReference).slice(0, 1) : [type];
+    const takesData = items.some((item) => {
+      const members = [...this.checker.getTypeOfSymbol(this.checker.getPropertiesOfType(item)), ...this.checker.getIndexInfosOfType(item).map((info) => info.valueType)];
+      return members.some((member) => this.fixedDataParameters(member).length > 0);
+    });
+    if (!takesData) return false;
+    const start = expression.getStart(this.sourceFile);
+    if (!this.diagnostics.some((diagnostic) => diagnostic.code === codes.callbackUnbound && diagnostic.start === start)) {
+      const callee = this.calleeTextOf(expression);
+      this.report('error', codes.callbackUnbound, expression,
+        `"${this.text(expression)}" is a list of another module handed to "${callee}": what the functions in its items read where ` +
+        `"${callee}" calls them with schema data is not followed from here. Call the functions of its items here, where the data is ` +
+        `(${this.text(expression)}.map((item) => ...)), or write the list in this module.`, { recipe: 'call-items-here' });
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -18962,10 +19039,15 @@ export class ModuleAnalysis {
     const carried = this.carriedAt(input.expression);
     if (!expected) {
       if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
-        this.report('error', codes.slotNotTraceable, input.expression,
-          `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}` +
-          (this.unseen(context).endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or pass only the values it needs.'),
-          { recipe: this.unseen(context).endsWith('.') ? this.unseenRecipe(this.unseen(context)) : 'pass-only-values' });
+        // A reason that says what to do (a higher-order component, a type guard) is the whole message.
+        if (this.unseen(context).endsWith('.')) {
+          this.report('error', codes.slotNotTraceable, input.expression,
+            `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}`,
+            { recipe: this.unseenRecipe(this.unseen(context)) });
+        } else {
+          // No parameter takes it (a type error first): whatever reads it reads all of it, as an argument too many does.
+          this.serializedIn(input.expression, 0);
+        }
       }
       return;
     }
@@ -19014,7 +19096,7 @@ export class ModuleAnalysis {
       this.selectExpected(value.targets, expected, expression, unseen, 0);
       return;
     }
-    if (!this.mayHoldSchema(expression)) return;
+    if (!this.mayHoldSchema(expression) && !this.libraryHolds(expression)) return;
     const value = this.resolve(expression);
     this.sinkValue(value, expected, expression, unseen);
   }
@@ -19034,7 +19116,7 @@ export class ModuleAnalysis {
    * `console.log(todo)` of data that is read elsewhere stays quiet.
    */
   private checkSerialized(): void {
-    for (const { expression, targets } of this.serialized) {
+    for (const { expression, targets, keyed } of this.serialized) {
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
       if (!empty) continue;
       const call = this.callAround(expression);
@@ -19054,14 +19136,15 @@ export class ModuleAnalysis {
       const field = fields.find((candidate) => !candidate.args.length && !this.host.identityOf(targets[0]!.set.type).includes(candidate.name) &&
         !isCompositeType(getNamedType(candidate.type)))?.name ?? 'name';
       const list = this.facts.isList(this.checker.getNonNullableType(this.typeAt(expression)));
-      const fix = list ? `${name}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${name}.${field} }`;
+      const operand = this.isPlainOperand(expression) ? name : `(${name})`;
+      const fix = list ? `${operand}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${operand}.${field} }`;
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
       const what = shared
         ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
-        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
           'reads no field the compiler can see.';
       this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
         { recipe: 'send-fields' });
@@ -19077,10 +19160,22 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /** Whether `.x` can be written after an expression as it is: a name, a member, a call, an expression in parentheses. */
+  private isPlainOperand(expression: Ast.Node): boolean {
+    const k = this.kind;
+    return [k.Identifier, k.PropertyAccessExpression, k.ElementAccessExpression, k.CallExpression, k.ParenthesizedExpression,
+      k.NonNullExpression, k.ThisKeyword].includes(expression.kind);
+  }
+
   /** The callee of the call an argument is passed to, for messages. */
   private calleeTextOf(expression: Ast.Node): string {
     const call = this.callAround(expression);
-    return call ? this.text(call.expression) : 'a library';
+    if (call) return this.text(call.expression);
+    // A prop: the component it is passed to.
+    for (let node = expression.parent; node && !this.isFunctionBoundary(node); node = node.parent) {
+      if (node.kind === this.kind.JsxAttributes) return `<${this.text((node.parent as Ast.JsxOpeningElement).tagName)}>`;
+    }
+    return 'a library';
   }
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
@@ -19256,7 +19351,21 @@ export class ModuleAnalysis {
         { recipe: this.unseenRecipe(unseen!) });
       return;
     }
+    // A container made of the data (`new Map(todos.map(...))`, `Object.fromEntries(...)`; see `boxedTargets`) typed by
+    // where it is written (`Map<string, { text: string }>`, `Record<string, { text: string }>`): what it holds is read.
+    const { ObjectFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) this.selectExpected(targets, argument, site, unseen, depth + 1);
+    }
     const properties = this.checker.getPropertiesOfType(type);
+    const indexes = this.checker.getIndexInfosOfType(type);
+    // The data itself read by any key (`row: Record<string, unknown>`, `row[column]`): which fields is not written
+    // anywhere, as with data handed to `JSON.stringify` (see `checkSerialized`).
+    if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
+      this.serialized.push({ expression: site, targets, keyed: true });
+      return;
+    }
+    for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
     if (!properties.length) return;
     const types = this.checker.getTypeOfSymbol(properties);
     properties.forEach((property, index) => {
@@ -19438,7 +19547,7 @@ export class ModuleAnalysis {
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {
-      if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node)))) continue;
+      if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
       // A spread into an element's props with attributes written after it: what it passes is checked property by
@@ -19451,6 +19560,18 @@ export class ModuleAnalysis {
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /**
+   * A container a library makes of the data (`Object.groupBy(todos, ...)`, `new Map(...)`), written where a type of the
+   * project types it (`const byDone: Partial<Record<string, { text: string }[]>> = Object.groupBy(...)`): it holds schema
+   * types its own type names (`Partial<Record<string, Todo[]>>`), so what that place reads of them is selected.
+   */
+  private libraryHolds(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    if (inner.kind !== k.CallExpression && inner.kind !== k.NewExpression) return false;
+    return this.isExternalCallLike(inner as CallLike) && this.heldTypenames(this.typeAt(inner)).length > 0;
   }
 
   /** Whether an expression is the `value` of a provider of a data context: `<Ctx value={value}>`. */
