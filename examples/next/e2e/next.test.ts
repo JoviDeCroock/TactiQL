@@ -511,23 +511,18 @@ const running = new Set<Server>();
 /** The `next dev` servers among them: one per test. */
 const runningDev = new Set<Server>();
 
-let devRuns = 0;
-
 /**
- * Starts `next start` or `next dev` on a free port; stops only that process. Each `next dev`
- * gets a build directory of its own, removed when it stops: webpack's `next dev` started on a
- * build directory an earlier one used can miss a route directory created while it runs (404
- * until a restart, with or without nogql; see the README's Next.js section).
+ * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
+ * dev` can miss a route directory created in the first seconds after it says it is ready (404
+ * until a restart, with or without nogql; more often on a loaded machine, and while Next.js
+ * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
+ * before it starts the server, and changes them after.
  */
 async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
-  if (command === 'dev') {
-    distDir = `${distDir}-${process.pid}-${++devRuns}`;
-    rmSync(join(root, distDir), { recursive: true, force: true });
-    includeTypesOf(distDir);
-  }
+  if (command === 'dev') includeTypesOf(distDir);
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
@@ -542,7 +537,6 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
       restoreTsconfig();
-      if (command === 'dev') rmSync(join(root, distDir), { recursive: true, force: true });
     },
   };
   running.add(server);
@@ -1187,21 +1181,24 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   });
 
   it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    // Written before the server starts: webpack's next dev can miss a route directory created
+    // while it is starting (see `serve`). The change the test is about comes after.
     const island = addIsland();
+    let server: Server | undefined;
     try {
+      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
       let html = '';
-      await until(async () => (html = await (await fetch(`${server.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server.output());
+      await until(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server!.output());
       expect(html).toContain('<p id="island">5</p>');
       expect(server.output()).not.toContain('NOGQL1185');
       island.serverImports();
       await until(async () => {
-        await fetch(`${server.url}/island`);
-        return server.output().includes('NOGQL1185');
-      }, 30_000, () => server.output());
+        await fetch(`${server!.url}/island`);
+        return server!.output().includes('NOGQL1185');
+      }, 30_000, () => server!.output());
     } finally {
       island.remove();
-      await server.stop();
+      await server?.stop();
     }
   });
 

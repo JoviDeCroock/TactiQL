@@ -165,11 +165,10 @@ operations of both graphs. Options: `config`, `root` (the directory `next` runs 
 `verify` (on in `next dev`). For the app router, set `serverComponents: true` in the config
 ([Server components](#server-components)).
 
-A route directory created while a webpack `next dev` (`--webpack`) runs can answer 404
-until the server restarts, with or without nogql. It happens on a build directory an
-earlier `next dev` used, and when Next.js adds the build directory's types to
-`tsconfig.json` as it starts (a new `distDir`) while the route is created. Restart `next
-dev`; if it keeps happening, remove the build directory (`.next`) first. It has not been seen
+A route directory created in the first seconds after a webpack `next dev` (`--webpack`)
+says it is ready can answer 404 until the server restarts, with or without nogql: more
+often on a busy machine, and when Next.js adds the build directory's types to
+`tsconfig.json` as it starts (a new `distDir`). Restart `next dev`. It has not been seen
 with Turbopack.
 
 #### Build caches
