@@ -1,0 +1,23 @@
+/**
+ * The app's own tests (`test/*.test.tsx`, `pnpm test`): run by Vitest with the nogql plugin
+ * (`vitest.config.ts`), as an app runs them, on the fixture client.
+ */
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, it } from 'vitest';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+it('passes, run by Vitest with the nogql plugin', () => {
+  const vitest = join(dirname(createRequire(join(root, 'package.json')).resolve('vitest/package.json')), 'vitest.mjs');
+  const result = spawnSync(process.execPath, [vitest, 'run'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined },
+  });
+  const output = `${result.stdout}\n${result.stderr}`;
+  expect(output, output).toMatch(/Tests\s+2 passed \(2\)/);
+  expect(result.status).toBe(0);
+});
