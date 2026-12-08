@@ -166,7 +166,11 @@ export type { Answer, Answered, MockClientOptions, MockFixture, SchemaTable, Sub
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
-  (fixture: F, options?: MockClientOptions): import('@urql/core').Client;
+  /**
+   * A fixture kept in a `const` loses its literal types (`status: 'OPEN'` becomes `string`), and
+   * then is not one: the string in this union is what the type error's first line shows of it.
+   */
+  (fixture: F | 'in a const, write: const fixture = { ... } satisfies ClientFixture', options?: MockClientOptions): import('@urql/core').Client;
   /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
   networkError: typeof networkError;
 }
@@ -176,7 +180,11 @@ export interface MockClient<F> {
  * `export const mockClient = bindMockClient<$Fixture>(table)`. A test imports that one.
  */
 export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
-  return Object.assign((fixture: F, options?: MockClientOptions) => $mockClient(table, fixture, options), { networkError });
+  const bound = (fixture: F | string, options?: MockClientOptions) => {
+    if (typeof fixture !== 'object' || fixture === null) throw new TypeError('nogql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
+    return $mockClient(table, fixture, options);
+  };
+  return Object.assign(bound, { networkError });
 }
 
 /** The unbound form: `mockClient(table, fixture, options)`. */

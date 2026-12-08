@@ -2399,9 +2399,9 @@ A screen, a component that starts queries there or in the components it renders,
 rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
 client that answers each operation by reading its document over a fixture of the schema's
 roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
-`nogql print --fixture Header` prints the call with the smallest fixture for every operation
-the screen starts and every one started below it (the mutations its handlers send included),
-to paste as it is:
+`nogql print --fixture Header` prints the smallest fixture for every operation the screen
+starts and every one started below it (the mutations its handlers send included), as a
+`const` to paste as it is:
 
 ```tsx
 // src/Header.tsx
@@ -2417,13 +2417,19 @@ export function Header() {
 // src/Header.test.tsx
 import { Provider } from '@nogql/runtime/react';
 import { prerender } from 'react-dom/static';
-import { mockClient } from './graphql.testing';
+import { mockClient, type ClientFixture } from './graphql.testing';
 import { Header } from './Header';
 
-const client = mockClient({ query: { viewer: { id: '1', name: 'Ada' } } });
-const { prelude } = await prerender(<Provider value={client}><Header /></Provider>);
+const fixture = { query: { viewer: { id: '1', name: 'Ada' } } } satisfies ClientFixture;
+const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Header /></Provider>);
 export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
 ```
+
+- Written in the call, `mockClient({ ... })`, a fixture is checked as it is typed. Kept in a
+  `const`, it needs `satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
+  `__typename: 'Todo'` to `string`, which no schema type takes, and `satisfies` also catches
+  a misspelled field there. Without it the type error's first line says so (`… parameter of
+  type '"in a const, write: const fixture = { ... } satisfies ClientFixture" | ClientFixture'`).
 
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a

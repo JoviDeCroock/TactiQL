@@ -398,15 +398,17 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
   it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', () => {
     const { stdout } = nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
     expect(stdout).toMatchInlineSnapshot(`
-      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={...}><App /></Provider>, or connect(...) where it gets its api
-      // import { mockClient } from '../../graphql.testing';
-      mockClient({ query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } })
+      "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={mockClient(fixture)}><App /></Provider>, or connect(mockClient(fixture)) where it gets its api
+      // import { mockClient, type ClientFixture } from '../../graphql.testing';
+      const fixture = { query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } } satisfies ClientFixture;
       "
     `);
     const { json } = nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
     expect(json.fixtures).toEqual([]);
     expect(json.screen).toEqual(expect.objectContaining({ component: 'Abstract', file: 'src/context/narrowed/narrowed.tsx', import: "import { mockClient } from '../../graphql.testing';" }));
     expect(json.screen.code).toContain("__typename: '");
+    // The same object as a const: satisfies keeps its literal types (the `__typename` above).
+    expect(json.screen.const).toBe(`const fixture = ${json.screen.code.slice('mockClient('.length, -1)} satisfies ClientFixture;`);
     // Another module's function of the same name is another screen: the first is printed, the others named; files choose.
     expect(nogql('print', '--fixture', 'App').stdout).toContain('// also a screen of this name in ');
     expect(nogql('print', '--fixture', 'App', '--json').json.screen.others).toContain('src/context/consumers/Named.tsx');
