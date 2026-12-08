@@ -9,3 +9,9 @@ export function Chosen(flag: boolean) {
   const pickB = (t: Todo) => t.done;
   return flag ? text(todo) : pickB(todo);
 }
+export function Both(flag: boolean) {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const chooseA = (t: Todo) => t.text;
+  const chooseB = (t: Todo) => t.done;
+  return flag ? chooseA(todo) : chooseB(todo);
+}

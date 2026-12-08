@@ -330,6 +330,8 @@ export interface AmbientBinding {
   readonly export: string | undefined;
   /** The name it is declared with in its module (a global's name). */
   readonly local: string;
+  /** What declares it, when not a variable: a class whose static the value reads (`Config.size`). */
+  readonly declares?: 'class' | undefined;
 }
 
 /** Identifies a binding: the same one, however a module imports it. */

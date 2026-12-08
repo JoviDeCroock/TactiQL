@@ -2080,7 +2080,8 @@ export class Compiler implements AnalysisHost {
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
-      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? [])])].filter((file) => file !== operation.file),
+      // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
         result.merged.includes(fragment.name)
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
