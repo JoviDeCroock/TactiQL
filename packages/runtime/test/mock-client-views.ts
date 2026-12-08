@@ -1,0 +1,142 @@
+/**
+ * Screens rendered on a `mockClient()`, in React and Preact (`react-mock-client.test.ts`,
+ * `preact-mock-client.test.ts`), with urql's document cache and with Graphcache in front:
+ * the real runtime runs on what the fixture answers. A field in the fixture that the
+ * operation does not select throws at its read (the development guard), a failing field is
+ * the first load's error or partial data, a held field is Suspense, page two comes from the
+ * same field function, a mutation's result patches the screen.
+ */
+import { stripTypeScriptTypes } from 'node:module';
+import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
+import type { Exchange } from '@urql/core';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
+import type { OperationArtifact, Pages } from '../src/index.ts';
+import { bindMockClient, type MockFixture, type SchemaTable } from '../src/testing.ts';
+import { type Bindings, type View, until } from './scenarios.ts';
+
+const SDL = `
+  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type DraftEdge { node: Draft! }
+  type DraftConnection { edges: [DraftEdge!]! pageInfo: PageInfo! }
+  type Draft { id: ID! reply: String! status: String! }
+  type Project { id: ID! name: String! description: String drafts(first: Int!, after: String): DraftConnection! }
+  type User { id: ID! name: String! email: String project(id: ID!): Project }
+  type Query { viewer: User! }
+  type Mutation { approveDraft(draftId: ID!): Draft }
+`;
+const mockClient = bindMockClient<MockFixture>(schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable);
+const graphcacheOptions = await (async () => {
+  const code = generateGraphcacheModule(SchemaModel.fromSDL(SDL), { keyFields: ['id'], schema: false });
+  return (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
+})();
+
+const CONNECTION = '{ __typename edges { __typename node { __typename id reply status } } pageInfo { __typename hasNextPage endCursor } }';
+/** As the compiler writes them: the screen's query, the pages query of its feed, the mutation of a row. */
+const screenQuery: OperationArtifact = {
+  kind: 'query', name: 'ProjectScreenQuery', id: 'ProjectScreenQuery',
+  document: 'query ProjectScreenQuery($id: ID!) { viewer { __typename id name project_a1: project(id: $id) { __typename id name description } } }',
+  typenames: ['Project', 'User'],
+};
+const pagesQuery: OperationArtifact = {
+  kind: 'query', name: 'Drafts_feedPagesQuery', id: 'Drafts_feedPagesQuery',
+  document: `query Drafts_feedPagesQuery($id: ID!, $after: String) { viewer { __typename id project_a1: project(id: $id) { __typename id drafts_b2: drafts(first: 2, after: $after) ${CONNECTION} } } }`,
+  typenames: ['Draft', 'DraftConnection', 'DraftEdge', 'PageInfo', 'Project', 'User'],
+  keys: { Draft: ['id'], Project: ['id'], User: ['id'] },
+};
+const approveMutation: OperationArtifact = {
+  kind: 'mutation', name: 'DraftRow_approveDraftMutation', id: 'DraftRow_approveDraftMutation',
+  document: 'mutation DraftRow_approveDraftMutation($draftId: ID!) { approveDraft(draftId: $draftId) { __typename id status } }',
+  typenames: ['Draft'],
+  entities: { Draft: { keys: ['id'], fields: ['status'] } },
+  optimistic: { keys: { Draft: ['id'] } },
+};
+
+const drafts = () => ['d1', 'd2', 'd3'].map((id) => ({ id, reply: `reply ${id}`, status: 'PENDING' }));
+const pageOf = (list: { id: string }[], first: number, after: string | null) => {
+  const start = after ? list.findIndex((draft) => draft.id === after) + 1 : 0;
+  const slice = list.slice(start, start + first);
+  return { edges: slice.map((node) => ({ node })), pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null } };
+};
+
+interface Connection { edges: { node: { id: string; status: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+
+export function mockClientScenarios(view: View, bindings: Bindings): void {
+  const { h, Suspense } = view;
+  const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => Record<string, any>;
+  const startPages = bindings.startPages as (...args: unknown[]) => Pages<Connection>;
+  const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+  const errorsOf = bindings.errorsOf as (data: unknown) => { path?: readonly (string | number)[]; message: string }[];
+
+  const app = (client: unknown, child: unknown) => h(bindings.Provider, { value: client }, h((bindings as unknown as { QueryBoundary: unknown }).QueryBoundary, {
+    pending: 'loading',
+    fallback: (error: Error) => `failed: ${error.message}`,
+    children: child,
+  }));
+  afterEach(() => view.unmount());
+
+  function Screen({ id, read = (data: Record<string, any>) => `${data.viewer.name}: ${data.viewer.project_a1?.name}`, options }: { id: string; read?: (data: Record<string, any>) => string; options?: object }) {
+    return h('p', null, read(startQuery(screenQuery, { id }, options)));
+  }
+
+  const caches: [string, () => readonly Exchange[] | undefined][] = [
+    ['document cache', () => undefined],
+    ['Graphcache', () => [graphcacheExchange({ ...graphcacheOptions })]],
+  ];
+  describe.each(caches)('%s', (_name, exchanges) => {
+    const client = (fixture: MockFixture) => mockClient(fixture, exchanges() ? { exchanges: exchanges()! } : {});
+    const viewer = (more: object = {}) => ({ id: 'u1', name: 'Ada', email: 'ada@example.com', project: ({ id }: { id: string }) => ({ id, name: 'nogql', description: 'A client', ...more }) });
+
+    it('renders what the query selects, and a read of a field the fixture has but the query does not select throws', async () => {
+      const fixture = { query: { viewer: viewer() } };
+      view.render(app(client(fixture), h(Screen, { id: 'p1' })));
+      await until(() => expect(view.text()).toBe('Ada: nogql'));
+      view.render(app(client(fixture), h(Screen, { id: 'p1', read: (data: Record<string, any>) => data.viewer.email })));
+      await until(() => expect(view.text()).toMatch(/^failed: nogql: "email" was read from the data of ProjectScreenQuery/));
+    });
+
+    it('shows a failing field as the first load\'s error, or as partial data with errorsOf()', async () => {
+      const fixture = { query: { viewer: viewer({ description: () => { throw new Error('description is down'); } }) } };
+      view.render(app(client(fixture), h(Screen, { id: 'p1' })));
+      await until(() => expect(view.text()).toMatch(/^failed: .*description is down/));
+      const read = (data: Record<string, any>) => `${data.viewer.project_a1.description}|${errorsOf(data).map((error) => `${error.path?.join('.')}: ${error.message}`).join()}`;
+      view.unmount();
+      view.render(app(client(fixture), h(Screen, { id: 'p1', read, options: { partial: true } })));
+      // errorsOf() names the path by field names, as the code reads it.
+      await until(() => expect(view.text()).toBe('null|viewer.project.description: description is down'));
+    });
+
+    it('suspends while a field function\'s promise is pending', async () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const fixture = { query: { viewer: async () => { await held; return viewer(); } } };
+      view.render(app(client(fixture), h(Suspense, { fallback: 'suspended' }, h(Screen, { id: 'p1' }))));
+      await until(() => expect(view.text()).toMatch(/loading|suspended/));
+      release();
+      await until(() => expect(view.text()).toBe('Ada: nogql'));
+    });
+
+    it('loads page two from the same field function, and patches a row from a mutation', async () => {
+      const list = drafts();
+      const fixture = {
+        query: { viewer: { id: 'u1', project: ({ id }: { id: string }) => ({ id, drafts: ({ first, after }: { first: number; after: string | null }) => pageOf(list, first, after) }) } },
+        mutation: { approveDraft: ({ draftId }: { draftId: string }) => ({ id: draftId, status: 'POSTED', reply: 'not selected' }) },
+      };
+      let feed!: Pages<Connection>;
+      let mutate!: ReturnType<typeof startMutation>;
+      function Drafts() {
+        mutate = startMutation();
+        feed = startPages(pagesQuery, (after: string | null = null) => [{ id: 'p1', after }, after],
+          (data: Record<string, any>) => data.viewer.project_a1.drafts_b2,
+          (page: Connection) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined));
+        return h('p', null, feed.pages.flatMap((page) => page.edges).map(({ node }) => `${node.id}:${node.status}`).join(' '));
+      }
+      view.render(app(client(fixture), h(Drafts, null)));
+      await until(() => expect(view.text()).toBe('d1:PENDING d2:PENDING'));
+      await feed.loadMore();
+      await until(() => expect(view.text()).toBe('d1:PENDING d2:PENDING d3:PENDING'));
+      await mutate(approveMutation, 'approveDraft', { draftId: 'd2' }, { optimistic: { id: 'd2', status: 'POSTING' }, refetch: false });
+      await until(() => expect(view.text()).toBe('d1:PENDING d2:POSTED d3:PENDING'));
+    });
+  });
+}

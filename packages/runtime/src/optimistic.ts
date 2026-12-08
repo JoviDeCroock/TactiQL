@@ -546,6 +546,9 @@ function typenamesIn(data: unknown, out = new Set<string>()): Set<string> {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A response key the compiler gave a field read with arguments: the field's name and a hash of the arguments. */
+const ALIAS = /^(.+)_[0-9a-f]{8}$/;
+
 const entityKey = (typename: string, values: readonly unknown[]) => `${typename}:${JSON.stringify(values)}`;
 
 /**
@@ -583,6 +586,10 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     } else if (isObject(value) && '__typename' in value && !isObject(literal[name])) {
       // Written as `null`, the field selects only `__typename`: the object the server
       // returned instead is not one the screen can show, so the query's data stays.
+      continue;
+    } else if (nested && value !== null && !isObject(value)) {
+      // An object field written as a condition whose arm is not an object (`c && { ... }`
+      // with c false): only null or an object can stand there.
       continue;
     } else {
       entity.fields.set(name, value);
@@ -889,14 +896,22 @@ function apply(
     // Removed by a call made after the one that inserts it.
     if ((merged.removed.get(inserted.entity) ?? -1) > inserted.seq) return list;
     if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
-    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename) ??
-      list.find((item) => isObject(item));
-    const form = isObject(sample) ? sample : shapes?.[path];
-    if (!form) {
+    const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
+    // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
+    const typed = `${path}|${typename}`;
+    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[path] ?? list.find((item) => isObject(item));
+    if (!isObject(form)) {
       inserted.missing ??= '(the query selects nothing the runtime knows of on its items)';
       return list;
     }
     let missing: string | undefined;
+    /** What a value gives for a response key: the field, or for a field read with arguments (`avatar_1a2b3c4d`), the value written once for all of them. */
+    const valueAt = (value: Record<string, unknown>, name: string): unknown => {
+      // `in` first: a value may be query data, whose development guard throws on fields it does not select.
+      if (name in value) return value[name];
+      const alias = ALIAS.exec(name);
+      return alias && alias[1]! in value ? value[alias[1]!] : undefined;
+    };
     const build = (value: Record<string, unknown>, template: Readonly<Record<string, unknown>>, where: string, type: string): Record<string, unknown> | undefined => {
       const out: Record<string, unknown> = {};
       for (const name of Object.keys(template)) {
@@ -904,8 +919,7 @@ function apply(
           out[name] = typeof value.__typename === 'string' ? value.__typename : type;
           continue;
         }
-        // `in` first: a value may be query data, whose development guard throws on fields it does not select.
-        const given = name in value ? value[name] : undefined;
+        const given = valueAt(value, name);
         if (given === undefined) {
           missing ??= name;
           return undefined;
@@ -922,9 +936,21 @@ function apply(
           if (!built && (built = found(given, form))) missing = before;
           if (!built) return undefined;
           out[name] = built;
-        } else if (Array.isArray(nested) && nested.some((item) => isObject(item)) && !(Array.isArray(given) && !given.length)) {
-          missing ??= name;
-          return undefined;
+        } else if (Array.isArray(given) && given.some((item) => isObject(item))) {
+          // A list of objects: each item built to what the list's items select, like the value itself.
+          const items: Record<string, unknown>[] = [];
+          for (const item of given) {
+            const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
+            const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
+            const itemForm = shapes?.[`${child}|${itemType}`] ?? shapes?.[child] ?? (isObject(sample) ? sample : undefined);
+            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType) : undefined;
+            if (!built) {
+              missing ??= name;
+              return undefined;
+            }
+            items.push(built);
+          }
+          out[name] = items;
         } else out[name] = given;
       }
       return out;
@@ -947,7 +973,7 @@ function apply(
     };
     const itemForm = edges ? (isObject(form.node) ? form.node : shapes?.[at(path, 'node')]) : form;
     let item: Record<string, unknown> | undefined;
-    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : path, typename);
+    if (itemForm) item = build(inserted.value, itemForm, edges ? at(path, 'node') : !isObject(sample) && shapes?.[typed] ? typed : path, typename);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
@@ -2259,7 +2285,8 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
 }
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
-  if (overlay.literal !== undefined && !overlay.entities.size) {
+  // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
+  if (asArray(overlay.literal).some(isObject) && !overlay.entities.size) {
     console.warn(
       `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',

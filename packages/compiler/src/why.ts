@@ -386,6 +386,11 @@ class Why {
   /** Reads that start on a line, schema data or structural, by the offset of their name. */
   readsOnLine(line: number): number[] {
     const { start, end } = this.lineRange(line);
+    return this.readsIn(start, end);
+  }
+
+  /** Reads that start in a range, schema data or structural, by the offset of their name. */
+  readsIn(start: number, end: number): number[] {
     const offsets = [...this.analysis.readsIn(start, end).map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
     return [...new Set(offsets)].sort((a, b) => a - b);
   }
@@ -591,7 +596,7 @@ class Why {
   }
 
   /** The operations whose document contains a field of a root at a path. */
-  private includedIn(root: RootIR, path: string[]): WhyInclusion[] {
+  includedIn(root: RootIR, path: string[]): WhyInclusion[] {
     const { operations } = this.checked;
     if (root.kind === 'operation') {
       const operation = operations.find((candidate) => candidate.name === root.name && candidate.file === root.file);
@@ -661,6 +666,52 @@ export function callsOnLine(compiler: Compiler, file: string, line: number): Why
     const at = analysis.diagnostic('error', '', call.at, call.at, '');
     return { line: at.line, column: at.column, text: call.text, kind: call.kind, data: call.data, traced: call.traced, note: call.note };
   });
+}
+
+/** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
+export function whyFile(compiler: Compiler, file: string): WhyResult[] | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis);
+  return context.readsIn(0, analysis.sourceText.length).map((offset) => context.at(context.position(offset).line, offset, true));
+}
+
+/**
+ * Every place of a module that hands schema data to a structural type (a parameter, an
+ * annotation, a cast typed `{ name: string }`), with each field the type names: where it
+ * lands in each operation. A field it names is selected there whether or not code reads it.
+ */
+export function structuralSites(compiler: Compiler, file: string): { file: string; line: number; column: number; text: string; field: string; operations: WhyInclusion[] }[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const context = new Why(compiler, analysis);
+  return analysis.structural.flatMap((selection) => {
+    const inRoot = pathTo(selection.root.set, selection.set);
+    if (!inRoot) return [];
+    return [{
+      file: analysis.file,
+      ...context.position(selection.start),
+      text: analysis.sourceText.slice(selection.start, selection.end),
+      field: selection.field,
+      operations: context.includedIn(selection.root, [...inRoot, selection.key]),
+    }];
+  });
+}
+
+/**
+ * When an operation fetches a field, as `why --brief` and `print --fields` say it:
+ * `$a and not $b`, alternatives in parentheses joined by `or`; empty when always.
+ */
+export function formatConditions(alternatives: readonly (readonly WhyCondition[])[]): string {
+  const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
+  if (alternatives.length === 1) return all(alternatives[0]!);
+  return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
+}
+
+/** The conditions on each way to a field of a printed document, by its response path (see `WhyInclusion.conditions`), without their sources. */
+export function conditionsAt(document: string, path: readonly string[], cache = new Map<string, DocumentNode | null>()): WhyCondition[][] {
+  return (conditionsAlong(document, path, cache) ?? []).map((conditions) =>
+    conditions.map((condition) => ({ variable: condition.variable, include: condition.include, expr: '', sources: [] })));
 }
 
 /** `why` for every read on a 1-based line, in source order; each one's column points at its name. */

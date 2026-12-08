@@ -75,7 +75,8 @@ export interface UrqlHooks {
     },
     ...unknown[],
   ];
-  useClient(): Client;
+  /** The client of the Provider above; throws `noClient(entry)` when there is none. */
+  useClient(entry: string): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /**
@@ -774,7 +775,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!artifact || field === undefined) notCompiled('startSubscription');
     const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
     if (!reducer) options = reducerOrOptions as SubscriptionOptions | undefined;
-    const client = hooks.useClient();
+    const client = hooks.useClient('startSubscription');
     const request = createRequest(toDocument(artifact), variables);
     const pause = !!options?.pause;
     const context = options?.context;
@@ -838,7 +839,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     read?: (data: unknown) => unknown,
     handle?: object,
   ): unknown => {
-    const client = hooks.useClient();
+    const client = hooks.useClient('startQuery');
     const query = toDocument(artifact);
     const partial = !!options?.partial;
     const keep = !!options?.keepPrevious;
@@ -1249,7 +1250,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
 
     startMutation() {
-      return mutationExecutor(hooks.useClient()) as MutationExecutor;
+      return mutationExecutor(hooks.useClient('startMutation')) as MutationExecutor;
     },
 
     startSubscription() {

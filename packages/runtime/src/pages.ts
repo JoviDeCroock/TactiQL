@@ -31,7 +31,7 @@ export interface PagesSource {
 
 /** What `startPages` needs from the bindings it is part of. */
 export interface PagesHost {
-  useClient(): Client;
+  useClient(entry: string): Client;
   useState<S>(initial: () => S): readonly [S, (update: (previous: S) => S) => void];
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** An effect that runs when React or Preact commits the render, before it paints (see `UrqlHooks.useLayoutEffect`). */
@@ -183,6 +183,8 @@ interface Feed {
   nested: Nested | undefined;
   /** Its pages overlapped and were asked for again: until they stop overlapping, they are not asked again (see `checkOverlap`). */
   overlapped: boolean;
+  /** Development: the merged-pages warning was given (see `warnMergedPages`). */
+  warnedMerged?: boolean;
 }
 
 /** A feed whose first page is part of its parent's data; later pages are read through the pages operation. */
@@ -601,6 +603,35 @@ export function createPages(host: PagesHost) {
   };
 
   /**
+   * In development: a later page that came back holding every item of the first one, in
+   * order, at its start, is a page answered with more items than its own request could
+   * return: a cache resolver that merges pages (Graphcache's `relayPagination()`) answers
+   * each page's query with every page so far. Said once per feed.
+   */
+  const warnMergedPages = (feed: Feed) => {
+    if (feed.warnedMerged) return;
+    const keys = feed.artifact.keys!;
+    const itemsOf = (page: Page) => {
+      const data = page.good!.data;
+      const path = locate(data, chainOf(feed, page, feed.callbacks));
+      return (path ? listAt(data, path) ?? [] : []).map((item) => itemKey(keys, item));
+    };
+    const first = itemsOf(feed.pages[0]!);
+    if (!first.length || first.includes(undefined)) return;
+    const merged = feed.pages.slice(1).findIndex((page) => {
+      const items = itemsOf(page);
+      return items.length > first.length && first.every((key, index) => items[index] === key);
+    });
+    if (merged < 0) return;
+    feed.warnedMerged = true;
+    console.warn(
+      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its start: more items than its own ` +
+        'request could return. A cache resolver that merges pages (Graphcache\'s relayPagination()) answers each page with every ' +
+        'page so far, and startPages() chains pages by their own cursors: remove that resolver from the field the feed reads.',
+    );
+  };
+
+  /**
    * Pages that overlap ask for the loaded pages again, once: the list on screen shows each
    * object once meanwhile (`isStale(feed)` is true), and when the pages still overlap after
    * that, it stays so. A list that stops overlapping may ask again when it overlaps anew.
@@ -615,6 +646,7 @@ export function createPages(host: PagesHost) {
     }
     if (feed.overlapped) return;
     feed.overlapped = true;
+    if (process.env.NODE_ENV !== 'production') warnMergedPages(feed);
     // The list is consistent as it is, each object once: it shows while the pages are asked for again.
     show(feed, now);
     const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, overlap: true };
@@ -1292,7 +1324,7 @@ export function createPages(host: PagesHost) {
     options?: PagesOptions,
     source?: PagesSource,
   ): Pages<unknown> => {
-    const client = host.useClient();
+    const client = host.useClient('startPages');
     const [, setVersion] = host.useState(() => 0);
     const [site] = host.useState<Site>(() => {
       const created: Site = {

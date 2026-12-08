@@ -413,6 +413,55 @@ export interface OperationIR {
    * ambient value of it may read a context.
    */
   outsideRender?: string | undefined;
+  /** A mutation call with `insert`: what its value writes, checked against what the list's items read once the project is linked. */
+  inserts?: InsertCheck[] | undefined;
+}
+
+/**
+ * An object an insert's value writes (or one item of a list in it): its type, where it is
+ * written, and per field the objects the field may hold. A field whose list is empty holds
+ * a scalar, `null`, `[]` or query data: it fills whatever the list's items read below it.
+ */
+export interface WrittenObject {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly fields: ReadonlyMap<string, readonly WrittenObject[]>;
+  /**
+   * Fields whose value is query data (`author: viewer`): as written, and where that data
+   * comes from once the module is resolved (the root and the response keys to it), which
+   * has to select what the list's items read under the field.
+   */
+  readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[]>;
+}
+
+/** Where query data comes from: a query or fragment, and the response keys from its root to it. */
+export interface DataSource {
+  readonly root: RootIR;
+  readonly path: readonly string[];
+}
+
+/**
+ * The list `insert.into` names and what `insert.value` writes: the value has to have every
+ * field the list's items read, or the list cannot show it (see `Compiler.insertDiagnostics`).
+ * The list is a field of the root or of `parents` under the response key `key` (known once
+ * the module is resolved, for arguments read like a query reads them), or the list of a
+ * feed's pages operation.
+ */
+export interface InsertCheck {
+  /** `reply()`, for messages. */
+  readonly where: string;
+  /** How `insert.into` is written. */
+  readonly into: string;
+  readonly field: string;
+  /** The type of the list's items (a connection's nodes). */
+  readonly type: string;
+  readonly parents: readonly string[];
+  key?: string | undefined;
+  /** `into: feed`: the start of the `startPages()` call whose pages hold the list. */
+  readonly pages?: { readonly file: string; readonly start: number } | undefined;
+  /** The value as written: one object, or one per arm of a conditional. */
+  readonly values: readonly WrittenObject[];
 }
 
 /**

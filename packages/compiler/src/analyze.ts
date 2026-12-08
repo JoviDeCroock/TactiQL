@@ -17,9 +17,9 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { codes, enrich, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listOptions, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -1043,6 +1043,17 @@ const shortHash = (text: string): string => createHash('sha256').update(text).di
 const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
 
 /** A non-null field whose arguments are all optional, read as a property: the field with no arguments (see codegen's `$Field`). */
+/** The edit distance of two short names. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
 const readableWithout = (field: GraphQLField<unknown, unknown>): boolean => isNonNullType(field.type) && field.args.every(isOptionalArgument);
 
 /** A field argument's schema default, printed as GraphQL. */
@@ -2590,6 +2601,176 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `print --fixture` of a screen: the operations started in the functions of this
+   * module named `name`, and the functions and definitions they render or call (JSX tags,
+   * callees, and what calls are given: `startQuery(todo, id)`), by the module and name
+   * that declares them, to follow in turn. Undefined when no function has that name.
+   */
+  screenOf(name: string): { operations: OperationIR[]; references: { file: string; name: string; definition: boolean }[] } | undefined {
+    const k = this.kind;
+    const fns: FnNode[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (this.isFnNode(node) && this.functionName(node) === name) fns.push(node);
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    if (!fns.length) return undefined;
+    const operations = this.operations.filter((operation) => fns.some((fn) => operation.start >= fn.pos && operation.end <= fn.end));
+    const references = new Map<string, { file: string; name: string; definition: boolean }>();
+    const follow = (identifier: Ast.Node) => {
+      const declaration = this.declarationOf(identifier);
+      if (!declaration) return;
+      const file = declaration.getSourceFile().fileName;
+      let target: Ast.Node | undefined = declaration;
+      if (declaration.kind === k.VariableDeclaration) {
+        let init = (declaration as Ast.VariableDeclaration).initializer;
+        while (init && this.isWrapper(init)) init = (init as Ast.ParenthesizedExpression).expression;
+        const variable = this.nameOfProperty((declaration as Ast.VariableDeclaration).name);
+        if (!init || !variable) return;
+        if (init.kind === k.CallExpression) {
+          const callee = this.skipOuter((init as Ast.CallExpression).expression);
+          const calleeName = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
+          // A definition: its operation. A wrapper (`memo(() => ...)`): the component it wraps.
+          if (calleeName === DEFINE_QUERY) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
+          target = (init as Ast.CallExpression).arguments.find((argument) => this.isFnNode(this.skipOuter(argument)));
+          if (target) return void references.set(`${file}#${variable}`, { file, name: variable, definition: false });
+          return;
+        }
+        target = this.isFnNode(init) ? init : undefined;
+        if (target) references.set(`${file}#${variable}`, { file, name: variable, definition: false });
+        return;
+      }
+      if (this.isFnNode(declaration)) {
+        const fnName = this.functionName(declaration);
+        if (fnName) references.set(`${file}#${fnName}`, { file, name: fnName, definition: false });
+      }
+    };
+    const walk = (node: Ast.Node): void => {
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
+        const tag = (node as Ast.JsxOpeningElement).tagName;
+        if (tag.kind === k.Identifier && /^[A-Z]/.test((tag as Ast.Identifier).text)) follow(tag);
+      } else if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const callee = this.skipOuter(call.expression);
+        if (callee.kind === k.Identifier) follow(callee);
+        for (const argument of call.arguments) if (this.skipOuter(argument).kind === k.Identifier) follow(this.skipOuter(argument));
+      }
+      node.forEachChild(walk);
+    };
+    for (const fn of fns) if (fn.body) walk(fn.body);
+    return { operations, references: [...references.values()] };
+  }
+
+  /**
+   * What `nogql print --fields` says of the read at an offset: the function it is written
+   * in, and a guard around it that its query cannot compute where it starts, so the field
+   * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
+   * for a fragment), with why. Asks only; records nothing.
+   */
+  readContext(offset: number): { function: string | undefined; ignoredGuard?: { start: number; end: number; text: string; why: string; positive?: boolean } } {
+    const k = this.kind;
+    const read = this.readAt(offset);
+    if (!read) return { function: undefined };
+    let access: Ast.Node | undefined;
+    const find = (node: Ast.Node): void => {
+      if (read.start < node.pos || read.end > node.end) return;
+      if (node.getStart(this.sourceFile) === read.start && node.end === read.end) access = node;
+      node.forEachChild(find);
+    };
+    find(this.sourceFile);
+    if (!access) return { function: undefined };
+    let fn: FnNode | undefined;
+    for (let node = access.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
+    const name = fn && this.functionName(fn);
+    // Why a guard cannot be computed where the query starts, as the compiler tells them apart.
+    const reason = (guard: Ast.Node, start: number | undefined): string => {
+      let data = false;
+      let call = false;
+      let local = false;
+      const visit = (node: Ast.Node) => {
+        if (this.readAt(node.getStart(this.sourceFile))) data = true;
+        if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
+        if (node.kind === k.Identifier) {
+          const declaration = this.declarationOf(node);
+          if (declaration && fn && declaration.getSourceFile() === this.sourceFile && within(declaration, fn) && (start === undefined || declaration.end > start)) local = true;
+        }
+        if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+      };
+      visit(guard);
+      if (data) return 'query data';
+      if (local) return start === undefined ? 'local state' : 'computed after the query starts';
+      if (call) return 'a call';
+      return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
+    };
+    // A guard on whether an object is there, or which type it is, is none the query could
+    // have kept: `if (!pokemon) return`, `todo.author && todo.author.name`, and narrowings
+    // the document has as a type condition (`result.__typename === 'Todo'`, `'text' in result`).
+    const { TypeFlags } = this.host.backend.sync;
+    const isObject = (node: Ast.Node) => {
+      const type = this.typeAt(this.skipOuter(node));
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+      return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
+    };
+    const onItself = (guard: Ast.Node): boolean => {
+      let test = this.skipOuter(guard);
+      while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+      if (test.kind === k.BinaryExpression) {
+        const { left, right, operatorToken } = test as Ast.BinaryExpression;
+        if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.BarBarToken) return onItself(left) && onItself(right);
+        if (operatorToken.kind === k.InKeyword || operatorToken.kind === k.InstanceOfKeyword) return true;
+        const sides = [this.skipOuter(left), this.skipOuter(right)];
+        if (sides.some((side) => side.kind === k.PropertyAccessExpression && (side as Ast.PropertyAccessExpression).name.text === '__typename')) return true;
+        const empty = sides.findIndex((side) => side.kind === k.NullKeyword || (side.kind === k.Identifier && (side as Ast.Identifier).text === 'undefined'));
+        return empty >= 0 && isObject(sides[1 - empty]!);
+      }
+      return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
+    };
+    const describe = (guard: Ast.Node, start: number | undefined) => ({
+      start: guard.getStart(this.sourceFile),
+      end: guard.end,
+      text: this.text(guard),
+      why: reason(guard, start),
+    });
+    for (const land of read.lands) {
+      const root = land.root;
+      if (root.kind === 'operation') {
+        if (root.operation !== 'query' || !this.operationMeta.has(root)) continue;
+        const blocked = this.guardsOnPath(access, root, false)?.blocked;
+        if (blocked && !onItself(blocked)) return { function: name, ignoredGuard: describe(blocked, this.operationMeta.get(root)!.callStart) };
+        continue;
+      }
+      // A fragment's guard is one of its function's parameters, or a value every query computes (see `guardOf`).
+      const owner = this.fragmentFns.get(root);
+      if (!owner) continue;
+      let child: Ast.Node = access;
+      for (let node = access.parent; node && !same(node, owner); child = node, node = node.parent) {
+        if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) break;
+        let guard: Ast.Node | undefined;
+        // Which way the guard goes for the read: a read in both branches is a read whatever it says.
+        let positive = true;
+        if (node.kind === k.IfStatement && (same(child, (node as Ast.IfStatement).thenStatement) || same(child, (node as Ast.IfStatement).elseStatement))) {
+          guard = (node as Ast.IfStatement).expression;
+          positive = same(child, (node as Ast.IfStatement).thenStatement);
+        } else if (node.kind === k.ConditionalExpression && !same(child, (node as Ast.ConditionalExpression).condition)) {
+          guard = (node as Ast.ConditionalExpression).condition;
+          positive = same(child, (node as Ast.ConditionalExpression).whenTrue);
+        } else if (node.kind === k.BinaryExpression && same(child, (node as Ast.BinaryExpression).right) &&
+          [k.AmpersandAmpersandToken, k.BarBarToken].includes((node as Ast.BinaryExpression).operatorToken.kind)) {
+          guard = (node as Ast.BinaryExpression).left;
+          positive = (node as Ast.BinaryExpression).operatorToken.kind === k.AmpersandAmpersandToken;
+        }
+        if (!guard || onItself(guard)) continue;
+        let test = this.skipOuter(guard);
+        while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+        const computed = test.kind === k.BinaryExpression ? false : !!this.slotOf(test, owner) || !!this.ambientOf(test);
+        if (!computed) return { function: name, ignoredGuard: { ...describe(guard, undefined), positive } };
+      }
+    }
+    return { function: name };
+  }
+
+  /**
    * Whether a function's fragment is for a signal of the data (`{ todo }: { todo: ReadonlySignal<Todo | undefined> }`,
    * which reads `todo.value`): its fixture is `signal(mock<Todo>(...))`.
    */
@@ -3030,7 +3211,7 @@ export class ModuleAnalysis {
     const selectKeys = (keys: readonly string[], entity: SelectionSet) => {
       for (const key of keys) {
         this.selectField(value.targets, typenames, key, source);
-        if (!entity.fields.has(key)) entity.fields.set(key, { key, name: key, args: [], set: undefined, cond: null });
+        if (!entity.fields.has(key)) entity.fields.set(key, { key, name: key, args: [], set: undefined, cond: null, note: `how ${operation.name} finds its entity` });
       }
     };
     /** A root field taking the entity's key fields: `node(id: $id)`, `issue(number: $number)`. */
@@ -3042,7 +3223,7 @@ export class ModuleAnalysis {
       }));
       const key = args.length ? `${name}_${shortHash(printArguments(args))}` : name;
       let node = operation.set.fields.get(key);
-      if (!node) operation.set.fields.set(key, (node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: null }));
+      if (!node) operation.set.fields.set(key, (node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: null, note: `how ${operation.name} finds its entity` }));
       const entity = entityIn(node.set!);
       const keys = field.args.map((arg) => arg.name);
       selectKeys(keys, entity);
@@ -3450,7 +3631,8 @@ export class ModuleAnalysis {
       this.report('error', codes.executorSpread, spread,
         `Pass the arguments of ${field.name}() one by one instead of spreading "${this.text(spread)}": ` +
         `${field.name}(${field.args.length ? 'args, ' : ''}${kind === 'subscription' ? 'reducer, ' : ''}options), ` +
-        'leaving out what you do not need, so the compiler can see the arguments object and the options.');
+        'leaving out what you do not need, so the compiler can see the arguments object and the options.',
+        { help: helpFor(codes.executorSpread, 'spread') });
     }
 
     let args: readonly Argument[] = [];
@@ -3475,20 +3657,90 @@ export class ModuleAnalysis {
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
     if (kind === 'subscription' && !spread) this.findReducer(call, executor);
-    if (kind === 'mutation' && !spread) {
+    if (kind === 'mutation' && !spread && this.mutationCallShape(call, field)) {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
       if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
       const entities: NonNullable<OperationIR['entities']> = {};
-      listOptions(this.listOptionsHost(host), field, read, entities);
+      listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
   }
 
+  /**
+   * A mutation call has its arguments object (when the field takes arguments) and then its
+   * options: `addTodo({ text }, { optimistic })`, `clearCompleted({ optimistic })`. Reports a
+   * call with more than that, options written where the arguments go, or an option the runtime
+   * does not have, each with where it goes instead; false when the options cannot be read.
+   */
+  private mutationCallShape(call: Ast.CallExpression, field: GraphQLField<unknown, unknown>): boolean {
+    const k = this.kind;
+    const takes = field.args.length > 0;
+    const name = `${field.name}()`;
+    const argumentList = field.args.map((arg) => arg.name).join(', ');
+    const literalKeys = (node: Ast.Node | undefined): string[] | undefined => {
+      const value = node && this.skipOuter(node);
+      if (!value || value.kind !== k.ObjectLiteralExpression) return undefined;
+      const keys: string[] = [];
+      for (const property of (value as Ast.ObjectLiteralExpression).properties) {
+        const key = property.kind === k.SpreadAssignment ? undefined : this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        if (key === undefined) return undefined;
+        keys.push(key);
+      }
+      return keys;
+    };
+    const extra = call.arguments[takes ? 2 : 1];
+    if (extra) {
+      const first = literalKeys(call.arguments[0]);
+      this.report('error', codes.executorSpread, takes ? extra : call.arguments[0]!,
+        takes
+          ? `${name} takes its arguments object and its options, ${field.name}({ ${argumentList} }, { optimistic }), not ` +
+              `${call.arguments.length} values: "${this.text(extra)}" is not read. Put what it holds in the arguments or the options.`
+          : `${name} takes no arguments: its options are its only argument, ${field.name}({ optimistic: ... }), not ` +
+              `${field.name}(${this.text(call.arguments[0]!)}, { ... })${first && !first.length ? ' (an empty arguments object first)' : ''}: ` +
+              'the runtime would read the first value as the options, and the compiler reads the options where the runtime does.',
+        { help: helpFor(codes.executorSpread, takes ? 'arity' : 'none') });
+      return false;
+    }
+    const options = call.arguments[takes ? 1 : 0];
+    if (takes && !options) {
+      // `addTodo({ optimistic })`: options written where the arguments go.
+      const keys = literalKeys(call.arguments[0]);
+      const misplaced = keys?.filter((key) => (MUTATION_OPTIONS as readonly string[]).includes(key) && !field.args.some((arg) => arg.name === key));
+      if (misplaced?.length) {
+        this.report('error', codes.executorSpread, call.arguments[0]!,
+          `${name} takes its arguments first and its options second, ${field.name}({ ${argumentList} }, { ${misplaced.join(', ')} }): ` +
+            `${listed(misplaced.map((key) => `"${key}"`), 'and')} written in the arguments ${misplaced.length > 1 ? 'are not arguments' : 'is not an argument'} ` +
+            `of ${field.name}, so ${misplaced.length > 1 ? 'they do' : 'it does'} nothing there.`,
+          { help: helpFor(codes.executorSpread, 'order') });
+        return false;
+      }
+    }
+    const keys = literalKeys(options);
+    const unknown = keys?.filter((key) => !(MUTATION_OPTIONS as readonly string[]).includes(key)) ?? [];
+    if (unknown.length) {
+      // A misspelled option (`optimistc`), or arguments given to a mutation that has none.
+      const near = (key: string) => MUTATION_OPTIONS.find((option) => distance(option, key.toLowerCase()) <= 2);
+      const meant = unknown.flatMap((key) => {
+        const option = near(key);
+        return option ? [`${key} for ${option}`] : [];
+      });
+      const asArguments = !takes && !meant.length;
+      this.report('error', codes.executorSpread, options!,
+        `${listed(unknown.map((key) => `"${key}"`), 'and')} ${unknown.length > 1 ? 'are not options' : 'is not an option'} of ${name}` +
+          (meant.length ? ` (${listed(meant, 'and')}?)` : '') +
+          `: its options are ${listed([...MUTATION_OPTIONS], 'and')}, and the runtime ignores anything else` +
+          (asArguments ? `. ${field.name} takes no arguments, so "${this.text(options!)}" is read as its options.` : '.'),
+        { help: helpFor(codes.executorSpread, asArguments ? 'none' : 'option') });
+      return false;
+    }
+    return true;
+  }
+
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
-  private listOptionsHost(host: OptimisticHost): ListOptionsHost {
+  private listOptionsHost(host: OptimisticHost, operation: OperationIR): ListOptionsHost {
     const { TypeFlags } = this.host.backend.sync;
     return {
       ...host,
@@ -3508,6 +3760,20 @@ export class ModuleAnalysis {
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
+      pagesOf: (node) => {
+        const declaration = this.skipOuter(node).kind === this.kind.Identifier ? this.declarationOf(node) : undefined;
+        if (declaration?.kind !== this.kind.VariableDeclaration) return undefined;
+        const initializer = (declaration as Ast.VariableDeclaration).initializer;
+        const call = initializer && this.skipOuter(initializer);
+        if (call?.kind !== this.kind.CallExpression) return undefined;
+        const source = declaration.getSourceFile();
+        return { file: source.fileName, start: call.getStart(source) };
+      },
+      insertCheck: (check) => void (operation.inserts ??= []).push(check),
+      dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
+        const path = responsePath(target.root.set, target.set);
+        return path ? [{ root: target.root, path }] : [];
+      }),
     };
   }
 
@@ -3560,7 +3826,7 @@ export class ModuleAnalysis {
       skipOuter: (node) => this.skipOuter(node),
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
-      report: (code, node, message) => this.report('error', code, node, message),
+      report: (code, node, message, cause) => this.report('error', code, node, message, { help: helpFor(code, cause) }),
     };
   }
 

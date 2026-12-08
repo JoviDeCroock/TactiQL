@@ -80,6 +80,14 @@ export interface NogqlConfig {
    * are its key fields, `refetch: { Repository: 'repository' }`.
    */
   refetch?: Record<string, string>;
+  /**
+   * `graphql.cache.ts` next to the generated module: Graphcache's `possibleTypes` and `keys`,
+   * for `cacheExchange({ ...graphcache, updates })`. Written when the project's package
+   * depends on `@urql/exchange-graphcache`, or with `true`; `'schema'` also adds the whole
+   * schema (Graphcache then answers from what it has of a query: partial results); `false`
+   * writes nothing.
+   */
+  graphcache?: boolean | 'schema';
 }
 
 export interface ResolvedConfig {
@@ -101,6 +109,8 @@ export interface ResolvedConfig {
   /** With `serverComponents` in a Next.js project: where its routes are. */
   next: NextRoutes | undefined;
   refetch: Readonly<Record<string, string>>;
+  /** Undefined: when the project's package depends on Graphcache. */
+  graphcache: boolean | 'schema' | undefined;
 }
 
 /**
@@ -163,6 +173,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     serverEntries: typeof config.serverComponents === 'object' ? config.serverComponents.entries ?? [] : [],
     next: config.serverComponents && (next || isNextProject(root)) ? nextRoutes(root, next) : undefined,
     refetch: config.refetch ?? {},
+    graphcache: config.graphcache,
   };
 }
 
