@@ -68,7 +68,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('rewrites the module to pass the operation in and read aliased fields', () => {
     const { code } = compiler.transform(file('basic.ts'))!;
     const [declaration, ...rest] = code!.split('\n');
-    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
+    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
     expect(rest.join('\n')).toMatchInlineSnapshot(`
       "
       export const Component = () => {

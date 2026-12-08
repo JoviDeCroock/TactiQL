@@ -872,7 +872,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       : '';
     const after = afterOf(operation);
     const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
-    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}${asked}# why each field: nogql print ${operation.name} --json --fields\n`);
+    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
