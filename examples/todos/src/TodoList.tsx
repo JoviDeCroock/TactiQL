@@ -62,6 +62,18 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
           </li>
         ))}
       </ul>
+      {/* markDone returns a Boolean: the typed patch names every todo it changes. The callback's
+          literal is the shape of each; the list is the open ones the screen shows now. */}
+      <button
+        onClick={() =>
+          void mutation.markDone(
+            { ids: todos.filter((todo) => todo.status === 'OPEN').map((todo) => todo.id) },
+            { optimistic: todos.filter((todo) => todo.status === 'OPEN').map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' as const })) },
+          )
+        }
+      >
+        Mark all done
+      </button>
       <form onSubmit={onSubmit}>
         <input name="text" placeholder="What needs doing?" required /> <button>Add</button> <output>{status}</output>
       </form>
