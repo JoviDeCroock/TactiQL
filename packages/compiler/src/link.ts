@@ -149,6 +149,11 @@ export interface LinkResult {
   variables: VariableDef[];
   /** Fragments the documents are built from (before specialization), by name. */
   fragments: FragmentIR[];
+  /**
+   * Modules a spread's fragment was to come from that reported an error and did not make it: the
+   * spread is left out (that error is the cause), and the operation depends on them as on the others.
+   */
+  failedModules: string[];
   /** Names of the fragments whose selections are merged where they are spread, never printed. */
   merged: string[];
   /**
@@ -754,6 +759,8 @@ class OperationLink {
   private readonly variables: VariableDef[];
   private readonly problems = new Map<string, LinkProblem>();
   private readonly fragments = new Map<string, FragmentIR>();
+  /** Modules whose fragment a spread names but whose analysis reported an error and did not make it (see `failedModules` in `LinkResult`). */
+  private readonly failedModules = new Set<string>();
   private readonly inlineFragments = new Map<string, FragmentIR>();
   private readonly specializations = new Map<string, Specialization>();
   /** The fragment each specialization was made from, by the specialization's name. */
@@ -848,6 +855,7 @@ class OperationLink {
       native,
       variables,
       fragments: byKey(this.fragments),
+      failedModules: [...this.failedModules].sort(),
       merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
       mergedInto: this.landings(),
       bindings: new Map([...this.envs].flatMap(([name, known]) => (known ? [[name, known.env] as const] : []))),
@@ -1131,7 +1139,10 @@ class OperationLink {
       // What a caller reads through a function it gets back: none, when it never reads through it.
       if (spread.optional) return undefined;
       // A module of the project whose analysis reported an error: that error is the cause, where the code to change is.
-      if (this.host.failed?.(spread.file)) return undefined;
+      if (this.host.failed?.(spread.file)) {
+        this.failedModules.add(spread.file);
+        return undefined;
+      }
       // A module of the project that did not make it: nothing in the user's setup to change.
       if (this.host.inProject?.(spread.file)) {
         this.problem(codes.missingFragment,

@@ -532,6 +532,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
     expect(errors('chosenActionHook.ts')).toEqual([]);
+    // The fragment its mutation spreads for what chosenAction.ts passes is not made there: \`check\` of the hook's module alone
+    // still shows that module's error, the cause, and not NOGQL2004.
+    const alone = compiler.check([file('chosenActionHook.ts')]).diagnostics;
+    expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 NOGQL1001']);
+    expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
   });
 
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
