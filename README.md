@@ -104,6 +104,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
+| `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `**/test/**`, `**/tests/**`, `**/e2e/**`, `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](#what-a-test-reads); `[]` turns that off |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -2886,6 +2887,30 @@ A component that starts a query, a feed or a mutation with no Provider above it 
 `nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
 `examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
 a live client component with an optimistic mutation, a feed.
+
+### What a test reads
+
+A test reads what the app fetches, and adds nothing to it. A module the config's `tests`
+globs match (that only tests import) can render the app's components and call its
+definitions as any module can, but its reads of an operation the app starts are not part of
+that operation: the document the app sends, and the persisted manifest, are what the app's
+own modules read. Each read is checked against that document instead. One of a field the app
+does not fetch is NOGQL1320 at the read: read it in the app where the data is shown, or start
+a query in the test, whose document is the test's own.
+
+```ts fragment
+const todo = await api.fetch(todoById, '1');
+expect(todo?.done).toBe(true); // NOGQL1320 when no app module reads done
+
+const done = await api.query((query) => query.todo({ id: '1' })?.done); // the test's own query
+```
+
+An operation only tests start compiles as any other, and is left out of the manifest
+(`nogql check`: `5 operation(s) OK (3 operations only tests use, not in the manifest)`;
+`test: true` in `--json`). `nogql print` lists a test's reads it leaves out
+(`# leaves out ... from test/App.test.tsx`), and `nogql why` at a test's read says whether
+the app fetches it. A read the compiler could not see fails at run time in development, and
+under a test runner the error says the same.
 
 ### Components given data
 
