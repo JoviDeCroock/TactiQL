@@ -118,6 +118,9 @@ async function request(api: { client: import('@urql/core').Client }, kind: 'requ
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
   connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
 
+/** The HTML, the scripts and the props one request sent the browser. */
+const everything = (out: { html: string; scripts: string[]; props: Record<string, unknown> }) => out.html + out.scripts.join() + JSON.stringify(out.props, (key, value) => (key === 'children' ? undefined : value));
+
 let fetchBefore: typeof globalThis.fetch;
 beforeEach(() => {
   fetchBefore = globalThis.fetch;
@@ -194,6 +197,35 @@ describe('the HTML pass of a signed-in page', () => {
     expect(server.requests.map((sent) => sent.authorization).sort()).toEqual(['Bearer tok-ada', 'Bearer tok-grace']);
     one.end();
     two.end();
+    expect(visitorsFiled()).toBe(0);
+  });
+
+  it('streaming, interleaved by hand: the first visitor\'s HTML pass suspended on its query while a second request runs from start to end, then the first one\'s answer arrives: no crossing', async () => {
+    const server = membersApi();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let adaAsked!: () => void;
+    const asked = new Promise<void>((resolve) => (adaAsked = resolve));
+    // Ada's query waits at the gate; Grace's goes straight through.
+    const gated: typeof fetch = async (url, init) => {
+      if (new Headers(init?.headers).get('authorization') === 'Bearer tok-ada') {
+        adaAsked();
+        await gate;
+      }
+      return server.fetch(url, init);
+    };
+    const ada = request(visitorApi(gated, 'tok-ada'));
+    await asked;
+    const grace = await request(visitorApi(gated, 'tok-grace'));
+    expect(grace.html).toContain('<p id="me">Grace</p>');
+    expect(everything(grace)).not.toContain('Ada');
+    grace.end();
+    release();
+    const one = await ada;
+    expect(one.html).toContain('<p id="me">Ada</p>');
+    expect(everything(one)).not.toContain('Grace');
+    expect(everything(one) + everything(grace)).not.toContain('tok-');
+    one.end();
     expect(visitorsFiled()).toBe(0);
   });
 
