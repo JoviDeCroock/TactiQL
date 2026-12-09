@@ -17130,7 +17130,8 @@ export class ModuleAnalysis {
       const call = initializer && this.skipOuter(initializer);
       if (call?.kind === k.CallExpression && this.isUseAction(call as Ast.CallExpression)) {
         const action = (call as Ast.CallExpression).arguments[0];
-        return action ? this.functionFromExpression(action, depth + 1) : undefined;
+        const fn = action && this.unbound(this.skipOuter(action));
+        return fn ? this.functionFromExpression(fn, depth + 1) : undefined;
       }
     }
     return undefined;
@@ -17239,7 +17240,8 @@ export class ModuleAnalysis {
       const call = node as Ast.CallExpression;
       if (this.isUseAction(call)) {
         if (path.length !== 1 || path[0] !== 0 || !call.arguments[0]) return undefined;
-        const action = this.skipOuter(call.arguments[0]);
+        const action = this.unbound(this.skipOuter(call.arguments[0]));
+        if (!action) return undefined;
         if (this.isFunctionLiteral(action)) return [action];
         const fn = action.kind === k.Identifier || action.kind === k.PropertyAccessExpression ? this.functionFromExpression(action) : undefined;
         return fn ? [fn] : undefined;
@@ -17336,6 +17338,34 @@ export class ModuleAnalysis {
   }
 
   /** Whether a function type is the type of `run` in what the runtime's `useAction` returns. */
+  /**
+   * What `useAction()` is given, with a binding that keeps the function as it is taken off:
+   * `remove.bind(null)` is `remove`, and `actions.run.bind(actions)` is the method `run` of
+   * `actions`, run with `this` being `actions`. Undefined when the binding changes what the
+   * function is called with: arguments bound too (`run.bind(actions, 'urgent')` moves what a call
+   * passes to later parameters) or a method bound to another object (`actions.run.bind(other)`).
+   */
+  private unbound(action: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (action.kind !== k.CallExpression) return action;
+    const call = action as Ast.CallExpression;
+    const bound = this.calleeMember(call.expression);
+    if (bound?.name !== 'bind') return action;
+    // Function.prototype.bind, not a `bind` of the project's.
+    const declaration = this.signatureOf(call).declaration;
+    if (!declaration || !isExternalPath(declaration.path)) return action;
+    if (call.arguments.length > 1) return undefined;
+    const fn = bound.receiver;
+    const method = this.calleeMember(fn);
+    if (method && method.receiver.kind !== k.Identifier && method.receiver.kind !== k.ThisKeyword) return undefined;
+    const member = method && this.declarationOf(method.nameNode);
+    if (method && member && this.isFnNode(member) && member.kind !== k.FunctionDeclaration && member.kind !== k.ArrowFunction && member.kind !== k.FunctionExpression) {
+      const self = call.arguments[0] && this.skipOuter(call.arguments[0]);
+      if (!self || this.text(self) !== this.text(method.receiver)) return undefined;
+    }
+    return fn;
+  }
+
   private isActionRun(declaration: Ast.Node | undefined): boolean {
     const k = this.kind;
     let node = declaration?.parent;
@@ -21556,6 +21586,8 @@ export class ModuleAnalysis {
     const declaration = this.signatureOf(node).declaration;
     if (!declaration) return `the compiler cannot tell which function "${callee}" is`;
     if (declaration.kind === k.FunctionType && this.isActionRun(declaration.resolve())) {
+      const given = this.isCallLike(node) ? this.actionGiven(node.expression) : undefined;
+      if (given) return given;
       return `"${callee}" runs a useAction() function, and the compiler cannot follow "${callee}" back to the useAction() call ` +
         '(it follows run destructured where useAction() is called, the tuple indexed or destructured later, a hook returning them, also one of several, and the value of a provider of a context). ' +
         `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
@@ -21581,6 +21613,61 @@ export class ModuleAnalysis {
     return `the compiler cannot see the code of "${callee}"`;
   }
 
+  /**
+   * Why the function `useAction()` is given cannot be followed, when `callee` is the `run` destructured
+   * where it is called: a binding that changes the call (`actions.run.bind(actions, 'urgent')`,
+   * `actions.run.bind(other)`), or a value the compiler cannot tell the function of; with a function
+   * written out that makes the same call, its parameters those of `run`.
+   */
+  private actionGiven(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const name = this.skipOuter(callee);
+    const declaration = name.kind === k.Identifier ? this.declarationOf(name) : undefined;
+    const pattern = declaration?.kind === k.BindingElement ? declaration.parent : undefined;
+    if (pattern?.kind !== k.ArrayBindingPattern || (pattern as Ast.ArrayBindingPattern).elements[0] !== declaration) return undefined;
+    const variable = pattern.parent;
+    const call = variable?.kind === k.VariableDeclaration && (variable as Ast.VariableDeclaration).initializer ? this.skipOuter((variable as Ast.VariableDeclaration).initializer!) : undefined;
+    if (call?.kind !== k.CallExpression || !this.isUseAction(call as Ast.CallExpression)) return undefined;
+    const argument = (call as Ast.CallExpression).arguments[0];
+    if (!argument) return undefined;
+    const action = this.skipOuter(argument);
+    const bound = action.kind === k.CallExpression ? this.calleeMember((action as Ast.CallExpression).expression) : undefined;
+    // What `run` takes, written out: `(todo: Todo)`, of the function a binding is made of (less what it binds) or of the value's type.
+    const boundFn = bound?.name === 'bind' ? this.functionFromExpression(bound.receiver) ?? this.functionFromDeclaration(this.declarationOf(this.calleeMember(bound.receiver)?.nameNode ?? bound.receiver)) : undefined;
+    const kept = boundFn?.parameters.slice(Math.max(0, (action as Ast.CallExpression).arguments.length - 1));
+    const [signature] = kept ? [] : this.callSignaturesOf(this.withoutNullish(this.typeAt(argument)));
+    const names = kept
+      ? (kept.every((parameter) => parameter.name.kind === k.Identifier && !parameter.dotDotDotToken) ? kept.map((parameter) => this.text(parameter.name)) : [''])
+      : signature?.getParameters().map((parameter) => parameter.name) ?? [''];
+    const takes = names.every((parameter) => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(parameter))
+      ? names.map((parameter, index) => `${parameter}: ${this.checker.typeToString(kept ? this.typeAt(kept[index]!) : this.checker.getParameterType(signature!, index))}`).join(', ')
+      : undefined;
+    if (bound?.name === 'bind') {
+      const [self, ...rest] = (action as Ast.CallExpression).arguments;
+      const method = this.calleeMember(bound.receiver);
+      // The call the binding makes: the method on the object it is bound to (when that object has the same
+      // method), or the function, with the bound arguments first.
+      const sameMethod = method && self && method.name !== undefined && this.text(this.skipOuter(self)) !== this.text(method.receiver) &&
+        same(this.checker.getPropertyOfType(this.typeAt(self), method.name)?.valueDeclaration?.resolve(), this.declarationOf(method.nameNode));
+      const target = !method ? this.text(bound.receiver)
+        : !self || this.text(this.skipOuter(self)) === this.text(method.receiver) ? this.text(bound.receiver)
+        : sameMethod ? `${this.text(self)}.${method.name}`
+        : undefined;
+      const changes = rest.length ? `binds arguments too (${rest.map((arg) => this.text(arg)).join(', ')}), so what a call of "${this.text(callee)}" passes lands on later parameters`
+        : `runs "${this.text(bound.receiver)}" with \`this\` being "${this.text(self!)}", another object than the one it is taken from`;
+      const rewrite = target && takes !== undefined
+        ? `useAction((${takes}) => ${target}(${[...rest.map((arg) => this.text(arg)), ...names].join(', ')}))`
+        : `useAction((${takes ?? '...'}) => ...), the call written out.`;
+      return `"${this.text(callee)}" runs what useAction() is given, ${this.text(argument)}, and the compiler does not follow that binding: it ${changes}. ` +
+        `It follows a function, a function written out, and a method bound to the object it is taken from (${method ? `${this.text(method.receiver)}.${method.name}.bind(${this.text(method.receiver)})` : `${this.text(bound.receiver)}.bind(null)`}). ` +
+        `Give useAction() a function written out that makes the call: ${rewrite}${rewrite.endsWith('.') ? '' : '.'}`;
+    }
+    if (this.isFunctionLiteral(action) || this.actionsOf(call, [0])?.length) return undefined;
+    return `"${this.text(callee)}" runs what useAction() is given, ${this.text(argument)}, and the compiler cannot tell which function that is ` +
+      `(it follows a function, a function written out, and a method bound to the object it is taken from). ` +
+      `Give useAction() a function written out that calls the one it runs: useAction((${takes ?? '...'}) => ...).`;
+  }
+
   /** `onSelect` of `ref.current` where `const ref = useRef(onSelect)`. */
   private refHolding(callee: Ast.Node): string | undefined {
     const k = this.kind;
@@ -21600,6 +21687,7 @@ export class ModuleAnalysis {
     if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
     if (/higher-order component/.test(reason)) return 'render-wrapped';
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
+    if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
     return 'type-with-fields';
   }

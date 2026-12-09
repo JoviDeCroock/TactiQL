@@ -638,6 +638,17 @@ const entries = {
         reads: ['Todo.done'],
       },
       {
+        id: 'write-out-action',
+        // (A function, and a method bound to the object it is taken from, `actions.run.bind(actions)`, are followed.)
+        when: 'useAction() is given a binding that changes the call (arguments bound too, a method bound to another object) or a value the compiler cannot tell the function of',
+        title: 'Give useAction() a function written out that makes the call',
+        before: "const [run] = useAction(actions.run.bind(actions, 'urgent'));\nreturn todo && <button onClick={() => run(todo)}>{todo.text}</button>;",
+        after: "const [run] = useAction((todo: Todo) => actions.run('urgent', todo));\nreturn todo && <button onClick={() => run(todo)}>{todo.text}</button>;",
+        setup: 'class Actions {\n  async run(tag: string, todo: Todo) {\n    return `${tag} ${todo.done}`;\n  }\n}\nconst actions = new Actions();\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['Todo.done'],
+      },
+      {
         id: 'narrow-with-typeof',
         when: 'Data is passed to a type guard',
         title: 'Narrow the value with typeof, which the compiler follows',

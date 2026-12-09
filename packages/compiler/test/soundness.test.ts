@@ -541,6 +541,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
   });
 
+  it('follows a method bound to its own object given to useAction(), and names a binding that changes the call with what to write', async () => {
+    // QA p6: useAction(actions.run.bind(actions)) runs Actions.run, and this.renderer.label dispatches to both classes.
+    expect(errors('actionsBoundMethod.ts')).toEqual([]);
+    expect((await run('actionsBoundMethod.ts', 'BoundMethod', false)).value).toBe('todo 1');
+    expect((await run('actionsBoundMethod.ts', 'BoundMethod', true)).value).toBe('false');
+    expect((await run('actionsBoundMethod.ts', 'BoundFunction')).value).toBe(false);
+    const diagnostics = compile('actionsBoundMethodErrors.ts').diagnostics;
+    const lead = 'Cannot see what reads the Todo data passed as "todo": "run" runs what useAction() is given, ';
+    const follows = 'It follows a function, a function written out, and a method bound to the object it is taken from';
+    expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      `19:14 NOGQL1007[write-out-action] ${lead}actions.run.bind(actions, 'urgent'), and the compiler does not follow that binding: it binds arguments too ('urgent'), ` +
+        `so what a call of "run" passes lands on later parameters. ${follows} (actions.run.bind(actions)). ` +
+        "Give useAction() a function written out that makes the call: useAction((todo: Todo) => actions.run('urgent', todo)).",
+      `26:24 NOGQL1007[write-out-action] ${lead}actions.run.bind(other), and the compiler does not follow that binding: it runs "actions.run" with \`this\` being "other", ` +
+        `another object than the one it is taken from. ${follows} (actions.run.bind(actions)). ` +
+        'Give useAction() a function written out that makes the call: useAction((tag: string, todo: Todo) => other.run(tag, todo)).',
+      `33:14 NOGQL1007[write-out-action] ${lead}makeAction(), and the compiler cannot tell which function that is (i${follows.slice(1)}). ` +
+        'Give useAction() a function written out that calls the one it runs: useAction((todo: Todo) => ...).',
+    ]);
+    // The advice, run: the binding written out as a call.
+    expect(errors('actionsBoundMethodAdvice.ts')).toEqual([]);
+    const advised = { WithArguments: '> urgenttodo 1', OtherObject: '* urgenttodo 1', Made: 'todo 1' };
+    for (const [fn, value] of Object.entries(advised)) expect([fn, (await run('actionsBoundMethodAdvice.ts', fn)).value]).toEqual([fn, value]);
+    expect(typeErrors(['actionsBoundMethod.ts', 'actionsBoundMethodErrors.ts', 'actionsBoundMethodAdvice.ts'])).toEqual([]);
+  });
+
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
