@@ -2339,6 +2339,13 @@ export function App() {
   (NOGQL1245). In development, a component that starts a query on another client of the
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
+- A token refreshed for the same account is not a new client: a new client is a new
+  account, and everything of the last one is dropped. Keep the client and refresh in it,
+  with urql's auth exchange among the options' `exchanges` (a client made by
+  `connect(options)`, which `<Hydrate>` can restore into):
+  `connect({ url, exchanges: [cacheExchange, authExchange(async (utils) => ({ addAuthToOperation, didAuthError: (error) => error.response?.status === 401, refreshAuth })), fetchExchange] }).client`.
+  A request the API refused with 401 is sent again with the new token, and the data on
+  screen and in the cache stays.
 - A server does not use this: a module the server runs makes a client per request
   (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
 
