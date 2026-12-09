@@ -99,14 +99,18 @@ export interface NogqlConfig {
   tests?: string[];
 }
 
-/** The modules that are tests when the config's `tests` does not say: test and spec files, test folders, stories. */
+/**
+ * The modules that are tests when the config's `tests` does not say: test and spec files,
+ * `__tests__` and `__mocks__` folders anywhere, the project's own `test`, `tests` and `e2e`
+ * folders (at its root: `src/app/e2e/` is a route of the app), stories.
+ */
 export const TEST_GLOBS: readonly string[] = [
   '**/*.{test,spec}.*',
   '**/__tests__/**',
   '**/__mocks__/**',
-  '**/test/**',
-  '**/tests/**',
-  '**/e2e/**',
+  'test/**',
+  'tests/**',
+  'e2e/**',
   '**/*.stories.*',
 ];
 

@@ -9,6 +9,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpa
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { isTestModule, TEST_GLOBS } from '../src/config.ts';
 import { Compiler, loadConfig, registry, resolveConfig, why, type BackendName, type NogqlConfig } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,16 @@ const fixture = join(here, 'fixtures', 'app');
 /** Inside the package, so that the generated module resolves `@nogql/runtime` and reads are typed. */
 const scratch = join(here, '.scratch');
 const examples = join(here, '..', '..', '..', 'examples');
+
+it("the default tests: test and spec files, __tests__ and __mocks__ anywhere, the project's test, tests and e2e folders, stories", () => {
+  const config = { root: '/p', tests: [...TEST_GLOBS] };
+  const tests = ['src/Todo.test.tsx', 'src/a/b.spec.ts', 'src/__tests__/x.ts', 'src/__mocks__/api.ts', 'test/setup.ts', 'tests/x.tsx', 'e2e/next.test.ts', 'e2e/fixtures/page.tsx', 'src/Todo.stories.tsx'];
+  // A folder of the app that is named like one is the app's: a Next.js route `src/app/e2e/`, `src/test/` pages.
+  const app = ['src/Todo.tsx', 'src/app/e2e/page.tsx', 'src/app/test/page.tsx', 'src/tests.ts', 'src/latest.ts'];
+  expect(tests.filter((file) => !isTestModule(config, `/p/${file}`))).toEqual([]);
+  expect(app.filter((file) => isTestModule(config, `/p/${file}`))).toEqual([]);
+  expect(isTestModule({ root: '/p', tests: [] }, '/p/src/Todo.test.tsx')).toBe(false);
+});
 
 const APP: Record<string, string> = {
   'queries.ts': `import { defineQuery } from './graphql';
