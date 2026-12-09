@@ -2751,7 +2751,7 @@ export const getServiceApi = cache(() =>
   sign in from one place, a helper every server fetch as the member goes through
   (`redirect()` must be called outside urql, so not from a `fetch` option):
 
-  ```ts
+  ```ts fragment
   async function asMember<T>(run: (api: Api) => Promise<T>): Promise<T> {
     try {
       return await run(await getApi());
