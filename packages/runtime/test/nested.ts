@@ -1183,7 +1183,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         log.stop();
         // What reached the server, and why: the entries the network answered (a cache may answer others).
         const sent = log.filter((entry) => entry.outcome === 'network');
-        const lines = log.lines().join('\n');
+        const lines = log.lines.join('\n');
         expect(server.held, lines).toEqual([]);
         expect(sent.length, lines).toBe(server.requests.length - sentBefore);
         // Late, which answers came first differs: the requests they follow are checked below.
@@ -1374,7 +1374,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         { operation: 'DerivedIssue_Comments_feedPagesQuery', variables: { after: '1c2', id_: '1' } },
         { operation: 'DerivedIssue_Comments_feedPagesQuery', variables: { after: '1c4', id_: '1' } },
       ]);
-      const lines = log.lines().join('\n');
+      const lines = log.lines.join('\n');
       const sent = log.filter((entry) => entry.outcome === 'network');
       // Page three follows page two's answer, whose next parameter it was asked with.
       expect(sent.map(lineOf), lines).toEqual([

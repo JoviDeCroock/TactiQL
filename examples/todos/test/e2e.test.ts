@@ -141,6 +141,8 @@ describe('example app, compiled by the vite plugin', () => {
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
+      'mutation AllTodos_deleteTodoMutation',
+      'mutation AllTodos_onSubmit_addTodoMutation',
       'mutation TodoItem_toggleTodoMutation',
       'mutation TodoList_deleteTodoMutation',
       'mutation TodoList_markDoneMutation',

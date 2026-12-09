@@ -91,7 +91,7 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     expect(sent).toHaveLength(2);
-    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (stale: empty) after 1']);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (stale: empty) after 1']);
     subscription.unsubscribe();
     log.stop();
   });
@@ -113,7 +113,7 @@ describe('the request log names the requests that went out', () => {
     await settle();
     release();
     await settle();
-    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
     second.unsubscribe();
     log.stop();
   });
@@ -133,7 +133,7 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     expect(sent).toHaveLength(2);
-    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount)', 'query TodoQuery (mount)']);
     expect(log.map((entry) => entry.outcome)).toEqual(['network', 'network']);
     second.unsubscribe();
     log.stop();
@@ -153,7 +153,7 @@ describe('the request log names the requests that went out', () => {
     after.unsubscribe();
     release();
     await settle();
-    expect(log.lines(), log.lines().join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount)']);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount)']);
     log.stop();
   });
 });

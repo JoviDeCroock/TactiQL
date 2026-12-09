@@ -23,7 +23,7 @@ import { createClient, isClient, trackDefinition, type ConnectOptions } from './
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
-import { because, becauseUnless, tagOf, tagRequests } from './reasons.ts';
+import { because, becauseUnless, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -240,13 +240,39 @@ export const finalAnswer = (result: OperationResult): boolean =>
 type ResultSource = { subscribe(onResult: (result: OperationResult) => void): { unsubscribe(): void } };
 
 /**
+ * Whether a result is another operation's read of the cache: a reader of the same request
+ * (a component that subscribes again, a live query) read the cache while this one asked
+ * the network. urql hands every result of a key to every subscriber of the key, but a
+ * request that asked the network (`network-only`, `cache-and-network`) is answered by the
+ * network: by its own operation, or by another one's request it shares (urql sends one).
+ */
+export function othersCacheHit(result: OperationResult, own: Operation | undefined): boolean {
+  const policy = own?.context.requestPolicy;
+  if (policy !== 'network-only' && policy !== 'cache-and-network') return false;
+  const outcome = result.operation?.context.meta?.cacheOutcome;
+  if (outcome !== 'hit' && outcome !== 'partial') return false;
+  const mine = tagOf(own)?.id;
+  return mine !== undefined && tagOf(result.operation)?.id !== mine;
+}
+
+/**
+ * The first answer of a request a mutation's patch asks again (`network-only`): urql's
+ * `toPromise()`, without another reader's cache read of the key (see `othersCacheHit`).
+ */
+export function networkAnswer(source: ResultSource): Promise<OperationResult> {
+  const own = operationOf(source);
+  return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext && !othersCacheHit(result, own)), take(1)));
+}
+
+/**
  * The first final answer of a query (see `finalAnswer`), or undefined when its source ends
  * without one (another reader tore the request down). urql's `toPromise()` would take a
  * cache's partial result for it. Given the policy it asked with, a `cache-only` read of the
  * same request that missed meanwhile is not its answer (see `missedElsewhere`).
  */
 export function completeResult(source: ResultSource, asked?: RequestPolicy): Promise<OperationResult | undefined> {
-  const answers = (result: OperationResult) => finalAnswer(result) && (asked === undefined || !missedElsewhere(result, asked));
+  const own = operationOf(source);
+  const answers = (result: OperationResult) => finalAnswer(result) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked));
   return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(answers), map(answerOf), take(1)));
 }
 
@@ -272,8 +298,9 @@ export function firstResult(source: ResultSource, signal: AbortSignal | undefine
       reject(abortReason(signal));
     };
     signal.addEventListener('abort', abort, { once: true });
+    const own = operationOf(source);
     subscription = source.subscribe((result) => {
-      if (done || !finalAnswer(result)) return;
+      if (done || !finalAnswer(result) || othersCacheHit(result, own)) return;
       finish();
       resolve(answerOf(result));
     });
@@ -305,9 +332,10 @@ export function abortableResult(source: ResultSource, signal: AbortSignal): Prom
       reject(abortReason(signal));
     };
     signal.addEventListener('abort', abort, { once: true });
+    const own = operationOf(source);
     subscription = pipe(
       source as unknown as Source<OperationResult>,
-      filter(finalAnswer),
+      filter((result) => finalAnswer(result) && !othersCacheHit(result, own)),
       map(answerOf),
       take(1),
       onEnd(() => settle(undefined)),
@@ -426,6 +454,26 @@ let clientCount = 0;
 /** A `connect(signal)`'s signal: the development check compares components' clients with its value. */
 export function registerSession(signal: { peek(): Client | null }): void {
   sessionSignals.push(signal);
+}
+
+/** The client a `<Hydrate>` last had of each `connect(signal)`'s signal (see `replacedInSession`). */
+const hydratedSessions = new WeakMap<object, Client>();
+
+/**
+ * In the browser, a `<Hydrate>` renders with this client: whether it is the value of a
+ * `connect(signal)`'s signal that held another client when a `<Hydrate>` last rendered
+ * with it (another account; a sign-out in between unmounted every boundary). Then it
+ * replaced that client, and what the server rendered for that one is not its own.
+ */
+export function replacedInSession(client: Client): boolean {
+  let replaced = false;
+  for (const signal of sessionSignals) {
+    if (signal.peek() !== client) continue;
+    const last = hydratedSessions.get(signal);
+    if (last && last !== client) replaced = true;
+    hydratedSessions.set(signal, client);
+  }
+  return replaced;
 }
 
 const endpointOf = (client: Client): string => client.createRequestOperation('query', createRequest('{__typename}', {})).context.url;
@@ -1108,7 +1156,7 @@ export function connect(client: Client | ConnectOptions): Api {
             if (optimism.patch(client, on.key, on.raw, artifact.nullable) !== on.shown) emit({ ...state, data: show(on) });
           },
           reexecute: () => {
-            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' }).toPromise())
+            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => networkAnswer(client.query(query, variables, { ...context, requestPolicy: 'network-only' })))
               .then((result) => optimism.answered(client, key, result));
             return true;
           },

@@ -14,7 +14,7 @@
  * returned a type the query can contain.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
-import { filter, onEnd, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { noteRoutes } from './routes.ts';
 
 /**
@@ -72,6 +72,12 @@ export interface RequestTag {
   readonly detail?: string | undefined;
   /** A feed's page (`startPages()`): its log entry's kind is `page`. */
   readonly page?: boolean | undefined;
+  /**
+   * The cache asked for it again by itself (Graphcache, after a write): while the key's
+   * request is on its way, the cache sends nothing more, and hands that request's answer to
+   * this, the newest operation of the key (see `requestLog`).
+   */
+  readonly reasked?: boolean | undefined;
 }
 
 type Why = Omit<RequestTag, 'id'>;
@@ -123,15 +129,6 @@ interface Tagging {
   answered: WeakSet<object>;
   /** Refetches the cache asked for in this pass, attributed together before urql dispatches the first of them. */
   unattributed: { own: Tag; operation: Operation; prior: Tag | undefined }[];
-  /**
-   * Reasons nogql gave a request it asked again (`reexecuteOperation` under `because`), by
-   * query key, until an operation of that key that can reach the network is dispatched, an
-   * answer with data arrives for it or the key is torn down (urql drops what it queued for
-   * it): urql's queue keeps one operation per key, the last asked, so another one of the
-   * key (the cache asking again) can replace it, and the request that goes out is then that
-   * operation, which carries the reason the request was asked for (see `carry`).
-   */
-  carried: Map<number, Why>;
   /** Keys a fresh answer (not `stale`) came for: what the client fetched itself. */
   fetched: Set<number>;
   /**
@@ -140,13 +137,23 @@ interface Tagging {
    * which asks the network again at once.
    */
   restored: Set<number>;
+  /** Readers subscribed now, by key: when none is left, urql lets go of the key's requests. */
+  reading: Map<number, number>;
+  /** The refresh of restored data on its way, by key, until its answer (see `Tagging.restored`). */
+  refreshing: Set<number>;
+  /**
+   * Keys whose refresh of restored data was let go of before its answer: the reader it was
+   * asked for left (a render that suspended and started over, React's StrictMode). The next
+   * reader that subscribes (not nogql's own `cache-only` read) asks once, for whoever reads it.
+   */
+  owed: Set<number>;
+  /** The client's own `reexecuteOperation`. */
+  reexecute: (operation: Operation) => void;
 }
 
 export interface Listener {
   tagged?(operation: Operation): void;
   result?(result: OperationResult): void;
-  /** The operation's request went to the network (its `fetch` was called), before any answer; also one urql lets go of later. */
-  sent?(operation: Operation): void;
   /** A reader of the operation's results let go of them, or they ended (a mutation's, after its result). */
   ended?(operation: Operation): void;
   /** A refetch the cache asked for was found to be a mutation's, after it was tagged (and maybe dispatched): see `attribute`. */
@@ -163,21 +170,17 @@ const tagging = new WeakMap<Client, Tagging>();
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
-  const state: Tagging = { next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), carried: new Map(), fetched: new Set(), restored: new Set() };
-  tagging.set(client, state);
-  // An operation of a key that is dispatched and may reach the network is the request asked
-  // for; a teardown of the key drops what urql had queued for it (see `carried`).
-  pipe(client.operations$, subscribe((operation: Operation) => {
-    if (operation.kind === 'teardown' || operation.context.requestPolicy !== 'cache-only') state.carried.delete(operation.key);
-  }));
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
+  const state: Tagging = {
+    next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
+    reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
+  };
+  tagging.set(client, state);
   client.executeRequestOperation = ((operation: Operation) => {
     if (operation.kind === 'teardown') return execute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
-    // A request nogql asked again goes out for that reason, whoever's operation carries it (see `carried`).
-    const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
-    const why: Why = carried ?? ambient ?? (prior ? again(state, prior) : { reason: 'mount', cause: { name: nameOf(operation) } });
+    const why: Why = ambient ?? (prior ? again(state, prior) : { reason: 'mount', cause: { name: nameOf(operation) } });
     const tagged = tag(state, operation, why);
     // Observed always: a log started later hears the answers of the operations the cache asks again.
     return observed(state, tagged, execute.call(client, tagged));
@@ -185,33 +188,35 @@ export function tagRequests(client: Client): void {
   client.reexecuteOperation = (operation: Operation) => {
     if (operation.kind === 'teardown') return reexecute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
-    // Replaces a request nogql asked again in urql's queue: it goes out for that reason.
-    const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
-    if (carried) return reexecute.call(client, tag(state, operation, carried));
-    if (ambient) return reexecute.call(client, tag(state, operation, carry(state, operation, ambient)));
+    if (ambient) {
+      const tagged = tag(state, operation, ambient);
+      // urql's `ssrExchange` asks again for restored data while a component subscribes (its
+      // reason is around): found a microtask later, as the cache's are (see `attribute`).
+      if (prior && operation.context.requestPolicy === 'network-only') queueAttribution(state, tagged, prior);
+      return reexecute.call(client, tagged);
+    }
     // `cache-and-network`: the cache answered and asks the network again.
     if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
     }
-    const tagged = tag(state, operation, prior ? again(state, prior) : { reason: 'cache' });
+    const tagged = tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true });
     // The cache asks while a mutation's result passes its exchange; the mutation is known
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
     // that, queued with the first, attributes every refetch of this pass.
-    state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
-    if (state.unattributed.length === 1) {
-      queueMicrotask(() => {
-        for (const { own, operation, prior } of state.unattributed.splice(0)) attribute(state, own, operation, prior);
-      });
-    }
+    queueAttribution(state, tagged, prior);
     return reexecute.call(client, tagged);
   };
 }
 
-/** A request nogql asks again: its reason holds for the key until a request of it is sent (see `carried`). */
-function carry(state: Tagging, operation: Operation, why: Why): Why {
-  if (operation.kind === 'query') state.carried.set(operation.key, why);
-  return why;
+/** A refetch whose cause is known a microtask later (see `attribute`). */
+function queueAttribution(state: Tagging, tagged: Operation, prior: Tag | undefined): void {
+  state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
+  if (state.unattributed.length === 1) {
+    queueMicrotask(() => {
+      for (const { own, operation, prior } of state.unattributed.splice(0)) attribute(state, own, operation, prior);
+    });
+  }
 }
 
 /**
@@ -232,26 +237,10 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
-  const context: Operation['context'] = { ...operation.context, nogql: tagged };
-  let result: Operation;
-  // A listener that hears requests sent: the fetch the operation carries tells it (an answer
-  // urql drops after a teardown does not, and the server saw that request).
-  if (operation.kind !== 'teardown' && [...state.listeners].some((listener) => listener.sent)) {
-    const inner = unwrapped.get(operation.context.fetch as typeof globalThis.fetch) ?? operation.context.fetch;
-    const fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
-      for (const listener of state.listeners) listener.sent?.(result);
-      return inner ? inner(...args) : globalThis.fetch(...args);
-    }) as typeof globalThis.fetch;
-    unwrapped.set(fetch, inner);
-    context.fetch = fetch;
-  }
-  result = makeOperation(operation.kind, operation, context);
+  const result = makeOperation(operation.kind, operation, { ...operation.context, nogql: tagged });
   for (const listener of state.listeners) listener.tagged?.(result);
   return result;
 }
-
-/** The fetch each of `tag`'s wraps calls: an operation tagged again wraps the one it wrapped. */
-const unwrapped = new WeakMap<typeof globalThis.fetch, typeof globalThis.fetch | undefined>();
 
 /**
  * A refetch the cache asked for: the refresh of restored data (see `Tagging.restored`), or
@@ -263,6 +252,10 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     own.cause = { name: 'restored' };
     own.detail = 'restored';
     if (prior) own.after = prior.id;
+    // Its reader left already (a render that suspended and started over): urql lets go of it,
+    // and the next reader asks (see `Tagging.owed`).
+    if (state.reading.get(operation.key)) state.refreshing.add(operation.key);
+    else state.owed.add(operation.key);
     for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
     return;
   }
@@ -279,6 +272,18 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
 }
 
+/** The tagged operation each source `executeRequestOperation` returned is for (see `operationOf`). */
+const sourceOperations = new WeakMap<object, Operation>();
+
+/**
+ * The operation a source of `client.query()` (or `executeRequestOperation`) dispatched,
+ * once the client is tagged: urql hands every result of a key to every subscriber of the
+ * key, and this tells a result of this operation from one of another's.
+ */
+export function operationOf(source: unknown): Operation | undefined {
+  return typeof source === 'object' || typeof source === 'function' ? sourceOperations.get(source as object) : undefined;
+}
+
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
@@ -289,11 +294,15 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     noteRoutes(operation, result);
     const answering = tagOf(result.operation);
     if (answering && !result.stale) state.answered.add(answering);
-    if (result.data != null && !result.stale) state.carried.delete(result.operation.key);
     const { key } = result.operation;
     // A `cache-only` read that missed fetched nothing.
     if (!result.stale) {
       if (result.operation.context.requestPolicy !== 'cache-only') state.fetched.add(key);
+      // The network answered the key: the refresh of restored data, or a request that does as well.
+      if (result.operation.context.requestPolicy === 'network-only' || result.operation.context.meta?.cacheOutcome !== 'hit') {
+        state.refreshing.delete(key);
+        state.owed.delete(key);
+      }
     }
     // Not Graphcache's partial data (`partial`), which other queries' answers made: a cache in front marks what it forwards `miss`.
     else if (result.operation.context.meta?.cacheOutcome !== 'partial' && !state.fetched.has(key) && !state.restored.has(key)) {
@@ -312,19 +321,46 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     }
     for (const listener of state.listeners) listener.result?.(result);
   };
-  const piped = pipe(
-    source as unknown as Source<OperationResult>,
-    onPush(report),
-    onEnd(() => {
-      for (const listener of state.listeners) listener.ended?.(operation);
-    }),
-  );
+  const ended = () => {
+    for (const listener of state.listeners) listener.ended?.(operation);
+  };
+  const piped = operation.kind === 'query'
+    ? pipe(source as unknown as Source<OperationResult>, onPush(report), onStart(() => reads(state, operation)), onEnd(() => (leaves(state, operation.key), ended())))
+    : pipe(source as unknown as Source<OperationResult>, onPush(report), onEnd(ended));
   // As urql's `withPromise` makes it: a source with `toPromise`, `then` and `subscribe`.
   const out = ((sink: Parameters<Source<OperationResult>>[0]) => piped(sink)) as unknown as Record<string, unknown>;
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
+  sourceOperations.set(out, operation);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
+}
+
+/**
+ * A reader of a query subscribed. One that is not nogql's own `cache-only` read takes the
+ * refresh of restored data that was let go of (see `Tagging.owed`): a microtask later, while
+ * it still reads (urql drops what nothing reads), it asks the network once, `stale`, `restored`.
+ */
+function reads(state: Tagging, operation: Operation): void {
+  const { key } = operation;
+  state.reading.set(key, (state.reading.get(key) ?? 0) + 1);
+  if (!state.owed.has(key) || operation.context.requestPolicy === 'cache-only') return;
+  queueMicrotask(() => {
+    if (!state.owed.has(key) || !state.reading.get(key)) return;
+    state.owed.delete(key);
+    const reader = tagOf(operation);
+    const refresh = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
+    state.refreshing.add(key);
+    state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id } : {}) }));
+  });
+}
+
+/** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */
+function leaves(state: Tagging, key: number): void {
+  const left = (state.reading.get(key) ?? 1) - 1;
+  if (left > 0) return void state.reading.set(key, left);
+  state.reading.delete(key);
+  if (state.refreshing.delete(key)) state.owed.add(key);
 }
 
 /** A query the cache asked again after a mutation was not sent: the result patched it (`rule`). Told to `requestLog`. */

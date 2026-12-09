@@ -13,7 +13,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { StrictMode, act, createElement: h, useSyncExternalStore } = await import('react');
+const { StrictMode, act, createElement: h, useEffect, useState, useSyncExternalStore } = await import('react');
 const { createRoot } = await import('react-dom/client');
 
 const reader: SessionReader = {
@@ -29,6 +29,23 @@ const reader: SessionReader = {
         }),
         () => shown.peek(),
       );
+      seen.push(text);
+      return h('p', null, text);
+    }
+    const container = document.createElement('div');
+    const root = createRoot(container as never);
+    await act(() => root.render(h(StrictMode, null, h(Reader, null))));
+    return {
+      seen,
+      text: () => container.textContent ?? '',
+      unmount: async () => { await act(() => root.unmount()); },
+    };
+  },
+  async mountEffect(setup) {
+    const seen: string[] = [];
+    function Reader() {
+      const [text, setText] = useState('');
+      useEffect(() => setup(setText), []);
       seen.push(text);
       return h('p', null, text);
     }

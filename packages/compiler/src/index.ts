@@ -4,7 +4,7 @@ export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, LinkedRoute, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES } from './config.ts';
+export { configFileOf, defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
 export type { NextOptions, NextRoutes } from './next.ts';
@@ -17,14 +17,20 @@ export {
   codes,
   formatDiagnostic,
   formatExplanation,
+  formatRecipe,
   formatRecipes,
-  helpFor,
   infoOf,
+  recipeOf,
   registry,
+  topicOf,
   undocumentedCodes,
   useColor,
 } from './diagnostics.ts';
-export type { CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
+export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
+export { applyFixes } from './fixes.ts';
+export { findTopic, TOPIC_NAMES, TOPICS } from './topics.ts';
+export type { Topic, TopicInfo } from './topics.ts';
+export type { FixedFile } from './fixes.ts';
 export { printFragment, printOperation } from './print.ts';
 export { ambientText } from './ir.ts';
 export type {

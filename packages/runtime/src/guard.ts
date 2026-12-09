@@ -12,7 +12,28 @@ import { stringifyVariables } from '@urql/core';
 import { installCloneSupport } from './clone.ts';
 import type { OperationArtifact } from './index.ts';
 
-declare const process: { env: { NODE_ENV?: string } };
+declare const process: { env: { NODE_ENV?: string; VITEST?: string } };
+
+/**
+ * Whether this runs under a test runner (Vitest, Jest): a missing read there is most often
+ * a test's, which the compiler checks but never adds to the app's document (NOGQL1320).
+ */
+function inTestRun(): boolean {
+  try {
+    return process.env.NODE_ENV === 'test' || !!process.env.VITEST;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What NOGQL1320 says at a test's read of a field the app does not fetch (see test-reads.ts
+ * of the compiler): the same sentence here.
+ */
+export function testReadAdvice(operation: string): string {
+  return 'a test cannot add to what the app fetches (its modules are the config\'s "tests"). ' +
+    `Read it in the app where ${operation}'s data is shown, or start a query in the test, whose document is the test's own.`;
+}
 
 let enabled = true;
 
@@ -148,6 +169,7 @@ function message(key: string, origin: Origin): string {
   return (
     `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
     'the compiler did not see this read, so the operation does not select it. ' +
+    (inTestRun() ? `If this read is in a test: ${testReadAdvice(artifact.name)} ` : '') +
     'Reads the compiler cannot trace usually go through `any`, a cast, or code outside the TypeScript project. ' +
     'Type the value with the generated types so the read is traced (`nogql why <file>:<line>:<column>` shows where a read ends up). ' +
     `If "${key}" is local state rather than data from the server, keep it on a plain object: { ...data, ${key}: value }. ` +

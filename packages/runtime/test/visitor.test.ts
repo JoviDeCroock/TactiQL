@@ -104,6 +104,29 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
   });
 }
 
+/**
+ * An HTML pass that a framework stops (a prerender's, aborted once its shell is in): what it
+ * rendered by then.
+ */
+function stoppedPass(tree: ReactNode, after = 50): Promise<string> {
+  const insert = () => {};
+  return new Promise((resolve, reject) => {
+    const sink = new PassThrough();
+    let html = '';
+    sink.setEncoding('utf8');
+    sink.on('data', (text: string) => (html += text));
+    sink.on('end', () => resolve(html));
+    const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
+      onShellReady: () => {
+        stream.pipe(sink);
+        setTimeout(() => stream.abort(), after);
+      },
+      onError: () => {},
+      onShellError: reject,
+    });
+  });
+}
+
 /** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
 async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'prerender' = 'request') {
   framework.scope = { kind };
@@ -117,6 +140,9 @@ async function request(api: { client: import('@urql/core').Client }, kind: 'requ
 /** A visitor's api, made per request from their token (as `cache(async () => connect(...))` reading cookies() does). */
 const visitorApi = (fetch: typeof globalThis.fetch, token: string, flag = true) =>
   connect({ url: 'http://localhost/api/graphql', fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: `Bearer ${token}` } }, ...(flag ? { clientComponentsAsVisitor: true } : {}) });
+
+/** The HTML, the scripts and the props one request sent the browser. */
+const everything = (out: { html: string; scripts: string[]; props: Record<string, unknown> }) => out.html + out.scripts.join() + JSON.stringify(out.props, (key, value) => (key === 'children' ? undefined : value));
 
 let fetchBefore: typeof globalThis.fetch;
 beforeEach(() => {
@@ -162,7 +188,7 @@ describe('the HTML pass of a signed-in page', () => {
     const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('HTML pass'));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('Me_viewerQuery was sent by the server\'s HTML pass');
-    expect(notes[0]).toContain('(its fetchOptions, fetch or exchanges)');
+    expect(notes[0]).toContain('the api of http://localhost/api/graphql, with fetchOptions, fetch or exchanges');
     expect(notes[0]).toContain('clientComponentsAsVisitor: true');
     expect(notes[0]).toContain('never for an api that holds the server\'s own token');
     expect(notes[0]).toContain('void api.preload(definition, arg)');
@@ -194,6 +220,35 @@ describe('the HTML pass of a signed-in page', () => {
     expect(server.requests.map((sent) => sent.authorization).sort()).toEqual(['Bearer tok-ada', 'Bearer tok-grace']);
     one.end();
     two.end();
+    expect(visitorsFiled()).toBe(0);
+  });
+
+  it('streaming, interleaved by hand: the first visitor\'s HTML pass suspended on its query while a second request runs from start to end, then the first one\'s answer arrives: no crossing', async () => {
+    const server = membersApi();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let adaAsked!: () => void;
+    const asked = new Promise<void>((resolve) => (adaAsked = resolve));
+    // Ada's query waits at the gate; Grace's goes straight through.
+    const gated: typeof fetch = async (url, init) => {
+      if (new Headers(init?.headers).get('authorization') === 'Bearer tok-ada') {
+        adaAsked();
+        await gate;
+      }
+      return server.fetch(url, init);
+    };
+    const ada = request(visitorApi(gated, 'tok-ada'));
+    await asked;
+    const grace = await request(visitorApi(gated, 'tok-grace'));
+    expect(grace.html).toContain('<p id="me">Grace</p>');
+    expect(everything(grace)).not.toContain('Ada');
+    grace.end();
+    release();
+    const one = await ada;
+    expect(one.html).toContain('<p id="me">Ada</p>');
+    expect(everything(one)).not.toContain('Grace');
+    expect(everything(one) + everything(grace)).not.toContain('tok-');
+    one.end();
     expect(visitorsFiled()).toBe(0);
   });
 
@@ -259,6 +314,35 @@ describe('the HTML pass of a signed-in page', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("an HTML pass that is no visitor's request (Next.js renders the request's payload again as a prerender: in development, its validation of every page) sends nothing: what the payload holds renders, the rest waits", async () => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const api = visitorApi(server.fetch, 'tok-ada');
+    framework.scope = { kind: 'request' };
+    const element = await Hydrate({ api, url: '/api/graphql', children: page });
+    const fetched = await (async () => {
+      const ada = visitorApi(server.fetch, 'tok-ada');
+      await ada.fetch(viewer);
+      return Hydrate({ api: ada, url: '/api/graphql', children: page });
+    })();
+    framework.scope = undefined;
+    expect(server.requests).toHaveLength(1);
+    // While the request's entry is filed, and once the response ended and released it.
+    for (const released of [false, true]) {
+      if (released) framework.released.splice(0).forEach((release) => release());
+      framework.scope = { kind: 'prerender' };
+      try {
+        const waiting = await stoppedPass(element as ReactNode);
+        expect(waiting, `released: ${released}`).toContain('loading');
+        expect(waiting).not.toContain('Ada');
+        expect(await stoppedPass(fetched as ReactNode), `released: ${released}`).toContain('<p id="me">Ada</p>');
+      } finally {
+        framework.scope = undefined;
+      }
+      expect(server.requests, `released: ${released}`).toEqual([{ operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null }]);
+    }
+  });
+
   it('the browser never looks a handle up: its client is the tab\'s for the config', () => {
     const server = membersApi();
     const config: BrowserClientConfig = { url: '/api/graphql', serverUrl: 'http://localhost/api/graphql', preferGetMethod: false };
@@ -273,7 +357,7 @@ describe('the HTML pass of a signed-in page', () => {
     }
   });
 
-  it('a urql Provider above <Hydrate> (a client layout giving a session\'s client) is the client the HTML pass uses, not the visitor\'s options', async () => {
+  it('a flagged api\'s <Hydrate> under a urql Provider (a client layout giving a session\'s client) renders as the visitor: the boundary\'s api decides, not the client above it', async () => {
     const server = membersApi();
     // What a 'use client' layout renders on the server when it provides a client of its own
     // (a connect(signal) session's, say): one client for the server process, with no token.
@@ -282,8 +366,8 @@ describe('the HTML pass of a signed-in page', () => {
     const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
     framework.scope = undefined;
     const { html } = await htmlPass(createElement(Provider, { value: provided }, element as ReactNode));
-    expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: null, cookie: null }]);
-    expect(html).not.toContain('Ada');
+    expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null }]);
+    expect(html).toContain('<p id="me">Ada</p>');
     framework.released.splice(0).forEach((release) => release());
   });
 });
@@ -323,6 +407,32 @@ describe('an api that cannot be a visitor\'s', () => {
     expect(String(error.mock.calls[0]![0])).toContain('in two requests');
   });
 
+  it('a visitor\'s api made per request but kept in a module-level Map by member: the member\'s second request is refused, and the message names the fix', async () => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The mistake as an app writes it: getApi reads the session (no NOGQL1270), but keeps each member's api.
+    const kept = new Map<string, ReturnType<typeof visitorApi>>();
+    const getApi = (token: string) => {
+      let api = kept.get(token);
+      if (!api) kept.set(token, (api = visitorApi(server.fetch, token)));
+      return api;
+    };
+    const first = await request(getApi('tok-ada'));
+    expect(first.html).toContain('<p id="me">Ada</p>');
+    first.end();
+    const grace = await request(getApi('tok-grace'));
+    expect(grace.html).toContain('<p id="me">Grace</p>');
+    grace.end();
+    const again = await request(getApi('tok-ada'));
+    expect(again.props.visitor).toBeUndefined();
+    again.end();
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('in two requests');
+    expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions, clientComponentsAsVisitor: true }))');
+  });
+
   it('connect() with clientComponentsAsVisitor and shared throws', () => {
     expect(() => connect({ url: 'http://localhost/api/graphql', clientComponentsAsVisitor: true, shared: true })).toThrow(/no visitor's/);
   });
@@ -358,6 +468,64 @@ describe('a prerender (Next.js Cache Components)', () => {
       random.mockRestore();
     }
     expect(ours).toEqual([]);
+  });
+});
+
+describe('shared: true is the same for every visitor (development checks what it can see)', () => {
+  it('fetchOptions as a function that differs from one request to the next (a visitor\'s header read per request): said once, as an error', async () => {
+    const server = membersApi();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let token = 'tok-ada';
+    const shared = connect({ url: 'http://localhost/shared-fn', fetch: server.fetch, preferGetMethod: false, shared: true, fetchOptions: () => ({ headers: { authorization: `Bearer ${token}` } }) });
+    await shared.fetch(viewer);
+    expect(error).not.toHaveBeenCalled();
+    token = 'tok-grace';
+    await shared.client.query(viewer.artifact.document as never, {}, { requestPolicy: 'network-only' }).toPromise();
+    token = 'tok-service';
+    await shared.client.query(viewer.artifact.document as never, {}, { requestPolicy: 'network-only' }).toPromise();
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('shared: true');
+    expect(said[0]).toContain('fetchOptions that differ from one request to the next');
+    expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions }))');
+  });
+
+  it('made per request with each visitor\'s options (they come back: Ada, Grace, Ada): said once; made again with the same options: nothing', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const same = () => connect({ url: 'http://localhost/shared-same', shared: true, fetchOptions: { headers: { 'x-app': 'notes' } } });
+    same();
+    same();
+    expect(error).not.toHaveBeenCalled();
+    const as = (token: string) => connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: `Bearer ${token}` } } });
+    as('tok-ada');
+    as('tok-grace');
+    expect(error).not.toHaveBeenCalled();
+    as('tok-ada');
+    as('tok-grace');
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('was made again with options it had before');
+  });
+
+  it('a hot reload in development makes the shared api again with new options, edit after edit: nothing said', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Each edit of the module that makes it evaluates it again with the options as they now are.
+    for (const version of ['v1', 'v2', 'v3']) connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': version } } });
+    // The same module evaluated again without an edit (a reload of something it imports).
+    connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': 'v3' } } });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('in production nothing is checked (the promise is the app\'s)', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-ada' } } });
+      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-grace' } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(error).not.toHaveBeenCalled();
   });
 });
 

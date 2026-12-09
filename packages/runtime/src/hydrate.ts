@@ -7,6 +7,7 @@ import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's request store and `after()` here (see `request.ts`).
 import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
+import { processUniqueId } from './clock.ts';
 import { fileVisitor, isSharedClient, isVisitorClient, serverOnlyOptions, settled, takeHydration } from './hydration.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -28,6 +29,11 @@ export interface HydrateProps {
  * with Cache Components renders one request again with new stores, and the same scope.
  */
 const thisRender = cache((): object => ({}));
+/**
+ * The same render as an id for the HTML pass (`render`), which tells requests apart by it
+ * (see `servesThisRequest`). Outside React Server Components there is no such scope.
+ */
+const renderId = cache((): string => processUniqueId());
 /** The render each api's client was first given to a `<Hydrate>` in. */
 const firstRender = new WeakMap<Client, object>();
 /** Clients seen in more than one render: made once for every request. */
@@ -99,7 +105,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
 export async function Hydrate({ api, url, children }: HydrateProps): Promise<ReactNode> {
   const extra = forHtmlPass(api.client, currentRender());
   await settled(api.client);
-  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...extra, children });
+  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...extra, render: renderId(), children });
 }
 
 /**

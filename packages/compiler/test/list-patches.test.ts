@@ -97,7 +97,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
     const [added] = diagnostics;
     expect(added!.message).toContain('insert: { into: todo.labels, value: { id: temporaryId(), ... } }');
     expect(added!.message).toContain('todo.labels.filter((label) => ...)');
-    expect(added!.help).toContain('Remove or reorder objects already in the list: write it from the list itself');
+    // The help is the recipe for this cause (an object added); the message names the other (remove or reorder).
+    expect(added!.recipe).toBe('insert');
     expect(added!.help).toContain('Add an object: insert it into the list');
   });
 });

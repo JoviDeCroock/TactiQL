@@ -66,7 +66,7 @@ it('browses continents, searches, and opens a country, against recorded response
     'useCountriesQuery {"continent":"EU","namePattern":""}',
     'App_ContinentsQuery {}',
     'useCountriesQuery {"continent":"EU","namePattern":"^Bel"}',
-    'CountryDetailsQuery {"code":"BE"}',
+    'CountryDetailsQuery {"code":"BE","code_2":true}',
     'useCountriesQuery {"continent":"OC","namePattern":""}',
   ]);
 });

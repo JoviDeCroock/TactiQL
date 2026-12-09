@@ -22,9 +22,13 @@ const schema = buildSchema(`
     todos(limit: Int): [Todo!]!
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
+    mentions(first: Int): [Related!]!
+    maybeTodos(limit: Int): [Todo]!
   }
-  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String }
+  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
+  type Team { id: ID! size: Int! }
+  union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -37,6 +41,7 @@ const schema = buildSchema(`
     archive(id: ID!): Boolean!
     deleteTodo(id: ID!): Boolean!
     addTodo(text: String!): Todo!
+    relate(id: ID!, to: ID): Todo
     setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
@@ -57,12 +62,17 @@ interface Todo {
   board?: string;
   serial?: number;
   author?: { id: string; name: string } | null;
+  /** A union: `{ __typename: 'User', id, name }` or `{ __typename: 'Team', id, size }`. */
+  related?: Record<string, unknown> | null;
+  links?: Record<string, unknown>[];
 }
 
 export function createServer() {
   const server = {
     todos: Array.from({ length: 5 }, (_, index): Todo => ({ id: `t${index + 1}`, text: `todo ${index + 1}`, done: false })),
     requests: [] as Request[],
+    /** What \`mentions\` lists: Users and Teams. */
+    mentions: [] as Record<string, unknown>[],
     /** Mutations answered so far. */
     answered: 0,
     /** Todos `setDone` leaves as they are. */
@@ -87,10 +97,13 @@ export function createServer() {
   };
   const find = (id: string) => server.todos.find((todo) => todo.id === id) ?? null;
   // `note(locale)`: a field with arguments, derived from the todo.
-  const note = (todo: Todo) => ({ ...todo, note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
+  const note = (todo: Todo) => ({ ...todo, links: todo.links ?? [], note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
   const rootValue = {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
+    mentions: ({ first }: { first?: number | null }) => server.mentions.slice(0, first ?? undefined),
+    // A list whose items may be null: a null after the first todo.
+    maybeTodos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).flatMap((todo, index) => (index === 0 ? [note(todo), null] : [note(todo)])),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
       const slice = server.todos.slice(start, start + first);
@@ -138,6 +151,11 @@ export function createServer() {
     setAll: ({ done }: { done: boolean }) => {
       for (const todo of server.todos) todo.done = done;
       return server.todos;
+    },
+    relate: ({ id, to }: { id: string; to?: string | null }) => {
+      const todo = find(id);
+      if (todo) todo.related = to ? { __typename: 'User', id: to, name: 'confirmed' } : null;
+      return todo && note(todo);
     },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
@@ -593,13 +611,17 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     const done = toggle('t1', true);
+    // Handled from the start: a failing step below reports itself, not this rejection.
+    const settled = done.then(() => undefined, (reason: CombinedError) => reason);
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
-    // Data that arrives meanwhile is patched too, and refetch knows the patched root.
+    // Data that arrives meanwhile is patched too, and refetch knows the patched root: the
+    // screen renders the refetch's answer (Preact after paint), patched.
+    const before = seen.query;
     await refetch(seen.query);
-    await sleep(50);
+    await until(() => expect(seen.query).not.toBe(before));
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     failure.release();
-    const error = await done.then(() => undefined, (reason: CombinedError) => reason);
+    const error = await settled;
     expect(error?.name).toBe('CombinedError');
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     await until(() => expect(plain(client)).toBe(true));
@@ -1590,7 +1612,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             // pins that). Under React's Suspense the remounted hook sends the query's request
             // again too: sent before the one asked again, urql drops that one (one is in
             // flight), which depends on when React renders.
-            const lines = log.lines().join('\n');
+            const lines = log.lines.join('\n');
             // One entry per request the server saw: `network`, or `failed` when Graphcache's answer had no data.
             const sent = log.filter((entry) => (entry.outcome === 'network' || entry.outcome === 'failed') && entry.kind !== 'mutation');
             expect(sent.length, lines).toBe(server.requests.filter((request) => request.operation !== 'AddTodoMutation').length);
@@ -1658,7 +1680,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           log.stop();
           // Page two's requests may be asked again by the feed's own rules (page one changed
           // since the mutation): not as an empty answer of Graphcache's.
-          expect(log.filter((entry) => entry.reason === 'stale' && entry.cause?.name === 'empty').map(lineOf), log.lines().join('\n')).toEqual([]);
+          expect(log.filter((entry) => entry.reason === 'stale' && entry.cause?.name === 'empty').map(lineOf), log.lines.join('\n')).toEqual([]);
         } finally {
           answer.release();
           next.release();
@@ -1799,5 +1821,257 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         });
       }
     }
+  });
+  it('inserts into and removes from a list whose items may be null, keeping the null items', async () => {
+    const server = createServer();
+    server.todos.splice(2);
+    const answer = gate();
+    server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answer.promise : undefined);
+    const maybe: OperationArtifact = {
+      ...query('MaybeQuery', 'query MaybeQuery($limit: Int) { maybeTodos(limit: $limit) { __typename id done } }'),
+      nullable: { maybeTodos: { __typename: 0, id: 0, done: 0 } },
+    };
+    const add: OperationArtifact = {
+      ...mutation('AddMaybeMutation', 'mutation AddMaybeMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const remove: OperationArtifact = {
+      ...mutation('DeleteMaybeMutation', 'mutation DeleteMaybeMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    function Maybe({ limit }: { limit: number }) {
+      const data = startQuery(maybe, { limit }) as unknown as { maybeTodos: ({ id: string } | null)[] };
+      return h('p', null, ['maybe:', ...data.maybeTodos.map((todo) => todo?.id ?? 'null')].join(' '));
+    }
+    start(server.client(), h(Maybe, { key: 'maybe', limit: run + 1 }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('maybe: t1 null t2'));
+    const id = temporaryId();
+    const calls = [
+      seen.mutate(add, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'maybeTodos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } } }),
+      seen.mutate(remove, 'deleteTodo', { id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } }),
+    ];
+    try {
+      await until(() => expect(text()).toBe(`maybe: ${id} t1 null`));
+    } finally {
+      answer.release();
+      await Promise.allSettled(calls);
+    }
+    await until(() => expect(text()).toBe('maybe: t6 null t1'));
+  });
+
+  describe('an insert whose rows have a field of a union', () => {
+    /**
+     * What the compiler writes for `todos { related { ... on User { name } ... on Team { size } } links { ... } }`:
+     * the shape of a list's item gives an object field of a union per member (`|User`), and a
+     * list of a union under the item per member by path (`todos.links|User`).
+     */
+    const relatedQuery: OperationArtifact = {
+      ...query(
+        'RelatedQuery',
+        'query RelatedQuery($limit: Int) { todos(limit: $limit) { __typename id related { __typename ... on User { id name } ... on Team { id size } } ' +
+          'links { __typename ... on User { id name } ... on Team { id size } } } }',
+      ),
+      nullable: {
+        todos: {
+          __typename: 0,
+          id: 0,
+          related: { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } },
+          links: 0,
+        },
+        'todos.links|User': { __typename: 0, id: 0, name: 0 },
+        'todos.links|Team': { __typename: 0, id: 0, size: 0 },
+      },
+    };
+    const addTodo: OperationArtifact = {
+      ...mutation('AddRelatedMutation', 'mutation AddRelatedMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    type Related = { __typename: 'User'; id: string; name: string } | { __typename: 'Team'; id: string; size: number } | null;
+    const named = (related: Related) => (!related ? '-' : related.__typename === 'User' ? related.name : `team of ${related.size}`);
+    function Related({ limit }: { limit: number }) {
+      const data = startQuery(relatedQuery, { limit }) as unknown as { todos: { id: string; related: Related; links: Related[] }[] };
+      return h('p', null, ['list:', ...data.todos.map((todo) => `${todo.id}:${named(todo.related)}[${todo.links.map(named).join(',')}]`)].join(' '));
+    }
+    const into = { parent: null, key: 'todos', type: 'Todo' };
+
+    const cases = [
+      { name: 'an empty list', rows: [] as Todo[], related: { __typename: 'User', id: 'u2', name: 'New user' }, links: [], shows: 'New user[]', before: '' },
+      {
+        name: 'a list whose only rows hold the other member',
+        rows: [{ id: 't1', text: 'one', done: false, related: { __typename: 'Team', id: 'g1', size: 3 } }],
+        related: { __typename: 'User', id: 'u2', name: 'New user' },
+        links: [],
+        shows: 'New user[]',
+        before: 't1:team of 3[]',
+      },
+      { name: 'an empty list, the field given null', rows: [], related: null, links: [], shows: '-[]', before: '' },
+      {
+        name: 'an empty list, with a list of the union under the row',
+        rows: [],
+        related: null,
+        links: [{ __typename: 'Team', id: 'g2', size: 2 }, { __typename: 'User', id: 'u3', name: 'Ann' }],
+        shows: '-[team of 2,Ann]',
+        before: '',
+      },
+    ];
+    for (const { name, rows, related, links, shows, before } of cases) {
+      it(`shows a complete row in ${name} while the mutation runs`, async () => {
+        const server = createServer();
+        server.todos = rows.map((row) => ({ ...row }));
+        const answer = gate();
+        server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+        const limit = run + 1;
+        const id = temporaryId();
+        start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe(`list:${before ? ` ${before}` : ''}`));
+        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: false });
+        try {
+          await until(() => expect(text()).toBe(`list: ${id}:${shows}${before ? ` ${before}` : ''}`));
+        } finally {
+          answer.release();
+          await done;
+        }
+        // The server's row: it has no related object of its own.
+        await until(() => expect(text()).toBe(`list: t6:-[]${before ? ` ${before}` : ''}`));
+      });
+    }
+
+    const mentionsQuery: OperationArtifact = {
+      ...query('MentionsPagesQuery', 'query MentionsPagesQuery($first: Int) { mentions(first: $first) { __typename ... on User { id name } ... on Team { id size } } }'),
+      nullable: { 'mentions|User': { __typename: 0, id: 0, name: 0 }, 'mentions|Team': { __typename: 0, id: 0, size: 0 } },
+    };
+    const removeTodo: OperationArtifact = {
+      ...mutation('RemoveMentionMutation', 'mutation RemoveMentionMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { User: { keys: ['id'], fields: [] }, Team: { keys: ['id'], fields: [] } },
+    };
+    const addMention: OperationArtifact = { ...addTodo, entities: { ...addTodo.entities, User: { keys: ['id'], fields: [] } } };
+    let mentions: Pages<Related[]> | undefined;
+    function Mentions() {
+      mentions = startPages<Related[]>(mentionsQuery, (after = null) => [{ first: 10 }, after], (data) => (data as { mentions: Related[] }).mentions, () => undefined);
+      return h('p', null, ['mentions:', ...mentions.pages.flat().map(named)].join(' '));
+    }
+    for (const rows of [[], [{ __typename: 'Team', id: 'g1', size: 3 }]]) {
+      it(`inserts into and removes from a feed whose pages are a list of a union${rows.length ? ' of the other member' : ', empty'}`, async () => {
+        const server = createServer();
+        server.mentions = rows.map((row) => ({ ...row }));
+        const answer = gate();
+        server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answer.promise : undefined);
+        start(server.client(), h(Mentions, { key: 'mentions' }), h(Mutator, { key: 'mutator' }));
+        const before = rows.length ? ' team of 3' : '';
+        await until(() => expect(text()).toBe(`mentions:${before}`));
+        const into = { feed: mentions, type: 'Related' };
+        const calls = [
+          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: false }),
+          ...(rows.length ? [seen.mutate(removeTodo, 'deleteTodo', { id: 'g1' }, { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false })] : []),
+        ];
+        try {
+          await until(() => expect(text()).toBe('mentions: Ann'));
+        } finally {
+          answer.release();
+          await Promise.allSettled(calls);
+        }
+      });
+    }
+
+    const relatedOne: OperationArtifact = {
+      ...query('RelatedOneQuery', 'query RelatedOneQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }'),
+      nullable: { 'todo.related': { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } } },
+    };
+    const relate: OperationArtifact = {
+      ...mutation(
+        'RelateMutation',
+        'mutation RelateMutation($id: ID!, $to: ID) { relate(id: $id, to: $to) { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }',
+      ),
+      optimistic: { keys: { Todo: ['id'] }, fields: { related: { keys: { User: ['id'] } } } },
+    };
+    function RelatedOne() {
+      const related = (startQuery(relatedOne) as unknown as { todo: { related: Related } }).todo.related;
+      return h('p', null, `one:${named(related)}`);
+    }
+    const links = [
+      { name: 'over null, complete for its member', before: null, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:optimistic' },
+      { name: 'over null, without a field the query selects on its member', before: null, written: { __typename: 'User', id: 'u1' }, during: 'one:-' },
+      { name: 'over an object of another member', before: { __typename: 'Team', id: 'g1', size: 4 }, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:team of 4' },
+    ];
+    for (const { name, before, written, during } of links) {
+      it(`shows an optimistic value's link of a union written ${name} as the query's shape for that member allows`, async () => {
+        const server = createServer();
+        server.todos[0]!.related = before;
+        const answer = gate();
+        server.hold = ({ operation }) => (operation === 'RelateMutation' ? answer.promise : undefined);
+        start(server.client(), h(RelatedOne, { key: 'one' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe(`one:${named(before as Related)}`));
+        const done = seen.mutate(relate, 'relate', { id: 't1', to: 'u1' }, { optimistic: { id: 't1', related: written } });
+        try {
+          await until(() => expect(text()).toBe(during));
+          await sleep(30);
+          expect(text()).toBe(during);
+        } finally {
+          answer.release();
+          await done;
+        }
+        await until(() => expect(text()).toBe('one:confirmed'));
+      });
+    }
+
+    it('leaves out of the list a row whose field holds query data without what the query selects on its member, without throwing', async () => {
+      const server = createServer();
+      server.todos = [
+        { id: 't1', text: 'one', done: false, related: null },
+        { id: 't2', text: 'two', done: false, related: { __typename: 'User', id: 'u9', name: 'Bob' } },
+      ];
+      const answer = gate();
+      server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+      // Another query's User, selected with its id only: the development guard throws on its name.
+      const holderQuery = query('HolderQuery', 'query HolderQuery { todo(id: "t2") { __typename id related { __typename ... on User { id } ... on Team { id } } } }');
+      let held: unknown;
+      function Holder() {
+        held = (startQuery(holderQuery) as unknown as { todo: { related: unknown } }).todo.related;
+        return h('p', null, ' held');
+      }
+      const limit = 1;
+      start(server.client(), h(Related, { key: 'related', limit }), h(Holder, { key: 'holder' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('list: t1:-[] held'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
+        refetch: false,
+      });
+      try {
+        await sleep(30);
+        expect(text()).toBe('list: t1:-[] held');
+      } finally {
+        answer.release();
+        await done;
+        warn.mockRestore();
+      }
+      await until(() => expect(text()).toBe('list: t6:-[] held'));
+    });
+
+    it('leaves out of the list a row whose member lacks a field the query selects on it', async () => {
+      const server = createServer();
+      server.todos = [];
+      const answer = gate();
+      server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+      const limit = run + 1;
+      start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('list:'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] } },
+        refetch: false,
+      });
+      try {
+        await sleep(30);
+        expect(text()).toBe('list:');
+      } finally {
+        answer.release();
+        await done;
+        warn.mockRestore();
+      }
+      await until(() => expect(text()).toBe('list: t6:-[]'));
+    });
   });
 }

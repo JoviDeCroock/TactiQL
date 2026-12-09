@@ -253,17 +253,98 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const diagnostics = transform('executors/insertListErrors.tsx', values).diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "23:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
-        "24:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-        "21:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
-        "22:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "25:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "26:149 NOGQL1129: author: viewer in the value addTodo() inserts into query.todos({ limit: 14 }) is query data without "name", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments.author of each item of that list: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write author as an object literal: { id: viewer.id, name: viewer.name }.",
+        "24:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
+        "25:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+        "29:82 NOGQL1129: The value addTodo() inserts is a Board, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
+        "22:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
+        "23:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "26:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "27:149 NOGQL1129: author: viewer in the value addTodo() inserts into query.todos({ limit: 14 }) is query data without "name", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments.author of each item of that list: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write author as an object literal: { id: viewer.id, name: viewer.name }.",
       ]
     `);
     const [first] = diagnostics.filter((diagnostic) => diagnostic.message.includes('has no "comments"'));
     expect(first!.related).toEqual([expect.objectContaining({ line: 19, message: 'comments is read here' })]);
     expect(first!.help).toContain('labels: []');
+  });
+
+  it('checks a field of a union or interface in an inserted value against the member it is, and gives the list the shape of each member', () => {
+    const { code, diagnostics } = transform('inserts/Related.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // The shape of the list's items gives a field of an interface or union per member: the row is complete or
+    // not by what the query selects on its own member, also where the list is still empty.
+    const nullable = artifact(code!, 'RelatedQuery').nullable as Record<string, Record<string, unknown>>;
+    const [items] = Object.keys(nullable).filter((path) => !path.includes('.'));
+    expect(nullable[items!]).toEqual({
+      __typename: 0,
+      id: 0,
+      links: 0,
+      owner: { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+      related: { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
+    });
+    // A list of a union under the row by path; a link of one per member too, for a patch that writes it where a row has null.
+    expect(Object.keys(nullable).filter((path) => path !== items).sort()).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
+    expect(nullable[`${items}.related`]).toEqual(nullable[items!]!.related);
+    // A list whose items may be null has the shape of its items too.
+    expect(Object.values(artifact(code!, 'Related_MaybeQuery').nullable as object)).toEqual([{ __typename: 0, id: 0, text: 0 }]);
+  });
+
+  it('reports an inserted value whose field of a union or interface lacks what the list reads on its member, naming the member', () => {
+    const diagnostics = transform('executors/insertUnionErrors.tsx', values).diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "20:106 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "22:103 NOGQL1129: related: hit in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where hit comes from, hit.__typename === 'User' ? hit.name : null (so its query fetches it).",
+        "24:136 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 42 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "25:176 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 42 }) has no "related.related.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "27:168 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 43 }) has no "links.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:17) reads on the links of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "29:102 NOGQL1129: owner: me in the value addTodo() inserts into query.todos({ limit: 44 }) is query data without "email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where me comes from, me.__typename === 'User' ? me.email : null (so its query fetches it).",
+        "30:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write email in it, or email: null. (Other lists of the same type show it only where it has every field their items read.)",
+        "31:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a Team: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "39:84 NOGQL1129: The value addTodo() inserts into hits has no "name", which insertUnionErrors_SearchFeedErrors_hitsPagesQuery (insertUnionErrors.tsx:40) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+      ]
+    `);
+    expect(diagnostics.map((diagnostic) => diagnostic.related?.[0]?.message)).toMatchInlineSnapshot(`
+      [
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "email is read here",
+        "email is read here",
+        "name is read here",
+        "name is read here",
+      ]
+    `);
+    // Each advice taken: the field read where the data comes from, or the object written as a literal.
+    expect(transform('inserts/RelatedAdvice.tsx', values).diagnostics).toEqual([]);
+  });
+
+  it('takes an optimistic value and a typed patch that write a link of a union or interface, with the query\'s shape there per member', async () => {
+    const { code, diagnostics } = transform('patches/RelatedPatch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // Each object names its member; the runtime finds it by that member's key fields.
+    expect(artifact(code!, 'RelatedPatch_relate_updateTodoMutation').optimistic).toEqual({
+      keys: { Todo: ['id'] },
+      fields: { related: { keys: { User: ['id'] } }, owner: { keys: { Team: ['id'] } } },
+    });
+    expect(artifact(code!, 'RelatedPatch_typed_clearCompletedMutation').optimistic).toEqual({
+      keys: {},
+      typed: { Todo: { keys: { Todo: ['id'] }, fields: { related: { keys: { Todo: ['id'] } } } } },
+    });
+    // Where the todo holds null, the object written shows when it has what the query selects on its member.
+    const nullable = artifact(code!, 'RelatedPatchQuery').nullable as Record<string, unknown>;
+    expect(Object.fromEntries(Object.entries(nullable).map(([path, shape]) => [path.replace(/_\w+/, ''), shape]))).toEqual({
+      'todo.owner': { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+      'todo.related': { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
+    });
+  });
+
+  it('inserts into and removes from a feed whose pages are a list of a union, checking the value against its member', () => {
+    const { code, diagnostics } = transform('inserts/SearchFeed.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain('into: { feed: hits, type: "SearchResult" }');
+    expect(code).toContain('from: { feed: hits, type: "SearchResult" }');
   });
 
   it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {

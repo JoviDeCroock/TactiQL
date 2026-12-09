@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  applyFixes,
   afterMutation,
   afterMutationLines,
   compactPlaces,
@@ -12,7 +13,10 @@ import {
   screenFixtureOf,
   loadConfig,
   printFragment,
+  findTopic,
+  recipeOf,
   registry,
+  topicOf,
   rootFieldsOf,
   scalarsHint,
   SchemaModel,
@@ -44,11 +48,12 @@ import {
   resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
+  type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
 } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
-import { agentGuide } from './guide.ts';
+import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { transform } from './transform.ts';
 
@@ -82,10 +87,13 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql codegen --check',
   },
   check: {
-    usage: 'nogql check [files...]',
+    usage: 'nogql check [files...] [--fix]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
+      '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
+      'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
+      'code is that check\'s. A fix of the config file (NOGQL1147) regenerates the schema module.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
       '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
       'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
@@ -164,10 +172,15 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql persist dist/persisted-operations.json',
   },
   agents: {
-    usage: 'nogql agents',
-    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md',
-    details: '"nogql init --agents" writes it into AGENTS.md instead, replacing the nogql section when there is one.',
-    example: 'nogql agents > CLAUDE.md',
+    usage: 'nogql agents [topic] [--topics | --all]',
+    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md, or one of its topics',
+    details:
+      'Without arguments: the guide, with the list of topics at its top. A topic (or one of its other names, such as\n' +
+      'sign-in for auth or load-more for pagination) prints that topic; --topics lists them, one line each; --all\n' +
+      'prints the guide and every topic. An unknown name prints the list (exit code 1). "nogql init --agents" writes\n' +
+      'the guide into AGENTS.md instead, replacing the nogql section when there is one; "nogql check" notes when that\n' +
+      'section is another version\'s.',
+    example: 'nogql agents sign-in',
   },
   explain: {
     usage: 'nogql explain [code]',
@@ -209,6 +222,10 @@ interface JsonDiagnostic {
   title: string | undefined;
   message: string;
   help: string | undefined;
+  /** The registry's recipe for this cause: `id` tells causes of one code apart. */
+  recipe: { id: string; title: string; before: string; after: string } | undefined;
+  /** The topic of the agents' guide about its cause: \`nogql agents <topic>\`. */
+  topic?: string;
   file: string;
   range: { start: Position; end: Position };
   related: { file: string; range: { start: Position; end: Position }; message: string }[];
@@ -236,6 +253,11 @@ class Positions {
 
   range(file: string, start: number, end: number): { start: Position; end: Position } {
     return { start: this.at(file, start), end: this.at(file, end) };
+  }
+
+  /** A file was written: its offsets are read again. */
+  forget(file: string): void {
+    this.texts.delete(file);
   }
 }
 
@@ -279,6 +301,8 @@ class Context {
       title: diagnostic.title,
       message: diagnostic.message,
       help: diagnostic.help,
+      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
+      ...(topicOf(diagnostic) ? { topic: topicOf(diagnostic) } : {}),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
       related: (diagnostic.related ?? []).map((related) => ({
@@ -315,6 +339,10 @@ class Context {
       kind: operation.kind,
       id: operation.id,
       file: this.display(operation.file),
+      // Only tests start it: not in the persisted manifest.
+      ...(operation.test ? { test: true } : {}),
+      // Test modules' reads of its data, checked against the document instead of added to it.
+      ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: operation.variables.map((variable) => ({
@@ -387,6 +415,9 @@ export async function main(argv: string[]): Promise<void> {
         fixture: { type: 'string' },
         type: { type: 'string' },
         check: { type: 'boolean' },
+        fix: { type: 'boolean' },
+        topics: { type: 'boolean' },
+        all: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -515,6 +546,69 @@ async function withCompiler<T>(context: Context, file: string | undefined, use: 
   }
 }
 
+interface FixedEntry {
+  code: string;
+  file: string;
+  line: number;
+  column: number;
+  description: string;
+  changed: string[];
+}
+
+/**
+ * `nogql check --fix`: the fixes of what check reports, applied and written, in rounds (a fix
+ * whose edits overlap one taken in this round is reported again, at its new offsets, by the
+ * next check). A round that changes the config file starts the compiler again from it, with
+ * the schema module generated for it (signals: true changes what connect() returns).
+ */
+async function fixProject(context: Context, configFile: string | undefined, args: string[]): Promise<FixedEntry[]> {
+  const fixed: FixedEntry[] = [];
+  let regenerate = false;
+  for (let round = 0, restart = true; restart && round < 10;) {
+    restart = false;
+    await withCompiler(context, configFile, (compiler) => {
+      if (regenerate) {
+        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema));
+        compiler.update({ changed: [compiler.config.output] });
+        regenerate = false;
+      }
+      const files = args.length ? modules(context, compiler, args) : undefined;
+      for (; round < 10; round++) {
+        const fixable = compiler.check(files).diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length);
+        const changes = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
+        if (!changes.length) return;
+        for (const { file, text } of changes) {
+          writeFileSync(file, text);
+          context.positions.forget(file);
+        }
+        // One line per fix, with every file it changed.
+        const entries = new Map<string, FixedEntry>();
+        for (const change of changes) {
+          for (const fix of change.fixes) {
+            const key = `${fix.code} ${fix.file}:${fix.line}:${fix.column}`;
+            const entry = entries.get(key) ?? { code: fix.code, file: context.display(fix.file), line: fix.line, column: fix.column, description: fix.description, changed: [] };
+            entry.changed.push(context.display(change.file));
+            entries.set(key, entry);
+          }
+        }
+        for (const entry of entries.values()) {
+          fixed.push(entry);
+          if (!context.json) context.log(`Fixed ${entry.code} at ${entry.file}:${entry.line}:${entry.column}: ${entry.description} (changed ${entry.changed.join(', ')})`);
+        }
+        const config = context.config.configFile;
+        if (config && changes.some(({ file }) => file === config)) {
+          regenerate = restart = true;
+          round++;
+          return;
+        }
+        compiler.update({ changed: changes.map(({ file }) => file) });
+      }
+    });
+  }
+  if (!context.json) context.log(fixed.length ? `Applied ${fixed.length} fix(es)` : 'Nothing to fix');
+  return fixed;
+}
+
 /** Resolves module arguments, which must be part of the project. */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
@@ -539,14 +633,16 @@ async function run(
     fixture?: string | undefined;
     type?: string | undefined;
     check?: boolean | undefined;
+    fix?: boolean | undefined;
+    topics?: boolean | undefined;
+    all?: boolean | undefined;
   },
 ): Promise<number> {
   switch (command) {
     case 'explain':
       return explain(context, args[0]);
     case 'agents':
-      process.stdout.write(agentGuide());
-      return 0;
+      return agents(args, options);
     case 'init':
       return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
@@ -589,21 +685,32 @@ async function run(
       }
       return ok ? 0 : 1;
     }
-    case 'check':
+    case 'check': {
+      const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const result = compiler.check(files);
         const ok = context.report(result.diagnostics);
+        // The topics of the agents' guide these files use, and a guide another version wrote.
+        const topics = compiler.topics(files);
+        const stale = staleGuide(context.config.root);
+        const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
+          `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
             ok,
+            ...(fixed ? { fixed } : {}),
+            topics,
+            ...(note ? { notes: [note] } : {}),
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
               kind: operation.kind,
               id: operation.id,
               file: context.display(operation.file),
+              // Only tests start it: not in the persisted manifest.
+              ...(operation.test ? { test: true } : {}),
             })),
             // Operations elsewhere that the modules' reads are part of.
             ...(files ? {
@@ -616,14 +723,17 @@ async function run(
             } : {}),
           });
         } else {
-          if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          if (ok) console.log(`${result.operations.length} operation(s) OK${testOnlySummary(result.operations)}`);
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
+          if (note) context.log(`Note: ${note}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
+          if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }
         return ok ? 0 : 1;
       });
+    }
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
@@ -647,15 +757,45 @@ async function run(
             ok,
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             manifest: ok ? context.display(file) : undefined,
-            operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
+            operations: result.operations.filter((operation) => !operation.test).map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
           });
         } else if (ok) {
-          console.log(`Wrote ${result.operations.length} operation(s) to ${context.display(file)}`);
+          console.log(`Wrote ${Object.keys(result.manifest).length} operation(s) to ${context.display(file)}${testOnlySummary(result.operations)}`);
         }
         return ok ? 0 : 1;
       });
   }
   throw new UsageError(`Unknown command "${command}".`);
+}
+
+/** `, 3 operations only tests use, not in the manifest`, or nothing. */
+function testOnlySummary(operations: readonly LinkedOperation[]): string {
+  const count = operations.filter((operation) => operation.test).length;
+  return count ? ` (${count} operation${count === 1 ? '' : 's'} only tests use, not in the manifest)` : '';
+}
+
+/** `nogql agents [topic] [--topics | --all]`. */
+function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }): number {
+  if (options.all) {
+    process.stdout.write(fullGuide());
+    return 0;
+  }
+  if (options.topics) {
+    process.stdout.write(topicList());
+    return 0;
+  }
+  if (!args.length) {
+    process.stdout.write(agentGuide());
+    return 0;
+  }
+  const topic = findTopic(args.join(' '));
+  if (!topic) {
+    console.error(`No topic "${args.join(' ')}". The topics:`);
+    process.stdout.write(topicList());
+    return 1;
+  }
+  process.stdout.write(topicGuide(topic));
+  return 0;
 }
 
 function explain(context: Context, code: string | undefined): number {
@@ -714,6 +854,7 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
           // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
           const: constFixture(screen.code),
           ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
+          ...(screen.clients ? { clients: screen.clients.map((client) => ({ ...client, file: context.display(client.file), declaredIn: context.display(client.declaredIn) })) } : {}),
         },
       } : {}),
       scope: questionScope(compiler),
@@ -735,13 +876,49 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
-        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component}${propsText(screen.props ?? [])} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        propsHint(screen.props ?? []) +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
+        clientHint(context, screen.file, screen.clients ?? []) +
         `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
     );
   }
   console.log(parts.join('\n\n'));
   return 0;
+}
+
+/** The props a screen is rendered with: ` filter={{}}`, `undefined as never` for one the compiler has no value of. */
+function propsText(props: NonNullable<ScreenFixture['props']>): string {
+  return props.map((prop) => ` ${prop.name}={${prop.value ?? 'undefined as never'}}`).join('');
+}
+
+/** A line per prop that sends a variable (which the fixture answers whatever it is) or has no value written for it (which the test provides). */
+function propsHint(props: NonNullable<ScreenFixture['props']>): string {
+  return props.filter((prop) => prop.variables || prop.value === undefined).map((prop) =>
+    `// ${prop.name}: ${prop.type}${prop.value === undefined ? ', which the test provides' : ''}` +
+      (prop.variables ? `; sent as ${prop.variables.join(', ')}: the fixture's answer is the same for every value, unless its function reads it\n` : '\n'),
+  ).join('');
+}
+
+/**
+ * For a module-level `connect(client)` the screen's operations run on (a live query, a preload:
+ * no Provider reaches them): the test sets the client's signal to the fixture client, as code;
+ * a client that is no signal is made one first; a computed one, the test cannot set.
+ */
+function clientHint(context: Context, screen: string, clients: NonNullable<ScreenFixture['clients']>): string {
+  return clients.map((client) => {
+    let path = relative(dirname(screen), client.declaredIn).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
+    if (!path.startsWith('.')) path = `./${path}`;
+    const set = `// import { ${client.client} } from '${path}';\n// ${client.client}.value = mockClient(fixture);\n`;
+    const runs = `// ${context.display(client.file)} runs on ${client.api} = connect(${client.client})`;
+    if (client.holds === 'signal') return `${runs}, a signal of the client: the test sets it\n${set}`;
+    if (client.holds === 'computed') {
+      return `${runs}, computed from other signals, which a test cannot set: the test sets what ${client.client} computes from, ` +
+        `or ${client.client} becomes a signal it sets\n`;
+    }
+    return `${runs}, made once, which no Provider reaches: hold the client in a signal ` +
+      `(in ${context.display(client.declaredIn)}: export const ${client.client} = signal(new Client({ ... }))), and the test sets it\n${set}`;
+  }).join('');
 }
 
 /** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */
@@ -876,7 +1053,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries);
+    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
@@ -940,6 +1117,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       // with, are merged into the selection, not spread.
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
+    }
+    if (operation.test) lines.push('# only tests start it: not in the persisted manifest');
+    for (const fragment of operation.leftOut ?? []) {
+      const owner = ownerOf(compiler, fragment);
+      const who = owner.function && owner.function !== '(anonymous)' ? ` (${owner.function})` : '';
+      lines.push(`# leaves out ${fragment.name} from ${context.display(fragment.file)}${who}: a test reads what the app fetches and adds nothing (the config's "tests")`);
     }
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
@@ -1186,6 +1369,9 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
     for (const inclusion of result.operations) {
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      if (inclusion.test) {
+        lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
+      }
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);

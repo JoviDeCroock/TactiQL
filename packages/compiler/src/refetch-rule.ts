@@ -6,16 +6,17 @@
  * Every object of a query's response is in one of two kinds of place:
  *
  * - *anchored*: named by the query's own arguments. A root field that takes the type's key
- *   fields (`ticket(id:)`, `node(id:)`, a `refetch` entry of the config), or an object an
+ *   fields and nothing else (`ticket(id:)`, `node(id:)`), a `refetch` entry of the config, or an object an
  *   anchored one links to through a field without arguments (`ticket(id:).assignee`). Which
  *   object is there cannot change without the object that links to it changing, so a result
  *   that returns that object says it.
  * - *open*: anything else that can hold the type: a list of it, a link to it from an object
- *   that is not anchored (`viewer`, `notification.ticket`). A result cannot say that another
- *   object now stands there.
+ *   that is not anchored (`viewer`, `notification.ticket`), a root field that takes the key
+ *   and other arguments (`ticket(id:, status:)`, which answers null once the ticket's status
+ *   changes). A result cannot say that another object, or none, now stands there.
  *
  * `open` lists the keyed types with an open place (`[Ticket]` for a list, `Ticket` for a link
- * only). `reads` lists, per keyed type held anchored, what the query reads there: a field the
+ * only, `Ticket ticket(status:)` for a root field with other arguments than the key). `reads` lists, per keyed type held anchored, what the query reads there: a field the
  * patch can write (`subject`, `assignee`), or one it never writes, with a mark: arguments
  * (`timeline(first:)`), a list of objects (`watchers[]`), an object without key fields
  * (`address{}`). Key fields and `__typename` are left out: a result's object always has them.
@@ -40,9 +41,20 @@ import {
 import type { SchemaModel } from './schema.ts';
 
 /** Where a query can hold each keyed type, for the rule and for `nogql print`. */
+/**
+ * A keyed type's open places in a query: in a list; linked from places that are not
+ * anchored (`from`, the types that link to it); root fields that take its key and other
+ * arguments (`filtered`: `ticket(status:)`), which can stop matching it.
+ */
+export interface OpenPlace {
+  list: boolean;
+  readonly from: Set<string>;
+  readonly filtered: Set<string>;
+}
+
 export interface QueryPlaces {
-  /** Keyed types with an open place: in a list, and the types that link to it from places that are not anchored. */
-  readonly open: ReadonlyMap<string, { readonly list: boolean; readonly from: ReadonlySet<string> }>;
+  /** Keyed types with an open place (see `OpenPlace`). */
+  readonly open: ReadonlyMap<string, Readonly<OpenPlace>>;
   /** Keyed types held anchored: what the query reads there (see the module comment). */
   readonly reads: ReadonlyMap<string, ReadonlySet<string>>;
   /** Per keyed type held anchored: its fields read there that link to keyed types, with those types (for `nogql print`). */
@@ -72,28 +84,12 @@ export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 /** The field an entry of `reads` names. */
 export const fieldOfEntry = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)![0];
 
-/**
- * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
- * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
- */
-export function queryPlaces(
-  schema: SchemaModel,
-  document: string,
-  keyFieldsOf: (type: string) => readonly string[],
-  refetch: Readonly<Record<string, string>> = {},
-): QueryPlaces {
-  const open = new Map<string, { list: boolean; from: Set<string> }>();
-  const reads = new Map<string, Set<string>>();
-  const links = new Map<string, Map<string, string[]>>();
+/** Resolve the operation's fields, including named and inline fragments, for each concrete type. */
+function selectionsOf(schema: SchemaModel, document: string) {
   const parsed = parse(document, { noLocation: true });
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
   const operation = parsed.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
-  const root = schema.schema.getQueryType();
-  if (!operation || operation.operation !== 'query' || !root) return { open, reads, links };
-
-  const keyed = (type: string) => keyFieldsOf(type).length > 0;
-  const concrete = (type: string): string[] => (schema.isAbstract(type) ? [...schema.possibleTypes(type)] : [type]);
   /** Whether selections under this type condition apply to an object of `type`. */
   const applies = (condition: string | undefined, type: string) => condition === undefined || condition === type || schema.possibleTypes(condition).includes(type);
 
@@ -119,20 +115,67 @@ export function queryPlaces(
     return fields;
   };
 
+  return { operation, collect };
+}
+
+/** The first keyed objects on selected paths through a mutation's unkeyed payloads and lists. */
+export function mutationResultTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  const { operation, collect } = selectionsOf(schema, document);
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return [];
+  const types = new Set<string>();
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[]) => {
+    for (const nodes of collect(sets, owner).values()) {
+      const field = schema.field(owner, nodes[0]!.name.value);
+      if (!field) continue;
+      for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
+        if (entities[type]?.keys.length) types.add(type);
+        else visit(type, nodes.map((node) => node.selectionSet));
+      }
+    }
+  };
+  visit(schema.mutationType, [operation.selectionSet]);
+  return sorted(types);
+}
+
+/**
+ * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
+ * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
+ */
+export function queryPlaces(
+  schema: SchemaModel,
+  document: string,
+  keyFieldsOf: (type: string) => readonly string[],
+  refetch: Readonly<Record<string, string>> = {},
+): QueryPlaces {
+  const open = new Map<string, OpenPlace>();
+  const reads = new Map<string, Set<string>>();
+  const links = new Map<string, Map<string, string[]>>();
+  const { operation, collect } = selectionsOf(schema, document);
+  const root = schema.schema.getQueryType();
+  if (!operation || operation.operation !== 'query' || !root) return { open, reads, links };
+
+  const keyed = (type: string) => keyFieldsOf(type).length > 0;
+  const concrete = (type: string): string[] => (schema.isAbstract(type) ? [...schema.possibleTypes(type)] : [type]);
   /**
    * Whether a root field names the object of `type` by the query's own arguments: it
-   * returns one object, takes the type's key fields (or is the config's `refetch` field
-   * for the type), and each argument is an argument-less field of the type.
+   * returns one object and takes the type's key fields and nothing else (an argument named
+   * and typed as a key field), or is the config's `refetch` field for the type. A root field
+   * that takes the key and other arguments (a filter, a flag, a version) can answer null, or
+   * another object, after the object changes: `filtered` is it with those arguments
+   * (`ticket(status:)`), an open place.
    */
-  const anchoredAtRoot = (definition: GraphQLField<unknown, unknown>, nodes: readonly FieldNode[], type: string): boolean => {
-    if (isList(definition.type)) return false;
+  const rootPlace = (definition: GraphQLField<unknown, unknown>, nodes: readonly FieldNode[], type: string): { anchored: boolean; filtered?: string } => {
+    if (refetch[type] === definition.name) return { anchored: true };
+    if (isList(definition.type)) return { anchored: false };
     const passed = new Set(nodes.flatMap((node) => node.arguments?.map((argument) => argument.name.value) ?? []));
     const keys = keyFieldsOf(type);
-    if (!definition.args.length || !keys.every((key) => passed.has(key))) return refetch[type] === definition.name;
-    return definition.args.every((argument) => {
+    if (!definition.args.length || !keys.length || !keys.every((key) => passed.has(key))) return { anchored: false };
+    const others = definition.args.filter((argument) => {
       const own = schema.field(type, argument.name);
-      return !!own && !own.args.length && getNamedType(own.type).name === getNamedType(argument.type).name;
-    }) || refetch[type] === definition.name;
+      return !(keys.includes(argument.name) && !!own && !own.args.length && getNamedType(own.type).name === getNamedType(argument.type).name);
+    });
+    if (!others.length) return { anchored: true };
+    return { anchored: false, filtered: `${definition.name}(${sorted(others.map((argument) => argument.name)).map((name) => `${name}:`).join('')})` };
   };
 
   /** `listed`: an object without key fields in a list (a connection's edge): the keyed objects it links to are items of the list. */
@@ -173,11 +216,13 @@ export function queryPlaces(
           walk(child, childSets, false, depth + 1, list || (listed && !keyed(type)));
           continue;
         }
-        const childAnchored = atRoot ? anchoredAtRoot(definition, nodes, child) : !!own && !list && !args.length;
+        const root = atRoot ? rootPlace(definition, nodes, child) : undefined;
+        const childAnchored = root ? root.anchored : !!own && !list && !args.length;
         if (!childAnchored) {
           let place = open.get(child);
-          if (!place) open.set(child, (place = { list: false, from: new Set() }));
+          if (!place) open.set(child, (place = { list: false, from: new Set(), filtered: new Set() }));
           if (list || (listed && !keyed(type))) place.list = true;
+          else if (root?.filtered) place.filtered.add(root.filtered);
           else place.from.add(type);
         }
         walk(child, childSets, childAnchored, depth + 1);
@@ -191,7 +236,11 @@ export function queryPlaces(
 /** The lists as an artifact carries them. */
 export function compactPlaces(places: QueryPlaces): CompactPlaces {
   const out: CompactPlaces = {};
-  const open = sorted(places.open.keys()).map((type) => (places.open.get(type)!.list ? `[${type}]` : type));
+  const open = sorted(places.open.keys()).flatMap((type) => {
+    const place = places.open.get(type)!;
+    if (place.list) return [`[${type}]`];
+    return [...(place.from.size ? [type] : []), ...sorted(place.filtered).map((field) => `${type} ${field}`)];
+  });
   if (open.length) out.open = open;
   const reads = sorted(places.reads.keys()).filter((type) => places.reads.get(type)!.size);
   if (reads.length) out.reads = Object.fromEntries(reads.map((type) => [type, sorted(places.reads.get(type)!)]));
@@ -229,9 +278,6 @@ export type ResultEntities = Readonly<Record<string, { readonly keys: readonly s
  */
 export const countsAsReturned = (_type: string, _entity: ResultEntities[string]): boolean => true;
 
-/** Only a link: the result's object of this type carries nothing but its key fields. */
-export const onlyLinked = (entity: ResultEntities[string]): boolean => entity.fields.length === 0;
-
 /** `Ticket` → `the ticket`, for the line `asked again when it holds the ticket`. */
 const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
 
@@ -245,7 +291,10 @@ export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
   queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined }[],
+  directResultTypes: readonly string[] = [],
 ): AfterMutation[] {
+  const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
+    !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
   if (!returned.length) return [];
@@ -265,11 +314,14 @@ export function afterMutation(
         continue;
       }
       if (open?.list) why.push({ rule: `list of ${type}`, type });
-      else if (open) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type });
+      else if (open) {
+        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type });
+        for (const field of sorted(open.filtered)) why.push({ rule: `${field} may stop matching`, type });
+      }
       if (open) continue;
       const read = places.reads.get(type);
-      // Held anchored; a result's object with only its key fields is a link, not a statement about it.
-      if (!read || onlyLinked(entity)) continue;
+      // A nested key-only link identifies its target. A directly returned object can have changed.
+      if (!read || onlyLinked(type, entity)) continue;
       const when = `when it holds ${theObject(type)}`;
       for (const entry of sorted(read)) {
         if (unpatched(entry) || !entity.fields.includes(fieldOfEntry(entry))) why.push({ rule: `reads ${type}.${entry}`, when, type });
@@ -277,7 +329,7 @@ export function afterMutation(
     }
     if (!why.length) {
       // A link the result moves to an object it has only the key of shows nothing of that object.
-      const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(entity) ? [] : [...(places.links.get(type) ?? [])]
+      const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(type, entity) ? [] : [...(places.links.get(type) ?? [])]
         .filter(([field, targets]) => entity.fields.includes(field) && targets.some((target) => {
           const read = places.reads.get(target);
           return !!read?.size && (!entities?.[target] || [...read].some((entry) => unpatched(entry) || !entities[target]!.fields.includes(fieldOfEntry(entry))));
@@ -287,7 +339,7 @@ export function afterMutation(
       continue;
     }
     const linked = [...new Set(why.map((each) => each.type))];
-    const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(entities[type]));
+    const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
     out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}) });
   }
   return out;

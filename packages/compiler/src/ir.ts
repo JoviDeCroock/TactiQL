@@ -5,6 +5,7 @@
  */
 
 import type { FnNode } from './analyze.ts';
+import type { Ast } from './backend.ts';
 
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,
@@ -285,9 +286,19 @@ export type PassedValue =
       readonly live?: string | undefined;
       /** The part of it no query can compute where it starts (`local` only), when that is not all of it. */
       readonly part?: string | undefined;
+      /** The function of the module that starts the query this data comes from (`local` only), when it is not the one passing it. */
+      readonly startsIn?: string | undefined;
+      /** `spread` only: the edits that move the property after the spread that may override it. */
+      readonly fix?: PassedFix | undefined;
       readonly start: number;
       readonly end: number;
     };
+
+/** Edits that make a passed value one the query can know, applied as they are. */
+export interface PassedFix {
+  readonly description: string;
+  readonly edits: readonly { readonly file: string; readonly start: number; readonly end: number; readonly text: string }[];
+}
 
 export interface PassedValues {
   /** By positional index or by property of a positional argument; see `passedValueKey`. */
@@ -333,6 +344,11 @@ export interface AmbientBinding {
   readonly export: string | undefined;
   /** The name it is declared with in its module (a global's name). */
   readonly local: string;
+  /**
+   * A project binding its module does not export: where `export ` goes so that it does (the
+   * start of its `const` statement), when that is all it takes.
+   */
+  readonly exportAt?: number | undefined;
   /** What declares it, when not a variable: a class whose static the value reads (`Config.size`). */
   readonly declares?: 'class' | undefined;
 }
@@ -505,6 +521,12 @@ export interface InsertCheck {
 export interface FeedOrigin {
   readonly pages: readonly { readonly file: string; readonly start: number }[];
   readonly params: readonly { readonly fn: FnNode; readonly index: number; readonly path: readonly string[] }[];
+  /**
+   * The contexts it is read from (`useContext(FeedContext)!`, `.feed` of what a context holds,
+   * through a hook returning it), followed to what each provider of the context gives as its
+   * value at `path` once the project is linked.
+   */
+  readonly contexts?: readonly { readonly declaration: Ast.VariableDeclaration; readonly path: readonly string[] }[] | undefined;
   /** Something it may come from that the compiler cannot follow (a context, a value it cannot see made), as written. */
   readonly lost?: string | undefined;
 }
@@ -523,7 +545,10 @@ export interface OptimisticShape {
   lists?: Record<string, Record<string, readonly string[]>>;
 }
 
-/** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */
+/**
+ * What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an
+ * object; for an object of an interface or union, one shape per member by `|` and its typename (`{ '|User': { ... } }`).
+ */
 export interface NullableShape {
   readonly [key: string]: 0 | NullableShape;
 }

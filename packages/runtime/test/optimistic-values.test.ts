@@ -49,7 +49,9 @@ type ActivityConnection { edges: [ActivityEdge!]! nodes: [TimelineItem!]! }
 type ActivityEdge { cursor: String! node: TimelineItem! }
 union TimelineItem = CustomerMessage | AgentReply | SystemEvent
 type CustomerMessage { id: ID! body: String! author: Customer! attachments: [Attachment!]! }
-type AgentReply { id: ID! body: String! author: Member! attachments: [Attachment!]! }
+type AgentReply { id: ID! body: String! author: Member! attachments: [Attachment!]! handoff: Party }
+"""Who a reply hands the ticket to."""
+union Party = Customer | Member
 type SystemEvent { id: ID! text: String! }
 type Attachment { id: ID! filename: String! size: Int! }
 type Customer { id: ID! name: String! }
@@ -384,6 +386,41 @@ export function ${file}({ id }: { id: string }) {
 `;
 }
 
+// A reply with a field of a union, inserted into a timeline whose rows are all of other members: it is built
+// to what the query selects on the member its field holds (a Member here), or shows null.
+FILES['Handoff.tsx'] = `import { startMutation, startQuery, temporaryId, type TimelineItem } from './graphql';
+
+function Entry({ item }: { item: TimelineItem }) {
+  if (item.__typename === 'SystemEvent') return <li>event {item.text}</li>;
+  if (item.__typename === 'CustomerMessage') return <li>{item.body}</li>;
+  const to = item.handoff?.__typename === 'Member' ? item.handoff.name : item.handoff?.__typename === 'Customer' ? \`customer \${item.handoff.name}\` : 'nobody';
+  return <li>{item.body} to {to}</li>;
+}
+
+export function Handoff({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  const viewer = query.viewer;
+  const take = (mine: boolean) =>
+    mutation.reply({ ticketId: id, body: mine ? 'Mine' : 'Open' }, {
+      insert: {
+        into: ticket!.timeline({ first: 7 }),
+        at: 'end',
+        value: { __typename: 'AgentReply', id: temporaryId(), body: mine ? 'Mine' : 'Open', author: viewer, attachments: [], handoff: mine ? viewer : null },
+      },
+    }).catch(() => undefined);
+  return ticket ? (
+    <section>
+      <p id="me">{viewer.name}</p>
+      <ul id="timeline">{ticket.timeline({ first: 7 }).map((item) => <Entry key={item.id} item={item} />)}</ul>
+      <button id="mine" onClick={() => take(true)}>mine</button>
+      <button id="open" onClick={() => take(false)}>open</button>
+    </section>
+  ) : null;
+}
+`;
+
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
 const setup = (backend: BackendName) => {
   let built = setups.get(backend);
@@ -429,6 +466,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
     await until(() => expect(view.text('timeline')).toContain('Mia: Thanks'));
     await view.api.answer(true);
     await until(() => expect(view.text('timeline')).not.toContain('Mia: Thanks'));
+    await view.unmount();
+  });
+
+  it('shows an inserted row with a field of a union in a list whose rows are all of other members, by what the query selects on its member', async () => {
+    const view = await mount('Handoff.js', 'Handoff', { id: 't1' });
+    await until(() => expect(view.text('timeline')).toBe('Helpevent opened'));
+    await view.click('mine');
+    await until(() => expect(view.text('timeline')).toBe('Helpevent openedMine to Mia'));
+    await view.api.answer();
+    await until(() => expect(view.state.replies).toBe(1));
+    // The server's reply hands the ticket to nobody.
+    await until(() => expect(view.text('timeline')).toBe('Helpevent openedMine to nobody'));
+    await view.click('open');
+    await until(() => expect(view.text('timeline')).toBe('Helpevent openedMine to nobodyOpen to nobody'));
+    await view.api.answer(true);
+    await until(() => expect(view.text('timeline')).toBe('Helpevent openedMine to nobody'));
     await view.unmount();
   });
 

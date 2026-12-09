@@ -49,6 +49,8 @@ interface Logged {
   documentId?: string;
   /** Sent with the server's credentials: by a server component's api (not the HTML pass, not the browser). */
   credentials: boolean;
+  /** The member it was sent as, if any. */
+  member?: string;
 }
 
 /**
@@ -356,6 +358,266 @@ export default async function BuiltPage() {
 }
 `,
   // How many visitors' options the process holds for an HTML pass: none once responses ended.
+  // All three at once: the visitor's api per request with clientComponentsAsVisitor, client
+  // components under <Hydrate>, and a browser session that switches accounts with
+  // connect(signal) while the page is open (a Provider above <Hydrate>, in a client layout).
+  'combo/session.ts': `'use client';
+import { computed, signal } from '@preact/signals-core';
+import { connect } from '@nogql/runtime/signals';
+
+const fromCookie = () => (typeof document === 'undefined' ? null : /(?:^|;\\s*)member=(\\w+)/.exec(document.cookie)?.[1] ?? null);
+
+/** Who is signed in, in this tab. Set in the browser only: on a server a module's signal is every visitor's. */
+export const member = signal<string | null>(fromCookie());
+/** After a sign-out, until the next sign-in. */
+export const signedOut = signal(false);
+/** A client per member, made by connect(options) so that <Hydrate> can restore into it. */
+export const session = computed(() =>
+  member.value
+    ? connect({ url: '/graphql', preferGetMethod: false, fetchOptions: { headers: { authorization: \`Bearer user:\${member.value}\` } } }).client
+    : null,
+);
+export const api = connect(session);
+`,
+  'combo/SessionProvider.tsx': `'use client';
+import { useSyncExternalStore, type ReactNode } from 'react';
+import { Provider } from '@nogql/runtime/react';
+import { session, signedOut } from './session';
+import { SignIn } from './Switch';
+
+const subscribe = (changed: () => void) => {
+  const stops = [session.subscribe(changed), signedOut.subscribe(changed)];
+  return () => stops.forEach((stop) => stop());
+};
+const now = () => ({ client: session.value, out: signedOut.value });
+let last = now();
+const snapshot = () => {
+  const next = now();
+  if (next.client !== last.client || next.out !== last.out) last = next;
+  return last;
+};
+
+/** The session's client above <Hydrate>, from the browser's first render (a Provider has no DOM: hydration matches). */
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const { client, out } = useSyncExternalStore(subscribe, snapshot, snapshot);
+  if (out) return <><p id="signed-out">Signed out</p><SignIn /></>;
+  return client ? <Provider value={client}>{children}</Provider> : children;
+}
+`,
+  'combo/layout.tsx': `import type { ReactNode } from 'react';
+import { SessionProvider } from './SessionProvider';
+
+export default function ComboLayout({ children }: { children: ReactNode }) {
+  return <SessionProvider>{children}</SessionProvider>;
+}
+`,
+  'combo/Switch.tsx': `'use client';
+import { member, signedOut } from './session';
+
+export function Switch() {
+  return <button id="sign-out" onClick={() => { document.cookie = 'member=; path=/; max-age=0'; signedOut.value = true; member.value = null; }}>Sign out</button>;
+}
+
+export function SignIn() {
+  return <button id="sign-in" onClick={() => { document.cookie = 'member=bob; path=/'; member.value = 'bob'; signedOut.value = false; }}>Sign in as bob</button>;
+}
+`,
+  'combo/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { Switch } from './Switch';
+
+export default async function ComboPage() {
+  return (
+    <Hydrate api={await getMemberApi(true)} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+      <Switch />
+    </Hydrate>
+  );
+}
+`,
+  // A session the API refused (401): every server fetch as the member goes through one helper, which sends the visitor to sign in.
+  'expired/page.tsx': `import { redirect } from 'next/navigation';
+import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+type MemberApi = Awaited<ReturnType<typeof getMemberApi>>;
+
+/** Every server fetch as the member: a session the API refused (401) signs in again. */
+async function asMember<T>(run: (api: MemberApi) => Promise<T>): Promise<T> {
+  try {
+    return await run(await getMemberApi(false));
+  } catch (error) {
+    if ((error as { response?: { status?: number } }).response?.status === 401) redirect('/e2e/member/anonymous');
+    throw error;
+  }
+}
+
+export default async function ExpiredPage() {
+  const viewer = await asMember((api) => api.fetch(me));
+  return <p id="member">{viewer.name}</p>;
+}
+`,
+  // A server action as the member, then revalidatePath: the page's client components show what it added.
+  'member-todos/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { allTodos } from '../../../queries';
+import { getMemberApi } from '../member/api';
+import { Todos } from './Todos';
+
+export default async function MemberTodos() {
+  const api = await getMemberApi(true);
+  void api.preload(allTodos);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <Todos />
+    </Hydrate>
+  );
+}
+`,
+  'member-todos/Todos.tsx': `'use client';
+import { useState } from 'react';
+import { startQuery } from '../../../graphql';
+import { allTodos } from '../../../queries';
+import { addKept } from './actions';
+
+export function Todos() {
+  const todos = startQuery(allTodos);
+  const [added, setAdded] = useState('');
+  return (
+    <>
+      <ul id="todos">{todos.map((todo) => <li key={todo.id}>{todo.text} by {todo.author.name}</li>)}</ul>
+      <button id="add-kept" onClick={async () => setAdded(await addKept('Kept by the member'))}>{added || 'add'}</button>
+    </>
+  );
+}
+`,
+  'member-todos/actions.ts': `'use server';
+import { revalidatePath } from 'next/cache';
+import { getMemberApi } from '../member/api';
+
+export async function addKept(text: string) {
+  const api = await getMemberApi(false);
+  const todo = await api.mutation.addTodo({ text });
+  revalidatePath('/e2e/member-todos');
+  return todo.id;
+}
+`,
+  // The visitor's api in a route handler and in generateMetadata: the same options as in a page.
+  'member-route/route.ts': `import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+export async function GET() {
+  const viewer = await (await getMemberApi(false)).fetch(me);
+  return Response.json(viewer.name);
+}
+`,
+  'member-meta/page.tsx': `import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+export async function generateMetadata() {
+  const viewer = await (await getMemberApi(false)).fetch(me);
+  return { title: \`member:\${viewer.name}\` };
+}
+
+export default function MemberMeta() {
+  return <p id="meta">meta</p>;
+}
+`,
+  // With Cache Components (the build directories named .next-e2e-cc-*, see \`env\`, where only
+  // \`*.cc.tsx\` files are routes): the visitor's api in a dynamic hole of a prerendered shell.
+  'member-hole/page.cc.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+
+async function Signed() {
+  return (
+    <Hydrate api={await getMemberApi(true)} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberHole() {
+  return <main><h1 id="shell">Shell</h1><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
+}
+`,
+  // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
+  'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
+
+export const kind = (): string => currentRender()?.kind ?? 'none';
+`,
+  'kinds/static/page.tsx': `import { kind } from '../kind';
+
+export default function StaticKind() {
+  return <p id="kind">{kind()}</p>;
+}
+`,
+  'kinds/params/[kind]/page.tsx': `import { kind } from '../../kind';
+
+export const dynamicParams = false;
+export const generateStaticParams = () => [{ kind: kind() }];
+
+export default async function ParamsKind({ params }: { params: Promise<{ kind: string }> }) {
+  return <p id="kind">{(await params).kind}</p>;
+}
+`,
+  'kinds/cached/page.tsx': `import { cookies } from 'next/headers';
+import { unstable_cache } from 'next/cache';
+import { kind } from '../kind';
+
+const cachedKind = unstable_cache(async () => kind(), ['nogql-kind']);
+
+export default async function CachedKind() {
+  await cookies();
+  return <p id="kind">{await cachedKind()}</p>;
+}
+`,
+  'kinds/route/route.ts': `import { kind } from '../kind';
+
+export const dynamic = 'force-dynamic';
+
+export function GET() {
+  return Response.json(kind());
+}
+`,
+  'kinds/meta/page.tsx': `import { cookies } from 'next/headers';
+import { kind } from '../kind';
+
+export async function generateMetadata() {
+  await cookies();
+  return { title: \`kind:\${kind()}\` };
+}
+
+export default async function MetaKind() {
+  await cookies();
+  return <p id="kind">{kind()}</p>;
+}
+`,
+  'kinds/action/actions.ts': `'use server';
+import { kind } from '../kind';
+
+export async function actionKind() {
+  return kind();
+}
+`,
+  'kinds/action/Ask.tsx': `'use client';
+import { useState } from 'react';
+import { actionKind } from './actions';
+
+export function Ask() {
+  const [said, setSaid] = useState('');
+  return <button id="ask" onClick={async () => setSaid(await actionKind())}>{said || 'ask'}</button>;
+}
+`,
+  'kinds/action/page.tsx': `import { Ask } from './Ask';
+
+export default function ActionKind() {
+  return <Ask />;
+}
+`,
   'visitors/route.ts': `export const dynamic = 'force-dynamic';
 
 export function GET() {
@@ -557,11 +819,22 @@ export default function MixedPage() {
 }
 `,
 };
+/**
+ * The routes of the Cache Components builds besides the fixtures' (\`*.cc.tsx\`, see \`env\`):
+ * the app's layout and API, re-exported. The rest of the app has route segment config
+ * (\`dynamic\`, \`revalidate\`, \`runtime\`) that Cache Components refuse.
+ */
+const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
+  'src/app/layout.cc.tsx': "export { default, metadata } from './layout';\n",
+  'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
+};
+
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
     mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
     writeFileSync(join(root, FIXTURES_DIR, file), text);
   }
+  for (const [file, text] of Object.entries(CACHE_COMPONENTS_ROUTES)) writeFileSync(join(root, file), text);
 }
 writeFixtures();
 
@@ -632,31 +905,27 @@ async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-/** The first free port of 4400–4499 not handed out yet (one range for the test's servers), else any free port. */
-const handedPorts = new Set<number>();
+/**
+ * A port the system has free now (an ephemeral one, as \`listen(0)\` picks): not a fixed range,
+ * which the e2e runs of other checkouts on the same machine use too. Taken between the check
+ * and the server's start, \`serve\` starts again on another.
+ */
 async function freePort(): Promise<number> {
-  const tryPort = (port: number) =>
-    new Promise<number | undefined>((resolve) => {
-      const server = createServer();
-      server.once('error', () => resolve(undefined));
-      server.listen(port, () => {
-        const { port: bound } = server.address() as { port: number };
-        server.close(() => resolve(bound));
-      });
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
     });
-  for (let port = 4400; port < 4500; port++) {
-    if (handedPorts.has(port)) continue;
-    if ((await tryPort(port)) === port) {
-      handedPorts.add(port);
-      return port;
-    }
-  }
-  return (await tryPort(0))!;
+  });
 }
 
+/** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
 function env(distDir: string): NodeJS.ProcessEnv {
   const { NODE_ENV: _, ...rest } = process.env;
-  return { ...rest, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
+  return { ...rest, ...cacheComponents, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -692,7 +961,7 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
@@ -715,7 +984,14 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   };
   running.add(server);
   if (command === 'dev') runningDev.add(server);
-  await until(async () => (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
+  // Ready when this child answers: a server of another process on the same port is not it.
+  await until(async () => child.exitCode === null && (await fetch(`${server.url}/graphql`)).ok || child.exitCode !== null, 60_000, () => output);
+  if (child.exitCode !== null) {
+    await server.stop();
+    // Another process took the port between the check and the start: once more, on another.
+    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, attempt + 1);
+    throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
+  }
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
 }
@@ -759,6 +1035,12 @@ function isHydrated(element: object | null): boolean {
 
 const $ = (page: BrowserPage, selector: string) => page.mainFrame.document.querySelector(selector);
 const text = (page: BrowserPage, selector: string) => $(page, selector)?.textContent ?? null;
+/** The text a visitor sees: the body's, without the scripts' (inline data a framework streams is not on screen). */
+const visibleText = (page: BrowserPage) => {
+  const body = page.mainFrame.document.body.cloneNode(true) as unknown as { querySelectorAll(selector: string): { remove(): void }[]; textContent: string | null };
+  for (const element of body.querySelectorAll('script, style, template')) element.remove();
+  return body.textContent ?? '';
+};
 const click = (page: BrowserPage, selector: string) => ($(page, selector) as unknown as { click(): void }).click();
 
 /** Edits a module of the example for one test; `restore()` puts it back. */
@@ -1124,6 +1406,7 @@ afterAll(async () => {
   for (const server of [...running]) await server.stop();
   rmSync(join(root, ADDED), { recursive: true, force: true });
   rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
+  for (const file of Object.keys(CACHE_COMPONENTS_ROUTES)) rmSync(join(root, file), { force: true });
   rmSync(join(root, UNCHECKED), { recursive: true, force: true });
   rmSync(join(root, ISLAND), { recursive: true, force: true });
   restoreTsconfig();
@@ -1143,9 +1426,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'Compose_onSubmit_addTodoMutation',
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
+      'actions_addKept_addTodoMutation',
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
@@ -1215,6 +1499,98 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       const { page, requests } = await load(server, browser, '/e2e/member-static/t1', (page) => text(page, '#member-browser') === 'erin');
       expect(requests.browser).toContain('viewer_meQuery');
       await page.close();
+    } finally {
+      browser.defaultContext.cookieContainer.clearCookies();
+    }
+  });
+
+  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page, generateStaticParams and unstable_cache are prerenders (refused); a route handler, generateMetadata and a server action are a request', async () => {
+    const html = async (path: string) => (await fetch(server.url + path)).text();
+    expect(await html('/e2e/kinds/static')).toContain('<p id="kind">prerender</p>');
+    const params = await fetch(`${server.url}/e2e/kinds/params/prerender`);
+    expect(params.status).toBe(200);
+    expect(await params.text()).toContain('<p id="kind">prerender</p>');
+    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">prerender</p>');
+    expect(await (await fetch(`${server.url}/e2e/kinds/route`)).json()).toBe('request');
+    const meta = await html('/e2e/kinds/meta');
+    expect(meta).toContain('<title>kind:request</title>');
+    expect(meta).toContain('<p id="kind">request</p>');
+    const { page } = await load(server, browser, '/e2e/kinds/action', (page) => isHydrated($(page, '#ask')));
+    click(page, '#ask');
+    await until(() => text(page, '#ask') === 'request', 10_000, () => page.virtualConsolePrinter.readAsString());
+    await page.close();
+  });
+
+  it('signed-in apps, all at once: the visitor\'s api with clientComponentsAsVisitor, client components under <Hydrate>, and a browser session (connect(signal)) that switches accounts while the page is open', async () => {
+    const as = (member: string) => ({ cookie: `member=${member}` });
+    // Two visitors: each HTML and Flight payload holds its own name only, and no credentials.
+    for (const [member, other] of [['alice', 'bob'], ['bob', 'alice']] as const) {
+      const html = await (await fetch(`${server.url}/e2e/combo`, { headers: as(member) })).text();
+      const flight = await (await fetch(`${server.url}/e2e/combo?_rsc=e2e`, { headers: { ...as(member), RSC: '1' } })).text();
+      expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+      for (const body of [html, flight]) {
+        expect(body, member).not.toContain(other);
+        expect(body, member).not.toMatch(/user:\w+|authorization|fetchOptions/i);
+      }
+    }
+    browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'alice', originURL: new URL(server.url), path: '/' }]);
+    try {
+      // Hydrated into the session's client without a request: the HTML pass asked as alice.
+      const { page, requests } = await load(server, browser, '/e2e/combo', (page) => isHydrated($(page, '#member')));
+      expect(text(page, '#member')).toBe('alice');
+      expect(requests.browser).toEqual([]);
+      expect((await log(server)).map((entry) => [entry.operation, entry.member])).toEqual([['viewer_meQuery', 'alice']]);
+      // Signing out in the browser: nothing of alice on screen, nothing asked.
+      await clear(server);
+      browserRequests.length = 0;
+      click(page, '#sign-out');
+      await until(() => $(page, '#signed-out') !== null, 10_000, () => page.virtualConsolePrinter.readAsString());
+      expect(visibleText(page)).not.toContain('alice');
+      // Nor in the document's text: the HTML pass's script removed itself once it ran.
+      expect(page.mainFrame.document.documentElement.outerHTML).not.toContain('alice');
+      // Signing in as bob without a navigation: bob's client asks, once, as bob; nothing of alice comes back.
+      click(page, '#sign-in');
+      await until(() => text(page, '#member') === 'bob', 10_000, () => `${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(browserRequests).toEqual(['viewer_meQuery']);
+      expect((await log(server)).map((entry) => [entry.operation, entry.member])).toEqual([['viewer_meQuery', 'bob']]);
+      expect(visibleText(page)).not.toContain('alice');
+      await page.close();
+      // A navigation after that is rendered with the cookie the sign-in set: bob's, hydrated, nothing asked.
+      const next = await load(server, browser, '/e2e/combo', (page) => isHydrated($(page, '#member')));
+      expect(text(next.page, '#member')).toBe('bob');
+      expect(next.requests.browser).toEqual([]);
+      await next.page.close();
+    } finally {
+      browser.defaultContext.cookieContainer.clearCookies();
+    }
+  });
+
+  it('a session the API refuses (401): a server component\'s fetch rejects with the status, and one helper sends the visitor to sign in', async () => {
+    const expired = await fetch(`${server.url}/e2e/expired`, { headers: { cookie: 'member=expired' }, redirect: 'manual' });
+    expect(expired.status).toBe(307);
+    expect(expired.headers.get('location')).toContain('/e2e/member/anonymous');
+    const signedIn = await (await fetch(`${server.url}/e2e/expired`, { headers: { cookie: 'member=alice' } })).text();
+    expect(signedIn).toContain('<p id="member">alice</p>');
+  });
+
+  it('the visitor\'s api in a route handler and in generateMetadata: the same options as in a page', async () => {
+    expect(await (await fetch(`${server.url}/e2e/member-route`, { headers: { cookie: 'member=alice' } })).json()).toBe('alice');
+    expect(await (await fetch(`${server.url}/e2e/member-meta`, { headers: { cookie: 'member=bob' } })).text()).toContain('<title>member:bob</title>');
+  });
+
+  it('a server action adds a todo as the member and calls revalidatePath: the page\'s client components show it, without a request of their own', async () => {
+    browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'dana', originURL: new URL(server.url), path: '/' }]);
+    try {
+      const { page, requests } = await load(server, browser, '/e2e/member-todos', (page) => isHydrated($(page, '#todos')));
+      expect(requests.browser).toEqual([]);
+      browserRequests.length = 0;
+      click(page, '#add-kept');
+      await until(() => (text(page, '#todos') ?? '').includes('Kept by the member by dana'), 15_000, () => `${text(page, '#todos')} ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+      expect(browserRequests).toEqual([]);
+      const id = text(page, '#add-kept');
+      await page.close();
+      await fetch(`${server.url}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: `mutation e2e_delete { deleteTodo(id: "${id}") }` }) });
     } finally {
       browser.defaultContext.cookieContainer.clearCookies();
     }
@@ -1450,7 +1826,50 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   });
 });
 
+describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
+  it("a signed-in visitor's hole in a prerendered shell asks once per visit, as the visitor; the shell asks nothing", async () => {
+    const distDir = `.next-e2e-cc-build-${bundler}`;
+    const output = await build(bundler, distDir);
+    // Prerendered with a hole (partial prerendering), and nothing refused while it was.
+    expect(output).toMatch(/[◐].*\/e2e\/member-hole/);
+    expect(output).not.toMatch(/nogql:/);
+    const server = await serve('start', bundler, distDir);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(html, member).toContain('id="shell"');
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
+  it("with Cache Components, a signed-in visitor's hole asks once, as the visitor: the development validation's HTML passes of the page ask nothing, and nothing is refused as seen in two requests", async () => {
+    const server = await serve('dev', bundler, `.next-e2e-cc-dev-${bundler}`);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        // Next.js validates the page after the response, rendering its HTML again from the
+        // request's payload (\`validation-client\`, \`prerender-client\`): those asked a second
+        // and third time, anonymously.
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {

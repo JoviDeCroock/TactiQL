@@ -129,14 +129,25 @@ export function inProjectOrder(compiler: Compiler, operations: readonly LinkedOp
 
 /**
  * Whether a module may name a function by a computed key its text need not spell, a
- * constant of another module (`{ [key]: fn }`, `[KEY]() {}`, `get [key]()`): by syntax, a
- * bracketed name where a member starts, over-approximated (a destructuring `{ [key]: x } =`,
- * or `[a] = [b]` starting a statement, counts too). A key written as a literal (`['cb']`)
- * is in the text; a number (`{ 0x1: fn }` is "1") is made of digits.
+ * constant of another module (`{ [key]: fn }`, `[KEY]() {}`, `get [key]()`,
+ * `[(key)]() {}`, `[keys[0]]: fn`, `` [`${prefix}Name`]: fn ``): by syntax, a bracketed
+ * expression where a member starts, over-approximated (a destructuring `{ [key]: x } =`,
+ * or `[a] = [b]` starting a statement, counts too). A key written as one literal (`['cb']`)
+ * is in the text; a number (`{ 0x1: fn }` is "1") is made of digits; an index signature
+ * (`[key: string]: T`) names nothing.
  */
-function computesNames(text: string): boolean {
-  return /(?:^|[{,;}])\s*(?:(?:static|readonly|private|public|protected|override|declare|accessor|async|get|set)\s+|\*\s*)*\[\s*[\p{ID_Start}$_][\p{ID_Continue}$.\s]*\]\s*(?:\??\s*[:=(]|<)/mu.test(text);
+export function computesNames(text: string): boolean {
+  return COMPUTED_NAME.test(text);
 }
+
+const COMPUTED_NAME = new RegExp(
+  String.raw`(?:^|[{,;}])\s*(?:(?:static|readonly|private|public|protected|override|declare|accessor|async|get|set)\s+|\*\s*)*` +
+    // Not one literal, not an index signature's parameter.
+    String.raw`\[(?!\s*(?:'[^'\n]*'|"[^"\n]*"|\d[\w.]*)\s*\])(?!\s*[\p{ID_Start}$_][\p{ID_Continue}$]*\s*:)` +
+    // The expression: anything of one statement, a template's substitutions and one level of brackets inside it.
+    String.raw`(?:[^;{}\[\]]|\$\{[^}]*\}|\[[^\[\]]*\])*\]\s*(?:\??\s*[:=(]|<)`,
+  'mu',
+);
 
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');

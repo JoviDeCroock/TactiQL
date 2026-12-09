@@ -6,7 +6,18 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { afterMutation, afterMutationLines, Compiler, compactPlaces, resolveConfig, type BackendName, type LinkedOperation } from '../src/index.ts';
+import { mutationResultTypes } from '../src/refetch-rule.ts';
+import {
+  afterMutation,
+  afterMutationLines,
+  Compiler,
+  compactPlaces,
+  queryPlaces,
+  resolveConfig,
+  SchemaModel,
+  type BackendName,
+  type LinkedOperation,
+} from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'helpdesk');
 const file = (name: string) => join(root, 'src', name);
@@ -30,7 +41,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rows = afterMutation(linked.entities, linked.typenames, queries);
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes);
     return { rows, lines: afterMutationLines('setStatus', rows, queries.length - rows.length) };
   };
 
@@ -105,4 +116,84 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       ]
     `);
   });
+
+  it('distinguishes direct ID-only results, including lists, from nested links when predicting refetches', async () => {
+    const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
+    try {
+      const mutations = own.transform(file('mutations.tsx'))!.operations;
+      const timeline = operations.find((operation) => operation.name === 'TimelineQuery')!;
+      for (const field of ['assignTicket', 'closeAll', 'setStatusPayload']) {
+        const mutation = mutations.find((operation) => operation.name.endsWith(`${field}Mutation`))!;
+        expect(mutation.directResultTypes).toEqual(['Ticket']);
+        expect(mutation.document).not.toContain('timeline');
+        const [row] = afterMutation(mutation.entities, mutation.typenames, [timeline], mutation.directResultTypes);
+        expect(row).toMatchObject({ outcome: 'asked', why: [{ rule: 'reads Ticket.timeline(first:)' }] });
+        expect(row?.onlyLinked).toBeUndefined();
+      }
+    } finally {
+      own.close();
+    }
+  });
+});
+
+describe('a root field anchors an object only by its key fields', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query {
+      ticket(id: ID!): Ticket
+      openTicket(id: ID!, status: String!): Ticket
+      versioned(id: ID!, version: Int): Ticket
+      lookup(where: TicketWhere!): Ticket
+    }
+    input TicketWhere { id: ID!, status: String }
+    type Ticket { id: ID!, status: String!, version: Int, timeline(first: Int!): [Event!]! }
+    type Event { id: ID!, text: String! }
+  `);
+  const keyFields = (type: string) => (type === 'Ticket' || type === 'Event' ? ['id'] : []);
+  const placesOf = (document: string) => compactPlaces(queryPlaces(schema, document, keyFields));
+
+  it('the key and another argument, even one named like a field: open, a place that can stop matching', () => {
+    expect(placesOf('query A { ticket(id: "1") { __typename id status } }')).toEqual({ reads: { Ticket: ['status'] } });
+    expect(placesOf('query B { openTicket(id: "1", status: "OPEN") { __typename id status } }')).toEqual({ open: ['Ticket openTicket(status:)'] });
+    // An argument the query does not pass still decides the answer (its default, or null).
+    expect(placesOf('query C { versioned(id: "1") { __typename id status } }')).toEqual({ open: ['Ticket versioned(version:)'] });
+  });
+
+  it('the key inside an input object next to other members: open, a link from the root', () => {
+    expect(placesOf('query D { lookup(where: { id: "1", status: "OPEN" }) { __typename id status } }')).toEqual({ open: ['Ticket'] });
+  });
+
+  it("a field with arguments under an object by key is read with them: what the patch never writes", () => {
+    expect(placesOf('query E { ticket(id: "1") { __typename id timeline(first: 3) { __typename id text } } }')).toEqual({
+      open: ['[Event]'],
+      reads: { Ticket: ['timeline(first:)'] },
+    });
+  });
+
+  it('prints why a query whose root field filters is asked again', () => {
+    const places = queryPlaces(schema, 'query OpenTicketQuery { openTicket(id: "1", status: "OPEN") { __typename id status } }', keyFields);
+    const rows = afterMutation({ Ticket: { keys: ['id'], fields: ['status'] } }, ['Ticket'], [{ name: 'OpenTicketQuery', typenames: ['Ticket'], places }]);
+    expect(afterMutationLines('close', rows, 0)).toEqual([
+      "# after close, with urql's document cache (mounted queries):",
+      '#   OpenTicketQuery: asked again: openTicket(status:) may stop matching',
+    ]);
+  });
+});
+
+it('finds the first returned keys through selected payload fields, lists and fragments', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { queue: [Ticket!]! }
+    type Mutation { update: [Payload!]! }
+    type Payload { result: Change!, unrelated: Member! }
+    union Change = Changed | NoChange
+    type Changed { keys: [Ticket!]! }
+    type NoChange { message: String }
+    type Ticket { id: ID!, assignee: Member! }
+    type Member { id: ID! }
+  `);
+  const document = `
+    mutation Update { update { result { ... on Changed { ...ChangedFields } } } }
+    fragment ChangedFields on Changed { affected: keys { id assignee { id } } }
+  `;
+  const entities = { Ticket: { keys: ['id'], fields: ['assignee'] }, Member: { keys: ['id'], fields: [] } };
+  expect(mutationResultTypes(schema, document, entities)).toEqual(['Ticket']);
 });

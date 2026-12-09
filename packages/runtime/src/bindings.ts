@@ -50,6 +50,7 @@ import {
   isFeedDefinition,
   type CompiledDefinition,
   type CompiledFeedDefinition,
+  networkAnswer,
 } from './client.ts';
 import { isRestored } from './hydration.ts';
 import { because, becauseUnless, tagOf, tagRequests, type RequestCause } from './reasons.ts';
@@ -1076,9 +1077,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           reexecute: () => becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => {
             const request = site.request;
             if (!request) return false;
-            void request.client
-              .query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })
-              .toPromise()
+            void networkAnswer(request.client.query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' }))
               .then((result) => optimism.answered(request.client, request.key, carried(request.client, result)));
             return true;
           }),

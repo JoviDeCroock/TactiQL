@@ -1548,7 +1548,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
       await seen.feed!.retry();
       // The refresh again, from page one, of the pages the feed has: page two too when its
       // request went out before the poll failed (Preact sends it at once), never as a `page`.
-      await until(() => expect(view.text(), log.lines().join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
+      await until(() => expect(view.text(), log.lines.join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
       expect(seen.feed!.error).toBeUndefined();
       const retried = log.filter((entry) => entry.cause?.name === 'retry');
       expect(retried.map((entry) => entry.variables.offset)).toEqual([0]);
@@ -1869,12 +1869,12 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
           view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
           await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
           await sleep(30);
-          expect(server.requests.length, log.lines().join('\n')).toBe(1);
+          expect(server.requests.length, log.lines.join('\n')).toBe(1);
           const kind = name === 'query' ? 'query' : 'page';
           expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
           // Every other entry says what it was: no entry is left without an outcome.
           expect(log.filter((entry) => entry.outcome === undefined || entry.outcome === 'failed')).toEqual([]);
-          expect(log.lines().filter((line) => !line.endsWith('[cache]') && !line.endsWith('[cancelled]'))).toHaveLength(1);
+          expect(log.sent).toHaveLength(1);
         } finally {
           log.stop();
         }
