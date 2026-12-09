@@ -251,7 +251,9 @@ class Executor {
     } catch (error) {
       if (isNetworkError(error) || error instanceof FixtureError) throw error;
       run.errors.push({ message: error instanceof Error ? error.message : String(error), path });
-      value = null;
+      // The thrown error is the field's one error: a non-null field passes the null up, as a server does.
+      if (type.endsWith('!')) throw new Bubble();
+      return null;
     }
     return this.complete(run, type, nodes, value, path, names);
   }
