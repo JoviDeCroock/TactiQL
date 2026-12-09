@@ -2897,6 +2897,19 @@ With Cache Components (`cacheComponents: true`, Next.js 16):
 | The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor, asking once. In `next dev`, Next.js renders each page's HTML again after the response to validate it; that pass asks nothing (no visitor is there). |
 | A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
 
+Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's render:
+
+| Render | `<Hydrate>` | `api.fetch` / `api.preload` |
+| --- | --- | --- |
+| A request (the page, a route handler, `generateMetadata`, a server action) | Files the visitor's options; the HTML pass renders client components as the visitor. | As the visitor. |
+| A runtime prefetch (a route that reads `cookies()`, prefetched with its session data) | Sends what the server fetched to that visitor's router; no HTML pass runs. | As the visitor: the render is that visitor's alone. |
+| `'use cache: private'` | As in a request: never stored in a server cache across requests. | As the visitor. |
+| The build, a static shell, `generateStaticParams`, revalidation | Refused (an error in the log); client components render as an anonymous visitor. | Not reached: reading `cookies()` makes the part dynamic. |
+| `'use cache'`, `unstable_cache()` | Refused. | Throws, where the api is made or fetches: the entry would answer every visitor. Mark it `'use cache: private'`, or fetch outside and pass in what the cached part needs. |
+| Next.js's development validation of a page (after the response) | Its HTML pass sends nothing; what the payload holds renders. | — |
+
+A render type a later Next.js adds counts as a prerender (refused) until nogql knows it.
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
