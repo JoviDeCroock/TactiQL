@@ -524,6 +524,26 @@ export default function MemberMeta() {
   return <p id="meta">meta</p>;
 }
 `,
+  // With Cache Components (the build directories named .next-e2e-cc-*, see \`env\`, where only
+  // \`*.cc.tsx\` files are routes): the visitor's api in a dynamic hole of a prerendered shell.
+  'member-hole/page.cc.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+
+async function Signed() {
+  return (
+    <Hydrate api={await getMemberApi(true)} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberHole() {
+  return <main><h1 id="shell">Shell</h1><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -799,11 +819,22 @@ export default function MixedPage() {
 }
 `,
 };
+/**
+ * The routes of the Cache Components builds besides the fixtures' (\`*.cc.tsx\`, see \`env\`):
+ * the app's layout and API, re-exported. The rest of the app has route segment config
+ * (\`dynamic\`, \`revalidate\`, \`runtime\`) that Cache Components refuse.
+ */
+const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
+  'src/app/layout.cc.tsx': "export { default, metadata } from './layout';\n",
+  'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
+};
+
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
     mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
     writeFileSync(join(root, FIXTURES_DIR, file), text);
   }
+  for (const [file, text] of Object.entries(CACHE_COMPONENTS_ROUTES)) writeFileSync(join(root, file), text);
 }
 writeFixtures();
 
@@ -890,9 +921,11 @@ async function freePort(): Promise<number> {
   });
 }
 
+/** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
 function env(distDir: string): NodeJS.ProcessEnv {
   const { NODE_ENV: _, ...rest } = process.env;
-  return { ...rest, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
+  return { ...rest, ...cacheComponents, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -1321,6 +1354,7 @@ afterAll(async () => {
   for (const server of [...running]) await server.stop();
   rmSync(join(root, ADDED), { recursive: true, force: true });
   rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
+  for (const file of Object.keys(CACHE_COMPONENTS_ROUTES)) rmSync(join(root, file), { force: true });
   rmSync(join(root, UNCHECKED), { recursive: true, force: true });
   rmSync(join(root, ISLAND), { recursive: true, force: true });
   restoreTsconfig();
@@ -1732,7 +1766,50 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   });
 });
 
+describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
+  it("a signed-in visitor's hole in a prerendered shell asks once per visit, as the visitor; the shell asks nothing", async () => {
+    const distDir = `.next-e2e-cc-build-${bundler}`;
+    const output = await build(bundler, distDir);
+    // Prerendered with a hole (partial prerendering), and nothing refused while it was.
+    expect(output).toMatch(/[◐].*\/e2e\/member-hole/);
+    expect(output).not.toMatch(/nogql:/);
+    const server = await serve('start', bundler, distDir);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(html, member).toContain('id="shell"');
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
+  it("with Cache Components, a signed-in visitor's hole asks once, as the visitor: the development validation's HTML passes of the page ask nothing, and nothing is refused as seen in two requests", async () => {
+    const server = await serve('dev', bundler, `.next-e2e-cc-dev-${bundler}`);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        // Next.js validates the page after the response, rendering its HTML again from the
+        // request's payload (\`validation-client\`, \`prerender-client\`): those asked a second
+        // and third time, anonymously.
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {

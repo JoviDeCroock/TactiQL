@@ -1,6 +1,5 @@
+import { connection } from 'next/server';
 import { clearLog, execute, log } from '../../server/todos';
-
-export const dynamic = 'force-dynamic';
 
 /**
  * A bearer token (the server's, or a server component's for the visitor), else the visitor's
@@ -16,7 +15,9 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 /** The operations answered so far, for the tests: `GET /graphql`, and `DELETE /graphql` starts over. */
-export function GET(): Response {
+export async function GET(): Promise<Response> {
+  // Never prerendered: what was asked so far (also with Cache Components, which refuse \`dynamic\`).
+  await connection();
   return Response.json(log());
 }
 
