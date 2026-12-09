@@ -6,4 +6,7 @@ export default withNogql({
   // `next dev` would write an AGENTS.md here.
   agentRules: false,
   experimental: { agentUpgrade: false },
+  // The end-to-end tests' Cache Components builds, whose routes are the `*.cc.tsx` files they
+  // write (see e2e/next.test.ts).
+  ...(process.env.NOGQL_E2E_CACHE_COMPONENTS === '1' ? { cacheComponents: true, pageExtensions: ['cc.tsx', 'cc.ts'] } : {}),
 });

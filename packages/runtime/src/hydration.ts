@@ -33,6 +33,8 @@ import {
   getOperationName,
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
+// `@nogql/next` puts Next.js's request store here (see `request.ts`).
+import { currentRender } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -377,7 +379,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
  * (made per request from the visitor's session, so not one for every request). Anything
  * else the options vary by is out of sight: the promise is the app's.
  */
-const sharedOptions = new Map<string, string>();
+/** Per url, the options each shared api was made with, in order (the latest last). */
+const sharedOptions = new Map<string, string[]>();
 const saidShared = new Set<string>();
 
 function sayShared(url: string, why: string): void {
@@ -398,9 +401,15 @@ function fingerprint(value: unknown): string {
 function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' | 'shared'>): void {
   const { url } = options;
   const print = fingerprint(options);
-  const before = sharedOptions.get(url);
-  if (before === undefined) sharedOptions.set(url, print);
-  else if (before !== print) sayShared(url, 'was made again with other options');
+  // A hot reload makes it again with new options, once per edit; an api made per request with
+  // each visitor's options comes back to options it had before (Ada, Grace, Ada): that is said.
+  let seen = sharedOptions.get(url);
+  if (!seen) sharedOptions.set(url, (seen = []));
+  if (seen.at(-1) !== print) {
+    if (seen.includes(print)) sayShared(url, 'was made again with options it had before, after others (it is made per request, with each visitor\'s)');
+    seen.push(print);
+    if (seen.length > 32) seen.shift();
+  }
   const given = options.fetchOptions;
   if (typeof given === 'function') {
     let first: string | undefined;
@@ -768,9 +777,18 @@ export function htmlPassClient(config: BrowserClientConfig, handle: string | und
  */
 export function visitorClient(config: BrowserClientConfig, handle: string | undefined): Client | undefined {
   if (!onServer() || handle === undefined) return undefined;
+  // A handle in an HTML pass that is no visitor's request: the request's payload rendered
+  // again as a prerender (Next.js does, with Cache Components: in development it validates
+  // every page so, after the response). Asking there sends the query a second time for HTML
+  // nobody receives, as the visitor while the entry is filed and anonymously once it is
+  // gone: what the payload holds is answered, nothing is sent.
+  if (currentRender()?.kind === 'prerender') return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
   const filed = visitors().get(handle);
   return filed && (filed.client ??= createClient(filed.options, tabId(config)));
 }
+
+/** In place of the exchange that sends: takes every operation and answers none (what was restored is answered before it). */
+const unanswered: Exchange = () => (operations) => pipe(operations, filter((_operation): _operation is never => false));
 
 /** On a server: the server request each client a Provider gave a `<Hydrate>` served first. */
 const providedFor = new WeakMap<Client, unknown>();
@@ -996,5 +1014,8 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   }
   if (!any) return undefined;
   const json = JSON.stringify({ tab: name, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
-  return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
+  // Once it ran, its element leaves the document: the results live in the list only, where a
+  // client takes them (and deletes them), and the page's text never holds a visitor's data
+  // after a sign-out without a full load.
+  return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}));var s=document.currentScript;s&&s.remove()`;
 }

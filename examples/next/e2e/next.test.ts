@@ -524,6 +524,26 @@ export default function MemberMeta() {
   return <p id="meta">meta</p>;
 }
 `,
+  // With Cache Components (the build directories named .next-e2e-cc-*, see \`env\`, where only
+  // \`*.cc.tsx\` files are routes): the visitor's api in a dynamic hole of a prerendered shell.
+  'member-hole/page.cc.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+
+async function Signed() {
+  return (
+    <Hydrate api={await getMemberApi(true)} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberHole() {
+  return <main><h1 id="shell">Shell</h1><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -799,11 +819,22 @@ export default function MixedPage() {
 }
 `,
 };
+/**
+ * The routes of the Cache Components builds besides the fixtures' (\`*.cc.tsx\`, see \`env\`):
+ * the app's layout and API, re-exported. The rest of the app has route segment config
+ * (\`dynamic\`, \`revalidate\`, \`runtime\`) that Cache Components refuse.
+ */
+const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
+  'src/app/layout.cc.tsx': "export { default, metadata } from './layout';\n",
+  'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
+};
+
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
     mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
     writeFileSync(join(root, FIXTURES_DIR, file), text);
   }
+  for (const [file, text] of Object.entries(CACHE_COMPONENTS_ROUTES)) writeFileSync(join(root, file), text);
 }
 writeFixtures();
 
@@ -874,31 +905,27 @@ async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-/** The first free port of 4400–4499 not handed out yet (one range for the test's servers), else any free port. */
-const handedPorts = new Set<number>();
+/**
+ * A port the system has free now (an ephemeral one, as \`listen(0)\` picks): not a fixed range,
+ * which the e2e runs of other checkouts on the same machine use too. Taken between the check
+ * and the server's start, \`serve\` starts again on another.
+ */
 async function freePort(): Promise<number> {
-  const tryPort = (port: number) =>
-    new Promise<number | undefined>((resolve) => {
-      const server = createServer();
-      server.once('error', () => resolve(undefined));
-      server.listen(port, () => {
-        const { port: bound } = server.address() as { port: number };
-        server.close(() => resolve(bound));
-      });
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
     });
-  for (let port = 4400; port < 4500; port++) {
-    if (handedPorts.has(port)) continue;
-    if ((await tryPort(port)) === port) {
-      handedPorts.add(port);
-      return port;
-    }
-  }
-  return (await tryPort(0))!;
+  });
 }
 
+/** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
 function env(distDir: string): NodeJS.ProcessEnv {
   const { NODE_ENV: _, ...rest } = process.env;
-  return { ...rest, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
+  return { ...rest, ...cacheComponents, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -934,7 +961,7 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
@@ -957,7 +984,14 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   };
   running.add(server);
   if (command === 'dev') runningDev.add(server);
-  await until(async () => (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
+  // Ready when this child answers: a server of another process on the same port is not it.
+  await until(async () => child.exitCode === null && (await fetch(`${server.url}/graphql`)).ok || child.exitCode !== null, 60_000, () => output);
+  if (child.exitCode !== null) {
+    await server.stop();
+    // Another process took the port between the check and the start: once more, on another.
+    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, attempt + 1);
+    throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
+  }
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
 }
@@ -1320,6 +1354,7 @@ afterAll(async () => {
   for (const server of [...running]) await server.stop();
   rmSync(join(root, ADDED), { recursive: true, force: true });
   rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
+  for (const file of Object.keys(CACHE_COMPONENTS_ROUTES)) rmSync(join(root, file), { force: true });
   rmSync(join(root, UNCHECKED), { recursive: true, force: true });
   rmSync(join(root, ISLAND), { recursive: true, force: true });
   restoreTsconfig();
@@ -1457,6 +1492,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       click(page, '#sign-out');
       await until(() => $(page, '#signed-out') !== null, 10_000, () => page.virtualConsolePrinter.readAsString());
       expect(visibleText(page)).not.toContain('alice');
+      // Nor in the document's text: the HTML pass's script removed itself once it ran.
+      expect(page.mainFrame.document.documentElement.outerHTML).not.toContain('alice');
       // Signing in as bob without a navigation: bob's client asks, once, as bob; nothing of alice comes back.
       click(page, '#sign-in');
       await until(() => text(page, '#member') === 'bob', 10_000, () => `${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
@@ -1729,7 +1766,50 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   });
 });
 
+describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
+  it("a signed-in visitor's hole in a prerendered shell asks once per visit, as the visitor; the shell asks nothing", async () => {
+    const distDir = `.next-e2e-cc-build-${bundler}`;
+    const output = await build(bundler, distDir);
+    // Prerendered with a hole (partial prerendering), and nothing refused while it was.
+    expect(output).toMatch(/[◐].*\/e2e\/member-hole/);
+    expect(output).not.toMatch(/nogql:/);
+    const server = await serve('start', bundler, distDir);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(html, member).toContain('id="shell"');
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
+  it("with Cache Components, a signed-in visitor's hole asks once, as the visitor: the development validation's HTML passes of the page ask nothing, and nothing is refused as seen in two requests", async () => {
+    const server = await serve('dev', bundler, `.next-e2e-cc-dev-${bundler}`);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-hole`, { headers: { cookie: `member=${member}` } })).text();
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        // Next.js validates the page after the response, rendering its HTML again from the
+        // request's payload (\`validation-client\`, \`prerender-client\`): those asked a second
+        // and third time, anonymously.
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {

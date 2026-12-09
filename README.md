@@ -2810,7 +2810,8 @@ export const getServiceApi = cache(() =>
   promise that the api fetches the same for every visitor; in development nogql reports,
   as an error once per url, what it can see of a broken one: `fetchOptions` given as a
   function that returns other options from one request to the next, and the api made
-  again with other options. What else the options vary by (a `fetch` of your own reading
+  again with options it had before after others (per request, with each visitor's; a hot
+  reload makes it again with new options, which is not said). What else the options vary by (a `fetch` of your own reading
   the request) it cannot see.
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
@@ -2864,7 +2865,7 @@ With Cache Components (`cacheComponents: true`, Next.js 16):
 | A definition fetched in a `'use cache'` function, `<Hydrate>` outside it | Not sent: the function runs in a cache scope of its own, where `cache()` makes another api. A client component reading it asks again: in the HTML pass, which Cache Components only allow inside `<Suspense>` (else the build stops), and in the browser. |
 | A `'use cache'` component that fetches and renders its own `<Hydrate>` | Sent with the cached output: the built HTML holds the data, the browser asks nothing. |
 | Two `<Hydrate>`s with two apis | Each sends its own; the browser asks nothing. |
-| The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor. |
+| The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor, asking once. In `next dev`, Next.js renders each page's HTML again after the response to validate it; that pass asks nothing (no visitor is there). |
 | A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
 
 ## Fragment arguments

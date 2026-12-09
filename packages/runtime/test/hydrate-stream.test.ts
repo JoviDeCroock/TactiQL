@@ -190,6 +190,27 @@ describe('in the browser', () => {
     return { container, root };
   };
 
+  it('a streamed script removes its element once it ran: its results are in the list, its text is not in the document', async () => {
+    const scripts = streamed['provider document cache'];
+    expect(scripts).toBeDefined();
+    // A page of its own that runs its scripts, as a browser does (the window is the scripts' global).
+    const { Window } = await import('happy-dom');
+    const page = new Window({ url: 'http://localhost/', settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    try {
+      const element = page.document.createElement('script');
+      element.textContent = scripts![0]!;
+      page.document.body.appendChild(element);
+      // The scripts' global (symbol-keyed members are not mirrored onto the Window object).
+      const list = (page as unknown as { eval(code: string): unknown }).eval('globalThis[Symbol.for("nogql.streamed")]') as { results: Record<string, unknown> }[] | undefined;
+      expect(list).toHaveLength(1);
+      expect(JSON.stringify(list![0]!.results)).toContain('t1');
+      expect(element.isConnected).toBe(false);
+      expect(page.document.documentElement.outerHTML).not.toContain('t1');
+    } finally {
+      await page.happyDOM.close();
+    }
+  });
+
   it.each(caches)('a Provider client under <Hydrate> reads what the server streamed for the boundary, without asking again (%s)', async (name, cache) => {
     const scripts = streamed[`provider ${name}`];
     expect(scripts).toBeDefined();
