@@ -12,15 +12,22 @@ import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import {
   assign,
   assignedQuery,
+  assigneeContactQuery,
+  assignWithContact,
+  assignWithManager,
+  contactQuery,
+  managerQuery,
+  openTicketQuery,
   assignNamed,
   closeAll,
   helpdeskServer,
   markRead,
   noteQuery,
-  openTicketQuery,
   setStatus,
   setStatusOptimistic,
   setStatusPayload,
+  switchContact,
+  switchContactOptimistic,
   ticketQuery,
   ticketQueryUnlisted,
   ticketsQuery,
@@ -72,9 +79,22 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     seen.queries.set(label, query);
     return h('p', null, `${label}: ${describeTicket(query.ticket as Shown)};`);
   }
+  type Contact = { __typename: 'Person'; name: string } | { __typename: 'Company'; name: string; domain: string } | null;
+  /** A contact as its query selects it: a company's domain only on a company (the development guard throws on a field not selected). */
+  const describeContact = (contact: Contact) => (!contact ? 'none' : contact.__typename === 'Company' ? `${contact.name} ${contact.domain}` : contact.name);
+  /** A ticket's contact (`contactQuery`), or its assignee's (`assigneeContactQuery`). */
+  function ContactOf({ artifact, id }: { artifact: OperationArtifact; id: string }) {
+    const ticket = startQuery(artifact, { id, run }).ticket as { contact?: Contact; assignee?: { name: string; contact: Contact } };
+    if ('assignee' in ticket) return h('p', null, `assignee: ${ticket.assignee!.name} ${describeContact(ticket.assignee!.contact)};`);
+    return h('p', null, `contact: ${describeContact(ticket.contact!)};`);
+  }
   function Open() {
     const ticket = startQuery(openTicketQuery, { id: 't1', run }).openTicket as Shown | null;
     return h('p', null, `open: ${ticket ? describeTicket(ticket) : 'not found'};`);
+  }
+  function Managed() {
+    const ticket = startQuery(managerQuery, { id: 't1', run }).ticket as { assignee: { name: string; manager: { name: string } | null } };
+    return h('p', null, `managed: ${ticket.assignee.name} / ${ticket.assignee.manager?.name ?? '-'};`);
   }
   function Tickets() {
     const tickets = startQuery(ticketsQuery, { run }).tickets as Shown[];
@@ -342,6 +362,76 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(sent(log)).toEqual(['mutation setStatus']);
     expect(mutationOf(log).skipped).toBeUndefined();
   });
+  it('asks again where the result moves a union link to a member of another type, and shows the former one until the answer', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(ContactOf, { key: 'a', artifact: contactQuery, id: 't1' }));
+    await shown('contact: Lin;');
+    const held = gate();
+    server.hold = (request) => (request.operation === 'ContactQuery' ? held.promise : undefined);
+    log.clear();
+    // The result has the company's id and name; the query reads its domain too, selected only on a Company.
+    await seen.mutate(switchContact, 'switchContact', { id: 't1', to: 'co1' });
+    await until(() => expect(server.after('ContactQuery')).toHaveLength(1));
+    await settle();
+    // Until the answer: the person, never a company without its domain.
+    expect(text()).toBe('contact: Lin;');
+    expect(queried(log)!.cause?.rule).toBe('Ticket.contact changed');
+    expect(mutationOf(log).skipped).toBeUndefined();
+    held.release();
+    await until(() => expect(text()).toBe('contact: Acme acme.test;'));
+  });
+
+  it('asks again where a union link one object further changes member, and where a null link gets one', async () => {
+    const server = helpdeskServer();
+    const log = start(
+      server.client(),
+      h(ContactOf, { key: 'a', artifact: assigneeContactQuery, id: 't1' }),
+      h(ContactOf, { key: 'b', artifact: contactQuery, id: 't2' }),
+    );
+    await shown('assignee: Ada Lin;contact: none;');
+    const held = gate();
+    server.hold = (request) => (request.operation === 'AssigneeContactQuery' || request.operation === 'ContactQuery' ? held.promise : undefined);
+    log.clear();
+    // Grace, with her name and her company's id and name: the query reads the company's domain.
+    await seen.mutate(assignWithContact, 'assign', { id: 't1', member: 'm2' });
+    await until(() => expect(server.after('AssigneeContactQuery')).toHaveLength(1));
+    expect(queried(log)!.cause?.rule).toBe('Ticket.assignee changed');
+    // t2 had no contact: the company is set where the query had none.
+    log.clear();
+    await seen.mutate(switchContact, 'switchContact', { id: 't2', to: 'co1' });
+    await until(() => expect(server.after('ContactQuery', 2)).toHaveLength(1));
+    expect(queried(log)!.cause?.rule).toBe('Ticket.contact changed');
+    await settle();
+    expect(text()).toBe('assignee: Ada Lin;contact: none;');
+    held.release();
+    await until(() => expect(text()).toBe('assignee: Grace Acme acme.test;contact: Acme acme.test;'));
+  });
+
+  it('shows the former object until the answer where an optimistic value or the result carries the new one in part', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(ContactOf, { key: 'a', artifact: contactQuery, id: 't1' }), h(Ticket, { key: 'b', artifact: ticketQuery, id: 't2', label: 'ticket' }));
+    await shown('contact: Lin;ticket: t2 Login OPEN Grace;');
+    const mutationHeld = gate();
+    const queryHeld = gate();
+    server.hold = (request) => (request.operation === 'SwitchContactOptimistic' ? mutationHeld.promise : request.operation === 'ContactQuery' || request.operation === 'TicketQuery' ? queryHeld.promise : undefined);
+    log.clear();
+    // A company without its domain, while the server holds the answer: the person stays.
+    const done = seen.mutate(switchContactOptimistic, 'switchContact', { id: 't1', to: 'co1' }, { optimistic: { id: 't1', contact: { __typename: 'Company', id: 'co1', name: 'Acme' } } });
+    await settle();
+    expect(text()).toBe('contact: Lin;ticket: t2 Login OPEN Grace;');
+    mutationHeld.release();
+    await done;
+    await until(() => expect(server.after('ContactQuery')).toHaveLength(1));
+    // The ticket query holds t2, not the result's t1: left alone.
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' }]);
+    // `assignee { id }`: Ada by her id only, so Grace stays until the ticket's answer.
+    await seen.mutate(assign, 'assign', { id: 't2', member: 'm1' });
+    await until(() => expect(server.after('TicketQuery', 2)).toHaveLength(1));
+    await settle();
+    expect(text()).toBe('contact: Lin;ticket: t2 Login OPEN Grace;');
+    queryHeld.release();
+    await until(() => expect(text()).toBe('contact: Acme acme.test;ticket: t2 Login OPEN Ada;'));
+  });
 
   it('asks again after a mutation with refetch: false, at the next mutation that needs it: false is for that one only', async () => {
     const server = helpdeskServer();
@@ -362,7 +452,6 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(log.find((entry) => entry.operation === 'TimelineQuery')!.cause?.rule).toBe('reads Ticket.timeline');
   });
 
-
   it('asks again after a mutation whose refetch named other types, at the next mutation that needs it', async () => {
     const server = helpdeskServer();
     const log = start(server.client(), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }), h(Assigned, { key: 'b' }));
@@ -379,7 +468,21 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(server.after('TimelineQuery', 2)).toHaveLength(1);
   });
 
-
+  it('changes nothing with Graphcache after refetch: false, nor where a union link changes member', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }), h(ContactOf, { key: 'b', artifact: contactQuery, id: 't1' }));
+    await shown('timeline: t1 opened;contact: Lin;');
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'PENDING' }, { refetch: false });
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await settle();
+    // Graphcache updates the ticket and keeps the timeline it has: nothing is asked again.
+    expect(server.after('TimelineQuery')).toEqual([]);
+    expect(text()).toBe('timeline: t1 opened;contact: Lin;');
+    log.clear();
+    await seen.mutate(switchContact, 'switchContact', { id: 't1', to: 'co1' });
+    await until(() => expect(text()).toBe('timeline: t1 opened;contact: Acme acme.test;'));
+    expect(mutationOf(log).skipped).toBeUndefined();
+  });
   it('asks again a query whose root field takes the key and another argument: the object may stop matching it', async () => {
     const server = helpdeskServer();
     const log = start(server.client(), h(Open, { key: 'a' }));
@@ -392,4 +495,22 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(mutationOf(log).skipped).toBeUndefined();
   });
 
+  it('asks again where the result moves a link to an object whose own link it carries by key only, where the query had none', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Managed, { key: 'a' }));
+    await shown('managed: Ada / -;');
+    const held = gate();
+    server.hold = (request) => (request.operation === 'ManagerQuery' ? held.promise : undefined);
+    log.clear();
+    // Grace with her name, and her manager Pat by his id: the query reads the manager's name.
+    await seen.mutate(assignWithManager, 'assign', { id: 't1', member: 'm2' });
+    await until(() => expect(server.after('ManagerQuery')).toHaveLength(1));
+    expect(queried(log)!.cause?.rule).toBe('Ticket.assignee changed');
+    expect(mutationOf(log).skipped).toBeUndefined();
+    await settle();
+    // Until the answer: Ada, never Grace with a manager without a name.
+    expect(text()).toBe('managed: Ada / -;');
+    held.release();
+    await until(() => expect(text()).toBe('managed: Grace / Pat;'));
+  });
 }

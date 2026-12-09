@@ -1417,9 +1417,13 @@ updates them.
   only where the patch cannot be the whole answer: the query has a list of a type in the
   result, or a link to it from an object it is not reached through by key (`list of Todo`,
   `link to User from Todo`), even when that list came back empty and so had no `Todo` in it
-  to go by; or it holds an object of the result and reads a field of it the result does
-  not carry, or one with arguments; or the result moves a link the query follows to an
-  object the query has fewer fields of. The compiler writes, per query, where it can hold
+  to go by, or a root field that takes its key and another argument, which can stop
+  matching it (`todo(id:, status:)`: `todo(status:) may stop matching`); or it holds an
+  object of the result and reads a field of it the result does not carry, or one with
+  arguments; or the result moves a link the query follows to another object, or to none,
+  and does not carry every field the query reads there, at every level below, or the new
+  object is of another type of a union or interface (until the answer, the screen keeps
+  the former object: never one without a field the query selects). The compiler writes, per query, where it can hold
   each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
   as before. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
   type as before, and so is every query on a mutation that `insert`s or `remove`s. The

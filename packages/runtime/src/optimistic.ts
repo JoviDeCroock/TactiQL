@@ -1229,10 +1229,14 @@ function apply(
   /**
    * The overlay's object `target` with exactly the keys `template` has (the data's
    * object, or the query's shape where the data has none), if the overlay has them all.
+   * None where the data's object is of another type (a union or interface member that
+   * changes): what the query selects on the new type is not the former object's fields, so
+   * the data keeps the former object until a request brings the new one.
    */
   const build = (target: string, template: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
     const entity = merged.entities.get(target);
     if (!entity) return undefined;
+    if (typeof template.__typename === 'string' && template.__typename !== entity.typename) return undefined;
     const fields = merged.fields.get(target);
     const out: Record<string, unknown> = {};
     for (const name of Object.keys(template)) {
@@ -2321,19 +2325,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
  * as before. None at all for a result without a keyed object.
  */
 function decideViews(store: Store, artifact: OperationArtifact, data: unknown): Rule | undefined {
-  const fields = artifact.entities;
-  if (!fields) return undefined;
-  const objects = new Map<string, Entity>();
-  collectResult(data, fields, objects);
-  const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
-  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
-  const result: Result = {
-    objects,
-    unkeyed,
-    refOf: (value) => (value instanceof Ref ? value.entity : undefined),
-    keyOf: (object) => entityOf(object, keyNames),
-  };
-  if (!decidable(result)) return undefined;
+  const result = resultOf(artifact, data);
+  if (!result) return undefined;
   const verdicts = new Map<number, Verdict>();
   const unruled = new Set<number>();
   // The queries the cache would ask again: those that can contain a type of the result.
@@ -2351,6 +2344,33 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown): 
     }
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason() };
+}
+
+/** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
+function resultOf(artifact: OperationArtifact, data: unknown): Result | undefined {
+  const fields = artifact.entities;
+  if (!fields) return undefined;
+  const objects = new Map<string, Entity>();
+  collectResult(data, fields, objects);
+  const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
+  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
+  const result: Result = {
+    objects,
+    unkeyed,
+    refOf: (value) => (value instanceof Ref ? value.entity : undefined),
+    keyOf: (object) => entityOf(object, keyNames),
+  };
+  return decidable(result) ? result : undefined;
+}
+
+/**
+ * What the rule decides for one query after a mutation's result: `shown` is the query's data
+ * (its places and typenames from its artifact). Undefined where it does not decide (the
+ * query is asked as before). For tests of the rule against the patch.
+ */
+export function verdictFor(mutation: OperationArtifact, data: unknown, query: Pick<OperationArtifact, 'open' | 'reads' | 'typenames'>, shown: unknown): Verdict | undefined {
+  const result = resultOf(mutation, data);
+  return result && hasPlaces(query) ? decide(result, query, query.typenames, shown) : undefined;
 }
 
 const changes = (overlay: Overlay) => overlay.entities.size > 0 || overlay.removed.size > 0 || overlay.scoped.length > 0 || overlay.inserts.length > 0;
