@@ -756,7 +756,11 @@ export const scenarios: Scenario[] = [
   {
     name: 'a type alias in another module',
     steps: [
-      ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],
+      ['a module reads rows through RowFields from types.ts', (root) => {
+        write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n");
+        // What the dev server serves is what the entry reaches.
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './todos/Plain';");
+      }],
       ['RowFields picks status too', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'id' | 'text' | 'status'")],
     ],
   },
@@ -862,7 +866,11 @@ export const scenarios: Scenario[] = [
   {
     name: 'a type changes but no document does',
     steps: [
-      ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],
+      ['a module reads rows through RowFields from types.ts', (root) => {
+        write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n");
+        // What the dev server serves is what the entry reaches.
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './todos/Plain';");
+      }],
       ['RowFields names its fields in another order', (root) => replace(root, 'src/types.ts', "'id' | 'text'", "'text' | 'id'"), { same: true }],
       ['RowFields names note too, which the function does not read', (root) => replace(root, 'src/types.ts', "'text' | 'id'", "'text' | 'id' | 'note'"), { same: true }],
       ['constants.ts: a constant nothing reads', (root) => write(root, 'src/constants.ts', `${read(root, 'src/constants.ts')}export const UNUSED = 'x';\n`), { same: true }],
