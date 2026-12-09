@@ -203,6 +203,9 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
     const api = connect(session);
     const logA = requestLog(a.client);
     const logB = requestLog(b.client);
+    // The same, printed: each line once its reason can no longer change (the mutation's refetch is attributed after it was seen).
+    const printedA: string[] = [];
+    const printA = requestLog(a.client, (line) => printedA.push(line));
     const limit = signal(2);
     const list = api.live(todos, limit);
     const heard: string[] = [];
@@ -229,8 +232,14 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
     expect(logA.find((entry) => entry.reason === 'arguments')?.cause).toEqual({ name: 'session_todosQuery', variables: ['limit'] });
     // The new account's first request says why: the client changed.
     expect(sent(logB)).toEqual(['query session_todosQuery (client)']);
+    // Printed and kept agree, line for line.
+    // The first read of the cache is the mount's, marked as a component's is.
+    expect(logA.lines()[0]).toBe('query session_todosQuery (mount) [cache]');
+    expect(printedA).toEqual(logA.map(lineOf));
+    expect(printedA).toContain('query session_todosQuery (mutation: renameTodo) after 5');
     logA.stop();
     logB.stop();
+    printA.stop();
   });
 
   it('the request log tells why api.watch asked the next client', async () => {
