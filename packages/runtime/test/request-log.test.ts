@@ -63,6 +63,23 @@ describe('requestLog()', () => {
   });
 
   describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+    it("marks a cache-and-network call's cache hit as cache, and the request it asks again as network (QA round 7, finding 7)", async () => {
+      let requests = 0;
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        fetch: async () => Response.json({ data: { viewer: { __typename: 'User', id: '1', name: `answer ${++requests}` } } }),
+      });
+      const api = connect(client);
+      expect(await api.fetch(viewer)).toEqual({ __typename: 'User', id: '1', name: 'answer 1' });
+      const log = requestLog(client);
+      expect(await api.fetch(viewer, { requestPolicy: 'cache-and-network' })).toEqual({ __typename: 'User', id: '1', name: 'answer 2' });
+      expect(requests).toBe(2);
+      await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['call', 'cache'], ['stale', 'network']]));
+      expect(log[1]).toMatchObject({ cause: { name: 'cache-and-network' }, after: log[0]!.id });
+      log.stop();
+    });
+
     it('marks a response with neither data nor errors as failed: a call, a mounted query, a mutation', async () => {
       let requests = 0;
       const client = new Client({

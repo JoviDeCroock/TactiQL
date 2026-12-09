@@ -330,8 +330,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     },
     result(result) {
       const tag = tagOf(result.operation);
-      if (!tag || result.stale || cleared.has(tag.id)) return;
-      const outcome = outcomeOf(result);
+      // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
+      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one.
+      const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
+      if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
+      const outcome = cached ? 'cache' : outcomeOf(result);
       const entry = byId.get(tag.id);
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
