@@ -1274,6 +1274,8 @@ export class Compiler implements AnalysisHost {
         if (TEST_FILE.test(file)) importers.add(file);
         return compiler.testOnly(file);
       },
+      // The fix that turns signals on edits the config file, which every module depends on.
+      signalsFix: () => compiler.signalsFix(),
     };
     /** Functions handed on: what their modules' analyses say of them. */
     const passed = (found: Passed): Passed => {
