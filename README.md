@@ -213,7 +213,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | --- | --- | --- |
 | Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
 | Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
-| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
@@ -1444,7 +1444,10 @@ updates them.
   object is of another type of a union or interface (until the answer, the screen keeps
   the former object: never one without a field the query selects). The compiler writes, per query, where it can hold
   each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
-  as before. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
+  as before. For example, if a toggle returns just the displayed todo's ID, a detail
+  reading `todo.status` refetches. This also applies when the mutation returns the todo
+  inside a list or an unkeyed payload. A nested link such as `todo.author { id }`
+  identifies the author and can update the link. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
   type as before, and so is every query on a mutation that `insert`s or `remove`s. The
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
