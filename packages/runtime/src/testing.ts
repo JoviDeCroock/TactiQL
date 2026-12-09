@@ -338,7 +338,24 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!entry) {
         if (!early.has(tag.id)) early.set(tag.id, outcome);
       } else if (!entry.outcome || entry.outcome === 'cancelled') {
-        entry.outcome = outcome;
+        // The cache's own ask of a key whose request was on its way (see `RequestTag.reasked`):
+        // that request is the one the network answered; this one got what the cache wrote.
+        const sent = outcome === 'network' && tag.reasked ? waitingFor(result.operation.key, entry.id) : undefined;
+        // The cache's earlier asks of the key that heard nothing: this, the newest, took their place.
+        if (tag.reasked) {
+          for (const earlier of byId.values()) {
+            if (earlier.id >= entry.id || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== result.operation.key) continue;
+            earlier.outcome = 'cache';
+            (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}answered as #${entry.id}`;
+            if (print) settle(earlier);
+          }
+        }
+        if (sent) {
+          sent.outcome = 'network';
+          entry.outcome = 'cache';
+          (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
+          if (print) settle(sent);
+        } else entry.outcome = outcome;
         if (print) settle(entry);
       }
     },
@@ -353,6 +370,14 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (after !== undefined) entry.after = after;
     },
   });
+  /** The request key of each entry of a query (or a page). */
+  const keyOf = new Map<RequestEntry, number>();
+  /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
+  const reasked = new WeakSet<RequestEntry>();
+  const asking = new WeakSet<RequestEntry>();
+  /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
+  const waitingFor = (key: number, id: number) =>
+    [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
     if (!tag || cleared.has(tag.id)) return;
@@ -379,6 +404,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       early.delete(tag.id);
     }
     byId.set(tag.id, entry);
+    if (operation.kind === 'query') keyOf.set(entry, operation.key);
+    if (tag.reasked) reasked.add(entry);
+    if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
     if (!print) log.push(entry);
     else {
       unprinted.push({ entry, ready: entry.outcome !== undefined });

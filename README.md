@@ -2413,13 +2413,15 @@ client a signal of the token and give `connect()` the signal itself; the api fol
 ```tsx
 // src/session.ts
 import { computed, signal } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange } from 'urql';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
-/** A client per token: a new account starts with an empty cache. */
+/**
+ * A client per token: a new account starts with an empty cache. Made by connect(options),
+ * so that <Hydrate> can restore what the server sent into it.
+ */
 export const session = computed(() =>
-  token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
+  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -2452,7 +2454,10 @@ export function App() {
   for the next client. A `fetch` or `query` on its way at a change rejects with an
   `AbortError`, and a subscription ends with it: its stream closes at the change, what it
   received that nobody read yet is dropped, and its next read rejects. A mutation on its way settles on its own
-  client: code after `await` may run in the next session.
+  client: code after `await` may run in the next session. A feed's `loadMore()` on its way (a
+  component's, under the Provider of the signal's value) resolves at the change, without its
+  page: the feed starts again from the new client's first page, and the old client's answer
+  is never shown.
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](#why-did-it-fetch)).
 - `connect(session.value)` at the top of a module holds the client of that moment for good
@@ -2460,7 +2465,11 @@ export function App() {
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
 - A server does not use this: a module the server runs makes a client per request
-  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
+  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
+  why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
+  restores through to the client's exchanges, which a urql `new Client` fixes when it is
+  made (under `<Hydrate>` one throws, naming this fix). Give them `{ session }` to have
+  what the server renders after a switch restored too ([Server components](#server-components)).
 
 Feeds (`startPages()`) as signals come next.
 
@@ -2581,10 +2590,20 @@ fragment Author_todo on Todo { author { id name } id }
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
   below reads and requests with the new one, and a payload the page rendered for the
-  old client is not restored into it (the next one, after a navigation, is), also when
-  the page mounts again with it (a sign-in after a sign-out, a `key` on the Provider, a
-  route the router shows again from what it kept); nor is what the server's HTML pass
-  streamed for the old client.
+  old client is not restored into it, also when the page mounts again with it (a sign-in
+  after a sign-out, a `key` on the Provider, a route the router shows again from what it
+  kept); nor is what the server's HTML pass streamed for the old client, a chunk that
+  arrives late included. A payload that first reaches the browser after the switch (a
+  navigation the old account started, or the new one's) cannot show whose it is: it is
+  not restored, and its readers ask the new client (in development, a note says so once).
+  To have it restored, give `connect({ session })` the same opaque id of the signed-in
+  session on the server and in the browser (a random id kept with the session, never a
+  credential nor derived from one): a payload and a script name it, and only a client of
+  that session restores them, after a switch, from the back/forward cache or from what the
+  router kept. Without it, a switch is seen while a `<Hydrate>` of the old client is
+  mounted, or through `connect(signal)`; a plain Provider that changes while no
+  `<Hydrate>` is mounted (a sign-out page between) is not seen, and a route the router
+  prefetched for the old account would be restored into the new one: give `session` then.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
@@ -2724,7 +2743,7 @@ export const getServiceApi = cache(() =>
   for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
   process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
-  `<Hydrate>` uses, in the HTML pass too, so the visitor's options reach the HTML pass
+  `<Hydrate>` uses (made by `connect(options)`: `connect({ url }).client`), in the HTML pass too, so the visitor's options reach the HTML pass
   only where no Provider is rendered there.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is
