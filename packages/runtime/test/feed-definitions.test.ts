@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -131,6 +132,8 @@ async function compile(backend: BackendName) {
     code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
   }
   const documents = compiler.check().operations.map((operation) => operation.document ?? '');
+  // What `nogql print --fixture Feed` prints for the screen.
+  const fixture = screenFixtureOf(compiler, 'Feed', { files: [join(root, 'src', 'Feed.tsx')] })?.code;
   compiler.close();
   /** The modules for a view library, written where the test imports them from. */
   const write = (view: 'react' | 'preact') => {
@@ -143,7 +146,7 @@ async function compile(backend: BackendName) {
     }
     return async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
   };
-  return { diagnostics, documents, write };
+  return { diagnostics, documents, fixture, write };
 }
 
 interface Todo {
@@ -337,6 +340,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
       const screen = await mount(api.client, (h) => h(Feed as never, { status: 'OPEN', id: 'open' }));
       await until(() => expect(screen.text()).toBe('t1t3more'));
       expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'OPEN' }]);
+      await screen.unmount();
+    });
+
+    it('renders on the mockClient() fixture nogql print --fixture prints for it', async () => {
+      const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
+      expect(built.fixture).toContain('todoPages');
+      const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
+      const client = new Function('mockClient', `return ${built.fixture};`)((fixture: object) => mockClientOf(table, fixture as never));
+      const screen = await mount(client, (h) => h(Feed as never, { status: null, id: 'all' }));
+      await until(() => expect(screen.text()).toBe('text'));
       await screen.unmount();
     });
 
