@@ -104,7 +104,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
   seen.add(helper);
   return readFileSync(file(`${helper}.ts`), 'utf8')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
-    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
+    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen))
+    .replace(/import\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
 
 /**
@@ -296,6 +297,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
+        // (A module imported for what it does, `import './patch'`, too.)
+        .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
@@ -937,6 +940,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(Object.values(documents('testOnlyRenderers.ts')).join('\n')).not.toMatch(/\bauthor\b/);
     expect((await run('testOnlyRenderers.ts', 'TestOnly', true)).value).toEqual([false]);
     expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
+  });
+
+  it('runs what a prototype set or a method replaced after the value is made puts there, or names the statement', async () => {
+    // Object.setPrototypeOf, Reflect.setPrototypeOf, __proto__, Object.create, Object.defineProperty(ies), Object.assign onto
+    // it, X.prototype.m = f in this module and another, r.m = f, through an alias (was: the class's method, no diagnostic,
+    // the guard threw at what the new one reads).
+    expect(compile('prototypeWrites.ts').diagnostics).toEqual([]);
+    const names = exported('prototypeWrites.ts');
+    expect(names).toHaveLength(12);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('prototypeWrites.ts', name)).value;
+    expect(Object.values(values).every((value) => value !== undefined)).toBe(true);
+    expect(values.SetPrototype).toBe(false);
+    expect(values.PrototypeObject).toBe((await run('prototypeWrites.ts', 'PrototypeObject')).value);
+    // A prototype the compiler does not follow, a getter: NOGQL1055 naming the statement, and the advice compiles and runs.
+    expect(compile('prototypeWriteErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^14:10 NOGQL1055 .*"Object\.setPrototypeOf\(r, proto\)" sets the prototype of a value it may be called on/),
+      expect.stringMatching(/^20:10 NOGQL1055 .*"Object\.defineProperty\(r, 'render', \{ get: .*" writes "render"/),
+    ]);
+    expect(compile('prototypeWriteAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('prototypeWriteAdvice.ts', 'DeclaredInClass')).value).toBe(false);
+    expect((await run('prototypeWriteAdvice.ts', 'CalledByName')).value).toBeDefined();
   });
 
   it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {

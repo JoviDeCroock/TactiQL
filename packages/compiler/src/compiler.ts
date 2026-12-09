@@ -390,6 +390,8 @@ export class Compiler implements AnalysisHost {
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
+  /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
+  readonly writesByType = new Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>();
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
@@ -503,6 +505,7 @@ export class Compiler implements AnalysisHost {
     this.listWriters.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
+    this.writesByType.clear();
     this.testFiles.clear();
     this.exportTables.clear();
     // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
@@ -1556,8 +1559,11 @@ export class Compiler implements AnalysisHost {
     const cached = this.memberIndex.get(name);
     if (cached) return cached;
     const members: Member[] = [];
-    // Every module that mentions the name, in a stable order.
-    for (const file of [...this.callerIndex().filesWith(name)].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
+    // Every module that mentions the name, in a stable order. (A prototype set and a write of a name
+    // the compiler cannot tell are indexed under names no code spells: the built-ins that make them.)
+    const words = name === '__proto__' ? ['__proto__', 'setPrototypeOf'] : name === '\0any' ? ['defineProperty', 'defineProperties', 'assign'] : [name];
+    const files = new Set(words.flatMap((word) => [...this.callerIndex().filesWith(word)]));
+    for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
     this.memberIndex.set(name, members);
     return members;
   }
