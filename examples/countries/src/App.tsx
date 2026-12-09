@@ -41,11 +41,9 @@ export function App() {
         <Suspense fallback={<p>Loading…</p>}>
           <Countries continent={continent} search={search} onSelect={setSelected} />
         </Suspense>
-        {selected && (
-          <Suspense fallback={<p>Loading {selected}…</p>}>
-            <CountryDetails code={selected} />
-          </Suspense>
-        )}
+        <Suspense fallback={<p>Loading {selected}…</p>}>
+          <CountryDetails code={selected} />
+        </Suspense>
       </div>
     </main>
   );

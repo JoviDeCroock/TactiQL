@@ -2,7 +2,8 @@
  * The screen on the fixture client, no network: the fixture began as what
  * `nogql print --fixture App` prints and was trimmed by hand (two continents, three
  * countries, `countries` a function of its filter as the API's is). requestLog(client) says
- * what choosing a continent and typing a search send, and why.
+ * what choosing a continent and typing a search send, and why; with no country picked, the
+ * details pane sends nothing.
  */
 import { Provider } from '@nogql/runtime/react';
 import { lineOf, requestLog } from '@nogql/runtime/testing';
@@ -24,6 +25,7 @@ const fixture = {
     countries: ({ filter }) => all
       .filter((country) => country.continent === filter?.continent?.eq && new RegExp(filter.name?.regex ?? '').test(country.name))
       .map(({ code, name }) => ({ code, name, emoji: code })),
+    country: ({ code }) => ({ name: all.find((country) => country.code === code)!.name, emoji: code, native: code, capital: 'Brussels', currencies: ['EUR'], languages: [{ name: 'Dutch' }], phone: '32' }),
   },
 } satisfies ClientFixture;
 
@@ -64,5 +66,23 @@ it('lists the countries of a continent, and asks again only for what changed', a
   await act(async () => type(container.querySelector('input')!, 'bel'));
   await until(() => text().includes('Belgium') && !text().includes('Fiji'));
   expect(sent().map((entry) => entry.variables).at(-1)).toEqual({ continent: 'EU', namePattern: '^Bel' });
+  log.stop();
+});
+
+it('sends no details query while no country is picked, and asks for one when picked', async () => {
+  const client = mockClient(fixture);
+  const log = requestLog(client);
+  const container = document.createElement('div');
+  await act(async () => createRoot(container).render(<Provider value={client}><Suspense fallback="loading"><App /></Suspense></Provider>));
+  const text = () => container.textContent ?? '';
+  await until(() => text().includes('Belarus'));
+  // The pane is on screen, its query not sent: its only root field is under `code ? ... : null`.
+  expect(text()).toContain('Pick a country.');
+  expect(log.sent.filter((line) => line.includes('CountryDetailsQuery'))).toEqual([]);
+
+  await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'BE Belgium')!.click());
+  await until(() => text().includes('Brussels'));
+  // Turning the condition on is the query's first load.
+  expect(log.sent).toEqual(['query App_ContinentsQuery (mount)', 'query useCountriesQuery (mount)', 'query CountryDetailsQuery (mount)']);
   log.stop();
 });
