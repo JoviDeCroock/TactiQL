@@ -1,6 +1,8 @@
 import { Suspense, useState } from 'react';
-import { QueryBoundary } from './graphql';
+import { useClient } from 'urql';
+import { connect, QueryBoundary } from './graphql';
 import { AllTodos } from './AllTodos';
+import { allTodos } from './feeds';
 import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
@@ -10,6 +12,8 @@ export function App() {
   const [limit, setLimit] = useState(3);
   const [showComments, setShowComments] = useState(false);
   const [text, setText] = useState('a');
+  const [showAll, setShowAll] = useState(false);
+  const api = connect(useClient());
 
   return (
     <QueryBoundary
@@ -45,9 +49,16 @@ export function App() {
         </Suspense>
 
         <h2>All todos</h2>
-        <Suspense fallback={<p>Loading…</p>}>
-          <AllTodos />
-        </Suspense>
+        {showAll ? (
+          <Suspense fallback={<p>Loading…</p>}>
+            <AllTodos />
+          </Suspense>
+        ) : (
+          // The intent to open it starts its first page: the click usually finds it loaded.
+          <button onMouseEnter={() => void api.preload(allTodos)} onFocus={() => void api.preload(allTodos)} onClick={() => setShowAll(true)}>
+            Show all todos
+          </button>
+        )}
       </main>
     </QueryBoundary>
   );

@@ -129,8 +129,8 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   // One tick: both loaded pages again, each tagged as the poll's.
   expect(screen.log.filter((entry) => entry.outcome === 'network').map((entry) => [lineOf(entry).replace(/ after \d+$/, ''), entry.variables.after])).toEqual([
-    ['page AllTodos_feedPagesQuery (refetch: poll)', null],
-    ['page AllTodos_feedPagesQuery (refetch: poll)', 't2'],
+    ['page feeds_allTodosPagesQuery (refetch: poll)', null],
+    ['page feeds_allTodosPagesQuery (refetch: poll)', 't2'],
   ]);
   expect(screen.container.textContent).toContain('Write the compiler again');
   screen.log.stop();
@@ -158,11 +158,11 @@ it('a poll that fails shows one Retry, which refreshes at once; the poll goes on
   await act(() => vi.advanceTimersByTimeAsync(50));
   expect(screen.container.textContent).toContain('Write the compiler again');
   expect(screen.container.querySelector('[role=alert]')).toBeNull();
-  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page AllTodos_feedPagesQuery (refetch: retry)']);
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page feeds_allTodosPagesQuery (refetch: retry)']);
   // The next tick comes at its time, once.
   screen.log.clear();
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page AllTodos_feedPagesQuery (refetch: poll)']);
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page feeds_allTodosPagesQuery (refetch: poll)']);
   screen.log.stop();
   await screen.unmount();
 });

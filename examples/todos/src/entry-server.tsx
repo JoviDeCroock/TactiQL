@@ -2,6 +2,7 @@ import { Provider } from '@nogql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { App } from './App';
 import { createClient } from './client';
+import { allTexts } from './report';
 
 export { requests, setPersistedOperations } from './server';
 
@@ -13,4 +14,9 @@ export async function render(): Promise<string> {
     </Provider>,
   );
   return new Response(prelude).text();
+}
+
+/** Every todo's text, read on the server page by page (`api.pages()`). */
+export async function report(): Promise<string> {
+  return (await allTexts(createClient())).join(' | ');
 }

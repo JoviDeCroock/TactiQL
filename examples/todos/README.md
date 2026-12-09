@@ -22,9 +22,13 @@ public-API examples: this is where mutations are.
    [value between two literals](src/TodoItem.tsx#L23): each arm is checked alone, the one the
    call has shows. It reads the viewer from the context, so the viewer's `id` is in the query of
    the component that provides it.
-3. [`src/AllTodos.tsx`](src/AllTodos.tsx#L10-L36): a feed by cursor that
-   [polls](src/AllTodos.tsx#L14) every 30 seconds, asking for each loaded page again, and shows
-   [`feed.error`](src/AllTodos.tsx#L27) with "Load more" and "Refresh all" to ask again.
+3. [`src/feeds.ts`](src/feeds.ts#L8-L11): a feed by cursor defined at module level
+   (`definePages`), read in three places as one operation. [`AllTodos`](src/AllTodos.tsx#L11-L38)
+   shows it and [polls](src/AllTodos.tsx#L12) every 30 seconds, asking for each loaded page
+   again, with [`feed.error`](src/AllTodos.tsx#L24-L28) and "Retry"; the App
+   [preloads its first page](src/App.tsx#L58) when "Show all todos" is hovered or focused, so the
+   click shows it at once; and [`report.ts`](src/report.ts#L9-L13) reads every page with
+   `api.pages()` on the server ([`entry-server.tsx`](src/entry-server.tsx)).
 
 The main screen's query, from the list, the row, the avatar and both context readers:
 
@@ -93,13 +97,13 @@ The row's `todo.author.id === viewer?.id` reads from two places, a fragment and 
 ```text
 src/TodoItem.tsx:28:13: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
-  in query AllTodos_feedPagesQuery via TodoItem_todo: data.todoPages_adc87858.edges.node.author
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
 
 src/TodoItem.tsx:28:20: todo.author.id
   selects User.id in fragment TodoItem_todo (src/TodoItem.tsx) at author.id
-  in query AllTodos_feedPagesQuery via TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author.id
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author.id
 
@@ -130,7 +134,8 @@ pnpm --filter nogql-example-todos test     # the screens on the fixture client
   shows at once and the list is asked again after it; the toggle shows its arm; a poll tick asks
   for both loaded pages again (`refetch: poll`).
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, rendered on the
-  server and used in happy-dom, with and without persisted operations.
+  server and used in happy-dom, with and without persisted operations; the hover's preload
+  (one first page, no fallback on the click) and the server's `api.pages()` loop.
 - [`test/fixtures.test.ts`](test/fixtures.test.ts) and
   [`test/screen-fixtures.test.ts`](test/screen-fixtures.test.ts): what `nogql print --fixture`
   prints, pasted as it is, renders every screen.

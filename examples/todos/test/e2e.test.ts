@@ -133,10 +133,10 @@ describe('example app, compiled by the vite plugin', () => {
     expect(viewer.query).not.toContain('fragment Header_useViewer');
     expect(viewer.query).toMatch(/viewer \{[^}]*\bname\b/);
 
-    // The first page of every todo, and the button for the next.
-    expect(html).toMatch(/<h2>All todos<\/h2><!--\$--><section><ul>(<li>.*?<\/li>){2}<\/ul><button>Load more<\/button>/);
+    // Every todo shows on request: the server renders the button that preloads them.
+    expect(html).toContain('<h2>All todos</h2><button>Show all todos</button>');
 
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(3);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
@@ -145,12 +145,11 @@ describe('example app, compiled by the vite plugin', () => {
       'mutation TodoList_deleteTodoMutation',
       'mutation TodoList_markDoneMutation',
       'mutation TodoList_onSubmit_addTodoMutation',
-      'query AllTodos_feedPagesQuery',
       'query SearchQuery',
       'query TodoDetails_AuthorTodos_feedPagesQuery',
       'query TodoListQuery',
       'query details_todoDetailsQuery',
-      'query report_allTexts_pageQuery',
+      'query feeds_allTodosPagesQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
       'subscription LatestTodo_todoAddedSubscription2',
@@ -186,9 +185,13 @@ describe('example app, compiled by the vite plugin', () => {
     const [toggled] = find(requests, documents.manifest, 'mutation TodoItem_toggleTodoMutation');
     expect(toggled!.variables).toEqual({ id: 't1' });
 
+    // Hovering "Show all todos" preloaded the feed's first page: the click showed it
+    // without a fallback or a second request.
+    expect(result.allFallback).toBe('false');
+    expect(result.allFirstPages).toBe('1');
     // startPages(): the next page is requested after the cursor of the last one.
     expect(result.paged.match(/<li>/g)).toHaveLength(4);
-    const pages = find(requests, documents.manifest, 'query AllTodos_feedPagesQuery').map((request) => request.variables);
+    const pages = find(requests, documents.manifest, 'query feeds_allTodosPagesQuery').map((request) => request.variables);
     expect(pages).toContainEqual({ after: null });
     expect(pages).toContainEqual({ after: 't2' });
     // refetch() fetched what changed on the server, without showing a fallback.
@@ -209,8 +212,6 @@ describe('example app, compiled by the vite plugin', () => {
     const detailsQuery = find(requests, documents.manifest, 'query details_todoDetailsQuery')[0]!;
     expect(detailsQuery.variables).toEqual({ id: 't3' });
     expect(result.refreshed).toContain('Wire up urql, twice');
-    expect(result.refreshedAll).toContain('Wire up urql, twice');
-    expect(result.refreshedAll.match(/<li>/g)).toHaveLength(4);
     expect(result.fallback).toBe('false');
 
     // insert: the new todo showed on top of the list while the server's answer was held
@@ -226,9 +227,15 @@ describe('example app, compiled by the vite plugin', () => {
     expect(result.deleted).toContain('Signed in as Ada, 3 todos');
     expect(result.deleted).toContain('Write the compiler');
     expect(result.deletedItems).not.toContain('Try mutations');
-    // api.query in a loop (src/report.ts): every page, each after the cursor of the one before.
-    expect(result.report).toBe('Write the compiler | Wire up urql, twice | Ship persisted operations | Delete the .graphql files | Take a nap');
-    expect(requests.filter((request) => /query report_/.test(request.query ?? '')).map((request) => request.variables)).toEqual([{ after: null }, { after: 't2' }, { after: 't4' }]);
+  });
+
+  it('reads every page of the feed definition on the server', () => {
+    // api.pages() in a loop (src/report.ts, run by the server entry): every page, each after
+    // the cursor of the one before, with what the loop reads.
+    const { result, requests } = run<string>(documents, 'entry-server', 'report');
+    expect(result).toBe('Write the compiler | Wire up urql | Ship persisted operations | Delete the .graphql files | Take a nap');
+    expect(requests.map((request) => request.variables)).toEqual([{ after: null }, { after: 't2' }, { after: 't4' }]);
+    expect(requests[0]!.query).toMatch(/^query feeds_allTodosPagesQuery/);
   });
 
   it('sends only ids when documents are stripped', async () => {
@@ -237,7 +244,7 @@ describe('example app, compiled by the vite plugin', () => {
 
     expect(html).toContain('Write the compiler');
     expect(html).toContain('User: Ada');
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(3);
     for (const request of requests) {
       expect(request.query).toBeUndefined();
       expect(persisted.manifest[request.documentId!]).toMatch(/^query /);
