@@ -319,10 +319,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
 
   const document = (name: string) => compiler.transform(source('queries.ts'))!.operations.find((operation) => operation.name === name)!.document;
 
-  it('reports a live query kept in a class field where it is kept, and nothing else', () => {
+  it('reports a live query, or its data signal, kept in a class field where it is kept, once, and not the reads through the field', () => {
     expect(compiler.check().diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      'src/classField.ts:7:12 NOGQL1001',
       'src/classField.ts:5:10 NOGQL1148',
+      'src/classField.ts:13:10 NOGQL1148',
     ]);
   });
 

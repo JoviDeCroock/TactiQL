@@ -13636,7 +13636,8 @@ export class ModuleAnalysis {
   private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void {
     const at = lost ?? this.lossIn(node);
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
-    if (why === REPORTED) return;
+    // Read through a class field that holds a live query: NOGQL1148 at the field says why, once.
+    if (why === REPORTED || this.throughLiveField(node)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
@@ -13645,6 +13646,37 @@ export class ModuleAnalysis {
       const chosen = this.chosenFunctionOf(node)?.conditional;
       this.untracedOrigins.set(this.diagnostics[count]!, chosen ? `chosen:${chosen.getStart(this.sourceFile)}:${chosen.end}` : this.originOf(node));
     }
+  }
+
+  /**
+   * Whether a read starts at `this.field` (`this.todo.data.value`) where the class field holds
+   * a live query or one of its signals (`todo = current`): NOGQL1148 is reported at the field.
+   */
+  private throughLiveField(node: Ast.Node): boolean {
+    const k = this.kind;
+    let inner = this.skipOuter(node);
+    let field: Ast.Node | undefined;
+    while (inner.kind === k.PropertyAccessExpression || inner.kind === k.ElementAccessExpression || inner.kind === k.CallExpression) {
+      const expression = this.skipOuter((inner as Ast.PropertyAccessExpression).expression);
+      if (expression.kind === k.ThisKeyword) {
+        field = inner.kind === k.PropertyAccessExpression ? (inner as Ast.PropertyAccessExpression).name : undefined;
+        break;
+      }
+      inner = expression;
+    }
+    const declaration = field && this.declarationOf(field);
+    if (declaration?.kind !== k.PropertyDeclaration) return false;
+    let held: Ast.Node | undefined = (declaration as Ast.PropertyDeclaration).initializer;
+    while (held) {
+      const inside: Ast.Node = this.skipOuter(held);
+      if (inside.kind === k.Identifier) return !!this.signalSites().get(keyOf(inside))?.live;
+      // `queries.todo`, `current.data`: the reference is the name, or what the member is read of.
+      if (inside.kind !== k.PropertyAccessExpression) return false;
+      const access = inside as Ast.PropertyAccessExpression;
+      if (this.signalSites().get(keyOf(access.name))?.live) return true;
+      held = access.expression;
+    }
+    return false;
   }
 
   /**
