@@ -2614,7 +2614,29 @@ export const getServiceApi = cache(() =>
   from: an api made in a function that reads the cookie but is given the server's own
   token is the visitor's as far as either can see.
 - **A mutation as the member** is a server action whose api is made the same way:
-  `await getApi()` there reads the action's request's cookie.
+  `await getApi()` there reads the action's request's cookie. Followed by
+  `revalidatePath()`, the page's server components run again, and client components
+  reading what they preloaded show the new data without a request of their own. A route
+  handler and `generateMetadata` make the visitor's api the same way.
+- **A session the API refuses (401).** A server component's `await api.fetch(...)`
+  rejects with urql's `CombinedError`, whose `response.status` is 401. Send the visitor to
+  sign in from one place, a helper every server fetch as the member goes through
+  (`redirect()` must be called outside urql, so not from a `fetch` option):
+
+  ```ts
+  async function asMember<T>(run: (api: Api) => Promise<T>): Promise<T> {
+    try {
+      return await run(await getApi());
+    } catch (error) {
+      if ((error as CombinedError).response?.status === 401) redirect('/login');
+      throw error;
+    }
+  }
+  const viewer = await asMember((api) => api.fetch(me));
+  ```
+
+  A client component's query in the HTML pass that the API refuses renders its
+  `QueryBoundary` fallback, and the browser asks again with its own cookie.
 - **Signing out**: a server action deletes the cookie, then the page loads again in full
   (`window.location.assign('/login')`), so the tab's client starts again, empty, and asks
   as an anonymous visitor: until then it holds the member's results. A browser that holds
