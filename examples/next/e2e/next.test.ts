@@ -356,6 +356,80 @@ export default async function BuiltPage() {
 }
 `,
   // How many visitors' options the process holds for an HTML pass: none once responses ended.
+  // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
+  'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
+
+export const kind = (): string => currentRender()?.kind ?? 'none';
+`,
+  'kinds/static/page.tsx': `import { kind } from '../kind';
+
+export default function StaticKind() {
+  return <p id="kind">{kind()}</p>;
+}
+`,
+  'kinds/params/[kind]/page.tsx': `import { kind } from '../../kind';
+
+export const dynamicParams = false;
+export const generateStaticParams = () => [{ kind: kind() }];
+
+export default async function ParamsKind({ params }: { params: Promise<{ kind: string }> }) {
+  return <p id="kind">{(await params).kind}</p>;
+}
+`,
+  'kinds/cached/page.tsx': `import { cookies } from 'next/headers';
+import { unstable_cache } from 'next/cache';
+import { kind } from '../kind';
+
+const cachedKind = unstable_cache(async () => kind(), ['nogql-kind']);
+
+export default async function CachedKind() {
+  await cookies();
+  return <p id="kind">{await cachedKind()}</p>;
+}
+`,
+  'kinds/route/route.ts': `import { kind } from '../kind';
+
+export const dynamic = 'force-dynamic';
+
+export function GET() {
+  return Response.json(kind());
+}
+`,
+  'kinds/meta/page.tsx': `import { cookies } from 'next/headers';
+import { kind } from '../kind';
+
+export async function generateMetadata() {
+  await cookies();
+  return { title: \`kind:\${kind()}\` };
+}
+
+export default async function MetaKind() {
+  await cookies();
+  return <p id="kind">{kind()}</p>;
+}
+`,
+  'kinds/action/actions.ts': `'use server';
+import { kind } from '../kind';
+
+export async function actionKind() {
+  return kind();
+}
+`,
+  'kinds/action/Ask.tsx': `'use client';
+import { useState } from 'react';
+import { actionKind } from './actions';
+
+export function Ask() {
+  const [said, setSaid] = useState('');
+  return <button id="ask" onClick={async () => setSaid(await actionKind())}>{said || 'ask'}</button>;
+}
+`,
+  'kinds/action/page.tsx': `import { Ask } from './Ask';
+
+export default function ActionKind() {
+  return <Ask />;
+}
+`,
   'visitors/route.ts': `export const dynamic = 'force-dynamic';
 
 export function GET() {
@@ -1164,6 +1238,23 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     } finally {
       browser.defaultContext.cookieContainer.clearCookies();
     }
+  });
+
+  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page, generateStaticParams and unstable_cache are prerenders (refused); a route handler, generateMetadata and a server action are a request', async () => {
+    const html = async (path: string) => (await fetch(server.url + path)).text();
+    expect(await html('/e2e/kinds/static')).toContain('<p id="kind">prerender</p>');
+    const params = await fetch(`${server.url}/e2e/kinds/params/prerender`);
+    expect(params.status).toBe(200);
+    expect(await params.text()).toContain('<p id="kind">prerender</p>');
+    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">prerender</p>');
+    expect(await (await fetch(`${server.url}/e2e/kinds/route`)).json()).toBe('request');
+    const meta = await html('/e2e/kinds/meta');
+    expect(meta).toContain('<title>kind:request</title>');
+    expect(meta).toContain('<p id="kind">request</p>');
+    const { page } = await load(server, browser, '/e2e/kinds/action', (page) => isHydrated($(page, '#ask')));
+    click(page, '#ask');
+    await until(() => text(page, '#ask') === 'request', 10_000, () => page.virtualConsolePrinter.readAsString());
+    await page.close();
   });
 
   it('<Hydrate> waits for a preload that was not awaited: the client component reads it without a request', async () => {
