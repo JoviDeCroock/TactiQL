@@ -1,5 +1,6 @@
 import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
-import { dirname } from 'node:path';
+import { existsSync, readdirSync, type Dirent } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createUnplugin, type UnpluginBuildContext, type UnpluginContext, type UnpluginInstance } from 'unplugin';
 
 export interface NogqlUnpluginOptions extends BuildOptions {
@@ -32,11 +33,32 @@ interface WebpackLike {
   hooks: Record<'afterEmit' | 'done' | 'watchClose', { tap(name: string, fn: (...args: never[]) => void): void }>;
 }
 
-/** What an esbuild build is to this plugin. */
-interface EsbuildLike {
-  initialOptions: { absWorkingDir?: string; define?: Record<string, string> };
-  onEnd(fn: (result: { errors: unknown[] }) => void): void;
-  onDispose(fn: () => void): void;
+/** esbuild watches directory entries one level deep. Include existing subdirectories so
+ * a new reader anywhere under a tsconfig include root starts a build. A new directory
+ * changes its parent's entries, and the next build registers it too. */
+function esbuildWatchDirectories(roots: string[]): string[] {
+  const parents = new Set<string>();
+  const directories: string[] = [];
+  for (const root of roots) {
+    let existing = root;
+    while (!existsSync(existing) && existing !== dirname(existing)) existing = dirname(existing);
+    if (existing === root) directories.push(root);
+    else parents.add(existing); // A missing include root needs only its nearest parent's entries watched.
+  }
+  for (const directory of directories) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.')) directories.push(join(directory, entry.name));
+    }
+  }
+  return [...new Set([...directories, ...parents])];
 }
 
 /** What the loader of a module is to this plugin, in webpack and Rspack. */
@@ -55,7 +77,7 @@ interface OutputLike {
  * build. Generates the schema module when the build starts, compiles the project's
  * modules, fails the build on diagnostics, and writes the persisted manifest.
  */
-export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = createUnplugin((options = {}, meta) => {
+const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((options = {}, meta) => {
   const shared = options.session;
   const session = shared ?? new BuildSession(options);
   /** Ends the session, unless it is shared: its owner does. */
@@ -181,16 +203,15 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
     esbuild: {
       onLoadFilter: SOURCE,
       setup(build) {
-        const esbuild = build as unknown as EsbuildLike;
-        const { absWorkingDir, define } = esbuild.initialOptions;
+        const { absWorkingDir, define } = build.initialOptions;
         root ??= absWorkingDir;
         production ??= define?.['process.env.NODE_ENV'] === '"production"' || undefined;
         // esbuild has no asset to emit: the manifest is written as configured.
-        esbuild.onEnd((result) => {
+        build.onEnd((result) => {
           if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
         });
         // After `build()`, or when a context (watch, serve) is disposed.
-        esbuild.onDispose(close);
+        build.onDispose(close);
       },
     },
 
@@ -198,6 +219,40 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
     rspack: webpack as never,
   };
 });
+
+export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = {
+  ...bundlers,
+  esbuild(options = {}) {
+    return {
+      name: 'nogql',
+      setup(build) {
+        const session = options.session ?? new BuildSession(options);
+        const plugin = bundlers.esbuild({ ...options, session });
+        let registered = false;
+        build.onStart(() => { registered = false; });
+        if (!options.session) build.onDispose(() => session.close());
+        // unplugin supplies file dependencies but cannot return esbuild's watchDirs.
+        // Attach both lists to the first module it handles in each build. Returning a
+        // separate onLoad result would bypass the remaining loaders for that module.
+        return plugin.setup({
+          ...build,
+          onLoad(filter, load) {
+            build.onLoad(filter, async (args) => {
+              const result = await load(args);
+              if (!result || registered) return result;
+              registered = true;
+              return {
+                ...result,
+                watchFiles: [...(result.watchFiles ?? []), ...session.watchProjectFiles()],
+                watchDirs: [...(result.watchDirs ?? []), ...esbuildWatchDirectories(session.watchDirectories(true))],
+              };
+            });
+          },
+        });
+      },
+    };
+  },
+};
 
 export default nogql;
 export type { BuildOptions };

@@ -11,7 +11,7 @@ const requests: [operation: string, variables: Record<string, unknown>][] = [
   ['useCountriesQuery', { continent: 'EU', namePattern: '' }],
   ['useCountriesQuery', { continent: 'EU', namePattern: '^Bel' }],
   ['useCountriesQuery', { continent: 'OC', namePattern: '' }],
-  ['CountryDetailsQuery', { code: 'BE' }],
+  ['CountryDetailsQuery', { code: 'BE', code_2: true }],
 ];
 
 const printed = JSON.parse(execFileSync('pnpm', ['exec', 'nogql', 'print', '--json'], { encoding: 'utf8' })) as {

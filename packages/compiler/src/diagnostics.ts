@@ -134,6 +134,7 @@ export const codes = {
   pagesSourceNullable: 'NOGQL1235',
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
+  testReadsMore: 'NOGQL1320',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -901,7 +902,8 @@ const entries = {
     explanation:
       'The compiler selects the field a read names. A computed key (`todo[key]`) works when the key is a literal or is ' +
       'typed as a string literal or a union of them, and then every field it can be is selected. Any other key (a ' +
-      '`string`, a number) could read any field at runtime, and only the ones selected are in the response.',
+      '`string`, a number) could read any field at runtime, and only the ones selected are in the response. A helper that reads ' +
+      'its input by key can use scalar field names supplied by the caller. For an unbounded record, pass an object with the fields it needs.',
     recipes: [
       {
         id: 'type-key',
@@ -1841,12 +1843,11 @@ const entries = {
     ],
   },
   NOGQL1096: {
-    title: 'Schema data is serialized, or read by any key, without reading its fields',
+    title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime, which the compiler cannot see; so does code that takes the ' +
-      'data as an object any key may be read from (`row: Record<string, unknown>`, `row[column]`): when nothing else reads a ' +
+      'any value and read every field the object has at runtime. When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -2958,6 +2959,34 @@ const entries = {
         title: 'Or stop generating the options (the config)',
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\ngraphcache: false,",
+      },
+    ],
+  },
+  NOGQL1320: {
+    topic: 'testing',
+    title: 'A test reads a field the app does not fetch',
+    rule: "Read in a test only what the app reads, or start the test's own query",
+    explanation:
+      'A test module (the config\'s "tests" globs: *.test.*, test/ and the rest) that reads the data of an operation the app ' +
+      'starts, from a definition, a hook or a context, adds nothing to that operation: the document the app sends, and the ' +
+      'persisted manifest, are what the app\'s own modules read. Were it otherwise, a field a test reads would be fetched ' +
+      'for every user, and the manifest would change with the tests. A read in a test of a field the document does not ' +
+      'have, with those arguments, would be undefined; a query the test starts itself selects what the test reads, and ' +
+      'is left out of the manifest.',
+    recipes: [
+      {
+        id: 'query-in-test',
+        when: 'Only the test needs the field',
+        title: "Start a query of the test's own for it",
+        before: "const todo = await api.fetch(todoById, '1');\nexpect(todo?.done).toBe(true);",
+        after: "const done = await api.query((query) => query.todo({ id: '1' })?.done);\nexpect(done).toBe(true);",
+      },
+      {
+        id: 'read-in-app',
+        when: 'The app should show the field too',
+        title: 'Read it in the app, where the data is shown',
+        before: 'return <h1>{todo.text}</h1>;',
+        after: "return <h1>{todo.text}{todo.done ? ' ✓' : ''}</h1>;",
       },
     ],
   },

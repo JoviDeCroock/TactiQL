@@ -771,9 +771,9 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
  * another such object points at it; one holding an object without key fields, or a list
  * of objects, is not patched (only the objects inside it are).
  */
-function collectResult(data: unknown, fields: EntityFields, out: Map<string, Entity>): string | undefined {
+function collectResult(data: unknown, fields: EntityFields, out: Map<string, Entity>, direct?: Set<string>): string | undefined {
   if (Array.isArray(data)) {
-    for (const item of data) collectResult(item, fields, out);
+    for (const item of data) collectResult(item, fields, out, direct);
     return undefined;
   }
   if (!isObject(data)) return undefined;
@@ -782,6 +782,7 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
   const values = type?.keys.map((name) => data[name]);
   const keyed = !!type?.keys.length && !values!.some((value) => value === undefined || value === null);
   const key = keyed ? entityKey(typename as string, values!) : undefined;
+  if (key !== undefined) direct?.add(key);
   let entity = key === undefined ? undefined : out.get(key);
   if (key !== undefined && !entity) {
     entity = { typename: typename as string, keys: Object.fromEntries(type!.keys.map((name, index) => [name, values![index]])), fields: new Map() };
@@ -790,7 +791,9 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
   const patched = new Set(type?.fields);
   for (const [name, value] of Object.entries(data)) {
     if (name === '__typename') continue;
-    const child = collectResult(value, fields, out);
+    // Payload wrappers and lists lead to the objects returned by the mutation. A field
+    // below a keyed object leads to a relationship of that object instead.
+    const child = collectResult(value, fields, out, keyed ? undefined : direct);
     if (!entity || !patched.has(name) || type!.keys.includes(name)) continue;
     if (child !== undefined) entity.fields.set(name, new Ref(child));
     else if (value === null || !(isObject(value) || (Array.isArray(value) && value.some((item) => isObject(item) || Array.isArray(item))))) {
@@ -2399,13 +2402,15 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown): 
 /** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
 function resultOf(artifact: OperationArtifact, data: unknown): Result | undefined {
   const fields = artifact.entities;
-  if (!fields) return undefined;
+  if (!fields || !isObject(data)) return undefined;
   const objects = new Map<string, Entity>();
-  collectResult(data, fields, objects);
+  const direct = new Set<string>();
+  for (const value of Object.values(data)) collectResult(value, fields, objects, direct);
   const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
   const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
   const result: Result = {
     objects,
+    direct,
     unkeyed,
     refOf: (value) => (value instanceof Ref ? value.entity : undefined),
     keyOf: (object) => entityOf(object, keyNames),

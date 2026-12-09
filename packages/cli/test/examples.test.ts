@@ -5,7 +5,9 @@
  *   as the new text to paste);
  * - every link to a file of the example (`[App](src/App.tsx#L10-L20)`) names a file that
  *   exists, and lines it has;
- * - so does every link of the root README's Examples section, its feature index included.
+ * - so does every link of the root README's Examples section, its feature index included;
+ * - what a test pastes between `// $ nogql print --fixture <Screen>` and
+ *   `// (end of what it prints)` is what that command prints today, unchanged.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -22,6 +24,12 @@ const names = readdirSync(examples).filter((name) => existsSync(join(examples, n
 /** The commands a README pastes the output of, with that output. */
 function pasted(readme: string): { args: string[]; text: string }[] {
   return [...readme.matchAll(/<!-- \$ nogql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
+}
+
+/** The `print --fixture` outputs a test module pastes, with the command's arguments. */
+function pastedFixtures(source: string): { args: string[]; text: string }[] {
+  return [...source.matchAll(/^\/\/ \$ nogql (print --fixture [^\n]+)\n([\s\S]*?)\n\/\/ \(end of what it prints\)$/gm)]
+    .map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
 }
 
 /** Links to files, relative to the README: `path`, `path#L3`, `path#L3-L9`; not to the web, not to anchors alone. */
@@ -47,6 +55,17 @@ describe.each(names)('examples/%s/README.md', (name) => {
   const readme = readFileSync(join(root, 'README.md'), 'utf8');
 
   it('links to files and lines the example has', () => checkLinks(root, readme));
+
+  const testDir = join(root, 'test');
+  const pastes = existsSync(testDir)
+    ? readdirSync(testDir).filter((file) => /\.tsx?$/.test(file)).flatMap((file) =>
+      pastedFixtures(readFileSync(join(testDir, file), 'utf8')).map((paste) => [`${paste.args.join(' ')} (test/${file})`, paste] as const))
+    : [];
+  if (pastes.length) it.each(pastes)('a test pastes what nogql %s prints', (_command, paste) => {
+    const result = spawnSync(process.execPath, [bin, ...paste.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trimEnd()).toBe(paste.text.trimEnd());
+  });
 
   it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what nogql %s prints', (_command, block) => {
     const result = spawnSync(process.execPath, [bin, ...block.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });

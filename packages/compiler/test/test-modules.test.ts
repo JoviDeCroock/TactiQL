@@ -1,0 +1,285 @@
+/**
+ * Test modules never widen a document: what the app fetches is what the app reads. A
+ * test's reads of an operation an app module contributes to are checked against what
+ * the app selects (NOGQL1320 for one the app does not fetch) and add nothing; an
+ * operation only tests start compiles as before and is marked `test`, outside the
+ * persisted manifest. `tests: []` turns the rule off.
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { isTestModule, TEST_GLOBS } from '../src/config.ts';
+import { Compiler, loadConfig, registry, resolveConfig, why, type BackendName, type NogqlConfig } from '../src/index.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = join(here, 'fixtures', 'app');
+/** Inside the package, so that the generated module resolves `@nogql/runtime` and reads are typed. */
+const scratch = join(here, '.scratch');
+const examples = join(here, '..', '..', '..', 'examples');
+
+it("the default tests: test and spec files, __tests__ and __mocks__ anywhere, the project's test, tests and e2e folders, stories", () => {
+  const config = { root: '/p', tests: [...TEST_GLOBS] };
+  const tests = ['src/Todo.test.tsx', 'src/a/b.spec.ts', 'src/__tests__/x.ts', 'src/__mocks__/api.ts', 'test/setup.ts', 'tests/x.tsx', 'e2e/next.test.ts', 'e2e/fixtures/page.tsx', 'src/Todo.stories.tsx'];
+  // A folder of the app that is named like one is the app's: a Next.js route `src/app/e2e/`, `src/test/` pages.
+  const app = ['src/Todo.tsx', 'src/app/e2e/page.tsx', 'src/app/test/page.tsx', 'src/tests.ts', 'src/latest.ts'];
+  expect(tests.filter((file) => !isTestModule(config, `/p/${file}`))).toEqual([]);
+  expect(app.filter((file) => isTestModule(config, `/p/${file}`))).toEqual([]);
+  expect(isTestModule({ root: '/p', tests: [] }, '/p/src/Todo.test.tsx')).toBe(false);
+});
+
+const APP: Record<string, string> = {
+  'queries.ts': `import { defineQuery } from './graphql';
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+export const list = defineQuery((query) => query.todos({ limit: 10 }));
+`,
+  'TodoPage.tsx': `import { startQuery } from './graphql';
+import { todo } from './queries';
+export function TodoPage({ id }: { id: string }) {
+  const data = startQuery(todo, id);
+  if (!data) return null;
+  return <h1>{data.text}{data.author?.name}</h1>;
+}
+`,
+  'List.tsx': `import { startQuery, type Todo } from './graphql';
+import { list } from './queries';
+export function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+export function List() {
+  const todos = startQuery(list, undefined);
+  return <ul>{todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;
+}
+`,
+};
+
+/** A test reading only what the app reads, through a helper and a callback. */
+const SAME = `import { connect } from './graphql';
+import { todo, list } from './queries';
+const api = connect({ url: '/graphql' });
+const title = (t: { text: string }) => t.text;
+export async function run() {
+  const one = await api.fetch(todo, '1');
+  const all = await api.fetch(list);
+  return [title(one!), one?.author?.name, all.map((t) => t.text)];
+}
+`;
+
+/** A test reading what the app does not: done (directly), tags (through a helper), comments (in a fragment component). */
+const MORE = `import { connect, type Todo } from './graphql';
+import { todo, list } from './queries';
+const api = connect({ url: '/graphql' });
+const tagsOf = (t: Todo) => t.tags;
+function Done({ todo }: { todo: Todo }) {
+  return <b>{todo.comments({ first: 1 }).length}</b>;
+}
+export async function run() {
+  const one = await api.fetch(todo, '1');
+  const all = await api.fetch(list);
+  return [one?.done, tagsOf(one!), all.map((t) => <Done todo={t} />)];
+}
+`;
+
+/** A test whose own query nothing in the app starts. */
+const OWN = `import { connect } from './graphql';
+const api = connect({ url: '/graphql' });
+export async function run() {
+  return api.query((query) => query.todo({ id: '1' })?.note({ locale: 'en' }));
+}
+`;
+
+/** NOGQL1320's recipes, as an agent applies them: `before` and `after` where they stand in a test and in the app. */
+const recipe = (id: string) => registry.NOGQL1320!.recipes.find((each) => each.id === id)!;
+const RECIPE_APP = (body: string) => `import { startQuery, defineQuery } from './graphql';
+export const todoById = defineQuery((query, id: string) => query.todo({ id }));
+export function TodoPage({ id }: { id: string }) {
+  const todo = startQuery(todoById, id);
+  if (!todo) return null;
+  ${body}
+}
+`;
+const RECIPE_TEST = (body: string) => `import { expect, it } from 'vitest';
+import { connect } from './graphql';
+import { todoById } from './TodoPage';
+const api = connect({ url: '/graphql' });
+it('reads the todo', async () => {
+  ${body.replace(/\n/g, '\n  ')}
+});
+`;
+
+describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  const create = async (files: Record<string, string>, config: Partial<NogqlConfig> = {}) => {
+    mkdirSync(scratch, { recursive: true });
+    const root = realpathSync(mkdtempSync(join(scratch, 'tests-')));
+    roots.push(root);
+    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+    mkdirSync(join(root, 'src'));
+    for (const name of ['graphql.ts', 'jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
+      writeFileSync(join(root, 'src', name), text);
+    }
+    return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config })) };
+  };
+
+  const byName = (result: ReturnType<Compiler['check']>) =>
+    Object.fromEntries(result.operations.map((operation) => [operation.name, operation]));
+  const errors = (result: ReturnType<Compiler['check']>, code = 'NOGQL1320') =>
+    result.diagnostics.filter((diagnostic) => diagnostic.code === code);
+  /** `why` at the first occurrence of a text in a module: each operation's test note. */
+  const whyAt = (compiler: Compiler, file: string, text: string) => {
+    const source = readFileSync(file, 'utf8');
+    const at = source.indexOf(text);
+    const before = source.slice(0, at).split('\n');
+    const result = why(compiler, file, before.length, before.at(-1)!.length + text.length);
+    return result?.operations.map((inclusion) => ({ operation: inclusion.operation.name, test: inclusion.test }));
+  };
+
+  it('a test reading what the app reads changes nothing', async () => {
+    const app = await create(APP);
+    const both = await create({ ...APP, 'page.test.tsx': SAME });
+    try {
+      const before = app.compiler.check();
+      const after = both.compiler.check();
+      expect(after.diagnostics.map((diagnostic) => diagnostic.message)).toEqual(before.diagnostics.map((diagnostic) => diagnostic.message));
+      expect(after.manifest).toEqual(before.manifest);
+      // why: a test's read, which the app fetches.
+      expect(whyAt(both.compiler, join(both.root, 'src', 'page.test.tsx'), 'author?.name')).toEqual([{ operation: 'queries_todoQuery', test: { fetched: true } }]);
+      const todo = after.operations.find((operation) => operation.name === 'queries_todoQuery')!;
+      expect(todo.leftOut).toEqual([{ name: 'page_run_todo', file: join(both.root, 'src', 'page.test.tsx') }]);
+    } finally {
+      app.compiler.close();
+      both.compiler.close();
+    }
+  });
+
+  it('a test reading what the app does not is NOGQL1320 at the read, and the document does not gain it', async () => {
+    const app = await create(APP);
+    const { root, compiler } = await create({ ...APP, 'page.test.tsx': MORE });
+    try {
+      const before = app.compiler.check();
+      const result = compiler.check();
+      expect(result.manifest).toEqual(before.manifest);
+      const documents = Object.values(byName(result)).map((operation) => operation.document).join('\n');
+      expect(documents).not.toMatch(/\b(done|tags|comments)\b/);
+
+      const found = errors(result);
+      const text = readFileSync(join(root, 'src', 'page.test.tsx'), 'utf8');
+      const at = (diagnostic: (typeof found)[number]) => text.slice(diagnostic.start, diagnostic.end);
+      expect(found.map((diagnostic) => diagnostic.file)).toEqual(found.map(() => join(root, 'src', 'page.test.tsx')));
+      const messages = found.map((diagnostic) => `${at(diagnostic)}: ${diagnostic.message}`).join('\n');
+      for (const field of ['done', 'tags', 'comments']) expect(messages).toMatch(new RegExp(`\\b${field}\\b[^\\n]*which the app does not fetch`));
+      expect(messages).toMatch(/a test cannot add to what the app fetches/);
+      expect(messages).toMatch(/queries_todoQuery|todo/);
+      for (const diagnostic of found) expect(diagnostic.help ?? '').toMatch(/startQuery|api\.query|query\(/);
+
+      expect(whyAt(compiler, join(root, 'src', 'page.test.tsx'), 'one?.done')).toEqual([{ operation: 'queries_todoQuery', test: { fetched: false } }]);
+      // The app's own reads are not a test's.
+      expect(whyAt(compiler, join(root, 'src', 'TodoPage.tsx'), 'data.text')).toEqual([{ operation: 'queries_todoQuery', test: undefined }]);
+
+      // The app's own modules have nothing to say about it.
+      expect(errors(result).filter((diagnostic) => !diagnostic.file.endsWith('.test.tsx'))).toEqual([]);
+    } finally {
+      app.compiler.close();
+      compiler.close();
+    }
+  });
+
+  it("NOGQL1320's recipes, applied, leave nothing to report and fetch what the test reads", async () => {
+    const query = recipe('query-in-test');
+    const app = recipe('read-in-app');
+    const before = await create({ 'TodoPage.tsx': RECIPE_APP(app.before), 'TodoPage.test.ts': RECIPE_TEST(query.before) });
+    const inTest = await create({ 'TodoPage.tsx': RECIPE_APP(app.before), 'TodoPage.test.ts': RECIPE_TEST(query.after) });
+    const inApp = await create({ 'TodoPage.tsx': RECIPE_APP(app.after), 'TodoPage.test.ts': RECIPE_TEST(query.before) });
+    try {
+      const all = before.compiler.check();
+      const reported = errors(all);
+      expect(reported.map((diagnostic) => diagnostic.recipe)).toEqual(['query-in-test']);
+      expect(reported[0]!.file).toBe(join(before.root, 'src', 'TodoPage.test.ts'));
+
+      // The test's own query: nothing to report, its document has the field, and it is not in the manifest.
+      const own = inTest.compiler.check();
+      expect(own.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      const tests = own.operations.filter((operation) => operation.test);
+      expect(tests.map((operation) => operation.document).join('\n')).toMatch(/\bdone\b/);
+      expect(Object.keys(own.manifest)).toEqual(own.operations.filter((operation) => !operation.test).map((operation) => operation.id));
+
+      // Read in the app: the app's document has it, and the test reads it there.
+      const shown = inApp.compiler.check();
+      expect(shown.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      expect(shown.operations.find((operation) => operation.name === 'TodoPage_todoByIdQuery')?.document).toMatch(/\bdone\b/);
+    } finally {
+      for (const each of [before, inTest, inApp]) each.compiler.close();
+    }
+  });
+
+  it('an operation only tests start compiles, is marked test, and is not in the manifest', async () => {
+    const { compiler } = await create({ ...APP, 'own.test.ts': OWN });
+    try {
+      const result = compiler.check();
+      const own = result.operations.filter((operation) => operation.file.endsWith('own.test.ts'));
+      expect(own).toHaveLength(1);
+      expect(own[0]!.test).toBe(true);
+      expect(own[0]!.document).toMatch(/note\(locale: "en"\)|note\(locale: \$/);
+      expect(Object.keys(result.manifest)).not.toContain(own[0]!.id);
+      expect(result.operations.filter((operation) => !operation.test).map((operation) => operation.id).sort()).toEqual(Object.keys(result.manifest).sort());
+      expect(errors(result)).toEqual([]);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('tests: [] restores widening', async () => {
+    const { compiler } = await create({ ...APP, 'page.test.tsx': MORE }, { tests: [] });
+    try {
+      const result = compiler.check();
+      expect(errors(result)).toEqual([]);
+      const documents = result.operations.map((operation) => operation.document).join('\n');
+      expect(documents).toMatch(/\bdone\b/);
+      expect(documents).toMatch(/\btags\b/);
+      expect(result.operations.some((operation) => operation.test)).toBe(false);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('a .stories. module is a test module', async () => {
+    const app = await create(APP);
+    const { compiler } = await create({ ...APP, 'TodoPage.stories.tsx': MORE });
+    try {
+      const result = compiler.check();
+      expect(result.manifest).toEqual(app.compiler.check().manifest);
+      expect(errors(result).length).toBeGreaterThan(0);
+      expect(errors(result).every((diagnostic) => diagnostic.file.endsWith('TodoPage.stories.tsx'))).toBe(true);
+    } finally {
+      app.compiler.close();
+      compiler.close();
+    }
+  });
+});
+
+/**
+ * Every example's persisted manifest is the one its app modules make: emptying its test
+ * modules (whatever they read) changes no id.
+ */
+describe.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('examples/%s', (example) => {
+  it('has the same manifest with and without its test modules', async () => {
+    const compiler = await Compiler.create(await loadConfig(join(examples, example)));
+    try {
+      const withTests = compiler.check();
+      const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
+      expect(withTests.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1320')).toEqual([]);
+      compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
+      const without = compiler.check();
+      expect(without.manifest).toEqual(withTests.manifest);
+    } finally {
+      compiler.close();
+    }
+  });
+});

@@ -1,36 +1,45 @@
-import { Code, Guide, Source } from '../reading';
+import { Code, Guide } from '../reading';
 import { metadata } from '../guides';
 
 export function head() {
-  return metadata('Mutations and lists', 'Toggle a todo, inspect its optimistic result and find out which lists refetch.');
+  return metadata('Mutations', 'Update an item, show it immediately and let the user retry a failed save.');
 }
 
 export function Component() {
-  return <Guide path="mutations" intro="A mutation starts when an event handler calls a field. In the todo app, toggleTodo returns the updated todo, so its ID ties the response to the row on screen.">
-    <h2>Toggle a todo</h2>
-    <Code file="src/Toggle.tsx">{`import { startMutation, useAction, type Todo } from './graphql';
+  return <Guide path="mutations" intro="On a reading list, clicking “Mark finished” should update that book wherever it appears. Return the updated book from the mutation so NoGQL can match it by ID.">
+    <p>This recipe uses a writable API with the fields below. The public Countries API in the installation guide is read-only. After adding fields to your own API, update its SDL and run <code>npx nogql codegen</code>.</p>
+    <Code file="schema.graphql · reading list API">{`type Query { books(limit: Int, offset: Int): [Book!]! }
+type Book { id: ID!, title: String!, finished: Boolean! }
+type Mutation { setFinished(id: ID!, finished: Boolean!): Book! }`}</Code>
+    <h2>Save a change from a button</h2>
+    <Code file="src/BookRow.tsx">{`import { startMutation, useAction, type Book } from './graphql';
 
-export function Toggle({ todo }: { todo: Todo }) {
+export function BookRow({ book }: { book: Book }) {
   const mutation = startMutation();
-  const next = todo.status === 'OPEN' ? 'DONE' : 'OPEN';
-  const [toggle, pending, error] = useAction(() =>
-    mutation.toggleTodo(
-      { id: todo.id },
-      { optimistic: { id: todo.id, status: next } },
+  const finished = !book.finished;
+  const [save, pending, error] = useAction(() =>
+    mutation.setFinished(
+      { id: book.id, finished },
+      { optimistic: { id: book.id, finished } },
     ),
   );
-  return <span>
-    <button disabled={pending} onClick={() => toggle()}>
-      {next === 'DONE' ? 'Mark done' : 'Reopen'}
+  return <li>
+    {book.title}{' '}
+    <button disabled={pending} onClick={() => save()}>
+      {pending ? 'Saving…' : book.finished ? 'Mark unread' : 'Mark finished'}
     </button>
     {error && <span role="alert">{error.message}</span>}
-  </span>;
+  </li>;
 }`}</Code>
-    <p>The optimistic object supplies the status while the request is in flight. Its shape matches the object returned by the mutation. A failed request rolls the optimistic change back, and <code>useAction</code> supplies the error for the row to display.</p>
-    <h2>See which lists refresh</h2>
-    <p>In <code>examples/todos</code>, run <code>pnpm exec nogql check src/TodoItem.tsx</code>. Copy the toggle operation’s name into <code>pnpm exec nogql print</code>. Below the operation, the CLI explains which mounted queries the document cache can patch and which it asks for again.</p>
-    <h2>Add or remove a row</h2>
-    <p>To show a new todo immediately, pass <code>insert</code> alongside the mutation arguments. Its <code>into</code> field identifies the list, including its arguments. Its <code>value</code> needs a temporary ID and every field the row renders. If one is missing, the compiler points to the reader that needs it.</p>
-    <p>A delete that returns a Boolean carries no todo in its response. The example passes <code>{'{ remove: todo }'}</code> to tell the cache which row to remove. See both handlers in <Source path="examples/todos/src/TodoList.tsx">TodoList.tsx</Source>.</p>
+    <p><code>startMutation()</code> creates the executor during render. The click calls <code>setFinished</code>. Its first argument is sent to the API. The second gives NoGQL the ID and the new value to display while the request runs. A rejection rolls the optimistic change back, shows the error, and enables the button for another attempt.</p>
+    <h2>Render the rows from a query</h2>
+    <Code file="src/ReadingList.tsx">{`import { BookRow } from './BookRow';
+import { startQuery } from './graphql';
+
+export function ReadingList() {
+  const books = startQuery().books({ limit: 10 });
+  return <ul>{books.map(book => <BookRow key={book.id} book={book} />)}</ul>;
+}`}</Code>
+    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic patch under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx nogql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
   </Guide>;
 }

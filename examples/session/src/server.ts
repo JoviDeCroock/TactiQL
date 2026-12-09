@@ -22,9 +22,11 @@ let nextNote = 3;
 const rootValue = {
   viewer: (_args: unknown, { user }: { user: User }) => user,
   addNote: ({ text }: { text: string }, { user }: { user: User }) => {
+    const problem = !text.trim() ? 'Write something first' : text.length > 80 ? 'At most 80 characters' : undefined;
+    if (problem) return { note: null, userErrors: [{ field: 'text', message: problem }] };
     const note = { id: `n${nextNote++}`, text };
     user.notes.push(note);
-    return note;
+    return { note, userErrors: [] };
   },
 };
 
