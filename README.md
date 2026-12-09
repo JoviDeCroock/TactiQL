@@ -3430,6 +3430,9 @@ src/TodoItem.tsx:5:57: user.name
 
 ## Working with coding agents
 
+Install the [NoGQL application skills](skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](skills/nogql-setup/SKILL.md) when connecting an API, [queries](skills/nogql-query/SKILL.md) or [mutations](skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](skills/nogql-server/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [diagnostic](skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+
+
 nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
 
 - `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
@@ -3635,6 +3638,4 @@ pnpm test                               # builds, then runs compiler, CLI, runti
 pnpm --filter nogql-example-todos dev   # example app
 ```
 
-The [Pracht documentation site](docs/) opens with a worked field read. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
-
-Repository agent skills cover [writing queries](skills/nogql-query/SKILL.md), [mutations and list updates](skills/nogql-mutation/SKILL.md), [diagnostics](skills/nogql-diagnose/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [compiler development](skills/nogql-compiler/SKILL.md).
+The [Pracht documentation site](docs/) covers choosing NoGQL, installing from npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
