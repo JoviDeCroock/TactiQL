@@ -879,6 +879,7 @@ function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
       if (typeof listener !== 'function') throw new Error('nogql: watch() takes a listener function after the definition and its argument.');
       let inner: Watching | undefined;
       let first = true;
+      let stopped = false;
       // Each client (and none) in turn: the listener hears the new one start, never the last one's data.
       const stop = effect(() => {
         const client = clients.value;
@@ -888,11 +889,18 @@ function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
           const followed = !first;
           first = false;
           if (!client) return listener({ data: undefined, loading: false, error: undefined });
-          const start = () => connectCore(client).watch(definition, ...(definition.arity ? [arg, listener] : [listener]));
-          inner = followed ? because({ reason: 'client', cause: { name: definition.artifact.name } }, start) : start();
+          const startedWith = arg;
+          const start = () => connectCore(client).watch(definition, ...(definition.arity ? [startedWith, listener] : [listener]));
+          const watching = followed ? because({ reason: 'client', cause: { name: definition.artifact.name } }, start) : start();
+          // The core watch calls the listener before it returns: a `stop()` or `update()` made
+          // there (hearing the switch) is for the watch that just started.
+          if (stopped) return watching();
+          inner = watching;
+          if (arg !== startedWith) watching.update(arg);
         });
       });
       return Object.assign(() => {
+        stopped = true;
         stop();
         inner?.();
         inner = undefined;

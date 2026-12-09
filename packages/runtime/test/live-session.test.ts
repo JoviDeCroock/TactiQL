@@ -141,6 +141,44 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
     }
   });
 
+  it('watch: stop() called by the listener when it hears the switch stops it: the next client is asked nothing and the listener is not called again', async () => {
+    const { b, session, api } = signedIn();
+    const heard: string[] = [];
+    let stopped = false;
+    const stop: { (): void } = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => {
+      heard.push(texts(state.data) ?? (state.loading ? 'loading' : 'none'));
+      // The account this listener was for is gone: it stops its watch.
+      if (heard.includes('t1a t2a') && state.data === undefined) {
+        stopped = true;
+        stop();
+      }
+    });
+    await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
+    session.value = b.client;
+    expect(stopped).toBe(true);
+    const after = heard.length;
+    await sleep(30);
+    expect({ heardAfterStop: heard.slice(after), sentToB: b.server.requests.length, runningOnB: new Set(b.started).size - new Set(b.tornDown).size })
+      .toEqual({ heardAfterStop: [], sentToB: 0, runningOnB: 0 });
+    session.value = null;
+    expect(heard.slice(after)).toEqual([]);
+  });
+
+  it('watch: update() called by the listener when it hears the switch watches the new argument on the next client', async () => {
+    const { b, session, api } = signedIn();
+    const heard: string[] = [];
+    const watching: { (): void; update(arg: unknown): void } = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => {
+      heard.push(texts(state.data) ?? (state.loading ? 'loading' : 'none'));
+      if (heard.includes('t1a t2a') && state.data === undefined && heard.at(-2) === 't1a t2a') watching.update(3);
+    });
+    await until(() => expect(heard.at(-1)).toBe('t1a t2a'));
+    session.value = b.client;
+    await until(() => expect(heard.at(-1)).toBe('t1b t2b t3b'));
+    expect(b.server.requests.map((request) => request.variables)).toEqual([{ limit: 3 }]);
+    expect(new Set(b.started).size - new Set(b.tornDown).size).toBe(1);
+    watching();
+  });
+
   it('watch: an answer on its way at the switch is never heard', async () => {
     const { a, b, session, api } = signedIn();
     let answer: (() => void) | undefined;
