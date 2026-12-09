@@ -22,7 +22,8 @@ export interface OperationArtifact {
   /**
    * Set on a query: the keyed types it has an open place for, which a mutation's result
    * cannot say it filled (`[Ticket]`: a list of them; `Ticket`: a link from an object its
-   * arguments do not name). After a mutation that returns one, urql's document cache asks the
+   * arguments do not name; `Ticket ticket(status:)`: a root field that takes its key and other
+   * arguments, which can stop matching it). After a mutation that returns one, urql's document cache asks the
    * query again (see refetch-rule.ts).
    */
   open?: readonly string[];
