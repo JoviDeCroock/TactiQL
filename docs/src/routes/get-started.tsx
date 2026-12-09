@@ -7,16 +7,23 @@ export function head() {
 }
 
 export function Component() {
-  return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, and a Vite project with TypeScript.">
+  return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, pnpm 12.21.0, and a Vite project with TypeScript.">
     <p>Using Preact or Next.js? Start with its <a href={base + 'frameworks'}>framework setup</a>.</p>
     <details class="recipe"><summary>Create a React project if you need one</summary>
       <Code file="Terminal">{`npm create vite@latest country-app -- --template react-ts
 cd country-app`}</Code>
     </details>
+    <h2 id="pack">Pack the NoGQL packages</h2>
+    <p>From your app directory, build the packages from a NoGQL checkout you have access to. Keep the tarballs your app uses with its lockfile for CI.</p>
+    <Code file="Terminal">{`git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"`}</Code>
     <h2>Install the packages</h2>
     <p>Run these commands in the directory containing your app’s <code>package.json</code>. The runtime uses urql to send requests. The Vite plugin compiles the fields you read into GraphQL operations during development and production builds.</p>
-    <Code file="Terminal">{`npm install @nogql/runtime urql @urql/core graphql
-npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript@7.1.1-rc`}</Code>
+    <Code file="Terminal">{`npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc`}</Code>
     <p>The compiler needs the TypeScript 7.1 checker.</p>
     <h2>Give NoGQL the schema</h2>
     <p>Place your API’s GraphQL schema next to <code>package.json</code>. To try the public Countries API without a server or API key, save the fields this example uses:</p>

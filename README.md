@@ -3658,4 +3658,4 @@ pnpm test                               # builds, then runs compiler, CLI, runti
 pnpm --filter nogql-example-todos dev   # example app
 ```
 
-The [Pracht documentation site](docs/) covers choosing NoGQL, installing from npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
+The [Pracht documentation site](docs/) covers choosing NoGQL, installing with npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
