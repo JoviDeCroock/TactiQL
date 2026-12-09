@@ -769,6 +769,76 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // The keys every call of a helper passes (see `Compiler.keysPassed`): any module that can name it.
+    name: 'a caller in another module starts passing a second key to a keyed helper',
+    steps: [
+      ['a helper reading a row by a key its callers give, a list calling it with text, another caller', (root) => {
+        write(root, 'src/keyed/cell.ts', "export function cell(row: Record<string, unknown>, column: string) {\n  return String(row[column]);\n}\n");
+        write(root, 'src/keyed/list.ts', "import { startQuery } from '../graphql';\nimport { cell } from './cell';\n\nexport function texts() {\n  return startQuery().todos({ limit: 2 }).map((todo) => cell(todo, 'text'));\n}\n");
+        write(root, 'src/keyed/other.ts', "import { cell } from './cell';\n\nexport const first = (row: Record<string, unknown>) => cell(row, 'text');\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './keyed/list';");
+      }],
+      ['the other caller passes note', (root) => replace(root, 'src/keyed/other.ts', "cell(row, 'text')", "cell(row, 'note')")],
+      ['and text again', (root) => replace(root, 'src/keyed/other.ts', "cell(row, 'note')", "cell(row, 'text')")],
+    ],
+  },
+  {
+    // Where what a function returns may be changed out of sight (see `Compiler.returnedUse`): at any call of it.
+    name: 'a caller in another module starts changing the list a function returns',
+    steps: [
+      ['a function returning a list of columns, a table calling each, another caller counting them', (root) => {
+        write(root, 'src/returned/columns.ts', "import type { Todo } from '../graphql';\n\nconst shown = [(todo: Todo) => todo.text];\n\nexport function columns() {\n  return shown;\n}\n");
+        write(root, 'src/returned/table.ts', "import { startQuery } from '../graphql';\nimport { columns } from './columns';\n\nexport function cells() {\n  const todo = startQuery().todos({ limit: 2 })[0]!;\n  return columns().map((column) => column(todo)).join();\n}\n");
+        write(root, 'src/returned/extra.ts', "import { columns } from './columns';\n\nexport const count = () => columns().length;\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './returned/table';");
+      }],
+      ['the other caller pushes a column reading the note', (root) => write(root, 'src/returned/extra.ts', "import type { Todo } from '../graphql';\nimport { columns } from './columns';\n\nexport function addNote() {\n  columns().push((todo: Todo) => String(todo.note));\n}\n")],
+      ['and counts them again', (root) => write(root, 'src/returned/extra.ts', "import { columns } from './columns';\n\nexport const count = () => columns().length;\n")],
+    ],
+  },
+  {
+    // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in: a module that starts to.
+    name: 'a module the caller does not import starts setting the prototype of the object it calls, then defining its method',
+    steps: [
+      ['an instance of a class, a view calling its method, a module keeping it', (root) => {
+        write(root, 'src/proto/renderers.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport class Noted extends Base {\n  override render(todo: Todo): unknown {\n    return todo.note;\n  }\n}\nexport const shared = new Base();\n");
+        write(root, 'src/proto/view.ts', "import { startQuery } from '../graphql';\nimport { shared } from './renderers';\n\nexport function view() {\n  return shared.render(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        write(root, 'src/proto/patch.ts', "import { shared } from './renderers';\n\nexport const kept = shared;\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './proto/view';");
+      }],
+      ['the module sets its prototype to Noted', (root) => write(root, 'src/proto/patch.ts', "import { Noted, shared } from './renderers';\n\nObject.setPrototypeOf(shared, Noted.prototype);\n")],
+      ['the module defines its render, reading the status', (root) => write(root, 'src/proto/patch.ts', "import type { Todo } from '../graphql';\nimport { shared } from './renderers';\n\nObject.defineProperty(shared, 'render', { value: (todo: Todo) => todo.status });\n")],
+      ['and keeps it only', (root) => write(root, 'src/proto/patch.ts', "import { shared } from './renderers';\n\nexport const kept = shared;\n")],
+    ],
+  },
+  {
+    // A function kept in a Map another module writes into.
+    name: 'a module the caller does not import starts writing into a kept Map it calls through',
+    steps: [
+      ['a Map of renderers, a row calling one, a module reading its size', (root) => {
+        write(root, 'src/kept/table.ts', "import type { Todo } from '../graphql';\n\nconst text = (todo: Todo) => todo.text;\nexport const renderers = new Map<string, (todo: Todo) => unknown>([['row', text]]);\n");
+        write(root, 'src/kept/row.ts', "import { startQuery } from '../graphql';\nimport { renderers } from './table';\n\nexport function row() {\n  return renderers.get('row')!(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        write(root, 'src/kept/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './kept/row';");
+      }],
+      ['the module sets a renderer reading the note', (root) => write(root, 'src/kept/register.ts', "import type { Todo } from '../graphql';\nimport { renderers } from './table';\n\nrenderers.set('row', (todo: Todo) => todo.note);\n")],
+      ['and reads its size again', (root) => write(root, 'src/kept/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n")],
+    ],
+  },
+  {
+    // What a function returns, asked of its module (see `ModuleAnalysis.returnedValues`).
+    name: 'a factory in another module changes what the function it returns reads',
+    steps: [
+      ['a factory of a label function, and a module calling what it makes', (root) => {
+        write(root, 'src/factory/make.ts', "import type { Todo } from '../graphql';\n\nexport function makeLabel() {\n  return (todo: Todo) => todo.text;\n}\n");
+        write(root, 'src/factory/label.ts', "import { startQuery } from '../graphql';\nimport { makeLabel } from './make';\n\nexport function label() {\n  return makeLabel()(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './factory/label';");
+      }],
+      ['the factory makes one reading the note', (root) => replace(root, 'src/factory/make.ts', 'todo.text', 'todo.note')],
+      ['and the text again', (root) => replace(root, 'src/factory/make.ts', 'todo.note', 'todo.text')],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => {
