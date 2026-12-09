@@ -41,7 +41,7 @@ function go(hash: string) {
 it('loads the next page, and starts over when a filter signal changes', async () => {
   render(<Root><App /></Root>, container);
   await until(() => cards().length === 20);
-  expect(sent().map(lineOf)).toEqual(['page CharacterList_feedPagesQuery (mount)']);
+  expect(log.sent).toEqual(['page CharacterList_feedPagesQuery (mount)']);
   log.clear();
 
   // More: page 2, the API's `info.next`.

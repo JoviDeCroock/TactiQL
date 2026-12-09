@@ -59,7 +59,7 @@ function setup() {
     todos, client, log, container,
     release: () => act(async () => release()),
     // An entry is an operation started, a cache's answer included: the requests are `network`.
-    sent: () => log.filter((entry) => entry.outcome === 'network').map(lineOf),
+    sent: () => log.sent,
     checked: () => [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map((box) => box.checked),
     render: (screen: ReactNode) => act(async () => root.render(<Provider value={client}><Suspense fallback="loading">{screen}</Suspense></Provider>)),
     unmount: () => act(async () => root.unmount()),

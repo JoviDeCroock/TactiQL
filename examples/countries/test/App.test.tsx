@@ -48,7 +48,7 @@ it('lists the countries of a continent, and asks again only for what changed', a
   const text = () => container.textContent ?? '';
   await until(() => text().includes('Belarus'));
   expect(text()).toContain('BE Belgium');
-  expect(sent().map(lineOf).sort()).toEqual(['query App_ContinentsQuery (mount)', 'query useCountriesQuery (mount)']);
+  expect(log.sent.sort()).toEqual(['query App_ContinentsQuery (mount)', 'query useCountriesQuery (mount)']);
   log.clear();
 
   // Another continent: the list's query again, with the variable that changed named.

@@ -5,7 +5,7 @@
  */
 import '@preact/signals';
 import { batch } from '@preact/signals';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { requestLog } from '@nogql/runtime/testing';
 import { render } from 'preact';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
@@ -108,7 +108,7 @@ it('api.client is the client now, or null; the request log says client for the f
     log = requestLog(api.client!);
   });
   await until(() => text().includes('Call mum'));
-  expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toContain('query session_viewerQuery (client)');
+  expect(log.sent).toContain('query session_viewerQuery (client)');
   log.stop();
   token.value = null;
   expect(api.client).toBeNull();
