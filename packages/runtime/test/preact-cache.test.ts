@@ -7,7 +7,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, h, render } = await import('preact');
+const { Component, h, render, options } = await import('preact');
 const { Suspense, StrictMode } = await import('preact/compat');
 const bindings = await import('../src/preact.ts');
 
@@ -35,6 +35,21 @@ describe('cache updates (Preact)', () => {
         render(tree as never, container);
       },
       text: () => container?.textContent ?? '',
+      frames() {
+        const original = options.requestAnimationFrame;
+        const held: (() => void)[] = [];
+        options.requestAnimationFrame = (callback) => void held.push(callback);
+        const paint = () => {
+          for (const frame of held.splice(0)) frame();
+        };
+        return {
+          paint,
+          release() {
+            paint();
+            options.requestAnimationFrame = original;
+          },
+        };
+      },
       unmount() {
         if (container) render(null, container);
         container = undefined;

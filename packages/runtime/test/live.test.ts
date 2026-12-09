@@ -336,6 +336,7 @@ describe('api.live()', () => {
     expect(states).toEqual(['undefined|true|']);
     limit.value = 3;
     await until(() => expect(todo.data.peek()).toBeDefined());
+    await until(() => expect(states).toEqual(['undefined|true|', ' t2 |false|error']));
     await sleep(120);
     expect(states).toEqual(['undefined|true|', ' t2 |false|error']);
     expect(errorsOf(todo)).toHaveLength(2);

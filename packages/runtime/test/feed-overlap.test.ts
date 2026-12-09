@@ -59,6 +59,8 @@ interface Calls {
   change(): void;
   /** Runs `then` a little later, while what was started is still on its way. */
   later(then: () => void): void;
+  /** Paints a frame: Preact runs its passive effects (the feed's subscriptions open). */
+  paint(): void;
 }
 
 /** Each row: whether the server changes first, and the two calls it makes. */
@@ -71,6 +73,14 @@ const rows: [name: string, revise: boolean, run: (calls: Calls) => [Promise<void
   ['loadMore, then refetch', true, (c) => {
     let second: Promise<void> | undefined;
     c.later(() => void (second = c.refetch()));
+    return [c.feed.loadMore(), () => second];
+  }],
+  ['loadMore, then refetch, a frame painted between', true, (c) => {
+    let second: Promise<void> | undefined;
+    c.later(() => {
+      c.paint();
+      second = c.refetch();
+    });
     return [c.feed.loadMore(), () => second];
   }],
   ['refetch and loadMore in one tick', true, (c) => {
@@ -111,14 +121,17 @@ const timings = ['handler', 'layout effect', 'before the first result'] as const
 const expected: Record<string, { sent: string[] | { react: string[]; preact: string[] }; or?: string[]; screen: string }> = {
   'handler|refetch, then loadMore': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
   'handler|loadMore, then refetch': { sent: ['1+1', '0+1', '1+1'], screen: 't1!,t2!' },
+  'handler|loadMore, then refetch, a frame painted between': { sent: ['1+1', '0+1', '1+1'], screen: 't1!,t2!' },
   'handler|refetch and loadMore in one tick': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
   'handler|refetch twice': { sent: ['0+1'], screen: 't1!' },
   'handler|loadMore twice': { sent: ['1+1'], screen: 't1,t2' },
   'handler|the argument changes during refetch': { sent: ['0+1', '0+2'], screen: 't1!,t2!' },
   'handler|the argument changes during loadMore': { sent: ['1+1', '0+2'], screen: 't1,t2' },
   'layout effect|refetch, then loadMore': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
-  // Preact opens the feed's subscriptions after paint, when both calls were made: one pass.
+  // Preact opens the feed's subscriptions after paint, here when both calls were made: one
+  // pass. A paint before the refetch (see the test after this one) sends what React does.
   'layout effect|loadMore, then refetch': { sent: { react: ['1+1', '0+1', '1+1'], preact: ['0+1', '1+1'] }, screen: 't1!,t2!' },
+  'layout effect|loadMore, then refetch, a frame painted between': { sent: ['1+1', '0+1', '1+1'], screen: 't1!,t2!' },
   'layout effect|refetch and loadMore in one tick': { sent: ['0+1', '1+1'], screen: 't1!,t2!' },
   'layout effect|refetch twice': { sent: ['0+1'], screen: 't1!' },
   'layout effect|loadMore twice': { sent: ['1+1'], screen: 't1,t2' },
@@ -130,6 +143,7 @@ const expected: Record<string, { sent: string[] | { react: string[]; preact: str
   'layout effect|the argument changes during loadMore': { sent: { react: ['1+1', '0+2'], preact: ['0+2'] }, or: ['1+1', '0+2'], screen: 't1,t2' },
   'before the first result|refetch, then loadMore': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|loadMore, then refetch': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
+  'before the first result|loadMore, then refetch, a frame painted between': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|refetch and loadMore in one tick': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|refetch twice': { sent: ['0+2', '0+2'], screen: 't1!,t2!' },
   'before the first result|loadMore twice': { sent: ['0+2'], screen: 't1,t2' },
@@ -167,15 +181,38 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         /** Whether the calls start in a layout effect of the render with this size, and did. */
         let startAt: number | undefined = timing === 'layout effect' ? 1 : undefined;
 
+        // Preact opens the feed's subscriptions in a passive effect, after paint: the test
+        // paints, so the order is the same on any machine. Frames wait until the calls were
+        // made (\`handler\`: until the first page is on screen), then run as before.
+        const original = preact.options.requestAnimationFrame;
+        const frames: (() => void)[] = [];
+        let painting = framework === 'react';
+        const paint = () => {
+          if (painting) return;
+          painting = true;
+          preact.options.requestAnimationFrame = original;
+          for (const frame of frames.splice(0)) frame();
+        };
+        if (!painting) preact.options.requestAnimationFrame = (callback) => void frames.push(callback as () => void);
+        clear.push(() => paint());
+        let waiting = 0;
         const calls = (): Calls => ({
           feed: latest!,
           refetch: () => bindings.refetch(latest!),
           change: () => render(size + 1),
-          later: (then) => void setTimeout(then, 5),
+          paint,
+          later: (then) => {
+            waiting++;
+            setTimeout(() => {
+              then();
+              if (--waiting === 0) paint();
+            }, 5);
+          },
         });
         const start = () => {
           if (revise) server.revise('!');
           [first, second] = run(calls());
+          if (!waiting) paint();
         };
 
         function List({ size }: { size: number }) {
@@ -204,8 +241,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         render(1);
         await until(() => expect(container.textContent).toBe('t1'));
         if (timing === 'handler') {
-          // Preact runs effects after paint: the feed's subscriptions are open by then.
-          await sleep(60);
+          // React runs passive effects a task or so after the commit: the feed's
+          // subscriptions are open by then. Preact runs them at the paint.
+          if (framework === 'react') await sleep(60);
+          paint();
           start();
         } else if (timing === 'before the first result') {
           startAt = 2;

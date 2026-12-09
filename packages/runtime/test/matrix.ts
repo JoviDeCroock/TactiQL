@@ -48,6 +48,8 @@ export function matrixScenarios(view: View, bindings: any) {
   describe.each(['document', 'graphcache', 'none'])('%s cache', cache => {
     function server(cachePolicy?: any, ssr?: any) {
       const requests: string[] = [];
+      /** Requests the server answered (or failed). */
+      const answered = { count: 0 };
       const operations: string[] = [];
       const responses: Record<string, (id: string) => unknown | Promise<unknown>> = {};
       const exchanges = cache === 'document' ? [cacheExchange] : cache === 'graphcache' ? [graphcache({})] : [];
@@ -62,11 +64,15 @@ export function matrixScenarios(view: View, bindings: any) {
           requests.push(id);
           operations.push(body.operationName);
           await wait(12);
-          const result = await (responses[id] ?? healthy)(id);
-          return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+          try {
+            const result = await (responses[id] ?? healthy)(id);
+            return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+          } finally {
+            answered.count++;
+          }
         }
       });
-      return { requests, operations, responses, client };
+      return { requests, answered, operations, responses, client };
     }
     let retry: () => void;
     let last: any;
@@ -305,7 +311,7 @@ export function matrixScenarios(view: View, bindings: any) {
       ['null', (root: any) => (root.user_12345678.nick ?? null), 'null'],
       ['an array of strings', (root: any) => [root.user_12345678.name, root.user_12345678.id], 'A,A'],
     ])('errorsOf, isStale and refetch work on a definition that returns %s', async (_, read, shown) => {
-      const { client, responses, requests } = server();
+      const { client, responses, requests, answered } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read };
       let handle: object;
       function Definition({ id }: { id: string }) {
@@ -316,12 +322,55 @@ export function matrixScenarios(view: View, bindings: any) {
       responses.A = partial;
       view.render(bounded(client, h(Definition, { id: 'A' })));
       await until(() => expect(view.text()).toBe(`${shown}:bad nick:false`));
+      // Graphcache asks again by itself for what the errors left out of its cache (in Preact,
+      // whose urql hook reads the cache again after a render): a refetch while that request is
+      // on its way shares it (see the next test). Either way the network answers after the call.
       const before = requests.length;
+      const answeredBefore = answered.count;
       await expect(bindings.refetch(handle!)).rejects.toThrow('bad nick');
-      expect(requests.length).toBe(before + 1);
+      expect(answered.count).toBeGreaterThan(answeredBefore);
+      expect(requests.length).toBeLessThanOrEqual(before + 1);
       responses.A = (id) => healthy(id, null);
       await bindings.refetch(handle!);
       await until(() => expect(view.text()).toBe(`${shown}::false`));
+    });
+
+    // Forced: the refetch is called while a request for the same data is on its way (as
+    // Graphcache's own, when it asks again for a partial read). urql lets the refetch share
+    // it or sends one more (when the key has a result to hand out again): either way the
+    // refetch takes an answer the server gives after the call, and sends at most one request.
+    it.skipIf(cache === 'none')('a refetch while a request for its data is on its way takes an answer given after the call', async () => {
+      const { client, responses, requests } = server();
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      let handle: object;
+      function Definition({ id }: { id: string }) {
+        handle = {};
+        const value = bindings.startQuery(def, id, { partial: true }, handle);
+        return String(value) + ':' + bindings.errorsOf(handle).map((error: any) => error.message).join(',');
+      }
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      responses.A = partial;
+      try {
+        view.render(bounded(client, h(Definition, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('A:bad nick'));
+        // Every request from now on waits, and its answer says so.
+        responses.A = async (id) => {
+          await held;
+          return { ...partial(id), errors: [{ message: 'held nick', path: ['user_12345678', 'nick'] }] };
+        };
+        const sent = requests.length;
+        void client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
+        await until(() => expect(requests.length).toBeGreaterThan(sent));
+        const before = requests.length;
+        const refreshed = bindings.refetch(handle!);
+        await wait(0);
+        release();
+        await expect(refreshed).rejects.toThrow('held nick');
+        expect(requests.length).toBeLessThanOrEqual(before + 1);
+      } finally {
+        release();
+      }
     });
 
     it('isStale of a handle is true while keepPrevious keeps a scalar of the previous argument', async () => {
