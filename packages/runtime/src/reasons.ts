@@ -263,6 +263,18 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
 }
 
+/** The tagged operation each source `executeRequestOperation` returned is for (see `operationOf`). */
+const sourceOperations = new WeakMap<object, Operation>();
+
+/**
+ * The operation a source of `client.query()` (or `executeRequestOperation`) dispatched,
+ * once the client is tagged: urql hands every result of a key to every subscriber of the
+ * key, and this tells a result of this operation from one of another's.
+ */
+export function operationOf(source: unknown): Operation | undefined {
+  return typeof source === 'object' || typeof source === 'function' ? sourceOperations.get(source as object) : undefined;
+}
+
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
@@ -306,6 +318,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
+  sourceOperations.set(out, operation);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
 }
 

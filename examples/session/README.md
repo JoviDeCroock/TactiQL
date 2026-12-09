@@ -36,7 +36,6 @@ mutation Notes_addNoteMutation($text: String!) {
 # why each field: nogql print Notes_addNoteMutation --json --fields
 # after addNote, with urql's document cache (mounted queries):
 #   session_viewerQuery: asked again: list of Note
-#   (1 other query holds none of its types: never asked again)
 
 # Notes_viewer in src/Notes.tsx (merged into the query of the definition viewer: its fields are in session_viewerQuery; not sent as a fragment)
 fragment Notes_viewer on User {

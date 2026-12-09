@@ -47,6 +47,7 @@ import {
   type WatchState,
   type Watching,
   type Target,
+  networkAnswer,
 } from './client.ts';
 import type { ConnectOptions } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -488,7 +489,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
         if (value !== state.data) publish({ ...state, data: value });
       },
       reexecute: () => {
-        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...base, requestPolicy: 'network-only' }).toPromise())
+        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => networkAnswer(client.query(query, variables, { ...base, requestPolicy: 'network-only' })))
           .then((result) => optimism.answered(client, key, result));
         return true;
       },

@@ -9,7 +9,6 @@ import { lineOf, requestLog } from '@nogql/runtime/testing';
 import { render } from 'preact';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
-import { defineQuery } from '../src/graphql';
 import { holdResponses, notesOf, requests } from '../src/server';
 import { api, me, session, token, viewer } from '../src/session';
 
@@ -31,11 +30,6 @@ async function until(done: () => boolean) {
   for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
   expect(done(), text()).toBe(true);
 }
-/**
- * Read by no component, so the fetch on its way is answered by its own request: today a
- * Preact component of the same request that subscribes again meanwhile answers it from the cache.
- */
-const viewerName = defineQuery((query) => query.viewer.name);
 const click = (label: string) => [...container.querySelectorAll('button')].find((button) => button.textContent === label)!.click();
 
 beforeEach(async () => {
@@ -74,9 +68,9 @@ it('calls use the client current when made: a mutation on its way settles on its
   await until(() => text().includes('Buy milk'));
   const release = holdResponses();
   const adding = api.mutation.addNote({ text: 'Written as Alice' });
-  const fetching = api.fetch(viewerName, { requestPolicy: 'network-only' });
+  const fetching = api.fetch(viewer, { requestPolicy: 'network-only' });
   const alice = () => requests.filter((request) => request.user === 'Alice').map((request) => request.operation);
-  await until(() => alice().some((operation) => operation.endsWith('addNoteMutation')) && alice().some((operation) => operation.endsWith('viewerNameQuery')));
+  await until(() => alice().some((operation) => operation.endsWith('addNoteMutation')) && alice().filter((operation) => operation === 'session_viewerQuery').length >= 2);
   click('Bob');
   release();
   // The mutation settles on Alice's client and server; Bob's screen never shows it.
