@@ -1,5 +1,5 @@
 import type { Backend, Sync } from './backend.ts';
-import { API, MUTATION_EXECUTOR, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
+import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
@@ -155,10 +155,15 @@ export class TypeFacts {
   isDefinition(type: Sync.Type): boolean {
     let known = this.definitions.get(type.id);
     if (known === undefined) {
-      known = this.generated(type, QUERY_DEFINITION);
+      known = this.generated(type, [QUERY_DEFINITION, PAGES_DEFINITION]);
       this.definitions.set(type.id, known);
     }
     return known;
+  }
+
+  /** What `definePages()` returns (a definition too, see `isDefinition`). */
+  isFeedDefinition(type: Sync.Type): boolean {
+    return this.generated(type, PAGES_DEFINITION);
   }
 
   /** What `connect(client).subscription` is: fields that return async iterables. */

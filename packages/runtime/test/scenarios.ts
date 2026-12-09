@@ -6,7 +6,7 @@
 import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe as vitestDescribe, expect, it as vitestIt } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
@@ -227,16 +227,45 @@ export async function until(check: () => void, timeout = 2000): Promise<void> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function scenarios(view: View, bindings: Bindings): void {
+/** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
+const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
+
+/**
+ * The scenarios, with the feeds started as compiled code starts them: `calls` passes the
+ * operation and the two functions to `startPages()`; `definitions` passes a feed definition
+ * (what `definePages()` compiles to) and its argument, and runs only the tests of feeds.
+ */
+export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'definitions' = 'calls'): void {
   const { h, Suspense, Boundary } = view;
+  const it = (through === 'calls'
+    ? vitestIt
+    : (name: string, fn: () => unknown, timeout?: number) => {
+        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (through a definition)`, fn as () => Promise<void>, timeout);
+      }) as typeof vitestIt;
+  const describe = (through === 'calls'
+    ? vitestDescribe
+    : (name: string, fn: () => void) => {
+        if (FEED_TEST.test(String(fn))) vitestDescribe(name, fn);
+      }) as typeof vitestDescribe;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { todos: Todo[] };
-  const startPages = bindings.startPages as <T>(
-    artifact: OperationArtifact,
-    variables: PageVariables,
-    page: PageCallback,
-    next: NextCallback,
-    options?: object,
-  ) => Pages<T>;
+  const call = bindings.startPages as <T>(...args: unknown[]) => Pages<T>;
+  /**
+   * `startPages(artifact, variables, page, next, options)`, or the same feed through a definition:
+   * its argument is what the page function and the variables of this render capture.
+   */
+  const startPages = <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options?: object): Pages<T> => {
+    if (through === 'calls') return call<T>(artifact, variables, page, next, options);
+    type Arg = { variables: PageVariables; page: PageCallback };
+    const definition = {
+      artifact,
+      arity: 1,
+      variables: (param: unknown, arg: Arg) => arg.variables(param),
+      read: (query: unknown, param: unknown, arg: Arg) => arg.page(query, param),
+      next,
+      pages: true,
+    };
+    return call<T>(definition, { variables, page } satisfies Arg, options);
+  };
   const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
   const isStale = bindings.isStale as (target: unknown) => boolean;
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;

@@ -311,9 +311,9 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 ```
 
 `connect(client)` also has `fetch(def, arg, { signal })` (rejects on any error, or abort), `watch(def, arg, listener)`, `query((query) =>
-...)` (an operation per call), `mutation.field()`, `subscription.field()` (`for await`). Mistakes: a second definition or a component's own `startQuery()`
-repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092);
-`api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
+...)` (an operation per call), `mutation.field()`, `subscription.field()` (`for await`). A list: `const feed = definePages(page, next)`, read with
+`startPages(feed, arg)` or `for await (const page of api.pages(feed, arg))`, not `startQuery()`/`fetch()` (NOGQL1150). Mistakes: a second definition or a component's own `startQuery()`
+repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092); `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
 function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
 data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await

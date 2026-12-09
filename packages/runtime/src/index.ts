@@ -129,8 +129,8 @@ export interface FeedRoute {
 export type { NullableShape, OptimisticShape };
 
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
-export { connect, defineQuery, isDefinition } from './client.ts';
-export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
+export { connect, defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
+export type { Api, CompiledDefinition, CompiledFeedDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';

@@ -46,7 +46,10 @@ import {
   skippedBy,
   targetOf,
   warnPreloadMismatch,
+  feedMisuse,
+  isFeedDefinition,
   type CompiledDefinition,
+  type CompiledFeedDefinition,
 } from './client.ts';
 import { isRestored } from './hydration.ts';
 import { because, becauseUnless, tagOf, tagRequests, type RequestCause } from './reasons.ts';
@@ -149,7 +152,7 @@ export interface Bindings {
    * the compiler puts the operation and a function computing each page's variables in
    * front of them.
    */
-  startPages(artifact?: OperationArtifact, variables?: PageVariables, ...rest: unknown[]): Pages<unknown>;
+  startPages(artifact?: OperationArtifact | CompiledFeedDefinition, variables?: PageVariables | unknown, ...rest: unknown[]): Pages<unknown>;
   /** Runs what `startQuery()` or `startPages()` returned again; see the generated `refetch`. */
   refetch(target: unknown, options?: RefetchOptions): Promise<void>;
   /** The runtime behind the generated `startMutation`: a stable executor per client. */
@@ -1282,6 +1285,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     startQuery(first?: OperationArtifact | CompiledDefinition, second?: unknown, third?: QueryOptions, handle?: object) {
       if (!first) notCompiled();
       if (!isDefinition(first)) return query(first, (second as Record<string, unknown> | undefined) ?? NO_VARIABLES, third);
+      if (isFeedDefinition(first)) throw feedMisuse('startQuery');
       const [variables, param] = first.variables(first.arity ? second : undefined);
       // `handle`: compiled code passes one when `errorsOf`, `isStale` or `refetch` is called on
       // the result, a fresh object each render that the helpers are given in its place.
@@ -1306,11 +1310,23 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
 
     startPages(artifact, variables, ...rest) {
+      // `startPages(definition, arg, options)`: the feed a definition of `definePages()` reads.
+      if (isFeedDefinition(artifact)) {
+        const definition = artifact;
+        const [arg, options] = (definition.arity ? [variables, rest[0]] : [undefined, variables]) as [unknown, PagesOptions | undefined];
+        return pages.startPages(
+          definition.artifact,
+          (param) => definition.variables(param, arg),
+          (query, param) => definition.read(query, param, arg),
+          definition.next,
+          options,
+        );
+      }
       // A feed whose first page comes with its parent takes the parent's data first.
       const nested = !!artifact?.feed;
       const [page, next, options] = (nested ? rest.slice(1) : rest) as [PageCallback?, NextCallback?, PagesOptions?];
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
-      return pages.startPages(artifact, variables, page, next, options, nested ? { value: rest[0] } : undefined);
+      return pages.startPages(artifact, variables as PageVariables, page, next, options, nested ? { value: rest[0] } : undefined);
     },
 
     refetch(target, options) {

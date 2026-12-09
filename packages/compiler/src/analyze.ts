@@ -19,7 +19,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
@@ -704,7 +704,7 @@ const LATER_HOOKS = new Set([
 const RESOLVING_BUILTINS = new Set(['Promise.resolve', 'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any']);
 /** Array methods whose result is elements of the list they are called on, or a list of them. */
 /** The generated module's exports compiled code imports differently (see `importEdits`). */
-const WATCHED_IMPORTS = new Set([DEFINE_QUERY, CONNECT]);
+const WATCHED_IMPORTS = new Set([DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
 const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
@@ -766,6 +766,11 @@ interface PagesMeta {
   param: Ast.ParameterDeclaration | undefined;
   /** A definition's name: the `const` it is assigned to. */
   name?: string | undefined;
+  /**
+   * The argument of a feed definition, `filter` in `definePages((query, after = null, filter = {}) => ..., next)`:
+   * its `param` is the page parameter, as for `startPages()`, and `next` its second function.
+   */
+  arg?: Ast.ParameterDeclaration | undefined;
   /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
   nested?: NestedMeta | undefined;
 }
@@ -798,8 +803,13 @@ interface NestedPath {
 
 /** How a call runs a definition (see `ModuleAnalysis.definitionUse`). */
 interface DefinitionUse {
-  /** `startQuery(def, arg)`, `api.fetch(def, arg)`, `api.watch(def, arg, listener)`, `api.preload(def, arg)`, `api.live(def, arg)`. */
-  kind: 'start' | 'fetch' | 'watch' | 'preload' | 'live';
+  /**
+   * `startQuery(def, arg)`, `api.fetch(def, arg)`, `api.watch(def, arg, listener)`, `api.preload(def, arg)`, `api.live(def, arg)`;
+   * for a feed definition (`definePages()`), `startPages(def, arg)` (`pages`) and `api.pages(def, arg)` (`iterate`).
+   */
+  kind: 'start' | 'fetch' | 'watch' | 'preload' | 'live' | 'pages' | 'iterate';
+  /** Whether the definition is a feed definition (`definePages()`), by its type. */
+  feed: boolean;
   /** The definition as passed. */
   arg: Ast.Node;
   /** The definition's callback, when the compiler can tell which definition it is. */
@@ -2695,7 +2705,7 @@ export class ModuleAnalysis {
           const callee = this.skipOuter((init as Ast.CallExpression).expression);
           const calleeName = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
           // A definition: its operation. A wrapper (`memo(() => ...)`): the component it wraps.
-          if (calleeName === DEFINE_QUERY) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
+          if (calleeName === DEFINE_QUERY || calleeName === DEFINE_PAGES) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
           target = (init as Ast.CallExpression).arguments.find((argument) => this.isFnNode(this.skipOuter(argument)));
           if (target) return void references.set(`${file}#${variable}`, { file, name: variable, definition: false });
           return;
@@ -3040,9 +3050,9 @@ export class ModuleAnalysis {
     if (operation !== undefined) return operation ?? undefined;
     this.operationsByCall.set(key, null);
     const entry = this.schema.queryType ? this.generatedEntry(call) : undefined;
-    if (entry === DEFINE_QUERY) return this.definitionOperation(call);
-    // `startQuery(definition, arg)` runs the definition's operation.
-    if (entry === START_QUERY && call.arguments[0] && this.facts.isDefinition(this.typeAt(call.arguments[0]))) {
+    if (entry === DEFINE_QUERY || entry === DEFINE_PAGES) return this.definitionOperation(call, entry);
+    // `startQuery(definition, arg)` and `startPages(definition, arg)` run the definition's operation.
+    if ((entry === START_QUERY || entry === START_PAGES) && call.arguments[0] && this.facts.isDefinition(this.typeAt(call.arguments[0]))) {
       this.checkHookPlace(call, entry);
       return undefined;
     }
@@ -3481,11 +3491,12 @@ export class ModuleAnalysis {
    * parameter: what it computes becomes the variables, per argument. Readers anywhere in
    * the project add to it through consumer fragments, as callers of a hook do.
    */
-  private definitionOperation(call: Ast.CallExpression): OperationIR | undefined {
+  private definitionOperation(call: Ast.CallExpression, entry: string): OperationIR | undefined {
     const k = this.kind;
     const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
     const declaration = this.definitionBinding(call);
     const name = declaration && (declaration.name as Ast.Identifier).text;
+    if (entry === DEFINE_PAGES) return this.feedDefinitionOperation(call, name, declaration);
     if (call.arguments.length !== 1 || !callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.definitionPlacement, call,
         `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ...: the compiler builds the operation from its body ` +
@@ -3509,6 +3520,50 @@ export class ModuleAnalysis {
     operation.definition = name ?? DEFINE_QUERY;
     operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.fetch, a route loader)`;
     this.operationMeta.get(operation)!.pages = { kind: 'definition', page: callback, next: undefined, param: callback.parameters[1], name };
+    return operation;
+  }
+
+  /**
+   * `export const todoFeed = definePages((query, after = null, filter = {}) => query.todoPages({ ... }), next)`:
+   * a definition read page by page. Its page function is the body of one query operation,
+   * named after the binding (`todoFeedPagesQuery`), its page parameter and argument the
+   * variables; readers anywhere in the project add to it, as a definition's do.
+   */
+  private feedDefinitionOperation(call: Ast.CallExpression, name: string | undefined, declaration: Ast.VariableDeclaration | undefined): OperationIR | undefined {
+    const k = this.kind;
+    const [page, next] = call.arguments.map((arg) => this.skipOuter(arg));
+    if (call.arguments.length !== 2 || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
+      this.report('error', codes.definitionPlacement, call,
+        `${DEFINE_PAGES}() takes two functions written inline: the page, (query, after = null, arg) => query.field({ ..., after }), ` +
+        'and the parameter of the page after one, (page) => ... or null. The compiler builds the operation from the first one and ' +
+        'computes its variables per page, so it has to see both.');
+      return undefined;
+    }
+    if (!name || !this.isModuleLevel(declaration!)) {
+      this.report('error', codes.definitionPlacement, call,
+        `A definition is a module-level const: export const ${name ?? 'feed'} = ${DEFINE_PAGES}((query, after = null) => ..., next). The binding ` +
+        'names the operation, and every reader in the project finds it by that name; one made inside a function, a component or a ' +
+        'factory would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.');
+    }
+    const shape = (fn: Ast.ArrowFunction | Ast.FunctionExpression, max: number, what: string): boolean => {
+      const flags = fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (fn as Ast.FunctionExpression).asteriskToken;
+      const rest = fn.parameters.find((parameter) => parameter.dotDotDotToken);
+      if (!flags && !rest && fn.parameters.length <= max) return true;
+      this.rejectedPages.add(keyOf(fn));
+      this.report('error', codes.definitionShape, rest ?? fn.parameters[max] ?? fn,
+        `The ${what} of ${DEFINE_PAGES}() must be a plain function of at most ${max} parameters, ` +
+        (max === 3 ? '(query, after, arg): the query root, the page parameter and at most one argument' : '(page, after): a page and its parameter') +
+        ', without rest parameters, async or function*. Pass several values as one object: (query, after = null, { status, first }: Filter) => ....');
+      return false;
+    };
+    if (!shape(page as Ast.ArrowFunction, 3, 'page function') || !shape(next as Ast.ArrowFunction, 2, 'second function')) return undefined;
+    const pageFn = page as Ast.ArrowFunction | Ast.FunctionExpression;
+    const operation = this.createOperation(call, 'query', 'PagesQuery', this.schema.queryType!, undefined, name ?? this.ownerName(call));
+    operation.definition = name ?? DEFINE_PAGES;
+    operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.pages, a route loader)`;
+    this.operationMeta.get(operation)!.pages = {
+      kind: 'definition', page: pageFn, next: next as Ast.ArrowFunction | Ast.FunctionExpression, param: pageFn.parameters[1], arg: pageFn.parameters[2], name,
+    };
     return operation;
   }
 
@@ -3583,7 +3638,8 @@ export class ModuleAnalysis {
       if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return undefined;
       call = this.skipOuter(variable.initializer);
     }
-    if (call.kind !== k.CallExpression || this.generatedEntry(call as Ast.CallExpression) !== DEFINE_QUERY) return undefined;
+    const entry = call.kind === k.CallExpression ? this.generatedEntry(call as Ast.CallExpression) : undefined;
+    if (entry !== DEFINE_QUERY && entry !== DEFINE_PAGES) return undefined;
     const callback = (call as Ast.CallExpression).arguments[0];
     const fn = callback && this.skipOuter(callback);
     return fn && this.isFunctionLiteral(fn) ? fn : undefined;
@@ -3609,12 +3665,13 @@ export class ModuleAnalysis {
     const callee = this.skipOuter(call.expression);
     let kind: DefinitionUse['kind'] | undefined;
     const member = this.calleeMember(callee);
-    if (member && (member.name === 'preload' || member.name === 'fetch' || member.name === 'watch' || member.name === LIVE)) {
-      if (this.facts.isApi(this.typeAt(member.receiver))) kind = member.name === 'preload' ? 'preload' : member.name === LIVE ? 'live' : member.name;
-    } else if ((callee.kind === k.Identifier || member) && this.generatedEntry(call) === START_QUERY && this.facts.isDefinition(this.typeAt(arg))) {
-      kind = 'start';
+    if (member && (member.name === 'preload' || member.name === 'fetch' || member.name === 'watch' || member.name === LIVE || member.name === 'pages')) {
+      if (this.facts.isApi(this.typeAt(member.receiver))) kind = member.name === 'pages' ? 'iterate' : member.name === LIVE ? 'live' : member.name;
+    } else if ((callee.kind === k.Identifier || member) && this.facts.isDefinition(this.typeAt(arg))) {
+      const entry = this.generatedEntry(call);
+      kind = entry === START_QUERY ? 'start' : entry === START_PAGES ? 'pages' : undefined;
     }
-    return kind && { kind, arg, fn: this.definitionOf(arg) };
+    return kind && { kind, arg, fn: this.definitionOf(arg), feed: this.facts.isFeedDefinition(this.typeAt(arg)) };
   }
 
   /**
@@ -3631,12 +3688,26 @@ export class ModuleAnalysis {
       this.checkConnect(call as Ast.CallExpression);
       const use = this.definitionUse(call as Ast.CallExpression);
       if (!use) continue;
-      const entry = use.kind === 'start' ? `${START_QUERY}()` : `api.${use.kind}()`;
+      const entry = this.useEntry(use);
+      if (this.mismatchedUse(use)) {
+        const text = this.text(use.arg);
+        this.report('error', codes.feedDefinitionUse, call,
+          use.feed
+            ? `"${text}" is a feed definition (${DEFINE_PAGES}()), read page by page, and ${entry} runs a definition for one result. ` +
+              `Read its pages: ${START_PAGES}(${text}, arg) in a component, for await (const page of api.pages(${text}, arg)) elsewhere, ` +
+              `api.preload(${text}, arg) for its first page.`
+            : `"${text}" is a definition of one result (${DEFINE_QUERY}()), and ${entry} reads a feed definition page by page. Run it with ` +
+              `${use.kind === 'pages' ? `${START_QUERY}(${text}, arg)` : `api.fetch(${text}, arg)`}, or define the list with ` +
+              `${DEFINE_PAGES}((query, after = null) => query.field({ ..., after }), next).`);
+        continue;
+      }
       if (!use.fn && !(use.kind === 'preload' && this.facts.isDefinition(this.typeAt(use.arg)))) {
+        const define = use.feed ? `${DEFINE_PAGES}(...)` : `${DEFINE_QUERY}(...)`;
+        const name = use.feed ? 'feed' : 'todo';
         this.report('error', codes.notADefinition, use.arg,
           `${entry} runs a definition, and the compiler cannot tell which one "${this.text(use.arg)}" is, so what is read from its result ` +
-          `would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = ${DEFINE_QUERY}(...), ` +
-          `then ${use.kind === 'start' ? `${START_QUERY}(todo, id)` : `api.${use.kind}(todo, id)`}.`);
+          `would not be fetched. Pass a definition by its name, as it is declared or imported: export const ${name} = ${define}, ` +
+          `then ${entry.slice(0, -1)}${name}, ${use.feed ? 'arg' : 'id'}).`);
         continue;
       }
       if (use.kind === 'live') this.checkLive(call as Ast.CallExpression, use);
@@ -3687,13 +3758,29 @@ export class ModuleAnalysis {
       'fields would not be fetched. Breaking out of the loop unsubscribes.');
   }
 
+  /** How a definition use is written, for messages: `startQuery()`, `startPages()`, `api.fetch()`. */
+  private useEntry(use: DefinitionUse): string {
+    return use.kind === 'start' ? `${START_QUERY}()` : use.kind === 'pages' ? `${START_PAGES}()` : use.kind === 'iterate' ? 'api.pages()' : `api.${use.kind}()`;
+  }
+
+  /**
+   * A feed definition run for one result (`startQuery`, `api.fetch`, `api.watch`), or a
+   * definition of one result read page by page (`startPages`, `api.pages`): reported (NOGQL1150).
+   */
+  private mismatchedUse(use: DefinitionUse): boolean {
+    if (use.kind === 'preload' || use.kind === 'live') return false;
+    return use.feed !== (use.kind === 'pages' || use.kind === 'iterate');
+  }
+
   /** Whether a function is the callback of a `defineQuery()` call, in any module. */
   private isDefinitionCallback(fn: FnNode): boolean {
     if (!this.isFunctionLiteral(fn)) return false;
     let node: Ast.Node = fn;
     while (node.parent && this.isWrapper(node.parent)) node = node.parent;
     const call = node.parent;
-    return call?.kind === this.kind.CallExpression && this.generatedEntry(call as Ast.CallExpression) === DEFINE_QUERY;
+    if (call?.kind !== this.kind.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return false;
+    const entry = this.generatedEntry(call as Ast.CallExpression);
+    return entry === DEFINE_QUERY || entry === DEFINE_PAGES;
   }
 
   /** The `api.watch(def, arg, listener)` call a function literal is the listener of. */
@@ -4191,6 +4278,7 @@ export class ModuleAnalysis {
         // A definition's const locals computed from its argument are (see `argumentLocal`).
         if (meta.pages && within(declaration, meta.pages.page)) {
           if (meta.pages.param && within(declaration, meta.pages.param)) return true;
+          if (meta.pages.arg && within(declaration, meta.pages.arg)) return true;
           const initializer = this.argumentLocal(declaration);
           return !!initializer && this.checkHoist(initializer, meta);
         }
@@ -4325,7 +4413,8 @@ export class ModuleAnalysis {
       }
       if (node.kind === k.Identifier && !(node.parent?.kind === k.PropertyAccessExpression && same((node.parent as Ast.PropertyAccessExpression).name, node))) {
         const declaration = this.declarationOf(node);
-        if (declaration && !(meta.param && within(declaration, meta.param)) && !this.checkHoist(node, this.metaOfPages(meta))) found = node;
+        if (declaration && !(meta.param && within(declaration, meta.param)) && !(meta.arg && within(declaration, meta.arg)) &&
+          !this.checkHoist(node, this.metaOfPages(meta))) found = node;
         return;
       }
       node.forEachChild(visit);
@@ -4349,6 +4438,7 @@ export class ModuleAnalysis {
     const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root) : undefined;
     if (!declaration) return false;
     if (meta.param && within(declaration, meta.param)) return true;
+    if (meta.arg && within(declaration, meta.arg)) return true;
     const initializer = this.argumentLocal(declaration);
     return !!initializer && this.rootOf(initializer).kind === this.kind.Identifier && !same(this.rootOf(initializer), root) &&
       this.readsArgument(initializer, meta);
@@ -9788,15 +9878,23 @@ export class ModuleAnalysis {
   private definitionReads(expression: Ast.Node, pages: PagesMeta): void {
     const foreign = this.foreignName(expression, pages);
     const named = foreign && this.text(foreign);
-    const arg = pages.param ? `its argument ("${this.text(pages.param.name)}")` : 'an argument';
+    // A feed definition's `param` is its page parameter, and its argument comes after it.
+    const feed = !!pages.next;
+    const arg = feed
+      ? `its page parameter${pages.param ? ` ("${this.text(pages.param.name)}")` : ''}, its argument${pages.arg ? ` ("${this.text(pages.arg.name)}")` : ''}`
+      : pages.param ? `its argument ("${this.text(pages.param.name)}")` : 'an argument';
     // A signal's value is named after the signal (`limit.value`: `limit`).
     const signal = this.signalRead(expression) ? expression : foreign && this.signalRead(foreign) ? foreign : undefined;
     const key = (signal && this.nameOfValue(signal)) || (/[A-Za-z_$][\w$]*$/.exec(named ?? '')?.[0] ?? 'value');
+    const after = feed && pages.param ? `${this.text(pages.param.name)} = null, ` : '';
+    const runs = feed
+      ? `startPages(definition, { ${key} }), api.pages(definition, { ${key} })`
+      : `startQuery(definition, { ${key} }), api.preload(definition, { ${key} })`;
     this.report('error', codes.definitionReads, expression,
       `"${this.text(expression)}" must be known when the definition "${pages.name ?? DEFINE_QUERY}" runs, from ${arg} and module constants alone` +
       (named ? `, and "${named}" is neither` : '') + '. A definition runs outside components, so state, signals and stores are not ' +
-      `there to read: pass the value as the argument, (query, { ${key} }) => ..., and give it where the ` +
-      `definition is run: startQuery(definition, { ${key} }), api.preload(definition, { ${key} }). Without function calls.`);
+      `there to read: pass the value as the argument, (query, ${after}{ ${key} }) => ..., and give it where the ` +
+      `definition is run: ${runs}. Without function calls.`);
   }
 
   /**
@@ -14128,7 +14226,11 @@ export class ModuleAnalysis {
 
   /** One page of a `startPages()` call: what its page function returns. */
   private pageValue(meta: PagesMeta): Value {
-    const value = this.union(this.returnsOf(meta.page));
+    return this.pagesOfResult(this.union(this.returnsOf(meta.page)));
+  }
+
+  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members. */
+  private pagesOfResult(value: Value): Value {
     return value.members || value.lazy ? { ...value, page: true } : value;
   }
 
@@ -14178,9 +14280,24 @@ export class ModuleAnalysis {
     if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
     if (use) {
       if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
+      // A feed definition read by a kind that does not read its pages is reported (see `checkDefinitionUses`).
+      if (this.mismatchedUse(use)) return { targets: EMPTY.targets, why: REPORTED };
       // Not bound where its readers find it, which is reported (see `checkLive`).
       if (use.kind === 'live') return { targets: EMPTY.targets, why: REPORTED };
       if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
+      if (use.kind === 'pages') {
+        // `startPages(feedDefinition, arg)`: its pages are what the page function returns, read through consumer fragments.
+        const fn = use.fn;
+        return {
+          targets: EMPTY.targets,
+          definition: true,
+          lazy: new Map([['pages', memo(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
+          why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+            'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+        };
+      }
+      // `api.pages(feedDefinition, arg)`: an async iterable of pages, read with `for await`.
+      if (use.kind === 'iterate') return this.pagesOfResult(this.callResult(call, use.fn) ?? EMPTY);
       const result = this.callResult(call, use.fn) ?? EMPTY;
       if (use.kind !== 'start') return result;
       for (const target of result.targets) if (this.consumers.has(target.root as FragmentIR) && target.set === target.root.set) this.wholeResults.add(target.root as FragmentIR);
@@ -16263,7 +16380,12 @@ export class ModuleAnalysis {
     // `for (const todo of todos)`
     const statement = declaration.parent?.parent;
     if (statement && statement.kind === this.kind.ForOfStatement) {
-      return { targets: this.resolve((statement as Ast.ForOfStatement).expression).targets };
+      const list = this.resolve((statement as Ast.ForOfStatement).expression);
+      // The pages of a feed: each page keeps the members the page function returns.
+      if (list !== CYCLE && list.page) return list;
+      // What is iterated is reported already (a definition passed without its name): its elements say nothing more.
+      if (list !== CYCLE && list.why === REPORTED && !list.targets.length) return list;
+      return { targets: list.targets };
     }
     return EMPTY;
   }
@@ -20714,7 +20836,9 @@ export class ModuleAnalysis {
       if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
       // A definition's read takes the argument as resolved here: its defaults, and those
       // inside its destructuring, are evaluated once per run, and what is read is what was sent.
-      const definition = meta.pages.kind === 'definition' && param && param.name.kind !== this.kind.Identifier;
+      // (A feed definition's `param` is its page parameter, as for `startPages()`.)
+      const feed = meta.pages.kind === 'definition' && !!meta.pages.next;
+      const definition = meta.pages.kind === 'definition' && !feed && param && param.name.kind !== this.kind.Identifier;
       const resolved = definition
         ? `{ ${this.namesBound(param.name).map((name) => `${name.text}: ${this.pageParamText(name)}`).join(', ')} }`
         : paramName;
@@ -20729,11 +20853,26 @@ export class ModuleAnalysis {
           : entries;
         text = `() => [${sent}, ${captured.length ? `{ ${values.join(', ')} }` : 'undefined'}]`;
       } else {
-        const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
+        // A feed definition's argument keeps its name and default: its variables take it after the page parameter.
+        const arg = feed ? meta.pages.arg : undefined;
+        const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}${arg ? `, ${this.text(arg)}` : ''}`;
         text = bindings.length
           ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${resolved}]; }`
           : `(${head}) => [${entries}, ${resolved}]`;
       }
+    }
+    if (meta.pages?.kind === 'definition' && meta.pages.next) {
+      // A feed definition: what `startPages(definition, arg)` and the api read page by page
+      // (see the runtime's `CompiledFeedDefinition`). The page function takes the page
+      // parameter, then the argument, as written.
+      const arity = meta.pages.arg ? 1 : 0;
+      const page = meta.pages.page;
+      const second = meta.pages.next;
+      return [
+        { start: meta.call.getStart(this.sourceFile), end: page.getStart(this.sourceFile), text: `{ artifact: ${binding}, arity: ${arity}, variables: ${text}, read: ` },
+        { start: page.end, end: second.getStart(this.sourceFile), text: ', next: ' },
+        { start: second.end, end: meta.call.end, text: ', pages: true }' },
+      ];
     }
     if (meta.pages?.kind === 'definition') {
       // Plain data, so that a module of definitions imports no runtime: what every way of
@@ -20845,7 +20984,7 @@ export class ModuleAnalysis {
         let symbol = this.symbolAt(specifier.name);
         if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
         const generated = symbol?.declarations.some((handle) => handle.path === this.host.generatedPath) ? symbol!.name : undefined;
-        if (generated === DEFINE_QUERY) types.push(text);
+        if (generated === DEFINE_QUERY || generated === DEFINE_PAGES) types.push(text);
         else if (generated === CONNECT && core) moved.push(text);
         else {
           kept.push(text);
@@ -20896,7 +21035,7 @@ export class ModuleAnalysis {
       if (parent.kind === k.QualifiedName) continue;
       if (parent.kind !== k.PropertyAccessExpression || !same((parent as Ast.PropertyAccessExpression).expression, use)) return undefined;
       const member = this.text((parent as Ast.PropertyAccessExpression).name);
-      if (member === DEFINE_QUERY && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) continue;
+      if ((member === DEFINE_QUERY || member === DEFINE_PAGES) && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) continue;
       if (member === CONNECT && connect) {
         edits.push({ start: parent.getStart(this.sourceFile), end: parent.end, text: connect });
         connected = true;

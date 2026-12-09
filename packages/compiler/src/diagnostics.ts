@@ -112,6 +112,7 @@ export const codes = {
   liveOption: 'NOGQL1147',
   liveHandoff: 'NOGQL1148',
   liveOwnResult: 'NOGQL1149',
+  feedDefinitionUse: 'NOGQL1150',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
   visitorWithoutVisitor: 'NOGQL1270',
@@ -1574,6 +1575,25 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         after:
           'export const commentsQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n' +
           'export const comments = api.live(commentsQuery, computed(() => ({ id: selected.value, first: current.data.value?.tags.length ?? 0 })));',
+      },
+    ],
+  },
+  NOGQL1150: {
+    title: 'A feed definition is run for one result, or a definition read page by page',
+    explanation:
+      'definePages() defines a list read page by page: startPages(definition, arg) reads it in a component, api.pages() in a ' +
+      'loop, api.preload() its first page and api.live() as signals. startQuery(), api.fetch() and api.watch() run a definition ' +
+      'of defineQuery() for one result, and its callback has no next page. Each takes the kind it reads.',
+    recipes: [
+      {
+        title: 'Read a feed definition page by page',
+        before: 'const feed = startQuery(todoFeed, filter);',
+        after: 'const feed = startPages(todoFeed, filter);',
+      },
+      {
+        title: 'Read every page outside components',
+        before: 'const page = await api.fetch(todoFeed, filter);',
+        after: 'for await (const page of api.pages(todoFeed, filter)) {\n  for (const edge of page.edges) console.log(edge.node.text);\n}',
       },
     ],
   },

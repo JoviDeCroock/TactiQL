@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequest } from '@urql/core';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
+import { connect, type CompiledDefinition, type CompiledFeedDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
 import { streamedScript, tabClient, type HydrationPayload, type SentResult } from '../src/hydration.ts';
 import { guardSnapshot } from '../src/snapshot.ts';
@@ -39,6 +39,26 @@ const todos: CompiledDefinition = {
 };
 
 const keyOf = (limit: number) => String(createRequest(toDocument(artifact), { limit }).key);
+
+const listArtifact: OperationArtifact = {
+  kind: 'query',
+  name: 'feeds_listPagesQuery',
+  id: 'list',
+  document: 'query feeds_listPagesQuery($offset: Int!, $limit: Int!) { todoList_1: todoList(offset: $offset, limit: $limit) { __typename id text } }',
+  typenames: ['Todo'],
+  keys: { Todo: ['id'] },
+};
+
+/** `definePages((query, offset = 0, size: number) => query.todoList({ offset, limit: size }), (page, offset) => ...)`. */
+const list: CompiledFeedDefinition = {
+  artifact: listArtifact,
+  arity: 1,
+  variables: (offset = 0, size) => [{ offset, limit: size }, offset],
+  read: (data) => (data as { todoList_1: Todo[] }).todoList_1,
+  next: (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : null),
+  pages: true,
+};
+const listKeyOf = (offset: number) => String(createRequest(toDocument(listArtifact), { offset, limit: 2 }).key);
 const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');
 
 /** What `<Hydrate>` renders: the client component and what it sends. */
@@ -46,6 +66,8 @@ const payloadOf = (element: unknown) => (element as { props: HydrationPayload & 
 
 const server = createServer();
 let sent: HydrationPayload | undefined;
+/** What `<Hydrate>` sent of a feed definition's pages (see `list`). */
+let sentFeed: HydrationPayload | undefined;
 /** The script a server's inserted HTML sends with what a client component fetched (see `streamedScript`). */
 let streamed: string | undefined;
 
@@ -84,6 +106,20 @@ describe('connect(options) and <Hydrate> on the server', () => {
     expect(Object.keys(second.results)).toEqual([keyOf(1)]);
     expect(second.config).toEqual({ url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false });
     sent = first;
+  });
+
+  it("sends the first page of a feed definition read with api.pages() or preloaded, and not its later pages", async () => {
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    const pages: string[] = [];
+    for await (const page of api.pages(list, 2)) pages.push(texts(page));
+    expect(pages).toEqual(['t1 t2', 't3 t4', 't5 t6', 't7']);
+    const first = payloadOf(await Hydrate({ api, children: null }));
+    expect(Object.keys(first.results)).toEqual([listKeyOf(0)]);
+    expect(JSON.parse(first.results[listKeyOf(0)]!.data!)).toEqual({ todoList_1: [{ __typename: 'Todo', id: 't1', text: 't1' }, { __typename: 'Todo', id: 't2', text: 't2' }] });
+    const other = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    await other.preload(list, 2);
+    expect(Object.keys(payloadOf(await Hydrate({ api: other, children: null })).results)).toEqual([listKeyOf(0)]);
+    sentFeed = first;
   });
 
   it('sends a result again when the request fetched it again since (a boundary that streams later)', async () => {
@@ -226,6 +262,27 @@ describe('the tab client (React)', () => {
       again.root.unmount();
       other.root.unmount();
     });
+  });
+
+  it("renders a feed definition's first page <Hydrate> sent without a request, and loadMore() asks for the next", async () => {
+    expect(sentFeed).toBeDefined();
+    let feed: import('../src/index.ts').Pages<Todo[]> | undefined;
+    function List() {
+      feed = bindings.startPages(list, 2) as import('../src/index.ts').Pages<Todo[]>;
+      return feed.pages.map(texts).join(' / ');
+    }
+    requests.length = 0;
+    const { container, root } = await render(
+      createElement(React.Suspense, { fallback: 'loading' },
+        createElement(HydrateClient, { results: sentFeed!.results, sentAt: sentFeed!.sentAt, config: sentFeed!.config }, createElement(List))),
+    );
+    expect(container.textContent).toBe('t1 t2');
+    expect(requests).toEqual([]);
+    await act(async () => void feed!.loadMore());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(container.textContent).toBe('t1 t2 / t3 t4');
+    expect(requests).toEqual(['feeds_listPagesQuery']);
+    act(() => root.unmount());
   });
 
   it('restores what <Hydrate> sent into a mockClient() Provider above it, and asks the fixture for the rest', async () => {

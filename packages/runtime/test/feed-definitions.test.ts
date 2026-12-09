@@ -1,0 +1,354 @@
+/**
+ * Feed definitions (`definePages()`), compiled by the nogql compiler on both backends and
+ * run on React and Preact against an in-process GraphQL server: what readers in several
+ * modules add to the one operation, `startPages(definition, arg)` in components,
+ * `api.preload()` before the first render, and `api.pages()` in a loop.
+ */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Window } from 'happy-dom';
+import { buildSchema, graphql } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const sources = join(here, '..', 'src');
+const scratch = join(here, '.scratch', `feed-definitions-${process.pid}`);
+
+const SDL = `
+enum Status { OPEN DONE }
+type Query { todoPages(first: Int!, after: String, status: Status): TodoConnection! }
+type Todo { id: ID! text: String! done: Boolean! status: Status! }
+type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
+type TodoEdge { cursor: String! node: Todo! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+`;
+const schema = buildSchema(SDL);
+
+const FILES: Record<string, string> = {
+  'queries.ts': `import { definePages, type Status } from './graphql';
+
+const SIZE = 2;
+
+export const todoFeed = definePages(
+  (query, after: string | null = null, filter: { status: Status | null } = { status: null }) =>
+    query.todoPages({ first: SIZE, after, status: filter.status }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
+`,
+  // A reader that renders the items in another module, which reads their text.
+  'Feed.tsx': `import { startPages, type Status } from './graphql';
+import { todoFeed } from './queries';
+import { Row } from './Row';
+
+export function Feed({ status, id }: { status: Status | null; id: string }) {
+  const feed = startPages(todoFeed, { status });
+  return (
+    <div id={id}>
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.cursor} todo={edge.node} />)}</ul>
+      {feed.hasMore && <button id={\`\${id}-more\`} onClick={() => feed.loadMore()}>more</button>}
+    </div>
+  );
+}
+`,
+  'Row.tsx': `import type { Todo } from './graphql';
+
+export function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+`,
+  // A script: what its loop reads (done) is part of the operation too.
+  'script.ts': `import { connect, type Client, type Status } from './graphql';
+import { todoFeed } from './queries';
+
+export async function texts(client: Client, status: Status | null, options: { stopAt?: number; signal?: AbortSignal } = {}) {
+  const out: string[] = [];
+  for await (const page of connect(client).pages(todoFeed, { status }, { signal: options.signal })) {
+    for (const edge of page.edges) out.push(\`\${edge.node.text}\${edge.node.done ? '+' : ''}\`);
+    if (options.stopAt !== undefined && out.length >= options.stopAt) break;
+  }
+  return out;
+}
+
+export function preload(client: Client, status: Status | null) {
+  return connect(client).preload(todoFeed, { status });
+}
+`,
+};
+
+/** Compiled once per backend; each view library loads the modules with its own runtime entry and JSX. */
+async function compile(backend: BackendName) {
+  const root = join(scratch, backend);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), SDL);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx',
+      strict: true, noEmit: true, skipLibCheck: true, types: [],
+      paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] },
+    },
+    include: ['src'],
+  }));
+  for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
+  const compiler = await Compiler.create(config);
+  compiler.writeSchemaModule();
+  compiler.update({ created: [config.output] });
+  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
+  const code = new Map<string, string>();
+  for (const file of ['graphql.ts', ...Object.keys(FILES)]) {
+    const path = join(root, 'src', file);
+    code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
+  }
+  const documents = compiler.check().operations.map((operation) => operation.document ?? '');
+  compiler.close();
+  /** The modules for a view library, written where the test imports them from. */
+  const write = (view: 'react' | 'preact') => {
+    const out = join(root, view);
+    mkdirSync(out, { recursive: true });
+    for (const [file, text] of code) {
+      const resolved = text.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
+        `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`);
+      writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
+    }
+    return async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
+  };
+  return { diagnostics, documents, write };
+}
+
+interface Todo {
+  id: string;
+  text: string;
+  done: boolean;
+  status: 'OPEN' | 'DONE';
+}
+
+/** A server of seven todos whose `todoPages` pages by cursor; it can hold or fail requests, and counts them. */
+async function server() {
+  const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
+  const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}`, done: index % 3 === 0, status: index % 2 ? 'DONE' : 'OPEN' }));
+  const sent: { after: string | null; status: string | null }[] = [];
+  const control = { fail: false, hold: undefined as Promise<void> | undefined };
+  const rootValue = {
+    todoPages: ({ first, after, status }: { first: number; after?: string | null; status?: string | null }) => {
+      const matching = todos.filter((todo) => !status || todo.status === status);
+      const start = after ? matching.findIndex((todo) => todo.id === after) + 1 : 0;
+      const nodes = matching.slice(start, start + first);
+      return {
+        edges: nodes.map((node) => ({ cursor: node.id, node })),
+        pageInfo: { hasNextPage: start + first < matching.length, endCursor: nodes.at(-1)?.id ?? null },
+      };
+    },
+  };
+  const fetch = async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
+    const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown> };
+    sent.push({ after: (body.variables?.after as string | null | undefined) ?? null, status: (body.variables?.status as string | null | undefined) ?? null });
+    if (control.hold) await control.hold;
+    if (control.fail) return Response.json({ errors: [{ message: 'The server is down' }] });
+    return Response.json(await graphql({ schema, source: body.query, variableValues: body.variables, rootValue }));
+  };
+  const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
+  return { client, sent, control };
+}
+
+/** What a test builds its tree with: `createElement` or Preact's `h`. */
+type Create = (type: unknown, props?: object | null, ...children: unknown[]) => unknown;
+interface Screen {
+  text(): string;
+  click(selector: string): Promise<void>;
+  unmount(): Promise<void>;
+}
+
+/** Renders with React or Preact, under a Provider, a Suspense boundary and an error boundary. */
+async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: (h: Create) => unknown) => Promise<Screen>> {
+  if (view === 'react') {
+    const React = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    const { Provider } = await import('../src/react.ts');
+    class Boundary extends React.Component<{ children?: unknown }, { error?: Error }> {
+      override state: { error?: Error } = {};
+      static getDerivedStateFromError(error: Error) {
+        return { error };
+      }
+      override render() {
+        return this.state.error ? React.createElement('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
+      }
+    }
+    return async (client, tree) => {
+      const container = window.document.createElement('div') as unknown as HTMLElement;
+      const root = createRoot(container);
+      await React.act(async () => root.render(React.createElement(Provider, { value: client as never },
+        React.createElement(Boundary, null, React.createElement(React.Suspense, { fallback: React.createElement('p', null, 'Loading') }, tree(React.createElement as Create) as never)))));
+      return {
+        text: () => container.textContent ?? '',
+        click: (selector: string) => React.act(async () => (container.querySelector(selector) as unknown as { click(): void }).click()),
+        unmount: () => React.act(async () => root.unmount()),
+      };
+    };
+  }
+  const { h, render, Component } = await import('preact');
+  const { act } = await import('preact/test-utils');
+  const { Suspense } = await import('preact/compat');
+  const { Provider } = await import('../src/preact.ts');
+  class Boundary extends Component<{ children?: unknown }, { error?: Error }> {
+    override state: { error?: Error } = {};
+    static getDerivedStateFromError(error: Error) {
+      return { error };
+    }
+    override render() {
+      return this.state.error ? h('p', null, `error: ${this.state.error.message}`) : (this.props.children as never);
+    }
+  }
+  return async (client, tree) => {
+    const container = window.document.createElement('div');
+    await act(() => render(h(Provider as never, { value: client }, h(Boundary, null, h(Suspense as never, { fallback: h('p', null, 'Loading') }, tree(h as Create) as never))), container as never));
+    return {
+      text: () => container.textContent ?? '',
+      click: async (selector: string) => void (await act(() => (container.querySelector(selector) as unknown as { click(): void }).click())),
+      unmount: async () => void (await act(() => render(null, container as never))),
+    };
+  };
+}
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (%s)', (backend) => {
+  let built: Awaited<ReturnType<typeof compile>>;
+  beforeAll(async () => {
+    built = await compile(backend);
+  }, 240_000);
+
+  it('compiles without diagnostics, into one operation with what every reader reads, in any module', () => {
+    expect(built.diagnostics.map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+    const [document, ...others] = built.documents.filter((text) => text.includes('todoFeedPagesQuery'));
+    expect(others).toEqual([]);
+    // The page function's own reads (the cursor and pageInfo for the next page), the component's
+    // (the edge's cursor), the row's (text, through its fragment) and the script's (done).
+    expect(document).toMatch(/^query queries_todoFeedPagesQuery\(\$after: String, \$status: Status\) \{/);
+    for (const field of ['cursor', 'endCursor', 'hasNextPage', 'text', 'done']) expect(document).toContain(field);
+    expect(document).not.toMatch(/\bstatus\s*\n/);
+  });
+
+  describe.each(['react', 'preact'] as const)('on %s', (view) => {
+    let mount: Awaited<ReturnType<typeof views>>;
+    let load: <T>(entry: string) => Promise<T>;
+    beforeAll(async () => {
+      mount = await views(view);
+      load = built.write(view);
+    });
+
+    type Feed = (props: { status: string | null; id: string }) => unknown;
+
+    it('startPages(definition, arg) renders the first page, and loadMore() the next ones', async () => {
+      const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
+      const api = await server();
+      const screen = await mount(api.client, (h) => h(Feed as never, { status: 'OPEN', id: 'open' }));
+      await until(() => expect(screen.text()).toBe('t1t3more'));
+      await screen.click('#open-more');
+      await until(() => expect(screen.text()).toBe('t1t3t5t7'));
+      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: 't3', status: 'OPEN' }]);
+      await screen.unmount();
+    });
+
+    it('two components on one definition share its pages with the same argument, and not with another', async () => {
+      const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
+      const api = await server();
+      const screen = await mount(api.client, (h) => [
+        h(Feed as never, { key: 'a', status: 'OPEN', id: 'a' }),
+        h(Feed as never, { key: 'b', status: 'OPEN', id: 'b' }),
+        h(Feed as never, { key: 'c', status: 'DONE', id: 'c' }),
+      ]);
+      await until(() => expect(screen.text()).toBe('t1t3moret1t3moret2t4more'));
+      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'DONE' }]);
+      await screen.unmount();
+    });
+
+    it('api.preload(definition, arg) before the first render: the render uses it, finished or in flight', async () => {
+      const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
+      const { preload } = await load<{ preload(client: unknown, status: string | null): Promise<void> }>('script.ts');
+      // Finished before the render.
+      const api = await server();
+      await preload(api.client, 'OPEN');
+      const screen = await mount(api.client, (h) => h(Feed as never, { status: 'OPEN', id: 'open' }));
+      await until(() => expect(screen.text()).toBe('t1t3more'));
+      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }]);
+      await screen.unmount();
+      // In flight when the render starts.
+      const held = await server();
+      let release!: () => void;
+      held.control.hold = new Promise<void>((resolve) => (release = resolve));
+      const preloading = preload(held.client, 'DONE');
+      const second = await mount(held.client, (h) => h(Feed as never, { status: 'DONE', id: 'done' }));
+      expect(second.text()).toBe('Loading');
+      held.control.hold = undefined;
+      release();
+      await preloading;
+      await until(() => expect(second.text()).toBe('t2t4more'));
+      expect(held.sent).toEqual([{ after: null, status: 'DONE' }]);
+      await second.unmount();
+    });
+
+    it('a failed preload: the first render asks again', async () => {
+      const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
+      const { preload } = await load<{ preload(client: unknown, status: string | null): Promise<void> }>('script.ts');
+      const api = await server();
+      api.control.fail = true;
+      await preload(api.client, 'OPEN');
+      api.control.fail = false;
+      const screen = await mount(api.client, (h) => h(Feed as never, { status: 'OPEN', id: 'open' }));
+      await until(() => expect(screen.text()).toBe('t1t3more'));
+      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'OPEN' }]);
+      await screen.unmount();
+    });
+  });
+
+  describe('api.pages(definition, arg)', () => {
+    type Texts = (client: unknown, status: string | null, options?: { stopAt?: number; signal?: AbortSignal }) => Promise<string[]>;
+    let texts: Texts;
+    beforeAll(async () => {
+      texts = (await built.write('preact')<{ texts: Texts }>('script.ts')).texts;
+    });
+
+    it('iterates every page, one request each, until the next function says there is none', async () => {
+      const api = await server();
+      expect(await texts(api.client, null)).toEqual(['t1+', 't2', 't3', 't4+', 't5', 't6', 't7+']);
+      expect(api.sent.map((request) => request.after)).toEqual([null, 't2', 't4', 't6']);
+    });
+
+    it('requests nothing more once the loop is left', async () => {
+      const api = await server();
+      expect(await texts(api.client, 'OPEN', { stopAt: 2 })).toEqual(['t1+', 't3']);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(api.sent).toEqual([{ after: null, status: 'OPEN' }]);
+    });
+
+    it('rejects when a page fails, with the GraphQL error', async () => {
+      const api = await server();
+      api.control.fail = true;
+      await expect(texts(api.client, 'OPEN')).rejects.toThrow('The server is down');
+    });
+
+    it('rejects with the reason of an aborted signal, and requests nothing after it', async () => {
+      const api = await server();
+      const controller = new AbortController();
+      let release!: () => void;
+      api.control.hold = new Promise<void>((resolve) => (release = resolve));
+      const running = texts(api.client, null, { signal: controller.signal });
+      await until(() => expect(api.sent.length).toBe(1));
+      controller.abort(new Error('left the page'));
+      await expect(running).rejects.toThrow('left the page');
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(api.sent.length).toBe(1);
+    });
+  });
+});

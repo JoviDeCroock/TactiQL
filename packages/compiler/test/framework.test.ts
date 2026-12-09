@@ -33,6 +33,18 @@ export const counted = defineQuery((query, limit: number) => query.todos({ limit
 export const viewer = graphql.defineQuery((query) => query.viewer?.name);
 export const open = (client: graphql.Client) => graphql.connect(client).fetch(viewer);
 `,
+  // A feed definition and a loop over its pages: plain data and the core's api.pages.
+  'feed.ts': `import { connect, definePages, type Client } from './graphql.ts';
+export const feed = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: 2, after }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
+export async function texts(client: Client) {
+  const out: string[] = [];
+  for await (const page of connect(client).pages(feed)) out.push(...page.edges.map((edge) => edge.node.text));
+  return out;
+}
+`,
 };
 
 /** Runs `script` as an ES module in a plain node process started in `root`. */
@@ -94,9 +106,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
        const { load } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'load.ts')).href)});
        const { counted } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'counted.ts')).href)});
        const { viewer, open } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'namespace.ts')).href)});
-       console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load, counted: counted.artifact.kind, viewer: viewer.artifact.kind, open: typeof open }));`,
+       const { feed, texts } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'feed.ts')).href)});
+       console.log(JSON.stringify({ operation: name.artifact.kind, load: typeof load, counted: counted.artifact.kind, viewer: viewer.artifact.kind, open: typeof open, feed: feed.pages, texts: typeof texts }));`,
     );
-    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function', counted: 'query', viewer: 'query', open: 'function' });
+    expect(JSON.parse(imported)).toEqual({ operation: 'query', load: 'function', counted: 'query', viewer: 'query', open: 'function', feed: true, texts: 'function' });
   });
 });
 

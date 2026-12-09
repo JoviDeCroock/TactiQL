@@ -1764,7 +1764,9 @@ Three ways, from the least to the most machinery (pattern 6, the code below, and
 
 A list that belongs to something (an issue's comments, an author's todos) is
 `startPages(author, ...)`: its first page comes with the parent's query
-([below](#a-list-that-belongs-to-something)).
+([below](#a-list-that-belongs-to-something)). A list that code outside a component reads
+too (a route loader preloading its first page, a script reading every page) is a feed
+definition, `definePages()` ([below](#a-list-defined-outside-components-definepages)).
 
 Pages as components: each page starts its own query; the parent keeps the cursors.
 
@@ -1910,11 +1912,87 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   [Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
 - A list that belongs to something is preloaded with its parent: `startPages(author, ...)`
   puts its first page in the query `author` comes from, so `api.preload` of that query (and
-  its first paint) has it. A standalone `startPages()` list cannot be preloaded from
-  outside a component yet; a definition (`defineQuery()`) loads one page, for the argument
-  it is given.
+  its first paint) has it. A list of its own is preloaded as a feed definition
+  ([below](#a-list-defined-outside-components-definepages)).
 
 There is no `loadPrevious` yet.
+
+### A list defined outside components: `definePages()`
+
+A feed definition is the same two functions as `startPages()`, at module level, with at
+most one argument after the page parameter. Components read it with
+`startPages(definition, arg)`; code outside them preloads its first page or reads every page:
+
+```tsx
+// src/feeds.ts
+import { definePages, type Status } from './graphql';
+
+export const todoFeed = definePages(
+  (query, offset = 0, status: Status = 'OPEN') => query.todos({ status, limit: 10, offset }),
+  (page, offset) => (page.length === 10 ? offset + 10 : null),
+);
+
+// src/OpenTodos.tsx
+import { useClient } from 'urql';
+import { connect, startPages } from './graphql';
+import { todoFeed } from './feeds';
+
+export function OpenTodos({ status }: { status: 'OPEN' | 'DONE' }) {
+  const feed = startPages(todoFeed, status);
+  const api = connect(useClient());
+  // Hovering the other tab starts its first page; the click usually finds it in the cache.
+  const other = status === 'OPEN' ? 'DONE' : 'OPEN';
+  return (
+    <section>
+      <button onMouseEnter={() => void api.preload(todoFeed, other)}>{other}</button>
+      <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      {feed.hasMore && <button onClick={() => feed.loadMore()}>More</button>}
+    </section>
+  );
+}
+
+// src/export.ts
+import type { Client } from '@urql/core';
+import { connect } from './graphql';
+import { todoFeed } from './feeds';
+
+export async function doneTexts(client: Client): Promise<string[]> {
+  const texts: string[] = [];
+  for await (const page of connect(client).pages(todoFeed, 'DONE')) texts.push(...page.map((todo) => `${todo.text} (${todo.author.name})`));
+  return texts;
+}
+```
+
+```graphql
+query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
+  todos_0daaf967: todos(limit: 10, offset: $offset, status: $status) { author { id name } id text }
+}
+```
+
+- The definition is one operation, `<module>_<binding>PagesQuery`, with what every reader
+  reads, in any module: a component's `startPages(definition, arg)` (and what it hands to
+  others), the body of a `for await` over `api.pages()`. The page function's body follows a
+  definition's rules ([Queries outside components](#queries-outside-components)): it reads
+  the query root, the page parameter, the argument, module constants and `const` locals
+  computed from them (NOGQL1092). Several values are one object as the argument.
+- `startPages(definition, arg, options?)` is the feed `startPages()` gives, with all of the
+  above: `loadMore`, `refetch(feed)`, `pollInterval`, `keepPrevious`, `partial`, `insert:
+  { into: feed }`. Two components with the same argument on one client share its pages;
+  a new argument starts it over from page one.
+- `api.preload(definition, arg)` preloads the first page under the rules of `api.preload`
+  ([Queries outside components](#queries-outside-components)): the first render of that
+  feed with that argument on that client uses it, finished or on its way; after a failure
+  it asks again.
+- `api.pages(definition, arg, options?)` is an async iterable of the pages: one request per
+  page, when the loop asks for it (`network-only` unless `requestPolicy` says otherwise),
+  until the second function returns `null` or `undefined`. Leaving the loop (`break`,
+  `return`, a throw) requests nothing more; a page with any GraphQL error rejects the loop
+  with its `CombinedError`, as `api.fetch` does, and an aborted `signal` with its reason.
+- `startQuery()`, `api.fetch()` and `api.watch()` run definitions of one result, and
+  `startPages()` and `api.pages()` read feed definitions: given the other kind, NOGQL1150.
+- A nested feed (`startPages(author, ...)`) is not a definition: its first page is part of
+  its parent's query. Use it for a list that belongs to data a query already reads, and a
+  feed definition for a list that stands on its own and is read outside components too.
 
 ### A list that belongs to something
 
@@ -2144,8 +2222,9 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `preload(definition, arg, { signal }?)` | for a feed definition, its first page (see [`definePages()`](#a-list-defined-outside-components-definepages)). Starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
 | `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
+| `pages(definition, arg, options?)` | a feed definition's pages, read with `for await`: one request per page as the loop asks for it (`network-only` unless `requestPolicy` says otherwise), until the second function returns `null`; leaving the loop requests nothing more, and a failed page rejects as `fetch` does |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `flags[key]`, `'wide' in flags`, `settings.page?.limit`, and `this.limit`, `this.#limit` or `#limit in this` where the function is an arrow in a method, an accessor or a field of a class or an object literal) are copied at the call, so calls in flight at once each get their own (an argument that is an input object or a list is copied as deep as its input type goes, a type that holds itself included, so changing it while the request is in flight changes neither what is sent nor what the result is read with; an object it uses whole, `Object.keys(flags)`, passed to a function or with a method called on it (`this.#describe()`), is the object itself: a condition on its properties fetches the field regardless, and an argument read from it is an error that says to read it into a `const` before the call) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
@@ -2155,7 +2234,7 @@ query queries_todoQuery($id: ID!) {
 ```ts
 // src/report.ts
 import type { Client } from '@urql/core';
-import { connect } from './graphql';
+import { connect, definePages } from './graphql';
 
 export async function openTexts(client: Client): Promise<string[]> {
   const api = connect(client);
@@ -2168,19 +2247,15 @@ export async function openTexts(client: Client): Promise<string[]> {
 }
 
 // Every page of a connection, each after the cursor of the one before (examples/todos/src/report.ts).
+const everyTodo = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: 50, after }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
+
 export async function allTexts(client: Client): Promise<string[]> {
-  const api = connect(client);
   const texts: string[] = [];
-  let after: string | null = null; // typed: the call's result depends on it
-  for (;;) {
-    const page = await api.query((query) => {
-      const { edges, pageInfo } = query.todoPages({ first: 50, after });
-      return { texts: edges.map((edge) => edge.node.text), more: pageInfo.hasNextPage, next: pageInfo.endCursor };
-    });
-    texts.push(...page.texts);
-    if (!page.more) return texts;
-    after = page.next;
-  }
+  for await (const page of connect(client).pages(everyTodo)) texts.push(...page.edges.map((edge) => edge.node.text));
+  return texts;
 }
 
 export async function firstAdded(client: Client): Promise<string> {
@@ -2189,7 +2264,7 @@ export async function firstAdded(client: Client): Promise<string> {
 }
 ```
 
-- Cancelling: `preload`, `fetch` and `query` take `{ signal }` (an `AbortSignal`; urql's
+- Cancelling: `preload`, `fetch`, `pages` and `query` take `{ signal }` (an `AbortSignal`; urql's
   `context.fetchOptions.signal` works too). When it aborts, the promise rejects with its
   reason (an `AbortError`) at once and the request is let go: urql tears it down when no
   component or watcher reads it too, which aborts the fetch, and an answer that comes anyway
@@ -3444,6 +3519,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1147 | `api.live()` needs `signals: true` | Set `signals: true` in `nogql.config.ts` |
 | NOGQL1148 | A live query is handed somewhere the compiler cannot follow | Read `todo.data.value` where it is used; hand on a `computed()` projection of what is needed |
 | NOGQL1149 | A field argument computed from the live query that fetches it | Fetch the field with a second definition taking the value as its argument: `api.live(second, computed(() => current.data.value?.tags.length))` |
+| NOGQL1150 | A feed definition (`definePages()`) is run for one result, or a definition of one result read page by page | `startPages(feed, arg)`, `api.pages(feed, arg)` for a feed definition; `startQuery`, `api.fetch` for `defineQuery()` |
 | NOGQL1160 | Schema data is typed `any` (an annotation, a cast, a parameter that gets it): the fields read from it are not fetched | Leave the annotation or cast out, or type it with the generated type |
 | NOGQL1161 | `errorsOf()`, `isStale()` or `refetch()` is given a definition's result that may not be an object, away from where it starts | Call it on the name declared with `startQuery(definition, arg)`, or return an object from the definition |
 | NOGQL1185 | A hook in a server component | Put `'use client'` at the top of the module that calls the hook, or `await api.fetch(definition, arg)` in the server component |
@@ -3471,8 +3547,6 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 ## Not built yet
 
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
-- **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
-  component (a list that belongs to something preloads with its parent).
 - **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders
   on the server with urql's `ssrExchange`, see [Server components](#server-components)).
 

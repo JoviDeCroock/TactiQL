@@ -4956,7 +4956,7 @@ describe('schema module', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
@@ -4978,18 +4978,17 @@ describe('schema module', () => {
       /** What \`startPages()\` returns: the pages loaded so far, and how to load the next one. */
       export type Pages<T> = $Pages<T>;
 
-      /** The page parameter of a \`startPages()\` page function, with its default applied. */
-      type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;
-
       /**
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
        * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
        * Given schema data first (\`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)\`),
        * the first page comes with the query that data comes from, and later pages are read through the entity's
-       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`.
+       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`. Given a definition of
+       * \`definePages()\` and its argument, reads that list.
        */
       export const startPages: {
+        <R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): Pages<R>;
         <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
         <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
       } = $startPages as never;
@@ -5017,11 +5016,17 @@ describe('schema module', () => {
          * cached; rejects only when \`signal\` aborts. Call it from a loader or an event handler,
          * not while rendering.
          */
-        preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
+        preload<R, P extends $Params>(definition: $QueryDefinition<R, P> | $PagesDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
         /** Runs the definition (\`network-only\` unless \`requestPolicy\` says otherwise); rejects with \`CombinedError\` on any error, and with \`signal\`'s reason when it aborts. */
         fetch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;
         /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */
         query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;
+        /**
+         * The pages of a feed definition, one request each (\`network-only\` unless \`requestPolicy\` says otherwise), as
+         * \`for await (const page of api.pages(definition, arg))\` reads them. Stops after the last page or when the loop is
+         * left; a failed page rejects with \`CombinedError\`, and \`signal\` aborting with its reason.
+         */
+        pages<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.AsyncIterable<R>;
         /** Calls the listener with \`{ data, loading, error }\` as the definition's result changes; returns what stops it. */
         watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
         /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
@@ -5038,7 +5043,7 @@ describe('schema module', () => {
     `);
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
-    expect(clash).not.toMatch(/export type Pages/);
+    expect(clash).not.toMatch(/export type Pages\b/);
     expect(clash).toMatch(/\): \$Pages<ReturnType<F>>;/);
   });
 
@@ -5068,7 +5073,7 @@ describe('schema module', () => {
       { runtime: '@nogql/runtime' },
     );
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";"
     `);
     expect(code).toContain('export const defineQuery');
@@ -5095,7 +5100,7 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);

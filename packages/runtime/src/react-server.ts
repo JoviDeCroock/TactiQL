@@ -3,7 +3,7 @@
  * server components have no hooks and no state. They run definitions with
  * `await api.fetch(definition, arg)` and render client components, which run the hooks.
  */
-export { connect, defineQuery } from './client.ts';
+export { connect, defineQuery, definePages } from './client.ts';
 export { verifyArguments } from './guard.ts';
 export { temporaryId } from './index.ts';
 export { FeedError, QueryError } from './errors.ts';

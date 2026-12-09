@@ -59,6 +59,7 @@ const view: View = {
 
 describe('refetch and startPages (React)', () => {
   scenarios(view, bindings);
+  scenarios(view, bindings, 'definitions');
 });
 
 describe('the development check of hoisted arguments (React)', () => {

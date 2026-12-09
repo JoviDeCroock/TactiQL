@@ -1,0 +1,276 @@
+/**
+ * Feed definitions: `definePages(page, next)` at module level, read by `startPages(definition,
+ * arg)` in components, `api.pages()` in loops and `api.preload()` for the first page, in
+ * any module. One operation per definition, with what every reader reads.
+ */
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BuildSession, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const runtime = join(here, '..', '..', 'runtime', 'src');
+const scratch = join(here, '.scratch', `feed-definitions-${process.pid}`);
+
+const SDL = `
+enum Status { OPEN DONE }
+type Query { todoPages(first: Int!, after: String, status: Status): TodoConnection! todo(id: ID!): Todo }
+type Todo { id: ID! text: String! done: Boolean! status: Status! }
+type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
+type TodoEdge { cursor: String! node: Todo! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+`;
+
+const FILES: Record<string, string> = {
+  'queries.ts': `import { defineQuery, definePages, type Status } from './graphql';
+
+const SIZE = 10;
+
+export const todo = defineQuery((query, id: string) => query.todo({ id }));
+
+export const todoFeed = definePages(
+  (query, after: string | null = null, filter: { status: Status | null } = { status: null }) =>
+    query.todoPages({ first: SIZE, after, status: filter.status }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
+
+/** Without an argument: the page parameter only. */
+export const allTodos = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: SIZE, after }),
+  (page) => page.pageInfo.endCursor,
+);
+`,
+  'Feed.tsx': `import { startPages, type Status } from './graphql';
+import { todoFeed } from './queries';
+import { Row } from './Row';
+
+export function Feed({ status }: { status: Status | null }) {
+  const feed = startPages(todoFeed, { status }, { pollInterval: 1000 });
+  return (
+    <ul>
+      {feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.cursor} todo={edge.node} />)}
+      {feed.hasMore && <button onClick={() => feed.loadMore()}>more</button>}
+    </ul>
+  );
+}
+`,
+  'Row.tsx': `import type { Todo } from './graphql';
+
+export function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+`,
+  'All.tsx': `import { startPages } from './graphql';
+import { allTodos } from './queries';
+
+export function All() {
+  const feed = startPages(allTodos);
+  return <p>{feed.pages[0]?.edges.length}</p>;
+}
+`,
+  'script.ts': `import { connect, type Client } from './graphql';
+import { allTodos, todoFeed } from './queries';
+
+export async function dump(client: Client) {
+  const api = connect(client);
+  await api.preload(todoFeed, { status: 'OPEN' });
+  for await (const page of api.pages(todoFeed, { status: null })) {
+    for (const edge of page.edges) console.log(edge.node.done);
+  }
+  for await (const { edges } of api.pages(allTodos)) console.log(edges.map((edge) => edge.node.status));
+}
+`,
+  'errors.tsx': `import { connect, definePages, startPages, startQuery, type Client, type PagesDefinition, type TodoConnection } from './graphql';
+import { todo, todoFeed } from './queries';
+
+export function Wrong() {
+  const one = startQuery(todoFeed, { status: null });
+  const many = startPages(todo, '1');
+  return <p>{String(one)}{String(many)}</p>;
+}
+
+export async function wrong(client: Client, given: PagesDefinition<TodoConnection, [{ status: null }]>) {
+  const api = connect(client);
+  await api.fetch(todoFeed, { status: null });
+  for await (const page of api.pages(todo, '1')) console.log(page);
+  for await (const page of api.pages(given, { status: null })) console.log(page.edges.length);
+}
+
+export function make() {
+  return definePages((query, after: string | null = null) => query.todoPages({ first: 2, after }), (page) => page.pageInfo.endCursor);
+}
+
+const page = (query: never) => query;
+export const notInline = definePages(page, () => null);
+
+export const tooMany = definePages(
+  (query, after: string | null = null, first = 2, last = 3) => query.todoPages({ first: first + last, after }),
+  (page) => page.pageInfo.endCursor,
+);
+
+let size = 2;
+export const changing = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: size, after }),
+  (page) => page.pageInfo.endCursor,
+);
+export function grow() {
+  size++;
+}
+`,
+};
+
+/** A project of `files` under `src/` in a directory of its own. */
+function write(name: string, files: Record<string, string>): string {
+  const root = join(scratch, name);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), SDL);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
+      paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+    },
+    include: ['src'],
+  }));
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
+  return root;
+}
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (backend) => {
+  let compiler: Compiler;
+  let root: string;
+  const src = (file: string) => join(root, 'src', file);
+  const show = (diagnostics: readonly Diagnostic[]) =>
+    diagnostics.map((diagnostic) => `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
+
+  beforeAll(async () => {
+    root = write(backend, FILES);
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+    compiler = await Compiler.create(config);
+    compiler.writeSchemaModule();
+    compiler.update({ created: [config.output] });
+  }, 240_000);
+  afterAll(() => compiler?.close());
+
+  const operation = (name: string) => compiler.check().operations.find((candidate) => candidate.name === name)!;
+
+  it('builds one operation from what every reader reads, in any module and through any reader form', () => {
+    // The page function's own reads, the component's (cursor), the row's (text), the script's loops (done, status).
+    expect(operation('queries_todoFeedPagesQuery').document).toMatchInlineSnapshot(`
+      "query queries_todoFeedPagesQuery($after: String, $status: Status) {
+        todoPages_4c2f651e: todoPages(after: $after, first: 10, status: $status) {
+          __typename
+          edges {
+            __typename
+            cursor
+            node {
+              __typename
+              done
+              id
+              ...Row_todo
+            }
+          }
+          pageInfo {
+            __typename
+            endCursor
+            hasNextPage
+          }
+        }
+      }
+
+      fragment Row_todo on Todo {
+        __typename
+        id
+        text
+      }
+      "
+    `);
+    expect(operation('queries_allTodosPagesQuery').document).toMatchInlineSnapshot(`
+      "query queries_allTodosPagesQuery($after: String) {
+        todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+          __typename
+          edges {
+            __typename
+            node {
+              __typename
+              id
+              status
+            }
+          }
+          pageInfo {
+            __typename
+            endCursor
+          }
+        }
+      }
+      "
+    `);
+    // Its readers' modules are among its fragments' modules: a change to one of them compiles it again.
+    expect(compiler.check().operations.filter((candidate) => candidate.name.includes('PagesQuery')).map((candidate) => candidate.name).sort())
+      .toEqual(['errors_changingPagesQuery', 'errors_makePagesQuery', 'queries_allTodosPagesQuery', 'queries_todoFeedPagesQuery']);
+  });
+
+  it('compiles a feed definition into plain data: the operation, the variables of a page for an argument, and both functions', () => {
+    const { code, diagnostics } = compiler.transform(src('queries.ts'))!;
+    expect(diagnostics).toEqual([]);
+    expect(code!.slice(code!.indexOf('export const todoFeed'))).toMatchInlineSnapshot(`
+      "export const todoFeed = { artifact: $nogql_queries_todoFeedPagesQuery, arity: 1, variables: ($nogql_param: string | null = null, filter: { status: Status | null } = { status: null }) => [{ after: $nogql_param, status: filter.status }, $nogql_param], read: (query, after: string | null = null, filter: { status: Status | null } = { status: null }) =>
+          query.todoPages_4c2f651e, next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null), pages: true };
+
+      /** Without an argument: the page parameter only. */
+      export const allTodos = { artifact: $nogql_queries_allTodosPagesQuery, arity: 0, variables: ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], read: (query, after: string | null = null) => query.todoPages_2e050dfb, next: (page) => page.pageInfo.endCursor, pages: true };
+      "
+    `);
+    // Readers are left as written: the definition carries its operation.
+    expect(compiler.transform(src('Feed.tsx'))?.code ?? readFileSync(src('Feed.tsx'), 'utf8')).toContain('startPages(todoFeed, { status }, { pollInterval: 1000 })');
+  });
+
+  it('names the definition\'s operation in why for a read of a page', () => {
+    const lines = readFileSync(src('script.ts'), 'utf8').split('\n');
+    const line = lines.findIndex((text) => text.includes('edge.node.done')) + 1;
+    const result = why(compiler, src('script.ts'), line, lines[line - 1]!.indexOf('done') + 1)!;
+    expect(result.read?.text).toBe('edge.node.done');
+    expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toEqual([
+      ['queries_todoFeedPagesQuery', expect.stringMatching(/^todoPages_\w+\.edges\.node\.done$/)],
+    ]);
+  });
+
+  it('reports a feed definition run for one result, a definition read page by page, one made in a function, and the rest', () => {
+    const { diagnostics } = compiler.transform(src('errors.tsx'))!;
+    expect(show(diagnostics)).toMatchInlineSnapshot(`
+      [
+        "errors.tsx:18:10 NOGQL1090",
+        "errors.tsx:22:26 NOGQL1090",
+        "errors.tsx:25:51 NOGQL1091",
+        "errors.tsx:31:68 NOGQL1092",
+        "errors.tsx:5:15 NOGQL1150",
+        "errors.tsx:6:16 NOGQL1150",
+        "errors.tsx:12:9 NOGQL1150",
+        "errors.tsx:13:28 NOGQL1150",
+        "errors.tsx:14:38 NOGQL1095",
+      ]
+    `);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchSnapshot();
+  });
+
+  it('compiles the definition again when a reader in another module changes what it reads', { timeout: 120_000 }, async () => {
+    const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+    const copy = write(`${backend}-session`, FILES);
+    const file = (name: string) => join(copy, 'src', name);
+    await session.start(copy, { serve: false, production: false });
+    try {
+      const definition = () => session.transform(file('queries.ts'), readFileSync(file('queries.ts'), 'utf8'))!.code ?? '';
+      expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  text\\n\}/);
+      writeFileSync(file('Row.tsx'), readFileSync(file('Row.tsx'), 'utf8').replace('{todo.text}', '{todo.text} {todo.status}'));
+      utimesSync(file('Row.tsx'), Date.now() / 1000 + 10, Date.now() / 1000 + 10);
+      const affected = session.rebuild().map((path) => path.slice(copy.length + 5));
+      expect(affected).toContain('queries.ts');
+      expect(definition()).toMatch(/fragment Row_todo on Todo \{\\n  __typename\\n  id\\n  status\\n  text\\n\}/);
+    } finally {
+      session.close();
+    }
+  });
+});

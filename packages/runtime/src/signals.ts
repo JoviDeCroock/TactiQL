@@ -56,7 +56,7 @@ import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
 import { because, becauseUnless } from './reasons.ts';
 
-export { defineQuery, isDefinition } from './client.ts';
+export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 export type { ReadonlySignal } from '@preact/signals-core';
 export type { CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 
@@ -865,6 +865,14 @@ function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
       const options = (arity ? rest[1] : rest[0]) as FetchOptions | undefined;
       return untilSwitch(clients, core.client, options?.signal, (signal) =>
         core.fetch(definition, ...(arity ? [rest[0], withSignal(options, signal)] : [withSignal(options, signal)])));
+    },
+    pages: (definition, ...rest) => {
+      // The pages of the client current at the call, all of them (as api.fetch() finishes on the client it started on).
+      const core = current('api.pages()');
+      if (core instanceof Error) {
+        return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(core) }) };
+      }
+      return core.pages(definition, ...rest);
     },
     query: (artifact, variables, read, options) => {
       const core = current('api.query()');
