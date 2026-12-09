@@ -239,7 +239,7 @@ export interface RequestEntry {
    * request went out (its `fetch` was called: the server saw it, the answer is dropped);
    * `cancelled` when urql let go of it before that (a render that suspended and started over,
    * an unmount). An operation dispatched again after that (a reader subscribing again to the
-   * source it had) is another entry.
+   * source it had) is another entry once its request goes out.
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
@@ -346,13 +346,22 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const wentOut = new Set<number>();
   /**
    * Operations urql tore down: one dispatched again (a reader subscribes again to the source
-   * it had) is another entry, with the reason it was made for.
+   * it had) is another entry, with the reason it was made for, once its request goes out
+   * (`again` until then): dispatched again and answered by the cache, or by nothing, it is
+   * no request and no entry.
    */
   const tornDown = new Set<number>();
+  const again = new Map<number, Operation>();
   const stopListening = listen(client, {
     sent(operation) {
       const tag = tagOf(operation);
-      if (tag && !cleared.has(tag.id)) wentOut.add(tag.id);
+      if (!tag || cleared.has(tag.id)) return;
+      const waiting = again.get(tag.id);
+      if (waiting) {
+        again.delete(tag.id);
+        enter(waiting, tag);
+      }
+      wentOut.add(tag.id);
     },
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
@@ -446,11 +455,21 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (print) settle(entry);
       }
       tornDown.add(tag.id);
+      again.delete(tag.id);
       return;
     }
-    if (byId.has(tag.id) && !tornDown.has(tag.id)) return;
-    tornDown.delete(tag.id);
-    wentOut.delete(tag.id);
+    if (byId.has(tag.id)) {
+      // Dispatched again after its teardown: another entry once its request goes out (see `sent`).
+      if (tornDown.delete(tag.id)) {
+        wentOut.delete(tag.id);
+        again.set(tag.id, operation);
+      }
+      return;
+    }
+    enter(operation, tag);
+  })(client.operations$);
+  /** The entry of an operation dispatched, `byId`'s for its tag from now on. */
+  function enter(operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>): void {
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
     const entry: RequestEntry = {
       id: ++next,
@@ -477,7 +496,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (entry.outcome !== undefined) printReady();
       else queueMicrotask(() => settle(entry));
     }
-  })(client.operations$);
+  }
   Object.defineProperties(log, {
     clear: { value: () => {
       log.splice(0);
@@ -485,6 +504,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
+      again.clear();
     } },
     stop: { value: () => {
       subscription.unsubscribe();
