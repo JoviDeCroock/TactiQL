@@ -111,7 +111,9 @@ src/TodoItem.tsx:28:35: viewer?.id
 Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over
 them), [`Search`](src/Search.tsx) (a union narrowed on `__typename`, `keepPrevious`),
 [`TodoDetails`](src/TodoDetails.tsx) (a definition from [`details.ts`](src/details.ts) and a
-list that belongs to the author), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
+list that belongs to the author), [`TodoPage`](src/TodoPage.tsx) (a part that may come later:
+the comments are a query of their own under `<Suspense>`, preloaded together with the header by
+[`preloadTodoPage`](src/pageQueries.ts)), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
 rendered to HTML). [`nogql.config.ts`](nogql.config.ts) turns on persisted operations: a build
 writes `persisted-operations.json`, and the in-page server answers ids.
 
@@ -129,6 +131,8 @@ pnpm --filter nogql-example-todos test     # the screens on the fixture client
   fields functions over one list so a mutation changes what a refetch reads. "Mark all done"
   shows at once and the list is asked again after it; the toggle shows its arm; a poll tick asks
   for both loaded pages again (`refetch: poll`).
+- [`test/TodoPage.test.tsx`](test/TodoPage.test.tsx): both requests of `TodoPage` go out together;
+  the header shows while the comments are still on their way (`nogql agents later-parts`).
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, rendered on the
   server and used in happy-dom, with and without persisted operations.
 - [`test/fixtures.test.ts`](test/fixtures.test.ts) and

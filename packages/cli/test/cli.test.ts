@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
-import { Compiler } from '@nogql/compiler';
+import { Compiler, registry, TOPIC_NAMES, type Topic } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
 
@@ -927,12 +927,69 @@ describe('nogql agents', () => {
     // filter, rows that run a mutation) with the Pages contract. Then queries outside
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
     // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
-    // and sign-in with a signal of clients (connect(session), NOGQL1245).
+    // and sign-in with a signal of clients (connect(session), NOGQL1245). Then the index of
+    // topics at the top (9 lines: its heading and one line per topic); the topics themselves
+    // are printed on their own (`nogql agents <topic>`), each with its own budget below.
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(384);
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(393);
+    // The index: a line per topic, the task and what goes wrong, and the command.
+    for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
+  });
+
+  /** Lines each topic may have: what it must say, and no more. */
+  const TOPIC_BUDGETS: Record<Topic, number> = {
+    'server-components': 130,
+    auth: 130,
+    pagination: 120,
+    mutations: 115,
+    testing: 185,
+    'later-parts': 105,
+  };
+
+  it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {
+    const list = await nogql('agents', '--topics');
+    expect(list.status).toBe(0);
+    const lines = list.stdout.trimEnd().split('\n');
+    expect(lines).toHaveLength(TOPIC_NAMES.length);
+    lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^- .+: .+ → \`nogql agents ${TOPIC_NAMES[index]}\`$`)));
+    for (const topic of TOPIC_NAMES) {
+      const { status, stdout } = await nogql('agents', topic);
+      expect(status).toBe(0);
+      expect(stdout).toMatch(new RegExp(`^# nogql agents ${topic}: `));
+      expect(stdout.split('\n').length, topic).toBeLessThanOrEqual(TOPIC_BUDGETS[topic]);
+    }
+    // A task's name or a feature's finds the topic.
+    expect((await nogql('agents', 'sign-in')).stdout).toBe((await nogql('agents', 'auth')).stdout);
+    expect((await nogql('agents', 'load-more')).stdout).toBe((await nogql('agents', 'pagination')).stdout);
+    expect((await nogql('agents', 'defer')).stdout).toMatch(/^# nogql agents later-parts: /);
+    expect((await nogql('agents', 'Server Components')).stdout).toMatch(/^# nogql agents server-components: /);
+  });
+
+  it('an unknown topic prints the list and exits 1', async () => {
+    const { status, stdout, stderr } = await nogql('agents', 'graphql-strings');
+    expect(status).toBe(1);
+    expect(stderr).toContain('No topic "graphql-strings"');
+    expect(stdout).toBe((await nogql('agents', '--topics')).stdout);
+  });
+
+  it('--all prints the guide and every topic, each once', async () => {
+    const { status, stdout } = await nogql('agents', '--all');
+    expect(status).toBe(0);
+    expect(stdout.startsWith((await nogql('agents')).stdout.trimEnd())).toBe(true);
+    expect(stdout.match(/^# nogql: guide for coding agents$/gm)).toHaveLength(1);
+    for (const topic of TOPIC_NAMES) expect(stdout.match(new RegExp(`^# nogql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
+  });
+
+  it('every topic a recipe or a code names has a file', () => {
+    for (const [code, info] of Object.entries(registry)) {
+      for (const topic of [info.topic, ...info.recipes.map((recipe) => recipe.topic)]) {
+        if (topic) expect(TOPIC_NAMES, `${code}: ${topic}`).toContain(topic);
+      }
+    }
+    for (const topic of TOPIC_NAMES) expect(existsSync(join(here, '..', 'topics', `${topic}.md`)), topic).toBe(true);
   });
 
   it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', () => {
@@ -990,9 +1047,108 @@ describe('nogql agents', () => {
     const init = () => spawnSync(process.execPath, [bin, 'init', '--agents'], { cwd: dir, encoding: 'utf8' });
     expect(init().status).toBe(0);
     const once = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
-    expect(once).toMatch(/^# Project rules\n\nUse tabs.\n\n<!-- nogql:start -->\n# nogql: guide/);
+    // The start marker carries the version that wrote it: `nogql check` notes another version's.
+    const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
+    expect(once).toMatch(new RegExp(`^# Project rules\\n\\nUse tabs.\\n\\n<!-- nogql:start ${version.replaceAll('.', '\\.')} -->\\n# nogql: guide`));
+    expect(once).toContain('prints one, from the installed version (so always current)');
     expect(once.trimEnd().endsWith('<!-- nogql:end -->')).toBe(true);
     expect(init().status).toBe(0);
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(once);
+  });
+});
+
+describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () => {
+  /** A project with one module per thing `check` points at, and modules that use none. */
+  function topicsProject(): string {
+    const dir = mkdtempSync(join(scratch, 'topics-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write('nogql.config.json', JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }));
+    write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
+    write('src/Feed.tsx', "'use client';\nimport { startPages } from './graphql';\n\nexport function Feed() {\n  const feed = startPages((query, offset = 0) => query.todos({ limit: 10, offset }), (page, offset) => (page.length ? offset + 10 : null));\n  return <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}\n");
+    write('src/Add.tsx', "'use client';\nimport { startMutation } from './graphql';\n\nexport function Add() {\n  const mutation = startMutation();\n  return <button onClick={() => mutation.addTodo({ text: 'x' })}>Add</button>;\n}\n");
+    write('src/app/page.tsx', "import { Hydrate } from '@nogql/runtime/react';\nimport { getApi } from '../api';\nimport { todoById } from '../queries';\nimport { Feed } from '../Feed';\n\n" +
+      "export default async function Page() {\n  const api = getApi();\n  const todo = await api.fetch(todoById, '1');\n  return <Hydrate api={api}><h1>{todo?.text}</h1><Feed /></Hydrate>;\n}\n");
+    write('src/api.ts', "import { cache } from 'react';\nimport { connect } from './graphql';\n\nexport const getApi = cache(() => connect({ url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: 'Bearer x' } } }));\n");
+    write('src/Screen.test.tsx', "import { mockClient } from './graphql.testing';\n\nexport const client = mockClient({ query: { todo: { id: '1', text: 'x' } } });\n");
+    write('src/Later.tsx', "'use client';\nimport { Suspense } from 'react';\nimport { startQuery } from './graphql';\nimport { todoById } from './queries';\n\n" +
+      "export function Later({ id }: { id: string }) {\n  return <Suspense fallback={<p>…</p>}><Text id={id} /></Suspense>;\n}\n\nfunction Text({ id }: { id: string }) {\n  return <p>{startQuery(todoById, id)?.text}</p>;\n}\n");
+    // A <Suspense> around a component without a query of its own defers nothing.
+    write('src/Plain.tsx', "import { Suspense } from 'react';\n\nfunction Text() {\n  return <p>plain</p>;\n}\n\nexport function Plain() {\n  return <Suspense fallback={null}><Text /></Suspense>;\n}\n");
+    expect(nogqlIn(dir, 'codegen').status).toBe(0);
+    return dir;
+  }
+
+  const check = async (dir: string, ...args: string[]) => answer(['check', ...args], await runHere(dir, ['check', ...args]));
+
+  it('names the topics of what each checked module uses, and none for a module that uses none', async () => {
+    const dir = topicsProject();
+    const expected: Record<string, string[]> = {
+      'src/queries.ts': [],
+      'src/Plain.tsx': [],
+      'src/Feed.tsx': ['pagination'],
+      'src/Add.tsx': ['mutations'],
+      'src/app/page.tsx': ['server-components'],
+      // A client with credentials, in a server components project.
+      'src/api.ts': ['server-components', 'auth'],
+      'src/Screen.test.tsx': ['testing'],
+      'src/Later.tsx': ['later-parts'],
+    };
+    for (const [file, topics] of Object.entries(expected)) {
+      const { json } = await check(dir, file, '--json');
+      expect(json.topics, file).toEqual(topics);
+    }
+    // The whole project: every topic once, in the guide's order.
+    expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
+  });
+
+  it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {
+    const dir = topicsProject();
+    const text = await check(dir, 'src/Feed.tsx', 'src/Add.tsx');
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('More on what these files use: `nogql agents pagination`, `nogql agents mutations`');
+    const json = await check(dir, 'src/Feed.tsx', '--json');
+    expect(json.stdout).not.toContain('More on what');
+    expect(json.json.topics).toEqual(['pagination']);
+    expect((await check(dir, 'src/queries.ts')).stdout).not.toContain('More on what');
+  });
+
+  it('a diagnostic names the topic of its cause', async () => {
+    const dir = topicsProject();
+    writeFileSync(join(dir, 'src', 'Insert.tsx'), "'use client';\nimport { startMutation, startQuery } from './graphql';\n\n" +
+      "export function Insert() {\n  const mutation = startMutation();\n  const todos = startQuery().todos({ limit: 5 });\n" +
+      "  return <button onClick={() => mutation.addTodo({ text: 'x' }, { insert: { into: todos.filter((todo) => todo.done), value: { id: 'new', text: 'x' } } })}>Add</button>;\n}\n");
+    const { json } = await check(dir, 'src/Insert.tsx', '--json');
+    expect(json.diagnostics.map((diagnostic: { code: string; topic?: string }) => [diagnostic.code, diagnostic.topic])).toEqual([['NOGQL1127', 'mutations']]);
+  });
+
+  it('notes a guide in AGENTS.md that another version wrote, once, without changing the exit code', async () => {
+    const dir = topicsProject();
+    const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
+    const notes = async () => {
+      const text = await check(dir, 'src/queries.ts');
+      const json = await check(dir, 'src/queries.ts', '--json');
+      expect(json.status).toBe(text.status);
+      return { text: text.stderr.split('\n').filter((line) => line.startsWith('Note: ')), json: json.json.notes, status: text.status };
+    };
+    // No AGENTS.md, or one without nogql's markers: nothing to say.
+    expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
+    writeFileSync(join(dir, 'AGENTS.md'), '# Rules\n\nUse tabs.\n');
+    expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
+    // This version's guide: nothing either.
+    expect(nogqlIn(dir, 'init', '--agents').status).toBe(0);
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- nogql:start ${version} -->`);
+    expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
+    // Another version's, and one written before markers had a version: once, naming the command.
+    for (const [marker, said] of [['<!-- nogql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- nogql:start -->', 'an earlier version']]) {
+      writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- nogql:start[^>]*-->/, marker));
+      const { text, json, status } = await notes();
+      expect(status).toBe(0);
+      expect(text).toEqual([`Note: AGENTS.md holds the nogql guide of ${said}; this is ${version}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`]);
+      expect(json).toEqual([text[0]!.slice('Note: '.length)]);
+    }
   });
 });
