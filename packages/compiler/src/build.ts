@@ -34,6 +34,8 @@ export interface BuildMode {
   serve: boolean;
   /** A production build: Vite's or webpack's `mode`, else `NODE_ENV`. */
   production: boolean;
+  /** Vite's hot updates: modules dispose their live queries when replaced (`TransformOptions.hot`). */
+  hot?: boolean;
 }
 
 /**
@@ -336,6 +338,7 @@ export class BuildSession {
     const result = this.compiler!.transform(id, code, {
       verify: this.options.verify ?? this.mode.serve,
       stripDocuments: stripsDocuments(this.config, this.mode),
+      hot: this.mode.hot,
     });
     if (!result) return undefined;
     this.remember(id);

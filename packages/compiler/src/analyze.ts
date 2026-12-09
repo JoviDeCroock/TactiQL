@@ -10721,6 +10721,22 @@ export class ModuleAnalysis {
     return found;
   }
 
+  /**
+   * The module-level `const`s of this module that hold a live query, by name: what a dev
+   * server's hot update disposes when it replaces the module (`TransformOptions.hot`).
+   */
+  moduleLives(): string[] {
+    const out: string[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== this.kind.VariableStatement) continue;
+      for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+        const live = this.looksLive(declaration) ? this.liveOf(declaration) : undefined;
+        if (live) out.push(live.name);
+      }
+    }
+    return out;
+  }
+
   /** The live queries of `fn` (a definition's callback) this module declares. */
   livesOf(fn: FnNode): Ast.VariableDeclaration[] {
     const out: Ast.VariableDeclaration[] = [];

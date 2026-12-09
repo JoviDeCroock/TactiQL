@@ -132,6 +132,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(flows).toContain('shown.value?.note_a6c47aec');
   });
 
+  it('disposes the module-level live queries of a module a hot update replaces, in a dev server with hot updates only', () => {
+    const hot = compiler.transform(file('queries.ts'), undefined, { hot: true })!.code!;
+    expect(hot.trimEnd().split('\n').at(-1)).toBe('if (import.meta.hot) { import.meta.hot.data.nogqlLive?.forEach((live) => live.dispose()); import.meta.hot.data.nogqlLive = [todo, list, viewer]; import.meta.hot.prune((data) => data.nogqlLive?.forEach((live) => live.dispose())); }');
+    expect(compiler.transform(file('queries.ts'))!.code).not.toContain('import.meta.hot');
+    // A module without live queries is left as it was.
+    expect(compiler.transform(file('Detail.tsx'), undefined, { hot: true })!.code).not.toContain('import.meta.hot');
+  });
+
   it('recompiles the module of a live query when a module reads it, through a computed of another module too', () => {
     // Among everything the module's output depends on (see `Compiler.dependenciesOf`): the readers.
     expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(expect.arrayContaining(

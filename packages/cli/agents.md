@@ -316,7 +316,7 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092); `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
 function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
-data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
+data: NOGQL1149); Vite hot updates dispose a module's previous live queries; tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
 **Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:

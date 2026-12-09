@@ -177,6 +177,14 @@ export interface TransformOptions {
    * `stripsDocuments` in `build.ts`).
    */
   stripDocuments?: boolean;
+  /**
+   * A dev server with Vite's hot updates: a module whose module-level `const`s hold live
+   * queries (`export const todo = api.live(...)`) disposes them when a hot update runs it
+   * again (through `import.meta.hot.data`) or drops it (`import.meta.hot.prune`), so the
+   * replaced module's queries stop requesting and the new module's take over. The Vite
+   * plugin turns it on in `serve`.
+   */
+  hot?: boolean;
 }
 
 export interface CheckResult {
@@ -2228,7 +2236,9 @@ export class Compiler implements AnalysisHost {
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed) {
+    // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
+    const lives = options.hot ? analysis.moduleLives() : [];
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length) {
       return { code: undefined, map: undefined, operations: sentOperations(operations), dependencies, diagnostics, ...watching };
     }
 
@@ -2283,6 +2293,14 @@ export class Compiler implements AnalysisHost {
       // Kept on an existing line so line numbers stay stable.
       const { at, before, after } = analysis.insertion;
       output.appendRight(at, before + declarations + after);
+    }
+    if (lives.length) {
+      // Vite calls `dispose` only on the module that accepts an update; a module it runs again
+      // on the way there (the one of a definition whose reader changed) gets no call. Its
+      // `hot.data` is kept for every run: each run disposes the live queries of the one before.
+      const stop = '?.forEach((live) => live.dispose())';
+      output.append(`\nif (import.meta.hot) { import.meta.hot.data.nogqlLive${stop}; import.meta.hot.data.nogqlLive = [${lives.join(', ')}]; ` +
+        `import.meta.hot.prune((data) => data.nogqlLive${stop}); }\n`);
     }
 
     return {

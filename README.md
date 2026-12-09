@@ -2408,6 +2408,14 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   data. Preact's `@preact/signals` needs nothing.
 - Costs: as for any definition, every run fetches what every reader reads. A live query
   lives as long as its module; what it has fetched stays in urql's cache.
+- Hot updates (the Vite plugin in `serve`): a module that runs again (it was edited, or what
+  it imports was: the definition's module changes when a reader does) disposes the live
+  queries and feeds of its previous run, and a module that leaves the graph disposes its
+  own. Modules the update runs again, up to the one that accepts it (a component with Fast
+  Refresh), read the new ones. A module-level effect of a module it does not run again still
+  reads the old one: the data it last had, `loading` false, nothing requested any more. Make
+  that module accept the update too (`import.meta.hot.accept()`, with
+  `import.meta.hot.dispose(stop)` for the effect), or reload the page.
 
 A feed definition ([`definePages()`](#a-list-defined-outside-components-definepages)) as
 signals is a live feed: `pages`, `hasMore`, `loading` and `error`, with `loadMore()`,

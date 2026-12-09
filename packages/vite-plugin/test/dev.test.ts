@@ -7,7 +7,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer, createServerModuleRunner, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql from '../src/index.ts';
 
@@ -115,6 +115,68 @@ describe('vite dev server', { timeout: 180_000 }, () => {
       expect(await until(() => document(server, 'queries.ts'), 'email')).toContain('email');
       expect(await load()).toBe('ada@example.com');
     } finally {
+      await server.close();
+    }
+  });
+
+  it('a hot update of a module disposes its live queries; the module that reads them runs again with the new ones', async () => {
+    const root = project('hot');
+    writeFileSync(join(root, 'nogql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@nogql/runtime', signals: true };\n");
+    writeFileSync(join(root, 'src', 'live.ts'), [
+      "import { connect } from './graphql';",
+      "import { viewer } from './queries';",
+      "import { client } from './server';",
+      'export const current = connect(client()).live(viewer);',
+      '',
+    ].join('\n'));
+    // Another module that reads it: the update reaches it through its import of live.ts,
+    // and it accepts it (runs again).
+    writeFileSync(join(root, 'src', 'shown.ts'), [
+      "import { current } from './live';",
+      'export const read = () => current.data.value?.name;',
+      'if (import.meta.hot) import.meta.hot.accept();',
+      '',
+    ].join('\n'));
+    type Live = { data: { value: { name?: string } | undefined; subscribe(fn: () => void): () => void }; loading: { value: boolean }; dispose(): void };
+    const server = await serve(root);
+    const runner = createServerModuleRunner(server.environments.ssr);
+    const loaded = async (live: Live) => {
+      for (const started = Date.now(); (live.loading.value || !live.data.value) && Date.now() - started < 30_000;) await new Promise((resolve) => setTimeout(resolve, 20));
+      return live.data.value?.name;
+    };
+    try {
+      // What the dev server serves: the module disposes its live query when it is replaced.
+      const served = (await server.transformRequest('/src/live.ts'))!.code;
+      expect(served).toMatch(/import\.meta\.hot\.data\.nogqlLive = \[current\]/);
+      expect((await server.transformRequest('/src/shown.ts'))!.code).not.toContain('nogqlLive');
+
+      const live = async () => ((await runner.import('/src/live.ts')) as { current: Live }).current;
+      const shown = (await runner.import('/src/shown.ts')) as { read(): unknown };
+      const old = await live();
+      // What a page's effect does: it watches the live query, which starts it.
+      const stops = [old.data.subscribe(() => {})];
+      expect(await loaded(old)).toBe('Ada');
+      expect(shown.read()).toBe('Ada');
+      let disposed = 0;
+      const dispose = old.dispose.bind(old);
+      old.dispose = () => { disposed++; dispose(); };
+
+      edit(root, 'live.ts', 'export const current', '// Edited.\nexport const current');
+      for (const started = Date.now(); (await live()) === old && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
+      const replaced = await live();
+      expect(replaced).not.toBe(old);
+      expect(disposed).toBe(1);
+      stops.push(replaced.data.subscribe(() => {}));
+      // The new module's live query is the one the module that reads it holds now.
+      const again = (await runner.import('/src/shown.ts')) as { read(): unknown };
+      expect(await loaded(replaced)).toBe('Ada');
+      expect(again.read()).toBe('Ada');
+      // The replaced one keeps what it showed, and starts nothing any more.
+      expect(old.data.value?.name).toBe('Ada');
+      expect(old.loading.value).toBe(false);
+      for (const stop of stops) stop();
+    } finally {
+      await runner.close();
       await server.close();
     }
   });
