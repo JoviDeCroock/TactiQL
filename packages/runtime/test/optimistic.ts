@@ -23,8 +23,10 @@ const schema = buildSchema(`
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
   }
-  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String }
+  type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
+  type Team { id: ID! size: Int! }
+  union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -57,6 +59,9 @@ interface Todo {
   board?: string;
   serial?: number;
   author?: { id: string; name: string } | null;
+  /** A union: `{ __typename: 'User', id, name }` or `{ __typename: 'Team', id, size }`. */
+  related?: Record<string, unknown> | null;
+  links?: Record<string, unknown>[];
 }
 
 export function createServer() {
@@ -87,7 +92,7 @@ export function createServer() {
   };
   const find = (id: string) => server.todos.find((todo) => todo.id === id) ?? null;
   // `note(locale)`: a field with arguments, derived from the todo.
-  const note = (todo: Todo) => ({ ...todo, note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
+  const note = (todo: Todo) => ({ ...todo, links: todo.links ?? [], note: ({ locale }: { locale: string }) => `${locale}:${todo.done}` });
   const rootValue = {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
@@ -1717,5 +1722,106 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         });
       }
     }
+  });
+  describe('an insert whose rows have a field of a union', () => {
+    /**
+     * What the compiler writes for `todos { related { ... on User { name } ... on Team { size } } links { ... } }`:
+     * the shape of a list's item gives an object field of a union per member (`|User`), and a
+     * list of a union under the item per member by path (`todos.links|User`).
+     */
+    const relatedQuery: OperationArtifact = {
+      ...query(
+        'RelatedQuery',
+        'query RelatedQuery($limit: Int) { todos(limit: $limit) { __typename id related { __typename ... on User { id name } ... on Team { id size } } ' +
+          'links { __typename ... on User { id name } ... on Team { id size } } } }',
+      ),
+      nullable: {
+        todos: {
+          __typename: 0,
+          id: 0,
+          related: { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } },
+          links: 0,
+        },
+        'todos.links|User': { __typename: 0, id: 0, name: 0 },
+        'todos.links|Team': { __typename: 0, id: 0, size: 0 },
+      },
+    };
+    const addTodo: OperationArtifact = {
+      ...mutation('AddRelatedMutation', 'mutation AddRelatedMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    type Related = { __typename: 'User'; id: string; name: string } | { __typename: 'Team'; id: string; size: number } | null;
+    const named = (related: Related) => (!related ? '-' : related.__typename === 'User' ? related.name : `team of ${related.size}`);
+    function Related({ limit }: { limit: number }) {
+      const data = startQuery(relatedQuery, { limit }) as unknown as { todos: { id: string; related: Related; links: Related[] }[] };
+      return h('p', null, ['list:', ...data.todos.map((todo) => `${todo.id}:${named(todo.related)}[${todo.links.map(named).join(',')}]`)].join(' '));
+    }
+    const into = { parent: null, key: 'todos', type: 'Todo' };
+
+    const cases = [
+      { name: 'an empty list', rows: [] as Todo[], related: { __typename: 'User', id: 'u2', name: 'New user' }, links: [], shows: 'New user[]', before: '' },
+      {
+        name: 'a list whose only rows hold the other member',
+        rows: [{ id: 't1', text: 'one', done: false, related: { __typename: 'Team', id: 'g1', size: 3 } }],
+        related: { __typename: 'User', id: 'u2', name: 'New user' },
+        links: [],
+        shows: 'New user[]',
+        before: 't1:team of 3[]',
+      },
+      { name: 'an empty list, the field given null', rows: [], related: null, links: [], shows: '-[]', before: '' },
+      {
+        name: 'an empty list, with a list of the union under the row',
+        rows: [],
+        related: null,
+        links: [{ __typename: 'Team', id: 'g2', size: 2 }, { __typename: 'User', id: 'u3', name: 'Ann' }],
+        shows: '-[team of 2,Ann]',
+        before: '',
+      },
+    ];
+    for (const { name, rows, related, links, shows, before } of cases) {
+      it(`shows a complete row in ${name} while the mutation runs`, async () => {
+        const server = createServer();
+        server.todos = rows.map((row) => ({ ...row }));
+        const answer = gate();
+        server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+        const limit = run + 1;
+        const id = temporaryId();
+        start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe(`list:${before ? ` ${before}` : ''}`));
+        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: false });
+        try {
+          await until(() => expect(text()).toBe(`list: ${id}:${shows}${before ? ` ${before}` : ''}`));
+        } finally {
+          answer.release();
+          await done;
+        }
+        // The server's row: it has no related object of its own.
+        await until(() => expect(text()).toBe(`list: t6:-[]${before ? ` ${before}` : ''}`));
+      });
+    }
+
+    it('leaves out of the list a row whose member lacks a field the query selects on it', async () => {
+      const server = createServer();
+      server.todos = [];
+      const answer = gate();
+      server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+      const limit = run + 1;
+      start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('list:'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] } },
+        refetch: false,
+      });
+      try {
+        await sleep(30);
+        expect(text()).toBe('list:');
+      } finally {
+        answer.release();
+        await done;
+        warn.mockRestore();
+      }
+      await until(() => expect(text()).toBe('list: t6:-[]'));
+    });
   });
 }
