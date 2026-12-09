@@ -730,7 +730,7 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // Whether a component takes keys of its own depends on the sites rendering it (see `keysPassedTo`).
+    // A component takes keys of its own from its module alone (see `canTakeKeys`); the site's query takes them.
     name: 'a site that starts passing keys of its own',
     steps: [
       ['Avatar takes its size as a prop, read as the field argument', (root) => write(root, 'src/users/avatar/Avatar.tsx', "import { AVATAR } from '../../constants';\nimport type { User } from '../../graphql';\n\nexport function Avatar({ user, size = AVATAR }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size })} alt=\"\" />;\n}\n")],

@@ -392,6 +392,9 @@ function mergeEntities(
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
 
+/** A test file: `*.test.ts`, `*.spec.tsx`, anything under `__tests__/` (see `Compiler.testOnly`). */
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/;
+
 /** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
 function isComponentOrigin(origin: ServerOrigin): boolean {
   if (origin.kind === 'module') return true;
@@ -440,6 +443,10 @@ export class Compiler implements AnalysisHost {
   private listWriters = new Map<string, Ast.Node | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
+  /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
+  readonly implementationsByType = new Map<string, Passed | undefined>();
+  /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
+  private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -576,6 +583,8 @@ export class Compiler implements AnalysisHost {
     this.providers.clear();
     this.listWriters.clear();
     this.memberIndex.clear();
+    this.implementationsByType.clear();
+    this.testFiles.clear();
     this.exportTables.clear();
     // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
     if (this.serverGraph) this.serverSignatures = this.serverGraph.signatures();
@@ -586,7 +595,7 @@ export class Compiler implements AnalysisHost {
     this.linkUses.clear();
     this.indexFresh = false;
     this.keyFields.clear();
-    this.keysPassed.clear();
+    this.canTake.clear();
     this.linker = new Linker({
       schema: this.schema.schema,
       fragmentOf: (spread) => {
@@ -616,12 +625,16 @@ export class Compiler implements AnalysisHost {
         this.linkUsesOf()?.analyses.add(file);
         return this.analysisOf(file)?.sourceText.slice(start, end) ?? '';
       },
+      functionOf: (fragment) => {
+        this.linkUsesOf()?.analyses.add(fragment.file);
+        return this.analyze(fragment.file)?.ownerOf(fragment).function;
+      },
       keyParameter: (fragment, keys) => {
         this.linkUsesOf()?.analyses.add(fragment.file);
         const analysis = this.analyze(fragment.file);
         const parameter = analysis?.keyParameter(fragment);
-        if (!analysis || !parameter) return `${fragment.name} is not part of the project`;
-        return 'reason' in parameter ? parameter.reason : analysis.keyReadsProblem(fragment, keys);
+        if (!analysis || !parameter) return { cause: 'whole', why: `${fragment.name} is not part of the project` };
+        return 'reason' in parameter ? { cause: parameter.cause, why: parameter.reason } : analysis.keyReadsProblem(fragment, keys);
       },
       ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
         sharedFields: (type: string) => {
@@ -1208,6 +1221,22 @@ export class Compiler implements AnalysisHost {
       memberFunctions: (member) => {
         analyses.add(fileOf(member.member));
         return passed(compiler.memberFunctions(member));
+      },
+      // Another module's answer for the same member and type: what computing it used
+      // (`membersNamed`, `memberFunctions`), which a module taking it from here did not ask.
+      implementationsByType: {
+        has: (key) => compiler.implementationsByType.has(key),
+        get: (key) => {
+          uses.anything = true;
+          const found = compiler.implementationsByType.get(key);
+          return found && passed(found);
+        },
+        set: (key, value) => void compiler.implementationsByType.set(key, value),
+      },
+      // Whether only test files import it: a module that starts importing it is one of its importers.
+      testOnly: (file) => {
+        importers.add(file);
+        return compiler.testOnly(file);
       },
     };
     /** Functions handed on: what their modules' analyses say of them. */
@@ -1862,10 +1891,6 @@ export class Compiler implements AnalysisHost {
    * those whose part of what the server runs changed are found after a change (see
    * `serverChanges`).
    *
-   * A module with a fragment that takes values depends on the sites rendering it and what
-   * they import, and on the modules importing it (a new site): whether a site passes keys
-   * of its own decides what its compiled code reads through (see `keysPassedTo`).
-   *
    * Files that appear or disappear can change what any import resolves to: a build session
    * compiles everything again then (see `BuildSession.affected`). Within these bounds, a
    * session compiles a module again and reports it only when its output did change.
@@ -1897,14 +1922,9 @@ export class Compiler implements AnalysisHost {
       }
     }
     for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
-    // Whether a component takes response keys of its own depends on the sites rendering it (see
-    // `keysPassedTo`): what each site's module reaches, and which modules can render it at all
-    // (an upward dependency: a module that starts rendering it imports its module).
-    for (const fragment of this.analysisOf(self)?.fragments.values() ?? []) {
-      if (!this.linker.valueNames(fragment).size) continue;
-      importersOf.add(self);
-      for (const site of this.keysPassedTo(fragment).files) for (const imported of this.importClosure(site)) files.add(imported);
-    }
+    // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
+    // another module, a class implementing an interface by its shape), whether or not this module reaches it.
+    if ([...reached].some((module) => this.analysisOf(module)?.typeDispatched)) for (const project of this.callerIndex().projectFiles()) files.add(project);
     for (const global of this.callerIndex().globalFiles()) files.add(global);
     for (const config of this.configFiles()) files.add(config);
     files.delete(self);
@@ -1996,6 +2016,15 @@ export class Compiler implements AnalysisHost {
   }
 
   /** The project files that reach one of these files through imports, these included. */
+  testOnly(file: string): boolean {
+    let known = this.testFiles.get(file);
+    if (known === undefined) {
+      known = TEST_FILE.test(file) && this.importersOf([file]).every((importer) => TEST_FILE.test(importer));
+      this.testFiles.set(file, known);
+    }
+    return known;
+  }
+
   importersOf(files: readonly string[]): string[] {
     const index = this.callerIndex();
     if (!this.reverseImports) {
@@ -2186,66 +2215,59 @@ export class Compiler implements AnalysisHost {
     return diagnostic;
   }
 
-  /** Per snapshot: whether a site passes a fragment's function keys of its own (see `keysPassedTo`). */
-  private keysPassed = new Map<FragmentIR, { takes: boolean; files: ReadonlySet<string> }>();
+  /** Per snapshot: whether a fragment's function can take the keys a site passes (see `takesKeys`). */
+  private canTake = new Map<FragmentIR, boolean>();
 
   /**
-   * Whether some JSX site of the project passes a fragment's function response keys of its
-   * own (see `KeyPlan` in link.ts): a site of the fragment that has keys of its own, or one
-   * in a function that is passed keys and passes the argument on there. Only then does its
-   * compiled code take the hidden prop and read through it; otherwise it is what it was
-   * without sites of their own. `files` are the modules of the sites on the way, which the
-   * answer depends on. A fragment without value arguments reads no key that depends on them.
+   * Whether the function owning a fragment can take the response keys a JSX site passes it
+   * (see `KeyPlan` in link.ts), from its own module alone: its fragment has value arguments,
+   * it is not only ever called by its name in its module (a helper, which no element
+   * renders), `keyParameter` says how it takes the prop, and no read of the fields whose
+   * arguments it is passed is where the keys do not reach.
    */
-  keysPassedTo(fragment: FragmentIR, visiting = new Set<FragmentIR>()): { takes: boolean; files: ReadonlySet<string> } {
-    const known = this.keysPassed.get(fragment);
-    if (known) return known;
-    const none = { takes: false, files: new Set<string>() };
-    if (visiting.has(fragment) || !this.linker.valueNames(fragment).size) return none;
-    const fn = this.analyze(fragment.file)?.fragmentFunction(fragment);
-    if (!fn) return none;
-    visiting.add(fragment);
-    const k = this.backend.ast.SyntaxKind;
-    let takes = false;
-    const files = new Set<string>();
-    // The modules that can render it by name (see `CallerIndex`), without the language service's reference search.
-    let declared: Ast.Identifier | undefined;
-    if (fn.kind === k.FunctionDeclaration) declared = (fn as Ast.FunctionDeclaration).name;
-    else {
-      let node = fn.parent;
-      while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.CallExpression)) node = node.parent;
-      if (node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier) declared = (node as Ast.VariableDeclaration).name as Ast.Identifier;
-    }
-    const name = declared?.text;
-    // A function only ever called by its name in its own module is rendered by no element: no
-    // other module is analysed to know (a helper taking arguments, at every compile of its module).
-    // Without a name (`export default function ({ user }) {}`): the modules importing its module's default.
-    const candidates = declared && this.calledOnlyByName(fn, declared) ? [] : this.modulesNaming(fn, name, false, (declaration) => this.denotes(declaration, fn) || this.wraps(declaration, fn));
-    for (const file of candidates.sort()) {
-      // JSX is written in a .tsx, .jsx or .js file.
-      if (/\.(?:d\.)?[cm]?ts$/.test(file)) continue;
-      const caller = this.analyze(file);
-      if (!caller) continue;
-      const plan = this.linker.plan(caller.file);
-      for (const root of [...caller.operations, ...caller.fragments.values()]) {
-        walkSelectionSets(root.set, (set) => {
-          for (const spread of set.spreads.values()) {
-            if (spread.name !== fragment.name || spread.file !== fragment.file || !spread.elements?.length) continue;
-            files.add(caller.file);
-            if (plan.keyed.has(spread)) takes = true;
-            else if (root.kind === 'fragment' && this.linker.forwards(spread, fragment, root)) {
-              const outer = this.keysPassedTo(root, visiting);
-              for (const each of outer.files) files.add(each);
-              takes ||= outer.takes;
-            }
-          }
-        });
+  private canTakeKeys(fragment: FragmentIR): boolean {
+    const known = this.canTake.get(fragment);
+    if (known !== undefined) return known;
+    let result = false;
+    const analysis = this.analyze(fragment.file);
+    const fn = analysis?.fragmentFunction(fragment);
+    if (analysis && fn && this.linker.valueNames(fragment).size) {
+      const k = this.backend.ast.SyntaxKind;
+      let declared: Ast.Identifier | undefined;
+      if (fn.kind === k.FunctionDeclaration) declared = (fn as Ast.FunctionDeclaration).name;
+      else {
+        let node = fn.parent;
+        while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.CallExpression)) node = node.parent;
+        if (node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier) declared = (node as Ast.VariableDeclaration).name as Ast.Identifier;
       }
+      const parameter = analysis.keyParameter(fragment);
+      result = !(declared && this.calledOnlyByName(fn, declared)) && !('reason' in parameter) && !analysis.keyReadsProblem(fragment, this.linker.dependentKeys(fragment));
     }
-    visiting.delete(fragment);
-    const result = { takes, files };
-    this.keysPassed.set(fragment, result);
+    this.canTake.set(fragment, result);
     return result;
+  }
+
+  /**
+   * What the function owning a fragment does with the response keys a JSX site passes it
+   * (see `KeyPlan` in link.ts): when it can take them (`canTakeKeys`), it reads the keys of
+   * the fields whose arguments it is passed through them (`keys`) and passes them on at the
+   * elements where it passes those arguments on to a child that can take them too
+   * (`forwards`). It does whether or not a site passes any: without, the lookup finds none
+   * and reads the key the compiler writes. So its compiled code depends on its own module
+   * and those it imports, never on the modules rendering it: a compile of a component
+   * analyses none of them (asking would analyse every module naming it, at every save).
+   */
+  private takesKeys(fragment: FragmentIR): { keys: ReadonlySet<string>; forwards: readonly number[] } | undefined {
+    if (!this.canTakeKeys(fragment)) return undefined;
+    const keys = this.linker.dependentKeys(fragment);
+    const forwards: number[] = [];
+    walkSelectionSets(fragment.set, (set) => {
+      for (const spread of set.spreads.values()) {
+        const child = this.analyze(spread.file)?.fragments.get(spread.name);
+        if (child && spread.elements?.length && this.linker.forwards(spread, child, fragment) && this.canTakeKeys(child)) forwards.push(...spread.elements);
+      }
+    });
+    return keys.size || forwards.length ? { keys, forwards } : undefined;
   }
 
   /**
@@ -2287,22 +2309,37 @@ export class Compiler implements AnalysisHost {
     return !!value && same(value, fn);
   }
 
+  /**
+   * What a module's key plan reads (see `Linker.plan`), as the module's dependencies: the
+   * fragments under its roots, any depth, as their analyses say. The linker keeps one plan per
+   * module for the snapshot, which may first be made while another module's operation is
+   * linked, so its reads are recorded here rather than where it happened to be made.
+   */
+  private recordKeyPlan(analysis: ModuleAnalysis): void {
+    let uses = this.linkUses.get(analysis.file);
+    if (!uses) this.linkUses.set(analysis.file, (uses = newUses()));
+    const seen = new Set<FragmentIR>();
+    const visit = (root: RootIR) =>
+      walkSelectionSets(root.set, (set) => {
+        for (const spread of set.spreads.values()) {
+          uses.analyses.add(spread.file);
+          const child = this.analyze(spread.file)?.fragments.get(spread.name);
+          if (child && !seen.has(child)) {
+            seen.add(child);
+            visit(child);
+          }
+        }
+      });
+    for (const root of [...analysis.operations, ...analysis.fragments.values()]) visit(root);
+  }
+
   /** What a module's compiled code does with sites' own response keys (see `ModuleAnalysis.keyRewrites`). */
   private keySites(analysis: ModuleAnalysis): KeySites {
     const constants = this.linker.plan(analysis.file).elements;
     const takers = new Map<string, { keys: ReadonlySet<string>; forwards: readonly number[] }>();
     for (const fragment of analysis.fragments.values()) {
-      if (!this.keysPassedTo(fragment).takes) continue;
-      const keys = new Set<string>();
-      const forwards: number[] = [];
-      walkSelectionSets(fragment.set, (set) => {
-        for (const field of set.fields.values()) if (this.linker.dependsOnArguments(field, fragment)) keys.add(field.key);
-        for (const spread of set.spreads.values()) {
-          const child = this.analyze(spread.file)?.fragments.get(spread.name);
-          if (child && this.linker.forwards(spread, child, fragment)) forwards.push(...(spread.elements ?? []));
-        }
-      });
-      takers.set(fragment.name, { keys, forwards });
+      const taker = this.takesKeys(fragment);
+      if (taker) takers.set(fragment.name, taker);
     }
     return { constants, takers };
   }
@@ -2437,6 +2474,7 @@ export class Compiler implements AnalysisHost {
     const imports = analysis.importEdits(connectRuntimeOf(this.config));
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
+    this.recordKeyPlan(analysis);
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
     if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed) {

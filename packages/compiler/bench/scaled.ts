@@ -19,8 +19,12 @@ import { parseArgs } from 'node:util';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures', 'app');
 
-/** Writes the app into `root` (emptied first); returns the number of modules written. */
-export function writeScaledApp(root: string, features = 60): number {
+/**
+ * Writes the app into `root` (emptied first); returns the number of modules written. With
+ * `leafSites`, a leaf component taking a value argument (`shared/Leaf.tsx`) is rendered by
+ * that many features' items, each with one value (see `bench/leaf.ts`).
+ */
+export function writeScaledApp(root: string, features = 60, { leafSites = 0 }: { leafSites?: number } = {}): number {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
@@ -80,10 +84,19 @@ export function clamp(n: number, low: number, high: number) {
 }
 `);
 
+  if (leafSites) {
+    write('shared/Leaf.tsx', `import type { User } from '../graphql';
+export function Leaf({ user, size }: { user: User; size: number }) {
+  return <b title={user.avatar({ size })}>{user.name}</b>;
+}
+`);
+  }
+
   for (let i = 0; i < features; i++) {
     const next = (i + 1) % features;
+    const leaf = i < leafSites;
     write(`f${i}/Item${i}.tsx`, `import type { Todo, User } from '../graphql';
-import { Avatar } from '../shared/Avatar';
+import { Avatar } from '../shared/Avatar';${leaf ? `\nimport { Leaf } from '../shared/Leaf';` : ''}
 import { Badge, Tags } from '../shared/Badge';
 import { CommentView } from '../shared/Comment';
 import { short } from '../shared/format';
@@ -91,7 +104,7 @@ import { ViewerContext } from '../shared/viewer';
 
 function ItemAuthor${i}({ user }: { user: User }) {
   const viewer = useContext(ViewerContext);
-  return <span><Avatar user={user} size={24} /> {user.name}{user.id === viewer?.id && ' (you)'}</span>;
+  return <span><Avatar user={user} size={24} />${leaf ? ' <Leaf user={user} size={20} />' : ''} {user.name}{user.id === viewer?.id && ' (you)'}</span>;
 }
 
 function ItemMeta${i}({ todo }: { todo: Todo }) {

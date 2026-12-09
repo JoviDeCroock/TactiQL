@@ -1244,7 +1244,11 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(html).toContain('<h1 id="title">Write the compiler</h1>');
     expect(html).toMatch(/<p id="author"><img src="https:\/\/i.pravatar.cc\/32\?u=ada"[^>]*\/> by <!-- -->Ada<\/p>/);
     expect(html).toContain('<span id="status">OPEN</span>');
-    expect(html).toContain('<li>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
+    // A server component renders the client component Avatar twice on the author: the second site's key crosses as a prop.
+    expect(html).toContain('<p id="author-sizes"><img class="avatar" src="https://i.pravatar.cc/64?u=ada" alt="Ada" width="64" height="64"/><img class="avatar" src="https://i.pravatar.cc/24?u=ada" alt="Ada" width="24" height="24"/></p>');
+    // Avatar at two sizes on one user, both client components: the header's 48, each row's 16 under a key of its own.
+    expect(html).toContain('<p id="first-commenter"><img class="avatar" src="https://i.pravatar.cc/48?u=grace" alt="Grace" width="48" height="48"/></p>');
+    expect(html).toContain('<li><img class="avatar" src="https://i.pravatar.cc/16?u=grace" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
     expect(html).toMatch(/<p id="open-loading">.*<ul id="open"><li>Write the compiler<\/li>/s);
     expect(calls(await log(server))).toEqual([
       { operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true },
@@ -1268,6 +1272,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(names(await log(server))).toEqual(['queries_todoByIdQuery', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
     expect(text(page, '#status')).toBe('OPEN');
     expect(text(page, '#comments')).toBe('Looks good (Grace)Ship it (Ada)');
+    const avatars = () => [...page.mainFrame.document.querySelectorAll('img.avatar')].map((img) => img.getAttribute('src'));
+    const sizes = ['https://i.pravatar.cc/64?u=ada', 'https://i.pravatar.cc/24?u=ada', 'https://i.pravatar.cc/48?u=grace', 'https://i.pravatar.cc/16?u=grace', 'https://i.pravatar.cc/16?u=ada'];
+    expect(avatars()).toEqual(sizes);
 
     await clear(server);
     click(page, '#toggle');
@@ -1276,6 +1283,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       const sent = names(await log(server));
       return ['queries_commentsOfQuery', 'queries_slowOpenTodosQuery'].every((name) => sent.includes(name));
     }, 10_000);
+    // The comments asked again by the tab's client: each site keeps its own size.
+    expect(avatars()).toEqual(sizes);
     // The mutation from the tab, then the queries its result cannot patch in full, asked again by the tab's client: a list
     // of todos, and the comments (a list the result lacks). The todo itself is patched: `nogql print LiveStatus_toggleTodoMutation`.
     await new Promise((resolve) => setTimeout(resolve, 300));
