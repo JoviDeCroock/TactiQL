@@ -3,12 +3,12 @@
  * `staleWhileRevalidate` hands out what the server's HTML carried and asks the network again
  * at once. That request is `stale`, `restored` (after the operation the restored data
  * answered), not a second `mount` or the cache asking by itself. A live query, a React and a
- * Preact component; urql's document cache and Graphcache.
+ * Preact component (StrictMode, two readers of the key); urql's document cache and Graphcache.
  *
- * Found, not fixed: `ssrExchange` asks again once per key, for the first operation that
- * reaches it. Behind Graphcache that is nogql's synchronous `cache-only` read (Graphcache
- * passes a miss on), and a component subscribes after urql's re-ask is dropped for an
- * operation nothing reads: no refresh is sent then. Those cases are `it.fails` until it is.
+ * `ssrExchange` asks again once per key, for the first operation that reaches it: for a
+ * component that is the read of a render that suspends and starts over, and urql lets go of
+ * that request when the render's operation ends. nogql then asks once more, for the reader
+ * that subscribes next (never for its own `cache-only` read), and the log says the same.
  */
 import { Window } from 'happy-dom';
 import { effect } from '@preact/signals-core';
@@ -36,15 +36,23 @@ afterEach(() => {
 
 const caches = [['document cache', (): Exchange => cacheExchange], ['Graphcache', (): Exchange => graphcache()]] as const;
 
-/** A browser client restoring what a server rendered with `todos(2)`, and its request log. */
+/**
+ * urql keeps which keys `ssrExchange` asked again in its module, for every instance: each
+ * test restores a key of its own (`todos(limit)`) so that one test's refresh does not hide
+ * the next one's.
+ */
+let nextLimit = 2;
+
+/** A browser client restoring what a server rendered with `todos(limit)`, and its request log. */
 async function restoredClient(cache: () => Exchange) {
+  const limit = nextLimit++;
   const server = createServer();
   const make = (ssr: ReturnType<typeof ssrExchange>) =>
     new Client({ url: 'http://localhost/graphql', exchanges: [cache(), ssr, fetchExchange], fetch: server.fetch, preferGetMethod: false });
   const rendering = ssrExchange({ isClient: false });
-  await connect(make(rendering)).fetch(todos, 2);
+  await connect(make(rendering)).fetch(todos, limit);
   const client = make(ssrExchange({ isClient: true, initialState: rendering.extractData(), staleWhileRevalidate: true }));
-  return { server, client, log: requestLog(client) };
+  return { server, client, log: requestLog(client), limit, shownText: server.todos.slice(0, limit).map((todo) => todo.text).join(' ') };
 }
 
 /** What reached the server, and why. */
@@ -53,14 +61,14 @@ const sent = (log: RequestLog) => log.filter((entry) => entry.outcome === 'netwo
 describe.each(caches)('%s', (name, cache) => {
   const known = (lost: boolean) => (lost ? it.fails : it);
 
-  known(name === 'Graphcache')('the request log tells why a live query over restored data asked the network: stale, restored', async () => {
-    const { server, client, log } = await restoredClient(cache);
-    const list = connect(client).live(todos, 2);
+  it('the request log tells why a live query over restored data asked the network: stale, restored', async () => {
+    const { server, client, log, limit, shownText } = await restoredClient(cache);
+    const list = connect(client).live(todos, limit);
     const shown: string[] = [];
     const stop = effect(() => void shown.push(texts(list.data.value) ?? '-'));
     clear.push(stop);
     // Restored at once, no request needed for it.
-    expect(shown[0]).toBe('t1 t2');
+    expect(shown[0]).toBe(shownText);
     await until(() => expect(server.requests).toHaveLength(2));
     await until(() => expect(sent(log)).toHaveLength(1));
     const [refresh] = sent(log);
@@ -69,17 +77,20 @@ describe.each(caches)('%s', (name, cache) => {
     expect(log.find((entry) => entry.id === refresh!.after)?.reason).toBe('mount');
   });
 
-  it.fails.each(['react', 'preact'] as const)('the request log tells why a %s component over restored data asked the network: stale, restored', async (framework) => {
-    const { server, client, log } = await restoredClient(cache);
+  const variants = [['react', 'one reader'], ['react', 'StrictMode'], ['react', 'two readers'], ['preact', 'one reader'], ['preact', 'two readers']] as const;
+  it.each(variants)('the request log tells why a %s component over restored data asked the network: stale, restored, once (%s)', async (framework, variant) => {
+    const { server, client, log, limit, shownText } = await restoredClient(cache);
     const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
     const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = framework === 'react' ? reactDOM.createRoot(container) : undefined;
     function List() {
-      return jsx('p', null, texts(bindings.startQuery(todos, 2)));
+      return jsx('p', null, texts(bindings.startQuery(todos, limit)));
     }
-    const tree = jsx(bindings.Provider, { value: client }, jsx(framework === 'react' ? react.Suspense : preactCompat.Suspense, { fallback: 'Loading' }, jsx(List, null)));
+    const readers = variant === 'two readers' ? [jsx(List, { key: 1 }), jsx(List, { key: 2 })] : [jsx(List, { key: 1 })];
+    let tree = jsx(bindings.Provider, { value: client }, jsx(framework === 'react' ? react.Suspense : preactCompat.Suspense, { fallback: 'Loading' }, ...readers));
+    if (variant === 'StrictMode') tree = jsx(react.StrictMode, null, tree);
     if (root) root.render(tree);
     else preact.render(tree, container);
     clear.push(() => {
@@ -87,9 +98,12 @@ describe.each(caches)('%s', (name, cache) => {
       else preact.render(null, container);
       container.remove();
     });
-    await until(() => expect(container.textContent).toBe('t1 t2'));
+    await until(() => expect(container.textContent).toBe(variant === 'two readers' ? shownText + shownText : shownText));
     await until(() => expect(server.requests).toHaveLength(2));
     await until(() => expect(sent(log)).toHaveLength(1));
     expect(lineOf(sent(log)[0]!)).toMatch(/^query session_todosQuery \(stale: restored\) after \d+$/);
+    // Once: the server's render and this refresh.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(server.requests).toHaveLength(2);
   });
 });

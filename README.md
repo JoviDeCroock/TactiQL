@@ -1735,7 +1735,11 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   call or the client's default (`new Client({ requestPolicy })`) says so: data urql's
   `ssrExchange` restored is not fetched again. Its next request (new variables, a remount,
   a `refetch`) follows the policy. Without server rendering the cache is empty at that
-  point, so the query is sent once.
+  point, so the query is sent once. With `staleWhileRevalidate`, restored data is asked
+  again once per key, for the first reader that subscribes (a component, a live query, a
+  `watch`; also when a render that suspended started over), never for two readers:
+  `stale`, `restored` in the request log. What `<Hydrate>` sent is that request's own
+  answer and is not asked again.
 - **Without a cache exchange** (`exchanges: [fetchExchange]`, or `[ssrExchange, fetchExchange]`),
   urql sends a request each time something subscribes to one. A `'cache-first'` call site
   then holds what its own request brought instead of letting urql's hook subscribe again:
