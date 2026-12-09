@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
-import { getNamedType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -725,7 +725,13 @@ export class Compiler implements AnalysisHost {
       /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
       const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
         .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
-      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): { what: string; call: string; reader: Source; when?: string } | undefined => {
+      /**
+       * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
+       * interface or union, each member the data may be is checked: `member` is the one at the deepest such
+       * field above what is missing, and `at` the path to that field (empty: the data itself).
+       */
+      type Lack = { what: string; call: string; reader: Source; when?: string; member?: string; at?: string };
+      const lacking = (view: DataView, demand: readonly Source[], type: string, prefix: string): Lack | undefined => {
         const keys = this.identityOf(type);
         const has = view.fields(type);
         for (const [key, field] of itemFields(demand, type)) {
@@ -738,24 +744,56 @@ export class Compiler implements AnalysisHost {
           if (found.when !== undefined) return { what: `${prefix}${field.name}`, call, reader: field.readers[0]!, when: found.when };
           const definition = this.schema.field(type, field.name);
           const named = definition && getNamedType(definition.type);
-          if (!named || !field.nested.length || !isObjectType(named)) continue;
-          const deeper = lacking(found.nested, field.nested, named.name, `${prefix}${field.name}.`);
-          if (deeper) return deeper;
+          if (!named || !field.nested.length || !isCompositeType(named)) continue;
+          for (const member of isObjectType(named) ? [named.name] : this.schema.possibleTypes(named.name)) {
+            const deeper = lacking(found.nested, field.nested, member, `${prefix}${field.name}.`);
+            if (deeper) return deeper.member !== undefined || isObjectType(named) ? deeper : { ...deeper, member, at: `${prefix}${field.name}` };
+          }
         }
         return undefined;
       };
-      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string) => {
+      /** The type query data is of: its root's, or the field's at the end of its path. */
+      const dataType = (source: DataSource): string | undefined => {
+        let sets: SelectionSet[] = [source.root.set];
+        for (const key of source.path) {
+          const next: SelectionSet[] = [];
+          const visit = (set: SelectionSet) => {
+            const field = set.fields.get(key);
+            if (field?.set) next.push(field.set);
+            for (const inline of set.inline.values()) visit(inline);
+          };
+          sets.forEach(visit);
+          sets = next;
+        }
+        return sets[0]?.type;
+      };
+      /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
+      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string) => {
         const keys = this.identityOf(value.type);
         for (const field of itemFields(sources, value.type).values()) {
           if (field.name.startsWith('__') || keys.includes(field.name)) continue;
           const written = value.fields.get(field.name);
           const definition = this.schema.field(value.type, field.name);
           const named = definition && getNamedType(definition.type);
+          const abstract = !!named && isCompositeType(named) && !isObjectType(named);
           // Query data written for it, in each arm of a condition (`me ? viewer : null`).
-          for (const data of named && isObjectType(named) ? value.data?.get(field.name) ?? [] : []) {
+          for (const data of named && isCompositeType(named) ? value.data?.get(field.name) ?? [] : []) {
             for (const source of data.sources()) {
               const view = this.dataView(source, itemFields);
-              const missing = view && lacking(view, field.nested, named!.name, '');
+              if (!view) continue;
+              // Of an interface or union: the member the data is, or each it may be.
+              const own = dataType(source);
+              const members = !abstract
+                ? [named!.name]
+                : own !== undefined && !this.schema.isAbstract(own)
+                  ? [own]
+                  : this.schema.possibleTypes(named!.name).filter((possible) => own === undefined || this.schema.possibleTypes(own).includes(possible));
+              let missing: Lack | undefined;
+              for (const each of members) {
+                missing = lacking(view, field.nested, each, '');
+                if (missing && abstract && missing.member === undefined) missing = { ...missing, member: each, at: '' };
+                if (missing) break;
+              }
               if (!missing) continue;
               const id = `${value.start}:${field.name}:data:${data.text}`;
               if (reported.has(id)) break;
@@ -764,18 +802,29 @@ export class Compiler implements AnalysisHost {
               const first = missing.what.split('.')[0]!;
               // Data a component receives: what its query selects of the object is more than the component reads (other
               // readers add theirs) in some of the queries that render it, maybe not in each: its own reads are what is sure.
-              const own = source.root.kind === 'fragment'
+              const counted = source.root.kind === 'fragment'
                 ? ` (Checked against what ${source.root.name} (${basename(source.root.file)}:${this.locate(source.root.file, source.root.start, source.root.end, '').line}) ` +
                   `selects of ${data.text}, the component's own reads: what other components read of the same object, in the queries that render it, ` +
                   'is not counted, as it may not be there in each of them.)'
                 : '';
+              // The read that selects it: through a check of the member where the data may be another one.
+              const known = missing.member === undefined || (missing.at === '' && own === missing.member);
+              const base = missing.at ? `${data.text}.${missing.at}` : data.text;
+              const read = known
+                ? `${data.text}.${missing.call}`
+                : `${base}${missing.at ? '?' : ''}.__typename === '${missing.member}' ? ${base}.${missing.call.slice(missing.at ? missing.at.length + 1 : 0)} : null`;
+              const literal = missing.at === '' && known && missing.member !== undefined
+                ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
+                : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
+              const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
               const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
                 `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
                 (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
-                `${reader.text} reads on the ${prefix}${field.name} of each item of that list: without it the list cannot show the new object until ` +
-                `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from${missing.when !== undefined ? ', where no condition is around the read' : ''} ` +
-                `(so its query fetches it), or write ${field.name} ` +
-                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.${missing.when === undefined ? own : ''}`, { recipe: 'data' });
+                `${reader.text} reads on the ${prefix}${field.name} of each item of that list${where}: without it the list cannot show the new object until ` +
+                `the server answers. ${known ? `Read ${read}` : `Read it where ${data.text} comes from, ${read}`}${known ? ` where ${data.text} comes from` : ''}` +
+                `${missing.when !== undefined ? ', where no condition is around the read' : ''} (so its query fetches it)` +
+                (known ? `, or write ${field.name} as an object literal: ${literal}.` : '.') +
+                (missing.when === undefined ? counted : ''), { recipe: 'data' });
               diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
               diagnostics.push(diagnostic);
               readers.add(source.root.file);
@@ -783,7 +832,7 @@ export class Compiler implements AnalysisHost {
             }
           }
           if (written) {
-            for (const nested of written) fill(nested, field.nested, `${prefix}${field.name}.`);
+            for (const nested of written) fill(nested, field.nested, `${prefix}${field.name}.`, abstract ? nested.type : undefined);
             continue;
           }
           const id = `${value.start}:${field.name}`;
@@ -795,7 +844,7 @@ export class Compiler implements AnalysisHost {
           const nullable = !type.endsWith('!');
           const what = `${prefix}${field.name}`;
           const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
-              `of that list: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
+              `of that list${prefix && member !== undefined ? ` when it is a ${member}` : ''}: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
               (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
               (list ? `: ${field.name}: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... })))` : nullable ? `, or ${field.name}: null` : '') +
               '. (Other lists of the same type show it only where it has every field their items read.)';

@@ -3662,3 +3662,7 @@ pnpm install
 pnpm test                               # builds, then runs compiler, CLI, runtime and end-to-end tests
 pnpm --filter nogql-example-todos dev   # example app
 ```
+
+The [Pracht documentation site](docs/) opens with a worked field read. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
+
+Repository agent skills cover [writing queries](skills/nogql-query/SKILL.md), [mutations and list updates](skills/nogql-mutation/SKILL.md), [diagnostics](skills/nogql-diagnose/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [compiler development](skills/nogql-compiler/SKILL.md).
