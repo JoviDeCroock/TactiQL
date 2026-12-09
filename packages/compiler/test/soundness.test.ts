@@ -541,6 +541,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
   });
 
+  it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
+    expect(errors('groupedReduce.ts')).toEqual([]);
+    const expected: Record<string, unknown> = {
+      OneGroup: ['todo 1', 'todo 3'], Kept: ['todo 1', 'todo 3'], EveryGroup: ['user 1', 'user 3', 'user 2'], ByKey: 'todo 1',
+      GroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']], MapGroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']],
+    };
+    for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('groupedReduce.ts', fn, 'false')).value]).toEqual([fn, value]);
+    expect(typeErrors(['groupedReduce.ts'])).toEqual([]);
+  });
+
   it('follows a method bound to its own object given to useAction(), and names a binding that changes the call with what to write', async () => {
     // QA p6: useAction(actions.run.bind(actions)) runs Actions.run, and this.renderer.label dispatches to both classes.
     expect(errors('actionsBoundMethod.ts')).toEqual([]);
