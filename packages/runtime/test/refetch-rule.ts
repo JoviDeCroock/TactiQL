@@ -6,6 +6,7 @@
  */
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import type { Client } from '@urql/core';
+import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OperationArtifact } from '../src/index.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
@@ -35,6 +36,7 @@ import {
   touch,
   viewerQuery,
 } from './helpdesk.ts';
+import { connect } from '../src/signals.ts';
 import { gate, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
@@ -536,5 +538,33 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
     await until(() => expect(server.after('ViewerQuery')).toHaveLength(2));
     await until(() => expect(rules().ViewerQuery).toBe('link to Member'));
+  });
+
+  /** The same request as a component's `Ticket`, read as signals (`api.live()`): what it shows, and how to stop it. */
+  const live = (client: Client, artifact: OperationArtifact, id: string) => {
+    const reader = connect(client).live({ artifact, arity: 1, variables: (arg: unknown) => [{ id: arg, run }, arg], read: (data: unknown) => (data as { ticket: Shown }).ticket }, id);
+    const stop = effect(() => void reader.data.value);
+    return { text: () => describeTicket(reader.data.peek() as Shown | undefined), stop: () => (stop(), reader.dispose()) };
+  };
+
+  it('decides a request a component and a signal both read for each: left alone when both are patched, asked once when both ask', async () => {
+    const server = helpdeskServer();
+    const client = server.client();
+    const log = start(client, h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Ticket, { key: 'n', artifact: noteQuery, id: 't1', label: 'note' }));
+    const signals = [live(client, ticketQuery, 't1'), live(client, noteQuery, 't1')];
+    await shown('ticket: t1 Printer OPEN Ada;note: t1 OPEN note vip;');
+    await until(() => expect(signals.map((signal) => signal.text())).toEqual(['t1 Printer OPEN Ada', 't1 OPEN note vip']));
+    log.clear();
+    server.tickets.find((ticket) => ticket.id === 't1')!.internalNote = 'call back';
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;note: t1 CLOSED note call back;'));
+    await until(() => expect(signals.map((signal) => signal.text())).toEqual(['t1 Printer CLOSED Ada', 't1 CLOSED note call back']));
+    await settle();
+    // The ticket: patched for the component and the signal, not asked. The note: one request for both.
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(server.after('NoteQuery')).toHaveLength(1);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.internalNote');
+    for (const signal of signals) signal.stop();
   });
 }
