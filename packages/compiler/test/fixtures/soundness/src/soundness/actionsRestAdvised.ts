@@ -4,11 +4,11 @@ import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 export async function Rest() {
   const todos = startQuery().todos({ limit: 3 });
   const mutation = startMutation();
-  const [remove] = useAction(async (list: Todo[]) => mutation.deleteTodo({ id: list.map((t) => (t.done ? t.id : '')).join() }));
+  const [remove] = useAction(async (list: readonly Todo[]) => mutation.deleteTodo({ id: list.map((t) => (t.done ? t.id : '')).join() }));
   return remove(todos);
 }
 export function RestItems() {
   const todos = startQuery().todos({ limit: 3 });
-  const texts = (list: Todo[]) => list.map((t) => t.text);
+  const texts = (list: readonly Todo[]) => list.map((t) => t.text);
   return texts([todos[0]!, todos[1]!]);
 }

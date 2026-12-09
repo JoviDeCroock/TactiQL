@@ -18,10 +18,17 @@ export { temporaryId } from "@nogql/runtime/preact";
  */
 export const useAction: typeof $useAction = $useAction;
 
+/** What addNote did: the note it added, or the input it could not take. */
+export interface AddNotePayload {
+  readonly __typename: 'AddNotePayload';
+  readonly note: Note | null;
+  readonly userErrors: readonly UserError[];
+}
+
 export interface Mutation {
   readonly __typename: 'Mutation';
-  /** Adds a note to the signed-in user's notes. */
-  addNote(args: { text: string }): Note;
+  /** Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field. */
+  addNote(args: { text: string }): AddNotePayload;
 }
 
 export interface Note {
@@ -42,6 +49,13 @@ export interface User {
   readonly name: string;
   /** Only the signed-in user's own. */
   readonly notes: readonly Note[];
+}
+
+/** An input a mutation could not take, at the field it names, and why. */
+export interface UserError {
+  readonly __typename: 'UserError';
+  readonly field: string;
+  readonly message: string;
 }
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
@@ -162,16 +176,17 @@ export const connect: {
 } = $connect as never;
 
 /** The object types of the schema, as mutation and subscription options name them. */
-type $Typename = 'Note' | 'User';
+type $Typename = 'AddNotePayload' | 'Note' | 'User' | 'UserError';
 
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
-  /** Adds a note to the signed-in user's notes. */
-  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticNote, $Typename>): globalThis.Promise<Note>;
+  /** Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field. */
+  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticAddNotePayload, $Typename>): globalThis.Promise<AddNotePayload>;
 }
 
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticNote = { readonly __typename?: 'Note'; readonly id: string; readonly text?: string };
+type $OptimisticAddNotePayload = { readonly __typename?: 'AddNotePayload'; readonly note?: $OptimisticNote };
 
 /**
  * Returns the mutation executor. Call it while rendering and run mutations with it

@@ -183,15 +183,16 @@ export function restoreLive(): void {
 }
 
 export { networkError };
-export type { Answer, Answered, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
   /**
    * A fixture kept in a `const` loses its literal types (`status: 'OPEN'` becomes `string`), and
-   * then is not one: the string in this union is what the type error's first line shows of it.
+   * then is not one: the string in this union is what the type error's first line shows of it
+   * (`defineFixture({ ... })` keeps them, as does `{ ... } satisfies ClientFixture`).
    */
-  (fixture: F | 'in a const, write: const fixture = { ... } satisfies ClientFixture', options?: MockClientOptions): import('@urql/core').Client;
+  (fixture: F | 'in a const, write: const fixture = defineFixture({ ... })', options?: MockClientOptions): import('@urql/core').Client;
   /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
   networkError: typeof networkError;
 }
@@ -254,10 +255,17 @@ export interface RequestLog extends Array<RequestEntry> {
   /** Stops listening. */
   stop(): void;
   /**
-   * The entries as lines (`lineOf`), for a test to compare as strings. An entry that was no
-   * request ends in its outcome: `[cache]`, `[cancelled]`.
+   * What was sent, and why: the lines (`lineOf`) of the entries that went to the network (an
+   * answer from it, a failure, or none yet), in order. What the cache answered and what urql
+   * let go of are left out (`lines` has them). A new array at each read.
    */
-  lines(): string[];
+  readonly sent: string[];
+  /**
+   * Every entry as a line (`lineOf`), for a test to compare as strings. An entry that was no
+   * request ends in its outcome: `[cache]`, `[cancelled]`. A new array at each read; a
+   * property, not a method: `log.lines()` throws.
+   */
+  readonly lines: string[];
 }
 
 /**
@@ -330,15 +338,35 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     },
     result(result) {
       const tag = tagOf(result.operation);
-      if (!tag || result.stale || cleared.has(tag.id)) return;
-      const outcome = outcomeOf(result);
+      // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
+      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one.
+      const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
+      if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
+      const outcome = cached ? 'cache' : outcomeOf(result);
       const entry = byId.get(tag.id);
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
       if (!entry) {
         if (!early.has(tag.id)) early.set(tag.id, outcome);
       } else if (!entry.outcome || entry.outcome === 'cancelled') {
-        entry.outcome = outcome;
+        // The cache's own ask of a key whose request was on its way (see `RequestTag.reasked`):
+        // that request is the one the network answered; this one got what the cache wrote.
+        const sent = outcome === 'network' && tag.reasked ? waitingFor(result.operation.key, entry.id) : undefined;
+        // The cache's earlier asks of the key that heard nothing: this, the newest, took their place.
+        if (tag.reasked) {
+          for (const earlier of byId.values()) {
+            if (earlier.id >= entry.id || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== result.operation.key) continue;
+            earlier.outcome = 'cache';
+            (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}answered as #${entry.id}`;
+            if (print) settle(earlier);
+          }
+        }
+        if (sent) {
+          sent.outcome = 'network';
+          entry.outcome = 'cache';
+          (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
+          if (print) settle(sent);
+        } else entry.outcome = outcome;
         if (print) settle(entry);
       }
     },
@@ -353,6 +381,14 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (after !== undefined) entry.after = after;
     },
   });
+  /** The request key of each entry of a query (or a page). */
+  const keyOf = new Map<RequestEntry, number>();
+  /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
+  const reasked = new WeakSet<RequestEntry>();
+  const asking = new WeakSet<RequestEntry>();
+  /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
+  const waitingFor = (key: number, id: number) =>
+    [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
     if (!tag || cleared.has(tag.id)) return;
@@ -379,6 +415,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       early.delete(tag.id);
     }
     byId.set(tag.id, entry);
+    if (operation.kind === 'query') keyOf.set(entry, operation.key);
+    if (tag.reasked) reasked.add(entry);
+    if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
     if (!print) log.push(entry);
     else {
       unprinted.push({ entry, ready: entry.outcome !== undefined });
@@ -401,7 +440,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
-    lines: { value: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
+    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }

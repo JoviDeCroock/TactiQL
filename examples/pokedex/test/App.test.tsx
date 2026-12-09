@@ -59,7 +59,7 @@ describe.each([
     const cards = () => container.querySelectorAll('main > ul.grid > li').length;
     await until(() => cards() === 24 && container.querySelectorAll('option').length === 3);
     expect(cards()).toBe(24);
-    expect(sent().map(lineOf).sort()).toEqual(['page usePokedexPagesQuery (mount)', 'query TypeFilterQuery (mount)']);
+    expect(log.sent.sort()).toEqual(['page usePokedexPagesQuery (mount)', 'query TypeFilterQuery (mount)']);
     log.clear();
 
     // The end of the grid (the test clicks More; in the browser it scrolls into view): one page, from offset 24.
@@ -108,7 +108,7 @@ describe.each([
     await until(() => grid().length === 10);
     expect(grid().map((card) => card.querySelector('.open')!.textContent)).not.toContain('#2 mon2');
     expect(team()).toEqual(['#2 mon2']);
-    expect(sent().map(lineOf)).toEqual(['page usePokedexPagesQuery (arguments)']);
+    expect(log.sent).toEqual(['page usePokedexPagesQuery (arguments)']);
     log.stop();
   });
 });

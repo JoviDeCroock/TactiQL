@@ -5,6 +5,7 @@
  */
 
 import type { FnNode } from './analyze.ts';
+import type { Ast } from './backend.ts';
 
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,
@@ -503,6 +504,12 @@ export interface InsertCheck {
 export interface FeedOrigin {
   readonly pages: readonly { readonly file: string; readonly start: number }[];
   readonly params: readonly { readonly fn: FnNode; readonly index: number; readonly path: readonly string[] }[];
+  /**
+   * The contexts it is read from (`useContext(FeedContext)!`, `.feed` of what a context holds,
+   * through a hook returning it), followed to what each provider of the context gives as its
+   * value at `path` once the project is linked.
+   */
+  readonly contexts?: readonly { readonly declaration: Ast.VariableDeclaration; readonly path: readonly string[] }[] | undefined;
   /** Something it may come from that the compiler cannot follow (a context, a value it cannot see made), as written. */
   readonly lost?: string | undefined;
 }

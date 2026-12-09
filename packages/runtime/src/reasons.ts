@@ -71,6 +71,12 @@ export interface RequestTag {
   readonly detail?: string | undefined;
   /** A feed's page (`startPages()`): its log entry's kind is `page`. */
   readonly page?: boolean | undefined;
+  /**
+   * The cache asked for it again by itself (Graphcache, after a write): while the key's
+   * request is on its way, the cache sends nothing more, and hands that request's answer to
+   * this, the newest operation of the key (see `requestLog`).
+   */
+  readonly reasked?: boolean | undefined;
 }
 
 type Why = Omit<RequestTag, 'id'>;
@@ -190,7 +196,7 @@ export function tagRequests(client: Client): void {
     if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
     }
-    const tagged = tag(state, operation, prior ? again(state, prior) : { reason: 'cache' });
+    const tagged = tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true });
     // The cache asks while a mutation's result passes its exchange; the mutation is known
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
@@ -263,6 +269,18 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
 }
 
+/** The tagged operation each source `executeRequestOperation` returned is for (see `operationOf`). */
+const sourceOperations = new WeakMap<object, Operation>();
+
+/**
+ * The operation a source of `client.query()` (or `executeRequestOperation`) dispatched,
+ * once the client is tagged: urql hands every result of a key to every subscriber of the
+ * key, and this tells a result of this operation from one of another's.
+ */
+export function operationOf(source: unknown): Operation | undefined {
+  return typeof source === 'object' || typeof source === 'function' ? sourceOperations.get(source as object) : undefined;
+}
+
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
@@ -306,6 +324,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
+  sourceOperations.set(out, operation);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
 }
 

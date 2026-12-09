@@ -2,14 +2,4 @@
 
 <!-- impeccable:product-schema 1 -->
 
-## Platform
-
-Web documentation built with Pracht.
-
-## Readers
-
-Developers trying NoGQL for the first time should be able to follow a read from a component into its generated GraphQL operation, run the example, and check the result locally.
-
-## Source of truth
-
-Use the workspace CLI, its example apps, and its executable documentation snippets for API behavior. Keep examples small enough to see which read added a field.
+The Pracht site serves developers deciding whether to install NoGQL with npm and those building features in an existing application. Explain the cost of a shared component’s data requirements, show the resulting GraphQL, and give the reader a screen they can run against an API. Examples and commands should work from the reader’s app directory.

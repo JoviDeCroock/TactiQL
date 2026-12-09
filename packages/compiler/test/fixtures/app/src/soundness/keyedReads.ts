@@ -4,7 +4,7 @@ function cell(row: Record<string, unknown>, column: string) {
   return String(row[column]);
 }
 
-// The data read by any key: which fields is written nowhere, so nothing selects them.
+// The call supplies its field name. The unbounded record annotation below loses it.
 export function Rows() {
   const todos = startQuery().todos({ limit: 2 });
   return todos.map((todo) => cell(todo, 'text'));

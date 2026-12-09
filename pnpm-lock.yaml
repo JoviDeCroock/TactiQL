@@ -311,6 +311,9 @@ importers:
       '@nogql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@preact/signals-core':
+        specifier: ^1.14.5
+        version: 1.14.5
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
@@ -692,6 +695,9 @@ importers:
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)
+      '@urql/exchange-auth':
+        specifier: ^3.0.0
+        version: 3.0.0(@urql/core@6.0.4(graphql@17.1.0))
       '@urql/exchange-graphcache':
         specifier: ^9.0.3
         version: 9.0.3(@urql/core@6.0.4(graphql@17.1.0))(graphql@17.1.0)
@@ -1897,6 +1903,11 @@ packages:
 
   '@urql/core@6.0.4':
     resolution: {integrity: sha512-g9aHpM+Rrwn/7UsCuqjPYFbgn+AbZEvk6mbt9PBQF7gU0Zt+4fo5LM/SCUO+gozMfcGLVG701BXm0n85o1oZmA==}
+
+  '@urql/exchange-auth@3.0.0':
+    resolution: {integrity: sha512-tj09xiOR2f1J2h8TE9uZWjRZipCdmDoTewEytOacDQ+0Teo+yIZxm3ppHxolQtiA51OHrGYiNTkMte8HtfvaBw==}
+    peerDependencies:
+      '@urql/core': ^6.0.0
 
   '@urql/exchange-graphcache@9.0.3':
     resolution: {integrity: sha512-TbkE8ng0A+eQq+W8XD2B+7O3Kvtdi1UrSc7QqeL6uyb5O3MlbSalK2lkBgnAaBsFw9Uonz9enN8l9ceJg37Epw==}
@@ -3587,6 +3598,11 @@ snapshots:
       wonka: 6.3.6
     transitivePeerDependencies:
       - graphql
+
+  '@urql/exchange-auth@3.0.0(@urql/core@6.0.4(graphql@17.1.0))':
+    dependencies:
+      '@urql/core': 6.0.4(graphql@17.1.0)
+      wonka: 6.3.6
 
   '@urql/exchange-graphcache@9.0.3(@urql/core@6.0.4(graphql@17.1.0))(graphql@17.1.0)':
     dependencies:

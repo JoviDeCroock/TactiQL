@@ -1,25 +1,22 @@
 /**
- * The app on the fixture client, no network. queries.ts makes its api from the app's one
- * client (`connect(client)`), so the test puts the fixture client in that module's place:
- * the list, the live query and the preload all run on it, and requestLog(client) sees each
+ * The app on the fixture client, no network. The app's client is a signal that queries.ts
+ * connects to (`connect(client)`) and Root provides, so the test sets it to the fixture
+ * client: the list, the live query and the preload all run on it, and requestLog sees each
  * request with its reason. mockLive() puts data in the live query without a request.
  */
 import { lineOf, mock, mockLive, requestLog } from '@nogql/runtime/testing';
 import { render } from 'preact';
-import { afterAll, expect, it, vi } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 import { App } from '../src/App';
 import { client } from '../src/client';
 import type { Character } from '../src/graphql';
+import { mockClient } from '../src/graphql.testing';
 import { character } from '../src/queries';
 import { Root } from '../src/Root';
+import { fixture } from './fixture';
 
-vi.mock('../src/client', async () => {
-  const { mockClient } = await import('../src/graphql.testing');
-  const { fixture } = await import('./fixture');
-  return { client: mockClient(fixture), replaceFetch: () => {} };
-});
-
-const log = requestLog(client);
+client.value = mockClient(fixture);
+const log = requestLog(client.value);
 // An entry is an operation started, a cache's answer included: the requests are `network`.
 const sent = () => log.filter((entry) => entry.outcome === 'network');
 const container = document.createElement('div');
@@ -41,7 +38,7 @@ function go(hash: string) {
 it('loads the next page, and starts over when a filter signal changes', async () => {
   render(<Root><App /></Root>, container);
   await until(() => cards().length === 20);
-  expect(sent().map(lineOf)).toEqual(['page CharacterList_feedPagesQuery (mount)']);
+  expect(log.sent).toEqual(['page CharacterList_feedPagesQuery (mount)']);
   log.clear();
 
   // More: page 2, the API's `info.next`.

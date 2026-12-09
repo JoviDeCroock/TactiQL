@@ -26,14 +26,15 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
-import { configFileOf, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
-import { compactPlaces, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, mutationResultTypes, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
+  createSelectionSet,
   walkSelectionSets,
   type AmbientWrite,
   type DataSource,
@@ -49,7 +50,8 @@ import {
   type VariableDef,
   type WrittenObject,
 } from './ir.ts';
-import { asSent, Linker, type LinkResult } from './link.ts';
+import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
+import { testReadProblems } from './test-reads.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
@@ -85,6 +87,8 @@ export interface LinkedOperation {
   typenames: readonly string[];
   /** A query: where it can hold each keyed type, for what is asked again after a mutation (see refetch-rule.ts). */
   places?: QueryPlaces | undefined;
+  /** First keyed types a mutation returns through its selected payload fields and lists. */
+  directResultTypes?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -110,6 +114,16 @@ export interface LinkedOperation {
    * first page is selected in.
    */
   feed?: { type: string; via: string; parent: string } | undefined;
+  /**
+   * Started in a test module that only tests import (the config's `tests`): compiled as any
+   * other, and left out of the persisted manifest, since the app never sends it.
+   */
+  test?: true | undefined;
+  /**
+   * Fragments of test modules that read this app operation's data: what they read is
+   * checked against the document (NOGQL1320) and adds nothing to it.
+   */
+  leftOut?: readonly { name: string; file: string }[] | undefined;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -339,9 +353,6 @@ function mergeEntities(
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
 
-/** A test file: `*.test.ts`, `*.spec.tsx`, anything under `__tests__/` (see `Compiler.testOnly`). */
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/;
-
 /** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
 function isComponentOrigin(origin: ServerOrigin): boolean {
   if (origin.kind === 'module') return true;
@@ -377,6 +388,15 @@ export class Compiler implements AnalysisHost {
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
   private linkBindings = new WeakMap<LinkedOperation, Pick<LinkResult, 'bindings' | 'specialized'>>();
   private linker!: Linker;
+  /**
+   * Links the operations whose root is not a test: a fragment of a test module selects nothing
+   * there, so a read in a test never adds to what the app fetches (see `testReads`).
+   */
+  private appLinker!: Linker;
+  /** A fragment of a test module as the app's operations see it: the same, selecting nothing. */
+  private readonly emptied = new WeakMap<FragmentIR, FragmentIR>();
+  /** The fragments `emptied` made, to the ones they stand in for. */
+  private readonly standIns = new WeakMap<FragmentIR, FragmentIR>();
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
@@ -521,7 +541,7 @@ export class Compiler implements AnalysisHost {
     this.indexFresh = false;
     this.keyFields.clear();
     this.canTake.clear();
-    this.linker = new Linker({
+    const host: LinkHost = {
       schema: this.schema.schema,
       fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
       inProject: (file) => !!this.analyze(file),
@@ -544,6 +564,22 @@ export class Compiler implements AnalysisHost {
         return 'reason' in parameter ? { cause: parameter.cause, why: parameter.reason } : analysis.keyReadsProblem(fragment, keys);
       },
       ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? { sharedFields: (type: string) => this.sharedFields(type) } : {}),
+    };
+    this.linker = new Linker(host);
+    this.appLinker = new Linker({
+      ...host,
+      fragmentOf: (spread) => {
+        const fragment = host.fragmentOf(spread);
+        if (!fragment || !this.testOnly(fragment.file)) return fragment;
+        let empty = this.emptied.get(fragment);
+        if (!empty) {
+          empty = { ...fragment, set: createSelectionSet(fragment.on), arguments: [], ambient: [] };
+          this.emptied.set(fragment, empty);
+          this.standIns.set(empty, fragment);
+        }
+        return empty;
+      },
+      leftOut: (fragment) => this.standIns.has(fragment),
     });
   }
 
@@ -674,11 +710,13 @@ export class Compiler implements AnalysisHost {
           listType = found.type;
         }
         if (feeds.lost !== undefined && check.at) {
+          const advice = feeds.unprovided !== undefined
+            ? `Provide ${feeds.unprovided} with the feed in the component that starts it (<${feeds.unprovided} value={feed}>), or start the feed in a hook this component calls.`
+            : 'Hand the feed down as a prop from the component that starts it, or start it in a hook this component calls.';
           const diagnostic = analysis.diagnostic('warning', codes.insertFeedUnchecked, check.at.start, check.at.end,
             `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
             `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
-            'and the list would not show the new object until the server answers. Hand the feed down as a prop from the component that starts it, ' +
-            'or start it in a hook this component calls.', { recipe: 'hand-down' });
+            `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
           diagnostics.push(diagnostic);
         }
       } else if (check.key !== undefined) {
@@ -923,15 +961,18 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The `startPages()` calls a feed comes from, through the callers of the functions it is
-   * handed to as a parameter (`<Add feed={feed} />`, and on through their own props), with
-   * the modules that says so and the first place it cannot be followed past, as written.
+   * handed to as a parameter (`<Add feed={feed} />`, and on through their own props) and the
+   * providers of the contexts it is read from (`useContext(FeedContext)!`), with the modules
+   * that says so and the first place it cannot be followed past, as written.
    */
-  private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined } {
+  private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined; unprovided?: string | undefined } {
     const pages = new Map<string, FeedOrigin['pages'][number]>();
     const files = new Set<string>();
     const seen = new Set<string>();
     const quote = (text: string | undefined) => (text === undefined ? undefined : `"${text}"`);
     let lost = quote(origin.lost);
+    /** The context `lost` is about when no component of the project provides it, for the advice. */
+    let unprovided: string | undefined;
     const add = (from: FeedOrigin) => {
       for (const at of from.pages) pages.set(`${at.file}:${at.start}`, at);
     };
@@ -951,14 +992,44 @@ export class Compiler implements AnalysisHost {
         files.add(file);
         const passed = this.analysisOf(file)?.feedsPassed(site, param.index, param.path);
         if (!passed) continue;
-        add(passed);
-        lost ??= quote(passed.lost);
-        for (const next of passed.params) visit(next, hops + 1);
+        follow(passed, hops + 1);
       }
+    };
+    // A feed read from a context: what each provider of the context gives as its value there.
+    const visitContext = (context: NonNullable<FeedOrigin['contexts']>[number], hops: number) => {
+      const { declaration, path } = context;
+      const id = `${declaration.getSourceFile().fileName}:${declaration.pos}:${path.join('.')}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const name = (declaration.name as Ast.Identifier).text;
+      const providers = this.contextProvidersOf(declaration);
+      if (hops > MAX_CALLBACK_HOPS) {
+        lost ??= `the context ${name}, past more providers than it follows`;
+        return;
+      }
+      if (!providers.length) {
+        if (lost === undefined) {
+          lost = `the context ${name}, which no component of the project provides`;
+          unprovided = name;
+        }
+        return;
+      }
+      for (const file of providers) {
+        files.add(file);
+        const provided = this.analysisOf(file)?.contextFeeds(declaration, path);
+        if (provided) follow(provided, hops + 1);
+      }
+    };
+    const follow = (from: FeedOrigin, hops: number) => {
+      add(from);
+      lost ??= quote(from.lost);
+      for (const next of from.params) visit(next, hops);
+      for (const next of from.contexts ?? []) visitContext(next, hops);
     };
     add(origin);
     for (const param of origin.params) visit(param, 0);
-    return { pages: [...pages.values()], files: [...files], lost };
+    for (const context of origin.contexts ?? []) visitContext(context, 0);
+    return { pages: [...pages.values()], files: [...files], lost, unprovided };
   }
 
   /** The list of a feed's pages operation whose items are of `type` (a connection's nodes): the first one, depth first. */
@@ -1853,16 +1924,22 @@ export class Compiler implements AnalysisHost {
     return reached;
   }
 
-  /** The project files that reach one of these files through imports, these included. */
+  /** Whether a module is a test, by the config's `tests` globs (see `isTestModule`). */
+  isTest(file: string): boolean {
+    return isTestModule(this.config, file);
+  }
+
+  /** Whether a module is a test that only tests import, directly or not. */
   testOnly(file: string): boolean {
     let known = this.testFiles.get(file);
     if (known === undefined) {
-      known = TEST_FILE.test(file) && this.importersOf([file]).every((importer) => TEST_FILE.test(importer));
+      known = this.isTest(file) && this.importersOf([file]).every((importer) => this.isTest(importer));
       this.testFiles.set(file, known);
     }
     return known;
   }
 
+  /** The project files that reach one of these files through imports, these included. */
   importersOf(files: readonly string[]): string[] {
     const index = this.callerIndex();
     if (!this.reverseImports) {
@@ -1953,7 +2030,7 @@ export class Compiler implements AnalysisHost {
    * name in it is no directory to watch), or without them in this tsconfig (the default,
    * or inherited through `extends`), the topmost directories of the project's files.
    */
-  watchDirectories(): string[] {
+  watchDirectories(includeMissing = false): string[] {
     const tsconfig = this.config.tsconfig;
     const base = dirname(tsconfig);
     const candidates = new Set<string>();
@@ -1975,7 +2052,7 @@ export class Compiler implements AnalysisHost {
     const out: string[] = [];
     for (const directory of sorted) {
       if (out.some((parent) => directory === parent || directory.startsWith(parent.endsWith(sep) ? parent : parent + sep))) continue;
-      if (existsSync(directory)) out.push(directory);
+      if (includeMissing || existsSync(directory)) out.push(directory);
     }
     return out;
   }
@@ -2169,7 +2246,8 @@ export class Compiler implements AnalysisHost {
     if (cached) return cached;
 
     const owner = this.analysisOf(operation.file)!;
-    const result = this.linker.link(operation, this.config.fragmentArguments);
+    const test = this.testOnly(operation.file);
+    const result = (test ? this.linker : this.appLinker).link(operation, this.config.fragmentArguments);
     // A read the analysis rejected (an argument it could not move to the query start, a
     // field called without its arguments) leaves the document incomplete: validating it
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
@@ -2191,14 +2269,22 @@ export class Compiler implements AnalysisHost {
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
       return diagnostic;
     });
+    // What tests read of an app operation's data: only what its document has (see test-reads.ts).
+    if (!test && this.config.tests.length && !result.problems.length) diagnostics.push(...testReadProblems(this, operation, result.document));
     // What the inserts of a mutation write, against what their lists' items read.
     const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
 
     // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
     // a text against its id (automatic persisted queries) accepts what arrives.
+    // The test fragments that read something of this operation's data, which it leaves out.
+    const reads = (set: SelectionSet) => set.fields.size > 0 || set.spreads.size > 0 || set.inline.size > 0;
+    const leftOut = result.leftOut
+      .filter((fragment) => reads(this.standIns.get(fragment)?.set ?? fragment.set))
+      .map((fragment) => ({ name: fragment.name, file: fragment.file }));
     const sent = asSent(result.document);
     const persistedDocument = result.native ?? sent;
+    const entities = mergeEntities(result.entities, operation.entities);
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
@@ -2220,9 +2306,14 @@ export class Compiler implements AnalysisHost {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
-      entities: mergeEntities(result.entities, operation.entities),
+      entities,
+      directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? mutationResultTypes(this.schema, result.document, entities)
+        : undefined,
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+      ...(test ? { test: true as const } : {}),
+      ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -2533,12 +2624,15 @@ export class Compiler implements AnalysisHost {
       visited.add(analysis.file);
       diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis));
       for (const fragment of analysis.fragments.values()) {
-        const other = seenFragments.get(fragment.name);
+        // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
+        // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
+        const named = `${this.testOnly(fragment.file) ? 'test' : 'app'}:${fragment.name}`;
+        const other = seenFragments.get(named);
         if (other && other.file !== fragment.file) {
           diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
             `Fragment "${fragment.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
         }
-        seenFragments.set(fragment.name, fragment);
+        seenFragments.set(named, fragment);
       }
       for (const operation of analysis.operations) {
         const other = seenOperations.get(operation.name);
@@ -2562,7 +2656,7 @@ export class Compiler implements AnalysisHost {
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
     const manifest: Record<string, string> = {};
-    for (const operation of operations) manifest[operation.id] = operation.persistedDocument;
+    for (const operation of operations) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
     return { diagnostics: unique(diagnostics), operations, fed, manifest };
   }
 

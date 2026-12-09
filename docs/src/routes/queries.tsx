@@ -1,29 +1,36 @@
-import { Code, Guide, Source } from '../reading';
-import { metadata } from '../guides';
+import { Code, Guide } from '../reading';
+import { base, metadata } from '../guides';
 
 export function head() {
-  return metadata('Queries and fragments', 'See how a query gathers fields from hooks and typed child components.');
+  return metadata('Queries and fragments', 'Compose a GraphQL query from the components that render a country.');
 }
 
 export function Component() {
-  return <Guide path="queries" intro="A query belongs to the function that starts it. Its fields can come from several files.">
-    <h2>Return data from a hook</h2>
-    <Code file="src/useViewer.ts">{`import { startQuery } from './graphql';
+  return <Guide path="queries" intro="Suppose you add a capital beneath the country name. The child component that displays it can declare that dependency simply by reading the field.">
+    <h2>Pass the country to a child</h2>
+    <p>Starting with the <a href={base + 'get-started'}>Countries app</a>, add a component whose prop uses the generated <code>Country</code> type.</p>
+    <Code file="src/Capital.tsx">{`import type { Country } from './graphql';
 
-export function useViewer() {
-  return startQuery().viewer;
+export function Capital({ country }: { country: Country }) {
+  return <p>{country.capital ?? 'No capital listed'}</p>;
 }`}</Code>
-    <p>A component can call <code>useViewer()</code> and read <code>viewer.name</code>. Another can ask for an avatar. The compiler gathers both reads into <code>useViewerQuery</code>. To see who contributed a field, run <code>pnpm exec nogql print useViewerQuery --json --fields</code> in the example package.</p>
-    <h2>Pass an item to a child</h2>
-    <Code file="src/TodoRow.tsx">{`import type { Todo } from './graphql';
+    <Code file="src/CountryCard.tsx">{`import { Capital } from './Capital';
+import { startQuery } from './graphql';
 
-export function TodoRow({ todo }: { todo: Todo }) {
-  return <li>{todo.text}</li>;
+export function CountryCard({ code }: { code: string }) {
+  const country = startQuery().country({ code });
+  if (!country) return <p>Unknown country.</p>;
+  return <section>
+    <h1>{country.name}</h1>
+    <Capital country={country} />
+  </section>;
 }`}</Code>
-    <p>When a parent passes an item from <code>query.todos</code> to <code>TodoRow</code>, the generated <code>Todo</code> type tells the compiler which schema object the child receives. The row contributes a fragment selecting <code>text</code>. The parent spreads that fragment into its query, fetching the text with the list.</p>
-    <h2>Choose where a read belongs</h2>
-    <p>If only an expanded panel needs comments, passing a todo from the list to that panel can select comments on every row. Pass the selected ID instead and start a query in the panel. Its arguments can then use that ID when the panel opens.</p>
-    <p>For a field argument derived from user input, compute the value before calling <code>startQuery()</code>. NoGQL needs the argument when the request starts. Fields with different arguments receive distinct response keys.</p>
-    <p>See how the <Source path="examples/todos/src/TodoList.tsx">list</Source> passes an ID to the <Source path="examples/todos/src/TodoDetails.tsx">details panel</Source>.</p>
+    <p>Belgium now shows Brussels below its name. Run <code>npx nogql print CountryCardQuery</code>. The query spreads a fragment on <code>Country</code> containing <code>capital</code>. Rendering the child costs no second request.</p>
+    <h2>Change the query input</h2>
+    <p>In <code>country({'{ code }'})</code>, the prop becomes a GraphQL variable. If a picker changes the code, NoGQL requests that country. Put <code>useState</code> around the selected code. The returned country stays in the query so a refresh also updates the screen.</p>
+    <p>To leave the previous result visible while the next code loads, use <code>startQuery({'{ keepPrevious: true }'})</code>. For an indicator, save the query in a variable and call the generated <code>isStale(query)</code>.</p>
+    <h2>Choose what shares a request</h2>
+    <p>A read in a child that receives a list item contributes fields for every item. That works well for row labels. For a details panel that opens on click, pass the selected ID and start a query inside the panel. Its fields will be fetched when someone opens it.</p>
+    <p>When several components share a hook that returns schema data, each caller’s reads contribute to the hook’s operation. Use <code>npx nogql print</code> to inspect the combined selection.</p>
   </Guide>;
 }

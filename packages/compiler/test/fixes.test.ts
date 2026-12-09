@@ -44,15 +44,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
 
   it('NOGQL1135: exports the value a query of another module computes its argument from', async () => {
     const { root, before, fixable, files, after } = await fixIn('app', 'NOGQL1135', {});
-    expect(show(fixable)).toEqual(['ambient/Themed.tsx:8:34 NOGQL1135', 'soundness/moduleClassHidden.ts:9:30 NOGQL1135']);
-    expect(files.map(({ file }) => file.slice(root.length)).sort()).toEqual(['/src/ambient/Themed.tsx', '/src/soundness/moduleClassHidden.ts']);
+    expect(show(fixable)).toEqual(['ambient/Themed.tsx:8:34 NOGQL1135']);
+    expect(files.map(({ file }) => file.slice(root.length)).sort()).toEqual(['/src/ambient/Themed.tsx']);
     expect(readFileSync(join(root, 'src', 'ambient', 'Themed.tsx'), 'utf8')).toContain("\nexport const theme = signal('dark');\n");
-    // A class whose static is read: the class is exported.
-    expect(readFileSync(join(root, 'src', 'soundness', 'moduleClassHidden.ts'), 'utf8')).toContain('\nexport class Sizes {\n');
     expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1135'))).toEqual([]);
+    // A class whose static is read (the soundness tests' own fixtures): the class is exported.
+    const classes = await fixIn('soundness', 'NOGQL1135', {});
+    expect(show(classes.fixable)).toEqual(['soundness/moduleClassHidden.ts:9:30 NOGQL1135']);
+    expect(readFileSync(join(classes.root, 'src', 'soundness', 'moduleClassHidden.ts'), 'utf8')).toContain('\nexport class Sizes {\n');
+    expect(show(classes.after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1135'))).toEqual([]);
     // Nothing new: the errors left are the fixture's others.
     const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error' && diagnostic.code !== 'NOGQL1135')).sort();
     expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
+    expect(errors(classes.after.diagnostics)).toEqual(errors(classes.before.diagnostics));
     // The query that could not compute its argument now passes it: theme is a variable of it.
     const passed = after.operations.filter((operation) => operation.document.includes('note(locale:'));
     expect(passed.length).toBeGreaterThan(0);

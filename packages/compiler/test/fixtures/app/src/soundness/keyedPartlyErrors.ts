@@ -16,8 +16,3 @@ export function EveryKey() {
   const todos = startQuery().todos({ limit: 2 });
   return todos.map((todo) => `${todo.text}: ${every(todo)}`);
 }
-// What the errors advise: send the fields meant.
-export function KeyUnknownSent(column: string) {
-  const todos = startQuery().todos({ limit: 2 });
-  return todos.map((todo) => `${todo.text}: ${cell({ done: todo.done, id: todo.id }, column)}`);
-}
