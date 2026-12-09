@@ -2844,7 +2844,7 @@ With Cache Components (`cacheComponents: true`, Next.js 16):
 | A definition fetched in a `'use cache'` function, `<Hydrate>` outside it | Not sent: the function runs in a cache scope of its own, where `cache()` makes another api. A client component reading it asks again: in the HTML pass, which Cache Components only allow inside `<Suspense>` (else the build stops), and in the browser. |
 | A `'use cache'` component that fetches and renders its own `<Hydrate>` | Sent with the cached output: the built HTML holds the data, the browser asks nothing. |
 | Two `<Hydrate>`s with two apis | Each sends its own; the browser asks nothing. |
-| The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor. |
+| The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor, asking once. In `next dev`, Next.js renders each page's HTML again after the response to validate it; that pass asks nothing (no visitor is there). |
 | A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
 
 ## Fragment arguments
