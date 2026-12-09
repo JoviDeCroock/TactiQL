@@ -355,6 +355,32 @@ describe('an api that cannot be a visitor\'s', () => {
     expect(String(error.mock.calls[0]![0])).toContain('in two requests');
   });
 
+  it('a visitor\'s api made per request but kept in a module-level Map by member: the member\'s second request is refused, and the message names the fix', async () => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The mistake as an app writes it: getApi reads the session (no NOGQL1270), but keeps each member's api.
+    const kept = new Map<string, ReturnType<typeof visitorApi>>();
+    const getApi = (token: string) => {
+      let api = kept.get(token);
+      if (!api) kept.set(token, (api = visitorApi(server.fetch, token)));
+      return api;
+    };
+    const first = await request(getApi('tok-ada'));
+    expect(first.html).toContain('<p id="me">Ada</p>');
+    first.end();
+    const grace = await request(getApi('tok-grace'));
+    expect(grace.html).toContain('<p id="me">Grace</p>');
+    grace.end();
+    const again = await request(getApi('tok-ada'));
+    expect(again.props.visitor).toBeUndefined();
+    again.end();
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('in two requests');
+    expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions, clientComponentsAsVisitor: true }))');
+  });
+
   it('connect() with clientComponentsAsVisitor and shared throws', () => {
     expect(() => connect({ url: 'http://localhost/api/graphql', clientComponentsAsVisitor: true, shared: true })).toThrow(/no visitor's/);
   });
