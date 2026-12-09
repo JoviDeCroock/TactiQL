@@ -337,4 +337,41 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(sent(log)).toEqual(['mutation setStatus']);
     expect(mutationOf(log).skipped).toBeUndefined();
   });
+
+  it('asks again after a mutation with refetch: false, at the next mutation that needs it: false is for that one only', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }), h(Ticket, { key: 'b', artifact: ticketQueryUnlisted, id: 't1', label: 'unlisted' }));
+    await shown('timeline: t1 opened;unlisted: t1 Printer OPEN Ada;');
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'PENDING' }, { refetch: false });
+    await settle();
+    expect(server.after('TimelineQuery')).toEqual([]);
+    expect(server.after('UnlistedQuery')).toEqual([]);
+    expect(text()).toBe('timeline: t1 opened;unlisted: t1 Printer PENDING Ada;');
+    log.clear();
+    // urql's document cache let go of both results at the first mutation: it does not ask them now.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;unlisted: t1 Printer CLOSED Ada;'));
+    await settle();
+    const id = mutationOf(log).id;
+    expect(sent(log).sort()).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${id}`, `query UnlistedQuery (mutation: setStatus) after ${id}`].sort());
+    expect(log.find((entry) => entry.operation === 'TimelineQuery')!.cause?.rule).toBe('reads Ticket.timeline');
+  });
+
+
+  it('asks again after a mutation whose refetch named other types, at the next mutation that needs it', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }), h(Assigned, { key: 'b' }));
+    await shown('timeline: t1 opened;assigned: Ada t1 Printer OPEN;');
+    log.clear();
+    // `refetch: ['Member']`: the viewer's query is asked, the timeline left out.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'PENDING' }, { refetch: ['Member'] });
+    await until(() => expect(server.after('AssignedQuery')).toHaveLength(1));
+    await settle();
+    expect(server.after('TimelineQuery')).toEqual([]);
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;assigned: Ada t1 Printer CLOSED;'));
+    expect(server.after('TimelineQuery', 2)).toHaveLength(1);
+  });
+
 }

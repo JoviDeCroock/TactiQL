@@ -1425,7 +1425,10 @@ updates them.
   type as before, and so is every query on a mutation that `insert`s or `remove`s. The
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
-  of exactly those types. A subscription's events patch and refetch nothing, unless its
+  of exactly those types. Either is for that call only: what it left out, the screen
+  shows from the result's patch, which is then the author's to make enough; the next
+  mutation, `refetch()`, a poll or a remount asks it as if the call had not been made.
+  A subscription's events patch and refetch nothing, unless its
   options say `refetch: ['Todo']`, which refetches on each event: the option given with
   the variables that opened the stream (an event of the previous variables' stream,
   arriving before Preact cleans it up, does not use the new variables' option).
