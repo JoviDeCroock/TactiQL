@@ -44,9 +44,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
 
   it('NOGQL1135: exports the value a query of another module computes its argument from', async () => {
     const { root, before, fixable, files, after } = await fixIn('app', 'NOGQL1135', {});
-    expect(show(fixable)).toEqual(['ambient/Themed.tsx:8:34 NOGQL1135']);
-    expect(files.map(({ file }) => file.slice(root.length))).toEqual(['/src/ambient/Themed.tsx']);
+    expect(show(fixable)).toEqual(['ambient/Themed.tsx:8:34 NOGQL1135', 'soundness/moduleClassHidden.ts:9:30 NOGQL1135']);
+    expect(files.map(({ file }) => file.slice(root.length)).sort()).toEqual(['/src/ambient/Themed.tsx', '/src/soundness/moduleClassHidden.ts']);
     expect(readFileSync(join(root, 'src', 'ambient', 'Themed.tsx'), 'utf8')).toContain("\nexport const theme = signal('dark');\n");
+    // A class whose static is read: the class is exported.
+    expect(readFileSync(join(root, 'src', 'soundness', 'moduleClassHidden.ts'), 'utf8')).toContain('\nexport class Sizes {\n');
     expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1135'))).toEqual([]);
     // Nothing new: the errors left are the fixture's others.
     const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error' && diagnostic.code !== 'NOGQL1135')).sort();

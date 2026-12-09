@@ -1223,14 +1223,26 @@ const entries = {
       },
       {
         id: 'call-function-list',
-        when: 'The function called with the data is returned by a call, or held in a Map',
+        when: 'The function called with the data is returned by a library call, or held in a Map',
         title: 'Call the function where its list or object is, by its key',
-        before: 'String(pick(key)(todo))',
+        before: 'String(pickFrom(cells, key)(todo))',
         after: 'String(cells[key](todo))',
         setup: 'const cells = { text: (todo: Todo) => todo.text, done: (todo: Todo) => todo.done };\n' +
-          'function pick(key: keyof typeof cells) {\n  return cells[key];\n}\n' +
+          'declare function pickFrom<T>(holder: Record<string, T>, key: string): T;\n' +
           "export function Page({ key }: { key: keyof typeof cells }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'render-each-by-name',
+        when: 'A JSX tag may be one of several components (picked at runtime, made by lazy() or another library function)',
+        title: 'Render each component by its name where it is picked',
+        before: 'const Widget = widgets.get(kind)!;\nreturn <Widget todo={todo} />;',
+        after: "return kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />;",
+        setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
+          'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
+          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\n" +
+          "export function Page({ kind }: { kind: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Todo.done', 'Todo.text'],
       },
       {
         id: 'bind-in-function',
