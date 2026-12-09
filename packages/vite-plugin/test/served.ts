@@ -769,17 +769,17 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // The keys every call of a helper passes (see `Compiler.keysPassed`): any module that can name it.
+    // The keys every call of a function passes for a key its result reads (see `Compiler.keysPassed`): any module that can name it.
     name: 'a caller in another module starts passing a second key to a keyed helper',
     steps: [
-      ['a helper reading a row by a key its callers give, a list calling it with text, another caller', (root) => {
-        write(root, 'src/keyed/cell.ts', "export function cell(row: Record<string, unknown>, column: string) {\n  return String(row[column]);\n}\n");
-        write(root, 'src/keyed/list.ts', "import { startQuery } from '../graphql';\nimport { cell } from './cell';\n\nexport function texts() {\n  return startQuery().todos({ limit: 2 }).map((todo) => cell(todo, 'text'));\n}\n");
-        write(root, 'src/keyed/other.ts', "import { cell } from './cell';\n\nexport const first = (row: Record<string, unknown>) => cell(row, 'text');\n");
+      ['a helper making a reader of the key its callers give, a list calling it with text, another caller', (root) => {
+        write(root, 'src/keyed/cell.ts', "import type { Todo } from '../graphql';\n\nexport const by = <K extends keyof Todo>(key: K) => (todo: Todo) => String(todo[key]);\n");
+        write(root, 'src/keyed/list.ts', "import { startQuery } from '../graphql';\nimport { by } from './cell';\n\nexport function texts() {\n  return startQuery().todos({ limit: 2 }).map((todo) => by('text')(todo));\n}\n");
+        write(root, 'src/keyed/other.ts', "import { by } from './cell';\n\nexport const first = by('text');\n");
         replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './keyed/list';");
       }],
-      ['the other caller passes note', (root) => replace(root, 'src/keyed/other.ts', "cell(row, 'text')", "cell(row, 'note')")],
-      ['and text again', (root) => replace(root, 'src/keyed/other.ts', "cell(row, 'note')", "cell(row, 'text')")],
+      ['the other caller passes note', (root) => replace(root, 'src/keyed/other.ts', "by('text')", "by('note')")],
+      ['and text again', (root) => replace(root, 'src/keyed/other.ts', "by('note')", "by('text')")],
     ],
   },
   {
@@ -797,32 +797,35 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
-    // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in: a module that starts to.
-    name: 'a module the caller does not import starts setting the prototype of the object it calls, then defining its method',
+    // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in and under a name it is
+    // given (indexed under the built-ins that make it, `Compiler.filesSpelling`): a module that starts to.
+    name: 'a module the caller does not import starts defining a member of the object it calls: by a name it is given, then render',
     steps: [
-      ['an instance of a class, a view calling its method, a module keeping it', (root) => {
-        write(root, 'src/proto/renderers.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport class Noted extends Base {\n  override render(todo: Todo): unknown {\n    return todo.note;\n  }\n}\nexport const shared = new Base();\n");
+      ['an instance of a class, an object with another render, a view calling the method, a module keeping the instance', (root) => {
+        write(root, 'src/proto/renderers.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  readonly kind = 'base';\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport const noted = {\n  render(todo: Todo): unknown {\n    return todo.note;\n  },\n};\nexport const shared = new Base();\n");
         write(root, 'src/proto/view.ts', "import { startQuery } from '../graphql';\nimport { shared } from './renderers';\n\nexport function view() {\n  return shared.render(startQuery().todos({ limit: 2 })[0]!);\n}\n");
         write(root, 'src/proto/patch.ts', "import { shared } from './renderers';\n\nexport const kept = shared;\n");
         replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './proto/view';");
       }],
-      ['the module sets its prototype to Noted', (root) => write(root, 'src/proto/patch.ts', "import { Noted, shared } from './renderers';\n\nObject.setPrototypeOf(shared, Noted.prototype);\n")],
-      ['the module defines its render, reading the status', (root) => write(root, 'src/proto/patch.ts', "import type { Todo } from '../graphql';\nimport { shared } from './renderers';\n\nObject.defineProperty(shared, 'render', { value: (todo: Todo) => todo.status });\n")],
+      ['the module defines a member of a name it is given on any Base, reading the status', (root) => write(root, 'src/proto/patch.ts', "import type { Todo } from '../graphql';\nimport type { Base } from './renderers';\n\nexport function patch(r: Base, name: string) {\n  Object.defineProperty(r, name, { value: (todo: Todo) => todo.status });\n}\n")],
       ['and keeps it only', (root) => write(root, 'src/proto/patch.ts', "import { shared } from './renderers';\n\nexport const kept = shared;\n")],
+      ['the module defines render on the instance, reading the status', (root) => write(root, 'src/proto/patch.ts', "import type { Todo } from '../graphql';\nimport { shared } from './renderers';\n\nObject.defineProperty(shared, 'render', { value: (todo: Todo) => todo.status });\n")],
+      ['and keeps it only again', (root) => write(root, 'src/proto/patch.ts', "import { shared } from './renderers';\n\nexport const kept = shared;\n")],
     ],
   },
   {
-    // A function kept in a Map another module writes into.
-    name: 'a module the caller does not import starts writing into a kept Map it calls through',
+    // A function kept in another module's singleton, which a third module fills in. (A Map exported and read
+    // in another module is not followed: NOGQL1007 at the call, in every build.)
+    name: 'a module the caller does not import starts filling in the singleton it calls through',
     steps: [
-      ['a Map of renderers, a row calling one, a module reading its size', (root) => {
-        write(root, 'src/kept/table.ts', "import type { Todo } from '../graphql';\n\nconst text = (todo: Todo) => todo.text;\nexport const renderers = new Map<string, (todo: Todo) => unknown>([['row', text]]);\n");
-        write(root, 'src/kept/row.ts', "import { startQuery } from '../graphql';\nimport { renderers } from './table';\n\nexport function row() {\n  return renderers.get('row')!(startQuery().todos({ limit: 2 })[0]!);\n}\n");
-        write(root, 'src/kept/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n");
+      ['a singleton holding a renderer, a row calling it, a module reading it', (root) => {
+        write(root, 'src/kept/table.ts', "import type { Todo } from '../graphql';\n\nexport const kept: { show: (todo: Todo) => unknown } = { show: (todo: Todo) => todo.text };\n");
+        write(root, 'src/kept/row.ts', "import { startQuery } from '../graphql';\nimport { kept } from './table';\n\nexport function row() {\n  return kept.show(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        write(root, 'src/kept/register.ts', "import { kept } from './table';\n\nexport const shown = kept;\n");
         replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './kept/row';");
       }],
-      ['the module sets a renderer reading the note', (root) => write(root, 'src/kept/register.ts', "import type { Todo } from '../graphql';\nimport { renderers } from './table';\n\nrenderers.set('row', (todo: Todo) => todo.note);\n")],
-      ['and reads its size again', (root) => write(root, 'src/kept/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n")],
+      ['the module sets a renderer reading the note', (root) => write(root, 'src/kept/register.ts', "import type { Todo } from '../graphql';\nimport { kept } from './table';\n\nkept.show = (todo: Todo) => todo.note;\n")],
+      ['and reads it again', (root) => write(root, 'src/kept/register.ts', "import { kept } from './table';\n\nexport const shown = kept;\n")],
     ],
   },
   {
