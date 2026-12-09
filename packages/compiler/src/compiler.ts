@@ -30,7 +30,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
-import { compactPlaces, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, mutationResultTypes, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -86,6 +86,8 @@ export interface LinkedOperation {
   typenames: readonly string[];
   /** A query: where it can hold each keyed type, for what is asked again after a mutation (see refetch-rule.ts). */
   places?: QueryPlaces | undefined;
+  /** First keyed types a mutation returns through its selected payload fields and lists. */
+  directResultTypes?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -1941,7 +1943,7 @@ export class Compiler implements AnalysisHost {
    * name in it is no directory to watch), or without them in this tsconfig (the default,
    * or inherited through `extends`), the topmost directories of the project's files.
    */
-  watchDirectories(): string[] {
+  watchDirectories(includeMissing = false): string[] {
     const tsconfig = this.config.tsconfig;
     const base = dirname(tsconfig);
     const candidates = new Set<string>();
@@ -1963,7 +1965,7 @@ export class Compiler implements AnalysisHost {
     const out: string[] = [];
     for (const directory of sorted) {
       if (out.some((parent) => directory === parent || directory.startsWith(parent.endsWith(sep) ? parent : parent + sep))) continue;
-      if (existsSync(directory)) out.push(directory);
+      if (includeMissing || existsSync(directory)) out.push(directory);
     }
     return out;
   }
@@ -2195,6 +2197,7 @@ export class Compiler implements AnalysisHost {
       .map((fragment) => ({ name: fragment.name, file: fragment.file }));
     const sent = asSent(result.document);
     const persistedDocument = result.native ?? sent;
+    const entities = mergeEntities(result.entities, operation.entities);
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
@@ -2216,7 +2219,10 @@ export class Compiler implements AnalysisHost {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
-      entities: mergeEntities(result.entities, operation.entities),
+      entities,
+      directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? mutationResultTypes(this.schema, result.document, entities)
+        : undefined,
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       ...(test ? { test: true as const } : {}),

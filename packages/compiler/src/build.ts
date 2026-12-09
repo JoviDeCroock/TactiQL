@@ -145,8 +145,16 @@ export class BuildSession {
    * for watchers that otherwise only see the files a build read: a new module can feed a
    * definition or a context that a bundled module holds the query of.
    */
-  watchDirectories(): string[] {
-    return this.compiler?.watchDirectories() ?? [];
+  watchDirectories(includeMissing = false): string[] {
+    return this.compiler?.watchDirectories(includeMissing) ?? [];
+  }
+
+  /** Files a watcher must track when a module outside its bundle can start reading a
+   * definition. Save their timestamps so rebuild() also picks up changes to their text. */
+  watchProjectFiles(): string[] {
+    const files = this.compiler?.projectFiles() ?? [];
+    for (const file of files) if (!this.seen.has(file)) this.remember(file);
+    return files;
   }
 
   /** Whether a module is one the compiler may rewrite. */

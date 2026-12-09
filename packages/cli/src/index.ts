@@ -1038,7 +1038,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries);
+    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
   // With --fields, the answer is about the operations asked for: it holds when they compiled,

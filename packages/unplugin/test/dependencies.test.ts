@@ -6,7 +6,7 @@
  * project or leave it without being imported by the bundle (see the Vite plugin's
  * `deps.ts`, whose project these tests share).
  */
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
@@ -153,6 +153,63 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
         const documents = documentsIn(await rebuild());
         expect(holds(step, documents), describeFailure(step, documents)).toBe(true);
       }
+    } finally {
+      await context.dispose();
+    }
+  });
+
+  it('esbuild context().watch() follows unbundled readers without an explicit rebuild', async () => {
+    const root = depsProject(`esbuild-native-watch-${backend}`);
+    const tsconfigFile = join(root, 'tsconfig.json');
+    const tsconfig = JSON.parse(readFileSync(tsconfigFile, 'utf8'));
+    tsconfig.include.push('app/screens');
+    writeFileSync(tsconfigFile, JSON.stringify(tsconfig));
+    const directory = join(root, 'src', 'screens');
+    mkdirSync(directory);
+    const reader = join(directory, 'reader.ts');
+    const incidental = join(directory, 'incidental.ts');
+    writeFileSync(incidental, 'export const placeholder = true;');
+    const read = (field: string, source = '..') => `import type { Client } from '@urql/core';
+import { connect } from '${source}/graphql';
+import { viewer } from '${source}/queries';
+export async function read(client: Client) { return (await connect(client).fetch(viewer))?.${field}; }
+`;
+
+    let viewer = '';
+    let errors: esbuild.Message[] = [];
+    async function expectFields(present: string, absent?: string) {
+      const has = (field: string) => new RegExp(`\\b${field}\\b`).test(viewer);
+      const matches = () => has(present) && (!absent || !has(absent));
+      const finished = await eventually(() => errors.length > 0 || matches());
+      expect(errors).toEqual([]);
+      expect(finished, viewer).toBe(true);
+    }
+    const context = await esbuild.context({
+      absWorkingDir: root, entryPoints: ['src/queries.ts'], bundle: true, format: 'esm',
+      write: false, packages: 'external', logLevel: 'silent',
+      plugins: [nogqlEsbuild({ config }), {
+        name: 'capture',
+        setup(build) {
+          build.onEnd((result) => {
+            errors = result.errors;
+            viewer = documentsIn(result.outputFiles?.[0]?.text ?? '').viewer;
+          });
+        },
+      }],
+    });
+    try {
+      await context.watch();
+      await expectFields('name', 'avatar');
+      writeFileSync(reader, read('avatar'));
+      await expectFields('avatar');
+      writeFileSync(incidental, read('handle'));
+      await expectFields('handle');
+      rmSync(reader);
+      await expectFields('handle', 'avatar');
+      const futureRoot = join(root, 'app', 'screens');
+      mkdirSync(futureRoot, { recursive: true });
+      writeFileSync(join(futureRoot, 'reader.ts'), read('avatar', '../../src'));
+      await expectFields('avatar');
     } finally {
       await context.dispose();
     }

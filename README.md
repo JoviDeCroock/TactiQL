@@ -46,11 +46,28 @@ fragment TodoItem_todo on Todo {
 
 ## Setup
 
+To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
+`pnpm build`, then `pnpm --filter nogql-example-todos dev`.
+
+To use NoGQL in an existing React and Vite app, install the packages from a checkout.
+The `@nogql` packages are currently distributed from source. From the app directory,
+with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+
 ```sh
-npm install @nogql/runtime urql @urql/core graphql
-npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript
-npx nogql init            # writes nogql.config.ts for your schema.graphql, generates src/graphql.ts
+git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+npx nogql init
 ```
+
+Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
+`npm ci` works from a fresh clone. `nogql init` writes `nogql.config.ts` and generates
+`src/graphql.ts` from the schema.
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
 `pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
@@ -197,7 +214,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | --- | --- | --- |
 | Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
 | Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
-| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
@@ -897,7 +914,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 
 - **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
 - **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (NOGQL1085), since the read would select nothing.
-- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
+- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`). A project helper such as `cell<T, K extends keyof T>(row: T, key: K)` that reads `row[key]` can take the name from its caller. For example, `cell(todo, 'done')` selects `done`. This works for scalar fields without arguments. For a field with arguments or nested data, read the values where their types are known and pass those values to the helper.
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names. A copy passed to a function that takes the whole object (`done({ ...todo, text: 'x' })`) selects what it reads on `todo`; a copy that also holds other schema data (`{ ...first, author: second.author }`) is NOGQL1007: pass the data itself, and the rest as a parameter of its own.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
@@ -1437,7 +1454,10 @@ updates them.
   object is of another type of a union or interface (until the answer, the screen keeps
   the former object: never one without a field the query selects). The compiler writes, per query, where it can hold
   each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
-  as before. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
+  as before. For example, if a toggle returns just the displayed todo's ID, a detail
+  reading `todo.status` refetches. This also applies when the mutation returns the todo
+  inside a list or an unkeyed payload. A nested link such as `todo.author { id }`
+  identifies the author and can update the link. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
   type as before, and so is every query on a mutation that `insert`s or `remove`s. The
   `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
@@ -3533,6 +3553,9 @@ src/TodoItem.tsx:5:57: user.name
 
 ## Working with coding agents
 
+Install the [NoGQL application skills](skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](skills/nogql-setup/SKILL.md) when connecting an API, [queries](skills/nogql-query/SKILL.md) or [mutations](skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](skills/nogql-server/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [diagnostic](skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+
+
 nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
 
 - `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
@@ -3594,7 +3617,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
 | NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
 | NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
-| NOGQL1096 | Schema data is serialized, or read by any key, without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
+| NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
@@ -3740,6 +3763,4 @@ pnpm test                               # builds, then runs compiler, CLI, runti
 pnpm --filter nogql-example-todos dev   # example app
 ```
 
-The [Pracht documentation site](docs/) opens with a worked field read. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
-
-Repository agent skills cover [writing queries](skills/nogql-query/SKILL.md), [mutations and list updates](skills/nogql-mutation/SKILL.md), [diagnostics](skills/nogql-diagnose/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [compiler development](skills/nogql-compiler/SKILL.md).
+The [Pracht documentation site](docs/) covers choosing NoGQL, installing with npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.

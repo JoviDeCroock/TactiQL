@@ -1067,7 +1067,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
   });
 
-  // Known gaps (it.fails until fixed: then make each an it). Both are reads that compile and are not fetched:
+  // Known gap: the cast cuts the data off, so the read compiles and is not fetched.
   // at run time the dev check throws 'nogql: "text" was read ... but the response has no "text"', and without it
   // the value is undefined. Either way of fixing passes: the field fetched, or the read reported where it is lost.
   it.fails('GAP: data cast to never on its way into Object.groupBy is read and not fetched', async () => {
@@ -1078,20 +1078,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('gapCastGroupBy.ts', 'GroupByNever')).value).toEqual(['todo 1', 'todo 2']);
   });
 
-  it.fails('GAP: data read by any key while other code reads one of its fields is not reported, and the key read is not fetched', async () => {
-    const { diagnostics, operations } = compile('gapKeyedPartly.ts');
-    // Today: no diagnostic, and the query selects todos { __typename text }; run() throws at row['done'].
-    if (diagnostics.some((diagnostic) => diagnostic.code === 'NOGQL1096' && diagnostic.line === 12)) return; // reported as keyedReads.ts is
-    expect(operations[0]!.document).toContain('done');
+  it('selects the field named at a call to a keyed or generic helper alongside other fields', async () => {
+    expect(compile('gapKeyedPartly.ts').diagnostics).toEqual([]);
     expect((await run('gapKeyedPartly.ts', 'Partly')).value).toEqual(['todo 1: false', 'todo 2: true']);
+    expect(typeErrors(['genericCellCalls.ts'])).toEqual([]);
+    expect(compile('genericCellCalls.ts').diagnostics).toEqual([]);
+    expect((await run('genericCellCalls.ts', 'GenericCell')).value).toEqual(['todo 1: false', 'todo 2: true']);
+    expect((await run('genericCellCalls.ts', 'UnionCell', 'done')).value).toEqual(['false', 'true']);
+    expect((await run('genericCellCalls.ts', 'UnionCell', 'id')).value).toEqual(['1', '2']);
   });
 
-  it('warns when data is handed to code that reads it by any key and nothing selects a field of it', () => {
-    // Was: nothing, and the fields read by key never fetched (each cell undefined).
+  it('reports reads by key when the caller cannot supply a scalar selection', () => {
+    const { diagnostics } = compile('unresolvedCell.ts');
+    expect(failures(diagnostics).map((diagnostic) => [diagnostic.line, diagnostic.code])).toEqual([
+      [5, 'NOGQL1007'], [14, 'NOGQL1013'], [22, 'NOGQL1007'], [30, 'NOGQL1007'], [39, 'NOGQL1007'],
+    ]);
+  });
+
+  it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['10:35 NOGQL1096[send-fields]', '15:43 NOGQL1096[send-fields]']);
-    expect(diagnostics[0]!.message).toContain('code that reads it by any key (cell) reads no field the compiler can see');
+      .toEqual(['15:43 NOGQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
