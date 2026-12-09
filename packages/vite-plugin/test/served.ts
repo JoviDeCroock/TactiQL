@@ -754,6 +754,21 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // An app operation leaves out what modules only tests import read (see `Compiler.appLinker`):
+    // which modules those are, their importers say.
+    name: 'a module of the app starts importing a test module, and stops',
+    steps: [
+      ['a definition the entry starts, and a test reading the note of its data', (root) => {
+        write(root, 'src/todos/first.ts', "import { defineQuery, startQuery } from '../graphql';\n\nexport const first = defineQuery((query) => query.todos({ limit: 2 }));\n\nexport function texts() {\n  return startQuery(first, undefined).map((todo) => todo.text);\n}\n");
+        write(root, 'src/todos/first.test.ts', "import { connect } from '../graphql';\nimport { first } from './first';\n\nconst api = connect({ url: '/graphql' });\n\nexport async function notes() {\n  return (await api.fetch(first)).map((todo) => todo.note);\n}\n");
+        write(root, 'src/todos/notes.ts', 'export const all = 0;\n');
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './todos/first';\nimport './todos/notes';");
+      }],
+      ['notes.ts imports the test', (root) => write(root, 'src/todos/notes.ts', "import { notes } from './first.test';\n\nexport const all = notes;\n")],
+      ['and no longer', (root) => write(root, 'src/todos/notes.ts', 'export const all = 0;\n')],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => {
