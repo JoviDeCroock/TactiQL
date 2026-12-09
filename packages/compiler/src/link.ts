@@ -2227,10 +2227,11 @@ class OperationLink {
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
           default: `${what}, but nothing is passed for it here and the default that applies (${passed.text}) is not a literal. Pass "${prop}", or use a literal default.`,
         };
-        // A reader of a live query: no component starts it, and only what it reads directly is computed where it runs.
+        // A reader of a live query: no component starts it, and only literals and module-level values are computed where it runs.
         const live = passed.reason === 'local' && passed.live &&
-          `${what}, but "${passed.text}" is not one of this function's own parameters. ${passed.live} computes where it runs the arguments ` +
-          `its readers read fields with directly: read the field here with "${passed.text}" as its argument, or pass a literal.`;
+          `${what}, but "${passed.text}" is not known where ${passed.live} runs, outside any render: it computes the arguments its readers ` +
+          `pass from literals and module-level signals and values only. Pass one of those: keep the value in a module-level signal, which ` +
+          `${passed.live} then follows.`;
         this.problem(codes.unknownArgument, live || messages[passed.reason], at);
         return undefined;
       }

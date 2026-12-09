@@ -9271,10 +9271,8 @@ export class ModuleAnalysis {
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
     if (!param) {
-      // Read from a live query: what it reads is computed where the live query runs.
-      const live = this.liveReaders.get(root as FragmentIR);
-      if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
-      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read).
+      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read):
+      // in a reader of a live query, a signal's value, which the live query computes where it runs, as for a field it reads directly.
       const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
       const ambient = this.ambientOf(node);
       if (ambient && !('fail' in ambient) && !(definition !== undefined && ambient.contexts.length)) {
@@ -9282,6 +9280,9 @@ export class ModuleAnalysis {
         this.ambientWritten(node, root as FragmentIR);
         return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
       }
+      // Anything else read in a live query's reader: only what the live query can compute where it runs is known.
+      const live = this.liveReaders.get(root as FragmentIR);
+      if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
       // An object literal written here (`options={{ size: CFG.size }}`): each member, followed into the child's destructuring.
       const object = this.passedObject(node, root, timely, context);
       if (object) return object;

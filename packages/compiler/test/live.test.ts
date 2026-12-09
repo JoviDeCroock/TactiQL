@@ -191,8 +191,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       '29:38 NOGQL1110',
       // A field argument computed from the live query's own data.
       '33:48 NOGQL1149',
-      // A signal's value passed on as a field argument to a function.
+      // A value of the reader's own passed on as a field argument to a function; the live query's own data.
       '50:39 NOGQL1012',
+      '55:39 NOGQL1149',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -211,10 +212,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(message(40)).toContain('reads selected.peek() once');
     expect(message(42)).toContain('reads derived.data.value once');
     expect(message(50)).toBe(
-      '"count" of liveErrors_firstComments_todo is a field argument, so its value must be known when the query starts, but "selected.value.length" ' +
-        'is not one of this function\'s own parameters. derived computes where it runs the arguments its readers read fields with directly: ' +
-        'read the field here with "selected.value.length" as its argument, or pass a literal.',
+      '"count" of liveErrors_firstComments_todo is a field argument, so its value must be known when the query starts, but "extra" is not known ' +
+        'where derived runs, outside any render: it computes the arguments its readers pass from literals and module-level signals and values ' +
+        'only. Pass one of those: keep the value in a module-level signal, which derived then follows.',
     );
+    expect(message(55)).toContain('"derived.data.value?.tags.length ?? 0" is read from derived, and liveErrors_errorQueryQuery, which derived runs, would need it to start');
     // The module imports computed: the fix wraps the argument in it.
     const objected = diagnostics.find((diagnostic) => diagnostic.line === 41)!;
     expect(objected.fix?.edits.map((edit) => edit.text)).toEqual(['computed(() => ({ id: selected.value }))']);
@@ -476,11 +478,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 
   it('computes a field argument from a module-level signal or object where the definition runs', () => {
     expect(document('queries_argumentQueryQuery')).toMatchInlineSnapshot(`
-      "query queries_argumentQueryQuery($id: ID!, $locale: String, $size: Int) {
+      "query queries_argumentQueryQuery($id: ID!, $locale: String, $count: Int, $size: Int) {
         todo_ddac779b: todo(id: $id) {
           __typename
           note_e7ebe99e: note(locale: $locale)
+          ...argument_firstOf_todo_e92b2410
           ...argument_first_todo
+        }
+      }
+
+      fragment argument_firstOf_todo_e92b2410 on Todo {
+        __typename
+        comments_7460385b: comments(first: $count) {
+          __typename
         }
       }
 
@@ -492,7 +502,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
       }
       "
     `);
-    expect(transformed().code).toContain("locale: config.locale, size: size.value }");
+    // Passed on to a function as its parameter (firstOf), computed where the definition runs too.
+    expect(transformed().code).toContain("locale: config.locale, count: size.value + 1, size: size.value }");
   });
 
   it('widens a condition on a reader component\'s own props or state', () => {

@@ -2346,7 +2346,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   `data` is what its callback returns on the empty root, with that argument (another such
   argument gives what the callback returns for it).
 - Readers may read a field with an argument or under a condition that reads any signal
-  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
+  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`), or pass a
+  signal's value to a function that does (`firstComments(todo, size.value + 1)`): the live
   query computes every variable of its operation where it runs and follows the signals they
   read as it follows the argument. When one changes it runs again, once per batch, and an
   answer for the old variables is dropped. Meanwhile the argument's data stays, with
