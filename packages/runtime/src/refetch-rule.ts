@@ -166,7 +166,8 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
 }
 
 /**
- * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it,
+ * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it
+ * (`[Comment] Ticket.comments`: one that is a field of a keyed object),
  * `Ticket` a link to it from an object nothing anchors, `Ticket ticket(status:)` a root field
  * that takes its key and other arguments, which can stop matching the object.
  */
@@ -174,10 +175,166 @@ function openPlaces(places: Places): Map<string, string> {
   const out = new Map<string, string>();
   for (const entry of places.open ?? []) {
     const space = entry.indexOf(' ');
-    const [type, rule] = entry.startsWith('[') ? [entry.slice(1, -1), `list of ${entry.slice(1, -1)}`]
+    const [type, rule] = entry.startsWith('[') ? [entry.slice(1, entry.indexOf(']')), `list of ${entry.slice(1, entry.indexOf(']'))}`]
       : space < 0 ? [entry, `link to ${entry}`]
         : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
     if (!out.has(type)) out.set(type, rule);
   }
+  return out;
+}
+
+/** A list an `insert` adds to, as the mutation names it (see `decideChanged`). */
+export interface Insertion {
+  /** The entity key of the list's object; `null` the root's list, `undefined` a feed's. */
+  readonly parent: string | null | undefined;
+  /** The type of the list's object. */
+  readonly parentType?: string | undefined;
+  /** The list's response key in its object. */
+  readonly key: string | undefined;
+  /** The type of its items. */
+  readonly type: string;
+  readonly at: 'start' | 'end';
+}
+
+/** What a mutation that inserts or removes changes beside its result's objects. */
+export interface Changed {
+  /** What `remove` hides from every list: entity key, typename. */
+  readonly removed: ReadonlyMap<string, string>;
+  readonly inserts: readonly Insertion[];
+}
+
+/** `Ticket.comments`, `todos` (the root's), `the feed`: the list an insertion adds to. */
+const listOf = (insertion: Insertion): string =>
+  insertion.parent === undefined ? 'the feed' : insertion.parent === null ? `${insertion.key}` : `${insertion.parentType}.${insertion.key}`;
+
+/**
+ * The rule for a mutation that inserts or removes (see `decide`), after its result: a query
+ * that holds what it removes is asked (`Ticket removed`: the server says what it shows now,
+ * none or another object); one that holds the list an insert adds to is asked (`inserts into
+ * Ticket.comments`: the server decides where the item goes, and what else of the list
+ * changed) unless the result carries that list whole and the patch shows it (see `carried`);
+ * one that holds the list's object, which the result only names or does not carry, is asked
+ * too (what else of it changed, a count, is the server's to say). The rest is the rule's.
+ * `holds` says whether the query's data has an insertion's list, as the patch finds it;
+ * `raw` is the result's data.
+ */
+export function decideChanged(
+  result: Result,
+  places: Places,
+  typenames: readonly string[] | undefined,
+  data: unknown,
+  changed: Changed,
+  holds: (insertion: Insertion) => boolean,
+  raw: unknown,
+): Verdict {
+  if (changed.removed.size) {
+    const removed = findIn(data, (object) => {
+      const key = result.keyOf(object);
+      return key !== undefined && changed.removed.has(key);
+    });
+    if (removed) return { ask: true, rule: `${changed.removed.get(result.keyOf(removed)!)} removed` };
+  }
+  let decided = places;
+  for (const insertion of changed.inserts) {
+    if (holds(insertion)) {
+      const proven = carried(result, decided, data, insertion, raw);
+      if (!proven) return { ask: true, rule: `inserts into ${listOf(insertion)}` };
+      decided = proven;
+      continue;
+    }
+    const parent = insertion.parent;
+    if (typeof parent !== 'string') continue;
+    const object = result.objects.get(parent);
+    if ((!object || onlyLinked(object)) && findIn(data, (candidate) => result.keyOf(candidate) === parent)) {
+      return { ask: true, rule: `inserts into ${listOf(insertion)}` };
+    }
+  }
+  return decide(result, decided, typenames, data);
+}
+
+/**
+ * Whether the result carries the list an insert adds to whole, as the query shows it: then
+ * the patch (the insert, at its end of the list, and the result's values for each item) is
+ * what a request would bring, and the query's lists, with this one taken as patched, are
+ * returned. It has to be the query's only place of the item type (the compiler names it:
+ * `[Comment] Ticket.comments`), held under the one object the insert names; the result's
+ * list is the query's with one new item at the insert's end; every object of the type in the
+ * result is in it; and each item carries every field the query shows of an item (fields with
+ * a value, not objects: an empty list shows none, and is asked). Anything else is undefined:
+ * the list is asked.
+ */
+function carried(result: Result, places: Places, data: unknown, insertion: Insertion, raw: unknown): Places | undefined {
+  const { parent, parentType, key: field, type } = insertion;
+  if (typeof parent !== 'string' || !parentType || !field) return undefined;
+  const open = places.open ?? [];
+  const own = open.filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+  if (!own.length || own.some((entry) => entry !== `[${type}] ${parentType}.${field}`)) return undefined;
+  const holders = (value: unknown) => allIn(value, (object) => object.__typename === parentType && Array.isArray(object[field]));
+  const shownBy = holders(data);
+  if (!shownBy.length || shownBy.some((object) => result.keyOf(object) !== parent)) return undefined;
+  const given = holders(raw).filter((object) => result.keyOf(object) === parent);
+  if (!given.length) return undefined;
+  const keysOf = (list: unknown): string[] | undefined => {
+    const keys = (list as unknown[]).map((item) => (isObject(item) ? result.keyOf(item) : undefined));
+    return keys.some((key) => key === undefined) ? undefined : (keys as string[]);
+  };
+  const shown = shownBy[0]![field] as unknown[];
+  const before = keysOf(shown);
+  if (!before || shownBy.some((object) => !sameKeys(keysOf(object[field]), before))) return undefined;
+  const after = keysOf(given[0]![field]);
+  if (!after || given.some((object) => !sameKeys(keysOf(object[field]), after))) return undefined;
+  const added = after.filter((key) => !before.includes(key));
+  if (added.length !== 1 || !sameKeys(after, insertion.at === 'end' ? [...before, added[0]!] : [added[0]!, ...before])) return undefined;
+  for (const [key, object] of result.objects) if (object.typename === type && !after.includes(key)) return undefined;
+  // What the query shows of an item: every item has it (one selection).
+  const shape = shown.find(isObject);
+  if (!shape) return undefined;
+  const names = Object.keys(shape).filter((name) => name !== '__typename');
+  for (const key of after) {
+    const object = result.objects.get(key);
+    if (!object || onlyLinked(object)) return undefined;
+    const item = (shown.find((each) => isObject(each) && result.keyOf(each) === key) ?? shape) as Record<string, unknown>;
+    for (const name of names) {
+      if (name in object.keys) continue;
+      const value = item[name];
+      if (isObject(value) || (Array.isArray(value) && value.some((each) => typeof each === 'object' && each !== null))) return undefined;
+      if (!object.fields.has(name)) return undefined;
+    }
+  }
+  const reads = { ...places.reads };
+  if (reads[parentType]) reads[parentType] = reads[parentType]!.filter((entry) => entry !== `${field}[]`);
+  reads[type] = names.filter((name) => !(name in result.objects.get(after[0]!)!.keys));
+  return { open: open.filter((entry) => !own.includes(entry)), reads };
+}
+
+const sameKeys = (a: readonly string[] | undefined, b: readonly string[]): boolean => !!a && a.length === b.length && a.every((key, index) => key === b[index]);
+
+/** The first object in data (depth first) that matches. */
+function findIn(value: unknown, matches: (object: Record<string, unknown>) => boolean, depth = 0): Record<string, unknown> | undefined {
+  if (depth > 64) return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findIn(item, matches, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isObject(value)) return undefined;
+  if (matches(value)) return value;
+  for (const [name, child] of Object.entries(value)) {
+    if (name === '__typename') continue;
+    const found = findIn(child, matches, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Every object in data that matches. */
+function allIn(value: unknown, matches: (object: Record<string, unknown>) => boolean): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  findIn(value, (object) => {
+    if (matches(object)) out.push(object);
+    return false;
+  });
   return out;
 }

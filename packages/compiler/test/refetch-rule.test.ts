@@ -62,7 +62,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
     expect(places('TimelineQuery')).toEqual({ open: ['[TimelineEvent]'], reads: { Ticket: ['timeline(first:)'] } });
     // A list under the anchored ticket is open; a link under the anchored assignee stays anchored.
     expect(places('places_WatchersQuery')).toEqual({
-      open: ['[Member]'],
+      open: ['[Member] Ticket.watchers'],
       reads: { Member: ['assignedTicket'], Ticket: ['address{}', 'assignee', 'internalNote', 'subject', 'watchers[]'] },
     });
   });
@@ -157,5 +157,32 @@ describe('a root field anchors an object only by its key fields', () => {
       "# after close, with urql's document cache (mounted queries):",
       '#   OpenTicketQuery: asked again: openTicket(status:) may stop matching',
     ]);
+  });
+});
+
+describe('a list of objects says where it is when it is a field without arguments of a keyed object', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { ticket(id: ID!): Ticket, tickets: [Ticket!]!, viewer: Member! }
+    type Member { id: ID!, name: String!, comments: [Comment!]! }
+    type Ticket { id: ID!, status: String!, comments: [Comment!]!, recent(first: Int!): [Comment!]!, assignee: Member, page: CommentPage! }
+    type CommentPage { items: [Comment!]! }
+    type Comment { id: ID!, text: String! }
+  `);
+  const keyFields = (type: string) => (['Ticket', 'Member', 'Comment'].includes(type) ? ['id'] : []);
+  const placesOf = (document: string) => compactPlaces(queryPlaces(schema, document, keyFields)).open;
+
+  it('the parent type and field of each such list (the run time proves a result that carries one whole), and its other open places', () => {
+    expect(placesOf('query A { ticket(id: "1") { __typename id comments { __typename id text } } }')).toEqual(['[Comment] Ticket.comments']);
+    expect(placesOf('query B { ticket(id: "1") { __typename id comments { __typename id } assignee { __typename id comments { __typename id } } } }'))
+      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments']);
+    // A link to the item type from an object nothing anchors, next to the list: both.
+    expect(placesOf('query C { ticket(id: "1") { __typename id comments { __typename id } } viewer { __typename id comments { __typename id } } }'))
+      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments', 'Member']);
+  });
+
+  it('a list of the root, one with arguments, or one under an object without key fields: the type alone, never proven', () => {
+    expect(placesOf('query D { tickets { __typename id } }')).toEqual(['[Ticket]']);
+    expect(placesOf('query E { ticket(id: "1") { __typename id comments { __typename id } recent(first: 2) { __typename id } } }')).toEqual(['[Comment]']);
+    expect(placesOf('query F { ticket(id: "1") { __typename id page { __typename items { __typename id } } } }')).toEqual(['[Comment]']);
   });
 });

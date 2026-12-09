@@ -17,6 +17,7 @@ const schema = buildSchema(`
     tickets(run: Int): [Ticket!]!
   }
   type Member { id: ID! name: String! assignedTicket: Ticket contact: Contact manager: Member }
+  type Comment { id: ID! text: String! ticket: Ticket! }
   type Person { id: ID! name: String! }
   type Company { id: ID! name: String! domain: String! }
   union Contact = Person | Company
@@ -31,6 +32,7 @@ const schema = buildSchema(`
     customer: Customer!
     contact: Contact
     timeline(first: Int!): [Event!]!
+    comments: [Comment!]!
   }
   type StatusPayload { ticket: Ticket }
   union Touched = Ticket | Customer
@@ -42,6 +44,9 @@ const schema = buildSchema(`
     touch(id: ID!): Touched
     markRead(id: ID!): Boolean!
     switchContact(id: ID!, to: ID): Ticket!
+    addComment(ticket: ID!, text: String!): Comment!
+    addCommentToTicket(ticket: ID!, text: String!): Ticket!
+    deleteTicket(id: ID!): Ticket
   }
 `);
 
@@ -55,6 +60,8 @@ interface Ticket {
   /** A Person (`p…`) or a Company (`co…`), or none. */
   contact: string | null;
   events: string[];
+  /** Comment ids, oldest first (see `comments`). */
+  comments?: string[];
 }
 
 interface Request {
@@ -76,6 +83,10 @@ export function helpdeskServer() {
     ] as Ticket[],
     /** Each member's contact: Ada's is a person, Grace's a company. */
     memberContacts: new Map<string, string | null>([['m1', 'p1'], ['m2', 'co1']]),
+    /** Each comment's text: t1 has c1. */
+    comments: new Map([['c1', 'first']]),
+    /** Ids `addComment` gives: c2, c3, ... */
+    commentSerial: 1,
     /** The ticket assigned to the viewer (m1). */
     assigned: 't1',
     /** Tickets whose status `setStatus` leaves as it is. */
@@ -114,6 +125,7 @@ export function helpdeskServer() {
       assignee: member(found.assignee),
       customer: { __typename: 'Customer', id: found.customer, name: server.customers.get(found.customer) },
       contact: contact(found.contact),
+      comments: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).map((each) => ({ __typename: 'Comment', id: each, text: server.comments.get(each), ticket: () => ticket(id) })),
       timeline: ({ first }: { first: number }) => found.events.slice(0, first).map((text, index) => ({ __typename: 'Event', id: `${id}e${index}`, text })),
     };
   };
@@ -124,6 +136,14 @@ export function helpdeskServer() {
       found.events.push(`status ${status}`);
     }
     return ticket(id);
+  };
+  /** A new comment, last in the ticket's list. */
+  const addComment = (id: string, text: string) => {
+    const found = server.tickets.find((each) => each.id === id)!;
+    const comment = `c${++server.commentSerial}`;
+    server.comments.set(comment, text);
+    found.comments = [...(found.comments ?? (id === 't1' ? ['c1'] : [])), comment];
+    return { __typename: 'Comment', id: comment, text, ticket: () => ticket(id) };
   };
   const rootValue = {
     viewer: () => member('m1'),
@@ -143,6 +163,13 @@ export function helpdeskServer() {
       return ticket(id);
     },
     markRead: () => true,
+    addComment: ({ ticket: id, text }: { ticket: string; text: string }) => addComment(id, text),
+    addCommentToTicket: ({ ticket: id, text }: { ticket: string; text: string }) => (addComment(id, text), ticket(id)),
+    deleteTicket: ({ id }: { id: string }) => {
+      const found = ticket(id);
+      server.tickets = server.tickets.filter((each) => each.id !== id);
+      return found;
+    },
     switchContact: ({ id, to }: { id: string; to: string | null }) => {
       server.tickets.find((each) => each.id === id)!.contact = to;
       return ticket(id);
@@ -297,5 +324,36 @@ export const assignWithManager = mutation(
   'AssignWithManager',
   `mutation AssignWithManager($id: ID!, $member: ID) { assign(id: $id, member: $member) { __typename id assignee { ${PERSON} manager { __typename id } } } }`,
   { typenames: ['Member', 'Ticket'], entities: { Ticket: { keys: ['id'], fields: ['assignee', 'id'] }, Member: { keys: ['id'], fields: ['manager', 'name'] } } },
+);
+/** A ticket's comments: a list of a keyed object by key, which the compiler writes with its place. */
+export const commentsQuery = query(
+  'CommentsQuery',
+  'query CommentsQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id status comments { __typename id text } } }',
+  { typenames: ['Comment', 'Ticket'], open: ['[Comment] Ticket.comments'], reads: { Ticket: ['comments[]', 'status'] } },
+);
+const COMMENT_ENTITIES = { Comment: { keys: ['id'], fields: ['text'] }, Ticket: { keys: ['id'], fields: ['status'] } };
+/** `mutation.addComment({ ticket, text }, { insert: { into: ticket.comments, value } })`: the result is the comment. */
+export const addComment = mutation(
+  'AddComment',
+  'mutation AddComment($ticket: ID!, $text: String!) { addComment(ticket: $ticket, text: $text) { __typename id text } }',
+  { typenames: ['Comment'], entities: COMMENT_ENTITIES },
+);
+/** The same, with the ticket the comment belongs to by its key. */
+export const addCommentLinked = mutation(
+  'AddCommentLinked',
+  'mutation AddCommentLinked($ticket: ID!, $text: String!) { addComment(ticket: $ticket, text: $text) { __typename id text ticket { __typename id } } }',
+  { typenames: ['Comment', 'Ticket'], entities: { Comment: { keys: ['id'], fields: ['text', 'ticket'] }, Ticket: { keys: ['id'], fields: [] } } },
+);
+/** The same, returning the ticket with the whole list. */
+export const addCommentToTicket = mutation(
+  'AddCommentToTicket',
+  'mutation AddCommentToTicket($ticket: ID!, $text: String!) { addCommentToTicket(ticket: $ticket, text: $text) { __typename id status comments { __typename id text } } }',
+  { typenames: ['Comment', 'Ticket'], entities: COMMENT_ENTITIES },
+);
+/** `mutation.deleteTicket({ id }, { remove: ticket })`: the result names the ticket by its key. */
+export const deleteTicket = mutation(
+  'DeleteTicket',
+  'mutation DeleteTicket($id: ID!) { deleteTicket(id: $id) { __typename id } }',
+  { typenames: ['Ticket'], entities: ENTITIES },
 );
 export const markRead = mutation('MarkRead', 'mutation MarkRead($id: ID!) { markRead(id: $id) }', {});

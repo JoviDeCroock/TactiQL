@@ -15,8 +15,11 @@
  *   and other arguments (`ticket(id:, status:)`, which answers null once the ticket's status
  *   changes). A result cannot say that another object, or none, now stands there.
  *
- * `open` lists the keyed types with an open place (`[Ticket]` for a list, `Ticket` for a link
- * only, `Ticket ticket(status:)` for a root field with other arguments than the key). `reads` lists, per keyed type held anchored, what the query reads there: a field the
+ * `open` lists the keyed types with an open place: `[Comment] Ticket.comments` for each list
+ * that is a field without arguments of a keyed object (with the type's other open places: a
+ * result that carries such a list whole can be proven to patch it), `[Ticket]` for a list of
+ * any other kind (the root's, one with arguments), `Ticket` for a link, `Ticket ticket(status:)`
+ * for a root field with other arguments than the key. `reads` lists, per keyed type held anchored, what the query reads there: a field the
  * patch can write (`subject`, `assignee`), or one it never writes, with a mark: arguments
  * (`timeline(first:)`), a list of objects (`watchers[]`), an object without key fields
  * (`address{}`). Key fields and `__typename` are left out: a result's object always has them.
@@ -48,6 +51,11 @@ import type { SchemaModel } from './schema.ts';
  */
 export interface OpenPlace {
   list: boolean;
+  /**
+   * Each list it is in: `Ticket.comments` for a field without arguments of a keyed object,
+   * `''` for any other (of the root, with arguments, under an object without key fields).
+   */
+  readonly lists: Set<string>;
   readonly from: Set<string>;
   readonly filtered: Set<string>;
 }
@@ -195,8 +203,11 @@ export function queryPlaces(
         const childAnchored = root ? root.anchored : !!own && !list && !args.length;
         if (!childAnchored) {
           let place = open.get(child);
-          if (!place) open.set(child, (place = { list: false, from: new Set(), filtered: new Set() }));
-          if (list || (listed && !keyed(type))) place.list = true;
+          if (!place) open.set(child, (place = { list: false, lists: new Set(), from: new Set(), filtered: new Set() }));
+          if (list || (listed && !keyed(type))) {
+            place.list = true;
+            place.lists.add(list && !atRoot && !args.length && keyed(type) ? `${type}.${name}` : '');
+          }
           else if (root?.filtered) place.filtered.add(root.filtered);
           else place.from.add(type);
         }
@@ -213,8 +224,13 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
   const out: CompactPlaces = {};
   const open = sorted(places.open.keys()).flatMap((type) => {
     const place = places.open.get(type)!;
-    if (place.list) return [`[${type}]`];
-    return [...(place.from.size ? [type] : []), ...sorted(place.filtered).map((field) => `${type} ${field}`)];
+    // A list the run time cannot pin down asks whatever else holds the type: the type alone says so.
+    if (place.list && place.lists.has('')) return [`[${type}]`];
+    return [
+      ...sorted(place.lists).map((list) => `[${type}] ${list}`),
+      ...(place.from.size ? [type] : []),
+      ...sorted(place.filtered).map((field) => `${type} ${field}`),
+    ];
   });
   if (open.length) out.open = open;
   const reads = sorted(places.reads.keys()).filter((type) => places.reads.get(type)!.size);

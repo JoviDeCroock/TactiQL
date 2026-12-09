@@ -11,7 +11,7 @@ import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
-import { mock } from '../src/testing.ts';
+import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
@@ -81,6 +81,11 @@ const deleteTodo = artifact('DeleteMutation', 'mutation DeleteMutation($id: ID!)
   entities: { Todo: { keys: ['id'], fields: [] } },
 });
 /** `mutation.addTodo({ text }, { insert })`. */
+/** One todo by id, with the lists the compiler writes: what it reads of the todo. */
+const todoQuery: OperationArtifact = {
+  ...query('TodoQuery', 'query TodoQuery($id: ID!) { todo(id: $id) { __typename id done } }'),
+  reads: { Todo: ['done'] },
+};
 const addTodo = artifact('AddMutation', 'mutation AddMutation($text: String!) { addTodo(text: $text) { __typename id done } }', {
   typenames: ['Todo'],
   entities: TODO,
@@ -157,6 +162,10 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
   function Mutator() {
     seen.mutate = startMutation();
     return null;
+  }
+  function Detail({ id }: { id: string }) {
+    const data = startQuery(todoQuery, { id }) as unknown as { todo: Todo };
+    return h('p', null, `detail ${show([data.todo])}`);
   }
   function Events({ refetch }: { refetch?: string[] }) {
     const event = startSubscription()(changed, 'todoChanged', {}, undefined, refetch ? { refetch } : undefined) as Todo | undefined;
@@ -1315,6 +1324,27 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       for (const operation of ['TodosQuery', 'FirstQuery', 'Feed_feedPagesQuery']) {
         expect(server.requests.filter((request) => request.operation === operation).map(({ after }) => after), operation).toEqual([0, 1]);
       }
+    });
+  }
+
+  for (const exchange of ['document cache', 'Graphcache'] as const) {
+    it(`asks the feed an insert goes into, and leaves a detail view of another todo alone (${exchange})`, async () => {
+      const server = createServer();
+      const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Feed, { key: 'feed' }), h(Detail, { key: 'detail', id: 't5' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('feed t1:o t2:odetail t5:o'));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await sleep(120);
+      const log = requestLog(client);
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
+      await until(() => expect(text()).toBe('feed t6:o t1:odetail t5:o'));
+      await sleep(80);
+      // The feed: the server decides where the todo goes. The detail holds none of the result's
+      // objects; with Graphcache nogql asks it after an insert, as before.
+      expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1);
+      expect(after(server, 'TodoQuery', 1)).toHaveLength(exchange === 'Graphcache' ? 1 : 0);
+      const mutation = log.find((entry) => entry.kind === 'mutation')!;
+      expect(mutation.skipped).toEqual(exchange === 'Graphcache' ? undefined : [{ operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' }]);
+      log.stop();
     });
   }
 }
