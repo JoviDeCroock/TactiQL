@@ -902,7 +902,8 @@ const entries = {
         title: 'Type the key as the field names it can be',
         before: 'function cell(todo: Todo, key: string) {\n  return todo[key];\n}',
         after: "function cell(todo: Todo, key: 'text' | 'done') {\n  return todo[key];\n}",
-        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{String(cell(todo, 'text'))}</p>;\n}",
+        // (The key a component passes, typed as the function takes it: a call passing 'text' gives the key itself.)
+        setup: "{{recipe}}\nexport function Page({ field }: { field: Parameters<typeof cell>[1] }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{String(cell(todo, field))}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
       },
       {

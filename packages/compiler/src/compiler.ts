@@ -19,6 +19,7 @@ import {
   type Member,
   type OpaqueRun,
   type Passed,
+  type PropertyValues,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -377,6 +378,8 @@ export class Compiler implements AnalysisHost {
   private linker!: Linker;
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
+  /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
+  private returnedUses = new Map<string, Ast.Node | null>();
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   private readonly callers = new CallerIndex();
@@ -500,6 +503,7 @@ export class Compiler implements AnalysisHost {
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
+    this.returnedUses.clear();
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
@@ -1533,6 +1537,79 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
+  /**
+   * The keys the calls of a function pass at `index` (`by('text')` for `by(key)`), for a computed
+   * key read through that parameter: undefined unless a declaration or `const` names the function
+   * and every reference to it besides imports, exports and `typeof` is a call passing a key the
+   * compiler can tell (`ModuleAnalysis.keysAt`).
+   */
+  keysPassed(fn: FnNode, index: number): string[] | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    const declaration = this.namingDeclaration(fn);
+    if (!declaration) return undefined;
+    const keys = new Set<string>();
+    for (const usage of this.languageService.getSignatureUsage(declaration)) {
+      const call = usage.call?.resolve();
+      if (call?.kind === k.CallExpression) {
+        const found = this.analysisOf(call.getSourceFile().fileName)?.keysAt(call as Ast.CallExpression, index, fn.parameters[index]?.initializer);
+        if (!found) return undefined;
+        for (const key of found) keys.add(key);
+        continue;
+      }
+      if (!this.notAUse(usage.name.resolve())) return undefined;
+    }
+    return keys.size ? [...keys].sort() : undefined;
+  }
+
+  /** The declaration or `const` that names a function, for `getSignatureUsage`: undefined for a method or a callback. */
+  private namingDeclaration(fn: FnNode): Ast.Node | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    if (fn.kind === k.FunctionDeclaration) return (fn as Ast.FunctionDeclaration).name ? fn : undefined;
+    if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) return undefined;
+    let node = fn.parent;
+    while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+    return node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier ? node : undefined;
+  }
+
+  /** Whether a reference to a function uses it: not its own name, an import or export of it, or `typeof` it. */
+  private notAUse(name: Ast.Node | undefined): boolean {
+    const k = this.backend.ast.SyntaxKind;
+    const parent = name?.parent;
+    if (!name || !parent) return true;
+    return parent.kind === k.ImportSpecifier || parent.kind === k.ExportSpecifier || parent.kind === k.ImportClause || parent.kind === k.TypeQuery ||
+      parent.kind === k.ExportAssignment || ((parent.kind === k.FunctionDeclaration || parent.kind === k.VariableDeclaration) &&
+      (parent as Ast.FunctionDeclaration).name?.pos === name.pos);
+  }
+
+  /**
+   * Where what a function of the project returns may be changed out of sight, for a list or
+   * object it returns (`return columns`): undefined when every reference to the function is a
+   * call whose result is only read (`ModuleAnalysis.unreadUse` at each call), else the first that
+   * is not. A function no declaration or `const` names (a method, a callback) is referenced where
+   * the compiler does not look: the function itself.
+   */
+  returnedUse(fn: FnNode): Ast.Node | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
+    if (this.returnedUses.has(key)) return this.returnedUses.get(key) ?? undefined;
+    this.returnedUses.set(key, null);
+    const declaration = this.namingDeclaration(fn);
+    let use: Ast.Node | undefined = declaration ? undefined : fn;
+    for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+      if (use) break;
+      const call = usage.call?.resolve();
+      const name = usage.name.resolve();
+      if (call?.kind === k.CallExpression) {
+        use = this.analysisOf(call.getSourceFile().fileName)?.resultUse(call as Ast.CallExpression) ?? undefined;
+        continue;
+      }
+      // Its own name, an import or export of it, `typeof` it: no use of what it returns.
+      if (!this.notAUse(name)) use = name;
+    }
+    this.returnedUses.set(key, use ?? null);
+    return use;
+  }
+
   listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
@@ -1573,6 +1650,10 @@ export class Compiler implements AnalysisHost {
 
   memberFunctions(member: Member): Passed {
     return this.analysisOf(member.member.getSourceFile().fileName)?.memberFunctions(member) ?? { fns: [], params: [], unknown: member.member };
+  }
+
+  returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {

@@ -551,14 +551,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     );
     expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
     // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
-    // property, held in a const, nested deeper, or returned by a hook; a hook of another module is an error whose advice runs.
+    // property, held in a const, nested deeper, or returned by a hook, also by a hook of another module (asked of that module what
+    // the object it returns holds); the form the error used to advise still runs.
     for (const fn of ['Whole', 'Held', 'Deep', 'Called']) expect([fn, (await run('actionsObjectProp.ts', fn)).value]).toEqual([fn, true]);
-    expect(errors('actionsObjectPropCross.ts')).toEqual(['17:19 NOGQL1055', '22:19 NOGQL1055', '28:19 NOGQL1055', '13:10 NOGQL1055']);
-    expect(compile('actionsObjectPropCross.ts').diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      'Cannot see which function "useRemove()" puts in "remove": "menu" calls it with schema data, and what that function reads has to be added to the query. ' +
-        'Pass "remove" in an object literal written here, as a function written here or declared in this project, or a prop of this component.',
-    );
+    expect(errors('actionsObjectPropCross.ts')).toEqual([]);
     for (const fn of ['Whole', 'Held', 'Deep', 'Called']) {
+      expect([fn, (await runLinked('actionsObjectPropCross.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
       expect([fn, (await runLinked('actionsObjectPropCrossAdvised.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
     }
     // A rest parameter: one error, in the function, naming the call to change (none at the call).
@@ -962,6 +960,46 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('prototypeWriteAdvice.ts', 'CalledByName')).value).toBeDefined();
   });
 
+  it('runs what a function a function returns reads, kept, picked or handed to a library function, or names the call', async () => {
+    // A function written in a return or an arrow's body, of this module or another, a method, closing over a key, in an
+    // object or list returned, passed through a function returning its argument, several, nested (was: NOGQL1001 at the
+    // returned function and NOGQL1055 at the call); one handed to a library function, picked by a key, a condition or a
+    // default, or made by a call (was: compiled, and the guard threw at what it reads).
+    expect(compile('returnedFns.ts').diagnostics).toEqual([]);
+    expect(compile('returnedFnMakers.ts').diagnostics).toEqual([]);
+    const args: Record<string, unknown[]> = {
+      Several: [true], PickedByKey: ['done'], PickedByCondition: [true], PickedByDefault: [undefined],
+    };
+    const names = exported('returnedFns.ts');
+    expect(names).toHaveLength(20);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('returnedFns.ts', name, ...(args[name] ?? []))).value;
+    for (const name of names) expect([name, values[name] === undefined || String(values[name]).includes('undefined')]).toEqual([name, false]);
+    expect(values).toMatchObject({
+      AtOnce: 'todo 1', ExpressionBody: 'false', OtherKept: 'false', Method: 'todo 1', ClosedKey: 'false', ClosedKeyOther: '1',
+      ObjectOf: 'todo 1', ObjectOfAtOnce: 'false', ListOf: '1,todo 1', Identity: 'todo 1', IdentityLocal: 'false', Several: 'false',
+      Nested: '<todo 1>', MadeInList: 'todo 1,false',
+    });
+    expect((await run('returnedFns.ts', 'Several', false)).value).toBe('todo 1');
+    expect((await run('returnedFns.ts', 'PickedByKey', 'text')).value).toMatch(/^todo 1,todo 2/);
+    // The key a factory closes over is what its calls pass (`facByKey('text')`), not every field its type allows; which
+    // depends on every module that may call it.
+    const sorted = documents('returnedFns.ts').returnedFns_SortedQuery!.replace(/\s+/g, ' ');
+    expect(sorted).toContain('text');
+    expect(sorted).not.toMatch(/\bdone\b|\bauthor\b/);
+    expect(compile('returnedFns.ts').dependencies).toContain(file('prototypeWrites.ts'));
+    // A factory calling itself, a returned list a caller adds to, a function a library call picks: one error naming the call.
+    expect(compile('returnedFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^8:10 NOGQL1055\[call-function-list\] .*"facDeep\(n - 1\)" is a call of "facDeep" in itself, and the compiler follows what a call returns only 8 calls deep/),
+      expect.stringMatching(/^17:37 NOGQL1055\[write-holder-out\] .*"facShared" is changed at returnedFnErrors\.ts:20:3 \(`facSharedList\(\)\.push\(facOther\)`\)/),
+      expect.stringMatching(/^25:47 NOGQL1055\[call-function-list\] .*"facPickFrom\(facCellsOut, key\)" is a function that call returns.*`\(item\) => cells\[key\]\(item\)`/),
+    ]);
+    expect(compile('returnedFnAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('returnedFnAdvice.ts', 'Recursive')).value).toBe('todo 1');
+    expect((await run('returnedFnAdvice.ts', 'ChangedByCaller')).value).toBe('1,todo 1');
+    expect((await run('returnedFnAdvice.ts', 'LibraryPick', 'done')).value).toMatch(/^false/);
+  });
+
   it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
     // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
     const caller = compile('dispatchCaller.ts');
@@ -1075,7 +1113,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(message('found')).toContain("(`found.find((column) => column.title === 'Text')!.cell");
     expect(message('protoPushed')).toContain('"protoPushed" is changed at registryItemPlugin.ts:');
     expect(message('helperPushed')).toContain('(`list.push(doneColumn)`)');
-    expect(message('returned')).toContain('"returned" is handed on at registryItemPlugin.ts:');
+    // (Returned by a function there, and changed where that function is called: `sameList(returned).push(doneColumn)`.)
+    expect(message('returned')).toContain('"returned" is changed at registryItemPlugin.ts:');
+    expect(message('returned')).toContain('(`sameList(returned).push(doneColumn)`)');
     expect(message('mine')).toContain('(`column.cell = doneCell`)');
   });
 
@@ -1084,11 +1124,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
     // result): an error naming where the function comes from, never what the first of them reads.
     expect(errors('returned.ts')).toEqual([
-      '13:58 NOGQL1001', '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
-      '19:35 NOGQL1007', '19:21 NOGQL1018', '22:10 NOGQL1055',
+      '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
+      '19:35 NOGQL1007', '19:21 NOGQL1018',
     ]);
     const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(messages).toContainEqual(expect.stringContaining('but "curried(big)" is a function that call returns, which the compiler does not follow'));
+    // (A function written in the return, `curried(big)`, is followed: see returnedFns.ts.)
     expect(messages).toContainEqual(expect.stringContaining('"new Holder()" keeps "author", and the compiler does not follow what the instance calls it with later'));
     expect(messages).toContainEqual(expect.stringContaining('"get" may run "first" (or any function of its type)'));
     // A function a call returns that is named in the project (a conditional, a key, several returns, an overload, through a const): followed.
