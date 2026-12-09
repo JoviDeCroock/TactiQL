@@ -2626,7 +2626,12 @@ export const getServiceApi = cache(() =>
   `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
   `connect({ url, shared: true })` (no warning, no NOGQL1186). It is an explicit word, not
   inferred from an api without `fetchOptions`: no options does not mean public data.
-  `shared` and `clientComponentsAsVisitor` together throw.
+  `shared` and `clientComponentsAsVisitor` together throw. `shared: true` is the app's
+  promise that the api fetches the same for every visitor; in development nogql reports,
+  as an error once per url, what it can see of a broken one: `fetchOptions` given as a
+  function that returns other options from one request to the next, and the api made
+  again with other options. What else the options vary by (a `fetch` of your own reading
+  the request) it cannot see.
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the

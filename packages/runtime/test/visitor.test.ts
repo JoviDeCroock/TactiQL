@@ -361,6 +361,52 @@ describe('a prerender (Next.js Cache Components)', () => {
   });
 });
 
+describe('shared: true is the same for every visitor (development checks what it can see)', () => {
+  it('fetchOptions as a function that differs from one request to the next (a visitor\'s header read per request): said once, as an error', async () => {
+    const server = membersApi();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let token = 'tok-ada';
+    const shared = connect({ url: 'http://localhost/shared-fn', fetch: server.fetch, preferGetMethod: false, shared: true, fetchOptions: () => ({ headers: { authorization: `Bearer ${token}` } }) });
+    await shared.fetch(viewer);
+    expect(error).not.toHaveBeenCalled();
+    token = 'tok-grace';
+    await shared.client.query(viewer.artifact.document as never, {}, { requestPolicy: 'network-only' }).toPromise();
+    token = 'tok-service';
+    await shared.client.query(viewer.artifact.document as never, {}, { requestPolicy: 'network-only' }).toPromise();
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('shared: true');
+    expect(said[0]).toContain('fetchOptions that differ from one request to the next');
+    expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions }))');
+  });
+
+  it('made again with other options: said once; made again with the same options, or a function returning the same: nothing', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const same = () => connect({ url: 'http://localhost/shared-same', shared: true, fetchOptions: { headers: { 'x-app': 'notes' } } });
+    same();
+    same();
+    expect(error).not.toHaveBeenCalled();
+    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-ada' } } });
+    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-grace' } } });
+    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const said = error.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('was made again with other options');
+  });
+
+  it('in production nothing is checked (the promise is the app\'s)', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-ada' } } });
+      connect({ url: 'http://localhost/shared-prod', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-grace' } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(error).not.toHaveBeenCalled();
+  });
+});
+
 describe('one api given to <Hydrate> in two requests', () => {
   it('development says so once, naming the fix; an api that says shared: true is left alone', async () => {
     const server = membersApi();

@@ -309,6 +309,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
         'and keep shared: true for an api of public data without it.',
     );
   }
+  if (shared && onServer() && process.env.NODE_ENV !== 'production') checkShared(options);
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
@@ -344,6 +345,51 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
   return client;
+}
+
+/*
+ * Development: `shared: true` is the app's word that what the api fetches is the same for
+ * every visitor, and one cache serves them all. Two ways it is not kept are said, once per
+ * url: `fetchOptions` given as a function that returns other options from one call to the
+ * next (a visitor's header read per request), and the api made again with other options
+ * (made per request from the visitor's session, so not one for every request). Anything
+ * else the options vary by is out of sight: the promise is the app's.
+ */
+const sharedOptions = new Map<string, string>();
+const saidShared = new Set<string>();
+
+function sayShared(url: string, why: string): void {
+  if (saidShared.has(url)) return;
+  saidShared.add(url);
+  console.error(
+    `nogql: connect({ url: ${JSON.stringify(url)}, shared: true }) ${why}: shared: true says what the api fetches is the same for ` +
+      "every visitor, and one cache serves them all, so one visitor's data would answer another's. Make an api of a visitor's data " +
+      'per request without shared: export const getApi = cache(async () => connect({ url, fetchOptions })) from React (with ' +
+      'clientComponentsAsVisitor: true for client components); keep shared: true for the same options in every request.',
+  );
+}
+
+function fingerprint(value: unknown): string {
+  return JSON.stringify(value, (_key, each: unknown) => (typeof each === 'function' ? `fn:${String(each)}` : each)) ?? '';
+}
+
+function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' | 'shared'>): void {
+  const { url } = options;
+  const print = fingerprint(options);
+  const before = sharedOptions.get(url);
+  if (before === undefined) sharedOptions.set(url, print);
+  else if (before !== print) sayShared(url, 'was made again with other options');
+  const given = options.fetchOptions;
+  if (typeof given === 'function') {
+    let first: string | undefined;
+    (options as { fetchOptions?: unknown }).fetchOptions = () => {
+      const made = given();
+      const now = fingerprint(made);
+      if (first === undefined) first = now;
+      else if (now !== first) sayShared(url, 'has fetchOptions that differ from one request to the next');
+      return made;
+    };
+  }
 }
 
 /** A definition's request ran on this client: `<Hydrate>` sends its result. */
