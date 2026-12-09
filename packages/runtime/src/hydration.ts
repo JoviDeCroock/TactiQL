@@ -1003,5 +1003,8 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   }
   if (!any) return undefined;
   const json = JSON.stringify({ tab: name, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
-  return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
+  // Once it ran, its element leaves the document: the results live in the list only, where a
+  // client takes them (and deletes them), and the page's text never holds a visitor's data
+  // after a sign-out without a full load.
+  return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}));var s=document.currentScript;s&&s.remove()`;
 }

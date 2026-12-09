@@ -1458,6 +1458,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       click(page, '#sign-out');
       await until(() => $(page, '#signed-out') !== null, 10_000, () => page.virtualConsolePrinter.readAsString());
       expect(visibleText(page)).not.toContain('alice');
+      // Nor in the document's text: the HTML pass's script removed itself once it ran.
+      expect(page.mainFrame.document.documentElement.outerHTML).not.toContain('alice');
       // Signing in as bob without a navigation: bob's client asks, once, as bob; nothing of alice comes back.
       click(page, '#sign-in');
       await until(() => text(page, '#member') === 'bob', 10_000, () => `${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
