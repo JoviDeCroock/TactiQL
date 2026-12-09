@@ -887,7 +887,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
       'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
       '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
-      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      'on screen, and each query shows the list from its own objects, found by their key fields (a `null` item keeps its ' +
+      'place; objects without key fields cannot be found, and such a list cannot be written). A list with an object that is not in it is an insert: ' +
       '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
       "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
@@ -914,6 +915,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
+      },
+      {
+        cause: "keyless",
+        title: "Objects without key fields cannot be found in each query's list: leave the list out",
+        before: "mutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: todo.steps.toReversed() } })",
+        after: "mutation.reorderSteps({ id: todo.id })",
       },
     ],
   },

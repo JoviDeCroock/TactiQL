@@ -491,6 +491,17 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
         continue;
       }
       ok = false;
+      const keyless = items.filter((item) => !itemKeys[item]!.length);
+      if (base && keyless.length) {
+        // Written from the list itself, of objects nothing tells apart: by position, another query's
+        // list of them (another page, another filter) would take the wrong objects.
+        host.report(codes.optimisticList, entry.property,
+          `"${name}" is a list of ${named.name}, and ${keyless.join(', ')} has no key fields: each query shows a list written from ` +
+          'the list itself from its own objects, found by their key fields, and these cannot be found (by position, a query ' +
+          'holding other objects of the list would show the wrong ones). Give the type key fields (keyFields in the config), ' +
+          'or leave it out: the list shows what the mutation returns.', 'keyless');
+        continue;
+      }
       const keyValue = written.get(keys[types[0]!]?.[0] ?? 'id')?.value;
       const owner = keyValue && host.skipOuter(keyValue).kind === k.PropertyAccessExpression
         ? host.text((host.skipOuter(keyValue) as Ast.PropertyAccessExpression).expression)

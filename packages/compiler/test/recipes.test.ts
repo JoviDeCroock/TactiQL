@@ -37,8 +37,11 @@ type Todo implements Node {
   pinned: Boolean!
   author: User
   labels: [Label!]!
+  steps: [Step!]!
   comments(first: Int): [Comment!]!
 }
+"""No key fields: a list of them cannot be written from itself."""
+type Step { text: String! }
 type User implements Node { id: ID! name: String! }
 type Label { id: ID! name: String! }
 type Comment { id: ID! body: String! }
@@ -63,6 +66,7 @@ type Mutation {
   pin(id: ID!): Node!
   updateIssue(id: ID!, title: String!): IssuePayload!
   dismiss(text: String!): Boolean!
+  reorderSteps(id: ID!): Todo!
 }
 `;
 

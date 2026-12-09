@@ -41,7 +41,10 @@ type Ticket {
   timeline(first: Int): [TimelineItem!]!
   activity(first: Int): ActivityConnection!
   watchers: [Member!]!
+  followers: [Member]!
+  steps: [Step!]!
 }
+type Step { text: String! }
 type ActivityConnection { edges: [ActivityEdge!]! nodes: [TimelineItem!]! }
 type ActivityEdge { cursor: String! node: TimelineItem! }
 union TimelineItem = CustomerMessage | AgentReply | SystemEvent
@@ -58,6 +61,8 @@ type Mutation {
   assignTicket(id: ID!, assigneeId: ID): Ticket!
   unwatch(ticketId: ID!, memberId: ID!): Ticket!
   reorderWatchers(ticketId: ID!): Ticket!
+  rearrangeFollowers(ticketId: ID!): Ticket!
+  reorderSteps(ticketId: ID!): Ticket!
   markNotificationsRead: Boolean!
 }
 `;
@@ -73,6 +78,8 @@ function serverState() {
       subject: 'Printer on fire',
       assignee: members[1] as { id: string; name: string } | null,
       watchers: [members[0], members[1]] as { id: string; name: string }[],
+      followers: [members[0], null, members[1]] as ({ id: string; name: string } | null)[],
+      steps: [{ text: 'unplug' }, { text: 'spray' }],
       timeline: [
         { __typename: 'CustomerMessage', id: 'c1', body: 'Help', author: { id: 'k1', name: 'Kim' }, attachments: [{ id: 'a1', filename: 'fire.jpg', size: 3 }] },
         { __typename: 'SystemEvent', id: 'e1', text: 'opened' },
@@ -144,6 +151,8 @@ async function server(state: ReturnType<typeof serverState>) {
       state.ticket.watchers = state.ticket.watchers.filter((member) => member.id !== memberId);
       return state.ticket;
     },
+    rearrangeFollowers: () => state.ticket,
+    reorderSteps: () => state.ticket,
     reorderWatchers: () => {
       state.ticket.watchers = state.ticket.watchers.toReversed();
       return state.ticket;
@@ -319,6 +328,31 @@ export function Watchers({ id }: { id: string }) {
 }
 `;
 
+// A list of nullable items written from itself: a null keeps its place, whatever the order.
+FILES['Followers.tsx'] = `import { startMutation, startQuery } from './graphql';
+
+export function Followers({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const ticket = query.ticket({ id });
+  if (!ticket) return null;
+  const reverse = () => mutation.rearrangeFollowers({ ticketId: id }, { optimistic: { id, followers: ticket.followers.toReversed() } }).catch(() => undefined);
+  const filter = () => mutation.rearrangeFollowers({ ticketId: id }, { optimistic: { id, followers: ticket.followers.filter((member) => member?.id !== 'm1') } }).catch(() => undefined);
+  const slice = () => mutation.rearrangeFollowers({ ticketId: id }, { optimistic: { id, followers: ticket.followers.slice(0, 2) } }).catch(() => undefined);
+  const sort = () =>
+    mutation.rearrangeFollowers({ ticketId: id }, { optimistic: { id, followers: ticket.followers.toSorted((a, b) => (a?.name ?? '').localeCompare(b?.name ?? '')) } }).catch(() => undefined);
+  return (
+    <section>
+      <p id="followers">{ticket.followers.map((member) => member?.name ?? '-').join(' ')}</p>
+      <button id="reverse" onClick={reverse}>reverse</button>
+      <button id="filter" onClick={filter}>filter</button>
+      <button id="slice" onClick={slice}>slice</button>
+      <button id="sort" onClick={sort}>sort</button>
+    </section>
+  );
+}
+`;
+
 // A connection whose nodes are a union, read by its edges and by its nodes: no reply is on screen
 // before one is inserted, so what a reply shows is what the query selects on AgentReply.
 for (const [file, list, items] of [['Edges', 'edges', '.edges.map((edge) => edge.node)'], ['Nodes', 'nodes', '.nodes']] as const) {
@@ -409,10 +443,21 @@ export function Wrong() {
   return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
 }
 `,
+      // A list of objects without key fields, written from itself: nothing finds its objects in each query's list.
+      'Steps.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Steps({ id }: { id: string }) {
+  const ticket = startQuery().ticket({ id });
+  const mutation = startMutation();
+  return () => mutation.reorderSteps({ ticketId: id }, { optimistic: { id, steps: ticket!.steps.toReversed() } });
+}
+`,
     }, `${backend}-wrong`);
-    expect(wrong.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
-      ['NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
+    expect(wrong.diagnostics.map((diagnostic) => [diagnostic.file.split('/').pop(), diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
+      ['Steps.tsx', 'NOGQL1074', 6, 'Objects without key fields cannot be found in each query\'s list: leave the list out:'],
+      ['Wrong.tsx', 'NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
     ]);
+    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^"steps" is a list of Step, and Step has no key fields/);
     // Bell calls it with its options only: the value shows before the server answers.
     const view = await mount('Bell.js', 'Bell', {});
     await until(() => expect(view.text('unread')).toBe('2 unread'));
@@ -466,6 +511,19 @@ export function Wrong() {
     await view.api.answer();
     await until(() => expect(view.state.ticket.watchers.map((member) => member.id)).toEqual(['m2', 'm1']));
     await until(() => expect([view.text('names'), view.text('ids')]).toEqual(['Max Mia', 'm2 m1']));
+    await view.unmount();
+  });
+
+  it('shows a list of nullable items written from itself, its nulls in their places, reversed, filtered, sliced or sorted', async () => {
+    const view = await mount('Followers.js', 'Followers', { id: 't1' });
+    await until(() => expect(view.text('followers')).toBe('Mia - Max'));
+    for (const [button, shown] of [['reverse', 'Max - Mia'], ['filter', '- Max'], ['slice', 'Mia -'], ['sort', '- Max Mia']] as const) {
+      await view.click(button);
+      await until(() => expect(view.text('followers'), button).toBe(shown));
+      // The server refuses: the list as it was.
+      await view.api.answer(true);
+      await until(() => expect(view.text('followers'), button).toBe('Mia - Max'));
+    }
     await view.unmount();
   });
 

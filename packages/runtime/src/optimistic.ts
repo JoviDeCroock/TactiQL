@@ -110,10 +110,11 @@ class Ref {
  * query shows it from its own objects of the list, where it has every one of them.
  */
 class Refs {
-  readonly entities: readonly string[];
+  /** Each item's entity key, `null` for an item that is `null` (a list of nullable items): it keeps its place. */
+  readonly entities: readonly (string | null)[];
   /** The key fields of the items' typenames. */
   readonly typenames: Readonly<Record<string, readonly string[]>>;
-  constructor(entities: readonly string[], typenames: Readonly<Record<string, readonly string[]>>) {
+  constructor(entities: readonly (string | null)[], typenames: Readonly<Record<string, readonly string[]>>) {
     this.entities = entities;
     this.typenames = typenames;
   }
@@ -753,16 +754,18 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     const value = source[name];
     const items = shape.lists?.[name];
     if (items) {
-      // References: each object's key; an object without them (or not an object) and the list is not written.
+      // References: each object's key, and `null` where the list holds one (it keeps its place);
+      // an object without its key fields (or not an object) and the list is not written.
       const types = Object.keys(items);
       const entities = Array.isArray(value) ? value.map((item) => {
+        if (item === null) return null;
         if (!isObject(item)) return undefined;
         const typename = typeof item.__typename === 'string' ? item.__typename : types.length === 1 ? types[0]! : undefined;
         const keys = typename === undefined ? undefined : items[typename];
         const values = keys?.map((key) => item[key]);
         return values && !values.some((each) => each === undefined || each === null) ? entityKey(typename!, values) : undefined;
       }) : [undefined];
-      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as string[], items));
+      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as (string | null)[], items));
       continue;
     }
     if (nested && isObject(literal[name]) && isObject(value)) {
@@ -1231,9 +1234,10 @@ function apply(
       const key = isObject(item) ? entityOf(item, typenames) : undefined;
       if (key !== undefined) byKey.set(key, item);
     }
-    if (!field.entities.every((key) => byKey.has(key))) return undefined;
+    if (!field.entities.every((key) => key === null || byKey.has(key))) return undefined;
     used.push(field);
-    const out = field.entities.map((key, index) => visit(byKey.get(key), path, trail && [...trail, index]));
+    // A `null` item is shown where the written list has it.
+    const out = field.entities.map((key, index) => (key === null ? null : visit(byKey.get(key), path, trail && [...trail, index])));
     return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
   };
 
