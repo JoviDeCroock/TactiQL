@@ -18,8 +18,9 @@
  * `open` lists the keyed types with an open place: `[Comment] Ticket.comments` for each list
  * that is a field without arguments of a keyed object (with the type's other open places: a
  * result that carries such a list whole can be proven to patch it), `[Ticket]` for a list of
- * any other kind (the root's, one with arguments), `Ticket` for a link, `Ticket ticket(status:)`
- * for a root field with other arguments than the key. `reads` lists, per keyed type held anchored, what the query reads there: a field the
+ * any other kind (the root's, one with arguments), `Member from Query,Ticket` for a link from
+ * objects of those types that nothing anchors, `Ticket ticket(status:)` for a root field with
+ * other arguments than the key. `reads` lists, per keyed type held anchored, what the query reads there: a field the
  * patch can write (`subject`, `assignee`), or one it never writes, with a mark: arguments
  * (`timeline(first:)`), a list of objects (`watchers[]`), an object without key fields
  * (`address{}`). Key fields and `__typename` are left out: a result's object always has them.
@@ -219,6 +220,46 @@ export function queryPlaces(
   return { open, reads, links };
 }
 
+/**
+ * A feed's pages operation: the arguments of the fields down to its list (`lists`, by response
+ * key, as `pageLists` finds them), what its membership depends on as far as the compiler can
+ * know (a filter such as `status`, the paging arguments, a `node(id:)` on the way). The run
+ * time never takes a field named here as stable (`stableUnder`).
+ */
+export function pagedArguments(document: string, lists: readonly (readonly string[])[]): string[] {
+  const parsed = parse(document, { noLocation: true });
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+  const operation = parsed.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
+  const out = new Set<string>();
+  /** The fields with this response key in these selection sets, fragments included. */
+  const fieldsAt = (sets: readonly (SelectionSetNode | undefined)[], key: string): FieldNode[] => {
+    const found: FieldNode[] = [];
+    const visit = (set: SelectionSetNode | undefined, seen: ReadonlySet<string>) => {
+      for (const selection of set?.selections ?? []) {
+        if (selection.kind === Kind.FIELD) {
+          if ((selection.alias?.value ?? selection.name.value) === key) found.push(selection);
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) visit(selection.selectionSet, seen);
+        else {
+          const fragment = fragments.get(selection.name.value);
+          if (fragment && !seen.has(fragment.name.value)) visit(fragment.selectionSet, new Set([...seen, fragment.name.value]));
+        }
+      }
+    };
+    for (const set of sets) visit(set, new Set());
+    return found;
+  };
+  for (const path of lists) {
+    let sets: (SelectionSetNode | undefined)[] = operation && operation.kind === Kind.OPERATION_DEFINITION ? [operation.selectionSet] : [];
+    for (const key of path) {
+      const fields = fieldsAt(sets, key);
+      for (const field of fields) for (const argument of field.arguments ?? []) out.add(argument.name.value);
+      sets = fields.map((field) => field.selectionSet);
+    }
+  }
+  return sorted(out);
+}
+
 /** The lists as an artifact carries them. */
 export function compactPlaces(places: QueryPlaces): CompactPlaces {
   const out: CompactPlaces = {};
@@ -228,7 +269,7 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
     if (place.list && place.lists.has('')) return [`[${type}]`];
     return [
       ...sorted(place.lists).map((list) => `[${type}] ${list}`),
-      ...(place.from.size ? [type] : []),
+      ...(place.from.size ? [`${type} from ${sorted(place.from).join(',')}`] : []),
       ...sorted(place.filtered).map((field) => `${type} ${field}`),
     ];
   });
@@ -257,6 +298,12 @@ export interface AfterMutation {
    * time asks again when it does.
    */
   readonly unlessMoved?: readonly string[];
+  /**
+   * A feed asked again for its list alone: the fields the result changes, which its
+   * `startPages(..., { stableUnder })` would have to name for it to be left alone; or the
+   * ones it is paged by (`pagedBy`), which no `stableUnder` makes stable.
+   */
+  readonly feed?: { readonly stableUnder: readonly string[] } | { readonly pagedBy: readonly string[] };
 }
 
 /** The keyed objects a mutation's result can hold, as its artifact lists them. */
@@ -284,7 +331,7 @@ const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.s
 export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
-  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined }[],
 ): AfterMutation[] {
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
@@ -331,9 +378,25 @@ export function afterMutation(
     }
     const linked = [...new Set(why.map((each) => each.type))];
     const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(entities[type]));
-    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}) });
+    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities) });
   }
   return out;
+}
+
+/**
+ * A feed's pages asked again for their list alone (see `stays` in the runtime's rule): the
+ * fields of the result's items its `stableUnder` would have to name, or those it is paged by.
+ */
+function feedOf(pagedBy: readonly string[] | undefined, why: readonly { readonly rule: string; readonly type: string }[], entities: ResultEntities | undefined): Pick<AfterMutation, 'feed'> {
+  if (!pagedBy || !why.every((reason) => reason.rule === `list of ${reason.type}`)) return {};
+  const fields = new Set<string>();
+  for (const { type } of why) {
+    const entity = entities?.[type];
+    if (!entity || onlyLinked(entity)) return {};
+    for (const field of entity.fields) if (!entity.keys.includes(field)) fields.add(field);
+  }
+  const paged = sorted([...fields].filter((field) => pagedBy.includes(field)));
+  return { feed: paged.length ? { pagedBy: paged } : { stableUnder: sorted(fields) } };
 }
 
 /** The lines `nogql print <mutation>` prints after the document. */
@@ -354,7 +417,10 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
       groups.set(reason.when ?? '', rules);
     }
     const parts = [...groups].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0)).map(([when, rules]) => `${when ? `${when}: ` : ''}${rules.join(', ')}`);
-    lines.push(`#   ${row.query}: asked again${parts[0]!.startsWith('when ') ? ' ' : ': '}${parts.join('; ')}`);
+    const feed = !row.feed ? ''
+      : 'pagedBy' in row.feed ? ` (a feed paged by ${row.feed.pagedBy.join(', ')}: asked whatever its stableUnder says)`
+        : ` (a feed: left alone where its stableUnder names what of ${row.feed.stableUnder.join(', ')} the mutation changes)`;
+    lines.push(`#   ${row.query}: asked again${parts[0]!.startsWith('when ') ? ' ' : ': '}${parts.join('; ')}${feed}`);
   }
   if (others) lines.push(`#   (${others} other quer${others === 1 ? 'y holds' : 'ies hold'} none of its types: never asked again)`);
   const notes = rows.filter((row) => row.onlyLinked);

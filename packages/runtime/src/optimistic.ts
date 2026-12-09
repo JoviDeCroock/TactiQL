@@ -59,7 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { decidable, decide, decideChanged, hasPlaces, type Changed, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -298,6 +298,11 @@ export interface View {
    * overlays stay over what it shows until it shows the new one (see `displayed`).
    */
   holds?(key: number): boolean;
+  /**
+   * A feed: the fields of its items whose change does not move one (`stableUnder`), which its
+   * pages are decided by together (see `stays` in refetch-rule.ts).
+   */
+  stableUnder?(): readonly string[] | undefined;
   /**
    * Keys the view loads to show in place of what it shows (`keepPrevious`: new arguments):
    * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
@@ -2340,6 +2345,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   const types = typenamesIn(data);
   for (const view of store.views) {
     if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
       if (!hasPlaces(view.places)) {
@@ -2348,8 +2354,8 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
         continue;
       }
       verdicts.set(key, changed
-        ? decideChanged(result, view.places!, view.typenames, shown, changed, (insertion) => hasList(store, overlay!.inserts[changed.inserts.indexOf(insertion)]!, key, shown), data)
-        : decide(result, view.places!, view.typenames, shown));
+        ? decideChanged(result, view.places!, view.typenames, shown, changed, (insertion) => hasList(store, overlay!.inserts[changed.inserts.indexOf(insertion)]!, key, shown), data, feed)
+        : decide(result, view.places!, view.typenames, shown, feed));
     }
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason() };

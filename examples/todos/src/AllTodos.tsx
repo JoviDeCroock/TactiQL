@@ -6,12 +6,14 @@ import { TodoItem } from './TodoItem';
  * polls: every 30 seconds each loaded page is asked for again (another tab's edits show).
  * `feed.error` is either failure: a page that failed loads with "Load more" again; a poll that
  * failed is asked again by the next tick, or now by "Refresh all" (`refetch(feed)`).
+ * `stableUnder`: a todo's status does not move it in or out of the feed (it is every todo,
+ * oldest first), so a toggle patches the pages in place instead of asking each one again.
  */
 export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
-    { pollInterval: 30_000 },
+    { pollInterval: 30_000, stableUnder: ['status'] },
   );
   return (
     <section>

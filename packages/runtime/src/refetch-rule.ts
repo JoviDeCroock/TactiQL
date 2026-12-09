@@ -32,6 +32,14 @@
 export interface Places {
   readonly open?: readonly string[] | undefined;
   readonly reads?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** A feed's pages: the arguments down to its list (see `stays`). */
+  readonly pagedBy?: readonly string[] | undefined;
+}
+
+/** A feed's pages, decided each: what every loaded page shows, and the fields its author says do not move an item (`stableUnder`). */
+export interface FeedOf {
+  readonly stableUnder: readonly string[] | undefined;
+  readonly pages: readonly unknown[];
 }
 
 /** A keyed object of the result, with the fields the patch writes (see `collectResult` in optimistic.ts). */
@@ -94,8 +102,11 @@ export const decidable = (result: Result): boolean => [...result.objects.values(
  * Whether a mounted query is asked again after the result: `data` is what it shows (the
  * response as it came, before any patch), `typenames` its artifact's.
  */
-export function decide(result: Result, places: Places, typenames: readonly string[] | undefined, data: unknown): Verdict {
+export function decide(result: Result, given: Places, typenames: readonly string[] | undefined, data: unknown, feed?: FeedOf): Verdict {
   for (const type of result.unkeyed) if (typenames?.includes(type)) return { ask: true, rule: `${type} has no key fields` };
+  const stayed = feed ? stays(result, given, feed) : given;
+  if (typeof stayed === 'string') return { ask: true, rule: stayed };
+  const places = stayed;
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
   // An open place of a type the result only names (each of its objects carries only its key):
@@ -167,7 +178,8 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
 
 /**
  * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it
- * (`[Comment] Ticket.comments`: one that is a field of a keyed object),
+ * (`[Comment] Ticket.comments`: one that is a field of a keyed object), `Member from Ticket`
+ * (or `Member`, compiled before the types were written) a link to it from objects of those types,
  * `Ticket` a link to it from an object nothing anchors, `Ticket ticket(status:)` a root field
  * that takes its key and other arguments, which can stop matching the object.
  */
@@ -177,6 +189,7 @@ function openPlaces(places: Places): Map<string, string> {
     const space = entry.indexOf(' ');
     const [type, rule] = entry.startsWith('[') ? [entry.slice(1, entry.indexOf(']')), `list of ${entry.slice(1, entry.indexOf(']'))}`]
       : space < 0 ? [entry, `link to ${entry}`]
+        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)}`]
         : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
     if (!out.has(type)) out.set(type, rule);
   }
@@ -226,6 +239,7 @@ export function decideChanged(
   changed: Changed,
   holds: (insertion: Insertion) => boolean,
   raw: unknown,
+  feed?: FeedOf,
 ): Verdict {
   if (changed.removed.size) {
     const removed = findIn(data, (object) => {
@@ -249,7 +263,7 @@ export function decideChanged(
       return { ask: true, rule: `inserts into ${listOf(insertion)}` };
     }
   }
-  return decide(result, decided, typenames, data);
+  return decide(result, decided, typenames, data, feed);
 }
 
 /**
@@ -336,5 +350,68 @@ function allIn(value: unknown, matches: (object: Record<string, unknown>) => boo
     if (matches(object)) out.push(object);
     return false;
   });
+  return out;
+}
+
+/**
+ * A feed's own list after a mutation (see `decide`): a list of its items is asked whenever the
+ * result has one, as any list, unless the feed says which fields of its items do not move one
+ * (`stableUnder`) and every item of the result is one the feed holds (in a loaded page), with
+ * more than its key, whose every field the result carries is shown by the feed with the same
+ * value, or is stable and not one the feed is paged by (`pagedBy`: the server filters by it).
+ * Then nothing enters, leaves or moves in the feed, and its items are checked as the objects of
+ * a query are, by what the feed shows of them: the lists are returned without that list. The
+ * rule's words otherwise (`list of Todo (Todo.text is not in stableUnder)`).
+ */
+function stays(result: Result, places: Places, feed: FeedOf): Places | string {
+  const stable = feed.stableUnder;
+  const open = places.open ?? [];
+  let out = places;
+  for (const type of new Set([...result.objects.values()].map((object) => object.typename))) {
+    // Only the feed's list, a list nothing else names: any other place of the type asks as before.
+    const own = open.filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+    if (!stable || own.length !== 1 || own[0] !== `[${type}]`) continue;
+    const shown = new Map<string, Record<string, unknown>>();
+    for (const page of feed.pages) {
+      for (const item of allIn(page, (object) => object.__typename === type)) {
+        const key = result.keyOf(item);
+        if (key !== undefined && !shown.has(key)) shown.set(key, item);
+      }
+    }
+    const names = new Set<string>();
+    for (const [key, object] of result.objects) {
+      if (object.typename !== type) continue;
+      const label = `${type} ${Object.values(object.keys).join(' ')}`;
+      if (onlyLinked(object)) return `list of ${type} (${label} only named by the result)`;
+      const item = shown.get(key);
+      if (!item) return `list of ${type} (${label} is not in the feed)`;
+      for (const [name, value] of object.fields) {
+        const now = item[name];
+        const ref = result.refOf(value);
+        const same = name in item && (ref === undefined ? value === now : isObject(now) && result.keyOf(now) === ref);
+        if (same) continue;
+        if (places.pagedBy?.includes(name)) return `list of ${type} (the feed is paged by ${name})`;
+        if (!stable.includes(name)) return `list of ${type} (${type}.${name} is not in stableUnder)`;
+      }
+      for (const name of Object.keys(item)) if (name !== '__typename' && !(name in object.keys)) names.add(name);
+    }
+    out = { ...out, open: (out.open ?? []).filter((entry) => entry !== `[${type}]`), reads: { ...out.reads, [type]: [...names] } };
+    // Nothing enters, leaves or moves: a link from its items alone is as a link from an object
+    // a query's arguments name (a change of it is a change of the item, which the result carries).
+    for (const entry of out.open ?? []) {
+      const [linked, from] = entry.split(' from ');
+      if (from !== type || !linked) continue;
+      // What the feed shows of the linked objects, by the key fields the result has for the type
+      // (none in the result: none is held, nothing to read).
+      const sample = [...result.objects.values()].find((object) => object.typename === linked);
+      const fields = new Set<string>();
+      for (const page of sample ? feed.pages : []) {
+        for (const object of allIn(page, (candidate) => candidate.__typename === linked)) {
+          for (const name of Object.keys(object)) if (name !== '__typename' && !(name in sample!.keys)) fields.add(name);
+        }
+      }
+      out = { ...out, open: (out.open ?? []).filter((each) => each !== entry), reads: { ...out.reads, [linked]: [...fields] } };
+    }
+  }
   return out;
 }

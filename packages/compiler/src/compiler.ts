@@ -30,7 +30,7 @@ import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from '.
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
-import { compactPlaces, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   walkSelectionSets,
@@ -108,6 +108,8 @@ export interface LinkedOperation {
    * first page is selected in.
    */
   feed?: { type: string; via: string; parent: string } | undefined;
+  /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
+  pagedBy?: readonly string[] | undefined;
   diagnostics: readonly Diagnostic[];
 }
 
@@ -2095,6 +2097,9 @@ export class Compiler implements AnalysisHost {
       entities: mergeEntities(result.entities, operation.entities),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
+        ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
+        : undefined,
       diagnostics,
     };
     this.links.set(operation, linked);
@@ -2176,6 +2181,8 @@ export class Compiler implements AnalysisHost {
           // Where its lists are, for a page function whose value does not hold them as the data has them.
           const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
           if (lists.length) artifact.lists = lists;
+          // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
+          if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
       }
