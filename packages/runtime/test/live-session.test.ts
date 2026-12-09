@@ -11,17 +11,9 @@ import type { OperationArtifact } from '../src/index.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import { until } from './scenarios.ts';
-import { account, effectReader, rename, sessionScenarios, sleep, texts, todos } from './session.ts';
+import { account, effectReader, rename, sessionScenarios, sleep, subscribing, texts, tick, todos } from './session.ts';
 
 sessionScenarios(effectReader);
-
-const tick: OperationArtifact = {
-  kind: 'subscription',
-  name: 'SessionTickSubscription',
-  id: 'SessionTickSubscription',
-  document: 'subscription SessionTickSubscription { todoChanged { __typename id text } }',
-  typenames: ['Todo'],
-};
 
 const caches = [['document cache', (): true => true], ['Graphcache', (): Exchange => graphcache()]] as const;
 
@@ -116,31 +108,52 @@ describe.each(caches)('the rest of a connect(signal) api: %s', (_name, cache) =>
   });
 
   it('a subscription ends at a switch: the last session\'s events reach nothing', async () => {
-    const sinks = new Map<string, { next(result: ExecutionResult): void; closed: boolean }>();
-    const subscribing = (name: string) => new Client({
-      url: `http://localhost/${name}`,
-      exchanges: [cache() === true ? cacheExchange : graphcache(), subscriptionExchange({
-        forwardSubscription: () => ({
-          subscribe(sink) {
-            const stream = { next: (result: ExecutionResult) => sink.next(result), closed: false };
-            sinks.set(name, stream);
-            return { unsubscribe: () => void (stream.closed = true) };
-          },
-        }),
-      })],
-    });
-    const a = subscribing('a');
-    const session = signal<Client | null>(a);
+    const a = subscribing('a', cache);
+    const session = signal<Client | null>(a.client);
     const api = connect(session);
     const events = api.subscription(tick, 'todoChanged')[Symbol.asyncIterator]();
     const first = events.next();
-    await until(() => expect(sinks.get('a')).toBeDefined());
-    sinks.get('a')!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', text: 'one' } } });
+    await until(() => expect(a.open()).toBe(true));
+    a.push('one');
     expect((await first).value).toMatchObject({ text: 'one' });
     const second = events.next();
-    session.value = subscribing('b');
+    session.value = subscribing('b', cache).client;
     await expect(second).rejects.toMatchObject({ name: 'AbortError' });
-    expect(sinks.get('a')!.closed).toBe(true);
+    expect(a.closed()).toBe(true);
+  });
+
+  it('an idle subscription is let go of at the switch: its stream closes at once, what it buffered is dropped, and the next read rejects', async () => {
+    const a = subscribing('a', cache);
+    const session = signal<Client | null>(a.client);
+    const api = connect(session);
+    const events = api.subscription(tick, 'todoChanged')[Symbol.asyncIterator]();
+    try {
+      await until(() => expect(a.open()).toBe(true));
+      // An event arrives while nobody reads: the stream buffers it.
+      a.push('previous account');
+      session.value = null;
+      const closedAtSwitch = a.closed();
+      const [next] = await Promise.allSettled([events.next()]);
+      expect({ closedAtSwitch, next }).toMatchObject({ closedAtSwitch: true, next: { status: 'rejected', reason: { name: 'AbortError' } } });
+      await expect(events.next()).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      await events.return?.();
+    }
+  });
+
+  it('watch: an answer on its way at the switch is never heard', async () => {
+    const { a, b, session, api } = signedIn();
+    let answer: (() => void) | undefined;
+    a.server.hold = () => new Promise<void>((resolve) => (answer = resolve));
+    const heard: string[] = [];
+    const stop = api.watch(todos, 2, (state: { data?: unknown; loading: boolean }) => heard.push(`${texts(state.data) ?? '-'}${state.loading ? ' (loading)' : ''}`));
+    await until(() => expect(answer).toBeDefined());
+    session.value = b.client;
+    answer!();
+    await until(() => expect(heard.at(-1)).toBe('t1b t2b'));
+    await sleep(10);
+    expect(heard.filter((value) => /\bt\da\b/.test(value))).toEqual([]);
+    stop();
   });
 });
 

@@ -2317,7 +2317,8 @@ export function App() {
   `fetch`, `query`, `preload`, mutations and subscriptions use the client current when called;
   while it is `null`, `preload` resolves without sending and the others reject: nothing waits
   for the next client. A `fetch` or `query` on its way at a change rejects with an
-  `AbortError`, and a subscription ends with it. A mutation on its way settles on its own
+  `AbortError`, and a subscription ends with it: its stream closes at the change, what it
+  received that nobody read yet is dropped, and its next read rejects. A mutation on its way settles on its own
   client: code after `await` may run in the next session.
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](#why-did-it-fetch)).

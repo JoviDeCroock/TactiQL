@@ -832,7 +832,8 @@ const withSignal = <O extends { signal?: AbortSignal | undefined } | undefined>(
  * - `fetch`, `query`, `preload`, mutations and subscriptions use the client current when
  *   called. With `null`, `preload` resolves without sending and the others reject (nothing
  *   is kept for the next client). `fetch` and `query` on their way at a switch reject as for
- *   an aborted `signal`, and a subscription ends with that error. A mutation on its way
+ *   an aborted `signal`, and a subscription ends with that error (its stream closed at the
+ *   switch, what it buffered dropped). A mutation on its way
  *   settles on its client, with its refetches and optimistic values (which nothing shows any
  *   more): code after `await` may run in the next session.
  */
@@ -925,29 +926,47 @@ function failing(error: Error): AsyncIterable<never> {
   return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(error) }) };
 }
 
-/** A subscription's events until the client changes: then it ends with the `switched` error, and lets go of its stream. */
+/**
+ * A subscription's events until the client changes. At the switch its stream is let go of
+ * at once (the transport unsubscribed, what it buffered dropped, also when nobody reads),
+ * and every read on its way or made after rejects with the `switched` error: nothing of the
+ * last session reaches the next one.
+ */
 function untilSwitchStream<T>(clients: ReadonlySignal<Client | null>, client: Client, events: AsyncIterable<T>): AsyncIterable<T> {
   return {
     [Symbol.asyncIterator]() {
       const iterator = events[Symbol.asyncIterator]();
-      let fail: (error: unknown) => void = () => {};
-      const ended = new Promise<never>((_, reject) => (fail = reject));
-      ended.catch(() => {});
-      const stop = followClient(clients, client, () => fail(switched()));
-      const close = async () => {
-        stop();
-        await iterator.return?.();
-      };
+      let over = false;
+      /** Reads on their way: they reject at the switch. */
+      const waiting = new Set<(error: unknown) => void>();
+      const stop = followClient(clients, client, () => {
+        over = true;
+        void iterator.return?.();
+        for (const reject of [...waiting]) reject(switched());
+        waiting.clear();
+      });
       return {
-        next: () => Promise.race([iterator.next(), ended]).then(
-          (step) => (step.done ? (stop(), step) : step),
-          async (error: unknown) => {
-            await close();
-            throw error;
-          },
-        ),
+        next: () => {
+          if (over) return Promise.reject(switched());
+          return new Promise<IteratorResult<T>>((resolve, reject) => {
+            waiting.add(reject);
+            iterator.next().then(
+              (step) => {
+                waiting.delete(reject);
+                if (step.done) stop();
+                resolve(step);
+              },
+              (error: unknown) => {
+                waiting.delete(reject);
+                stop();
+                reject(error);
+              },
+            );
+          });
+        },
         return: async (value?: unknown) => {
-          await close();
+          stop();
+          await iterator.return?.();
           return { done: true as const, value: value as T };
         },
       };
