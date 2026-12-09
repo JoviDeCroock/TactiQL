@@ -105,6 +105,7 @@ export const codes = {
   insertTarget: 'NOGQL1127',
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
+  insertFeedUnchecked: 'NOGQL1276',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -129,6 +130,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
@@ -222,6 +224,13 @@ const entries = {
         after: 'function Title({ todo }: { todo: Todo }) {\n  return <h1>{todo.text}</h1>;\n}',
         setup: 'declare function loadTodo(): Todo;\n{{recipe}}' + page('Title', 'todo', "todo({ id: '1' })"),
         reads: ['Todo.text'],
+      },
+      {
+        id: 'pass-by-itself',
+        when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
+        title: 'Pass each value on by itself, as a property of its own',
+        before: 'const [todo, author] = pairOf(first, viewer);\nreturn <p>{author.name}</p>;',
+        after: 'const { todo, author } = { todo: first, author: viewer };\nreturn <p>{author.name}</p>;',
       },
       {
         id: 'keep-the-id',
@@ -349,13 +358,27 @@ const entries = {
         reads: ['Query.todos', 'Todo.text'],
       },
       {
-        id: 'write-after-spread',
-        when: 'A spread may or may not hold an argument written before it',
-        title: 'Write the argument after the spread, choosing its value there',
-        before: 'startQuery().todos({ offset: 0, ...paging })',
-        after: 'startQuery().todos({ ...paging, offset: paging.offset ?? 0 })',
-        setup: 'export function List({ paging }: { paging: { limit?: number; offset?: number } }) {\n  return {{recipe}}.map((todo) => <li>{todo.text}</li>);\n}',
+        id: 'definition-argument',
+        when: 'The arguments are what a call returns, in a definition (defineQuery)',
+        title: 'Take them as the definition\'s argument, and compute them where the definition is run',
+        before: 'const todosQuery = defineQuery((query, paging: { size: number }) => query.todos(make(paging)));\n' +
+          'export function List({ paging }: { paging: { size: number } }) {\n  return startQuery(todosQuery, paging).map((todo) => <li>{todo.text}</li>);\n}',
+        after: 'const todosQuery = defineQuery((query, args: { limit: number }) => query.todos(args));\n' +
+          'export function List({ paging }: { paging: { size: number } }) {\n  return startQuery(todosQuery, make(paging)).map((todo) => <li>{todo.text}</li>);\n}',
+        setup: 'const make = (paging: { size: number }) => ({ limit: paging.size + 1 });\n{{recipe}}',
         reads: ['Query.todos', 'Todo.text'],
+      },
+      {
+        id: 'compute-in-caller',
+        when: 'In a function whose data its callers pass, an argument is written by several members, the later ones spreads that may or may not hold it',
+        title: 'Compute the argument where the function is called, and pass it as a parameter',
+        before: 'function comments(todo: Todo, p: { more?: More }) {\n  return todo.comments({ first: 1, ...p.more }).map((comment) => comment.id);\n}\n' +
+          'export function Fragment(p: { more?: More }) {\n  return startQuery().todos({ limit: 1 }).map((todo) => comments(todo, p));\n}',
+        after: 'function comments(todo: Todo, first: number | null | undefined) {\n  return todo.comments({ first }).map((comment) => comment.id);\n}\n' +
+          'export function Fragment(p: { more?: More }) {\n  const first = typeof p.more === \'object\' && p.more !== null && \'first\' in p.more ? p.more.first : 1;\n' +
+          '  return startQuery().todos({ limit: 1 }).map((todo) => comments(todo, first));\n}',
+        setup: 'type More = { first?: number | null };\n{{recipe}}',
+        reads: ['Todo.comments'],
       },
       {
         id: 'name-value',
@@ -543,6 +566,17 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'pass-data-itself',
+        when: 'A copy of schema data passed where a function takes the whole parameter also holds other schema data',
+        title: 'Pass the data itself, and what was written over it as a parameter of its own',
+        before: 'function authorName(t: Todo) {\n  return t.author?.name;\n}\n' +
+          'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName({ ...first!, author: second!.author });\n}',
+        after: 'function authorName(t: Todo, author: User | null = t.author) {\n  return author?.name;\n}\n' +
+          'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName(first!, second!.author);\n}',
+        setup: '{{recipe}}',
+        reads: ['User.name'],
       },
       {
         id: 'call-where-passed',
@@ -1544,10 +1578,12 @@ const entries = {
     title: 'The optimistic value writes a list of objects',
     rule: 'Leave the list out, or change the objects in it',
     explanation:
-      'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
-      'adding and removing items is written with `insert: { into, value }` and `remove: object`, which name the list and ' +
-      'the object. Lists refresh when the mutation returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
-      "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
+      'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
+      'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
+      '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
+      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
+      "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
         id: 'result',
@@ -1557,9 +1593,23 @@ const entries = {
         after: "mutation.addTodos({ texts: [text] })",
       },
       {
+        id: 'from-the-list',
+        when: 'The list is written with objects that are not its own (copies of them, or new ones)',
+        title: "Remove or reorder objects already in the list: write it from the list itself",
+        before: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.map((label) => ({ id: label.id, name: label.name })).filter((label) => label.id !== id) } })",
+        after: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.filter((label) => label.id !== id) } })",
+      },
+      {
+        id: 'insert',
+        when: 'An object is added to the list',
+        title: "Add an object: insert it into the list",
+        before: "mutation.labelTodo({ id: todo.id, name: text }, { optimistic: { id: todo.id, labels: [...todo.labels, { id: temporaryId(), name: text }] } })",
+        after: "mutation.labelTodo({ id: todo.id, name: text }, { insert: { into: todo.labels, value: { id: temporaryId(), name: text } } })",
+      },
+      {
         id: 'field',
         when: 'A field of the value is a list of objects',
-        title: "Leave the list out; insert and remove change lists",
+        title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
@@ -2150,6 +2200,32 @@ const entries = {
       },
     ],
   },
+  NOGQL1276: {
+    title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    rule: 'Hand a feed down as a prop, or start it in a hook',
+    explanation:
+      'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
+      'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
+      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
+      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
+      'inserted into unchecked, and this warning says so.',
+    recipes: [
+      {
+        id: 'hand-down',
+        when: 'The feed is kept in a context or a store',
+        title: 'Hand the feed down as a prop from the component that starts it',
+        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
+      },
+      {
+        id: 'start-in-hook',
+        when: 'The component inserting can start the feed itself',
+        title: 'Or start the feed in a hook the component calls',
+        before: 'const feed = useContext(FeedContext);',
+        after: 'const feed = useFeed(); // returns startPages(...)',
+      },
+    ],
+  },
   NOGQL1135: {
     title: 'A value every query computes for itself is not exported',
     rule: 'Export it',
@@ -2415,8 +2491,16 @@ const entries = {
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
       'startQuery(), startPages(), startMutation(), startSubscription() and useAction() cannot run there. The check is by ' +
-      'function: one a route exports, or one a server component calls or renders through the project\'s functions and ' +
-      'components. A component chosen at run time (from an object, passed as a value) is not followed; React reports that one.',
+      'function: one a route exports or re-exports, a server action (the exports of a \'use server\' module, or a function ' +
+      'whose body starts with \'use server\', whoever imports it), or one a server component calls or renders through the ' +
+      'project\'s functions and components. In a Next.js project the routes are the route files by their place (page, layout, route, proxy, ' +
+      'instrumentation, ..., under app/ with the pageExtensions and distDir of next.config.*), whoever else imports them; ' +
+      'elsewhere, the modules nothing in the project imports but tests, and the files serverComponents.entries names. ' +
+      'Values on the way are followed: a constant object\'s member (tabs.a, tabs[key]), cond ? A : B, a component passed as ' +
+      'a prop or an argument and rendered where it is received, what a higher-order function returns or renders, memo(A), ' +
+      'forwardRef(A), createElement(A), what a library function is handed (items.map(Row)), and lazy loading (await import(), ' +
+      'lazy(() => import()), next/dynamic without ssr: false). Not followed: a component ' +
+      'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {
         id: 'await-in-server',
@@ -2716,6 +2800,24 @@ const entries = {
       },
     ],
   },
+  NOGQL1245: {
+    title: 'connect() is given the value of a signal of clients, once',
+    rule: 'Pass connect() the signal, not its value',
+    explanation:
+      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
+      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
+      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
+      'still has no client, and after a sign-out it keeps the last user\'s.',
+    recipes: [
+      {
+        id: 'pass-signal',
+        title: 'Pass the signal itself',
+        before: 'export const api = connect(session.value);',
+        after: 'export const api = connect(session);',
+        setup: 'import { signal } from \'@preact/signals\';\nconst session = signal<Client | null>(null);\n{{recipe}}',
+      },
+    ],
+  },
   NOGQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
     rule: 'Update Graphcache to 8.1 or later',
@@ -2822,43 +2924,44 @@ const entries = {
     ],
   },
   NOGQL2005: {
-    title: 'Same fragment spread with different arguments',
-    rule: 'Read it in the parent, or use one set of values',
+    title: 'One field read with two sets of arguments on one object',
+    rule: 'Read it where both are rendered, or use one set of values',
     explanation:
-      'Two renderings of one component on the same object read the same fields; with different argument values they ' +
-      'would need the same response key to hold two different results. The parent can read the field once per value ' +
-      '(each call is aliased by its arguments) and pass each rendering its own.',
+      'Two sites put the same field of the same object under one response key with different arguments, and a key holds one ' +
+      'value. A JSX site that renders its component by name gets keys of its own for such fields, passed in a hidden prop; this ' +
+      'site cannot (the message says why: a call, a rest parameter, props passed on whole, a read that is not in a component ' +
+      'the value is passed straight on to), or the read is in the component that starts the query itself.',
     recipes: [
       {
         id: 'read-in-parent',
-        when: 'One component is rendered twice on one object with different values for a field it reads (the child is yours to change)',
-        title: 'Read the field in the parent at each place, and pass the child the value',
-        before: 'function Avatar({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
-          'function Header({ viewer }: { viewer: User }) {\n  return [<Avatar user={viewer} size={32} />, <Avatar user={viewer} size={64} />];\n}',
-        after: 'function Avatar({ src, size }: { src: string | null; size: number }) {\n  return <img src={src ?? \'\'} width={size} />;\n}\n' +
-          'function Header({ viewer }: { viewer: User }) {\n  return [<Avatar src={viewer.avatar({ size: 32 })} size={32} />, <Avatar src={viewer.avatar({ size: 64 })} size={64} />];\n}',
+        when: 'One function is called twice on one object with different values for a field it reads (the function is yours to change)',
+        title: 'Read the field where both are rendered, and pass the value',
+        before: 'function avatar(user: User, size: number) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
+          'function Header({ viewer }: { viewer: User }) {\n  return [avatar(viewer, 32), avatar(viewer, 64)];\n}',
+        after: 'function avatar(src: string | null, size: number) {\n  return <img src={src ?? \'\'} width={size} />;\n}\n' +
+          'function Header({ viewer }: { viewer: User }) {\n  return [avatar(viewer.avatar({ size: 32 }), 32), avatar(viewer.avatar({ size: 64 }), 64)];\n}',
         setup: '{{recipe}}' + page('Header', 'viewer', 'viewer'),
         reads: ['User.avatar'],
       },
       {
         id: 'own-query',
-        when: 'The child cannot be changed (a shared component), or two reads of the parent\'s own collide',
+        when: 'The function cannot be changed (it is shared), or two reads of the parent\'s own collide',
         title: 'Render one of them from a component that starts its own query',
-        before: '[<Avatar user={viewer} size={32} />, <Avatar user={viewer} size={64} />]',
-        after: '[<Avatar user={viewer} size={32} />, <ViewerAvatar size={64} />]',
-        setup: 'function Avatar({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
-          'function ViewerAvatar({ size }: { size: number }) {\n  const viewer = startQuery().viewer;\n  return viewer && <Avatar user={viewer} size={size} />;\n}\n' +
+        before: '[avatar(viewer, 32), avatar(viewer, 64)]',
+        after: '[avatar(viewer, 32), <ViewerAvatar size={64} />]',
+        setup: 'function avatar(user: User, size: number) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
+          'function ViewerAvatar({ size }: { size: number }) {\n  const viewer = startQuery().viewer;\n  return viewer && avatar(viewer, size);\n}\n' +
           'function Header({ viewer }: { viewer: User }) {\n  return {{recipe}};\n}' + page('Header', 'viewer', 'viewer'),
         reads: ['User.avatar'],
       },
       {
         id: 'same-values',
-        when: 'Two components read one field of the same object with different arguments',
+        when: 'Two functions read one field of the same object with different arguments',
         title: 'Pass the same values, so both read the field with the same arguments',
-        before: '[<Comments todo={todo} first={3} />, <CommentCount todo={todo} first={10} />]',
-        after: '[<Comments todo={todo} first={10} />, <CommentCount todo={todo} first={10} />]',
-        setup: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
-          'function CommentCount({ todo, first }: { todo: Todo; first: number }) {\n  return <span>{todo.comments({ first }).length}</span>;\n}\n' +
+        before: '[comments(todo, 3), commentCount(todo, 10)]',
+        after: '[comments(todo, 10), commentCount(todo, 10)]',
+        setup: 'function comments(todo: Todo, first: number) {\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          'function commentCount(todo: Todo, first: number) {\n  return <span>{todo.comments({ first }).length}</span>;\n}\n' +
           'function Item({ todo }: { todo: Todo }) {\n  return {{recipe}};\n}' + page('Item', 'todo', "todo({ id: '1' })"),
         reads: ['Todo.comments', 'Comment.body'],
       },

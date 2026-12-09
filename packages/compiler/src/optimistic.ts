@@ -34,6 +34,7 @@ import {
   type ArgValue,
   type Argument,
   type DataSource,
+  type FeedOrigin,
   type InsertCheck,
   type NullableShape,
   type OptimisticShape,
@@ -58,6 +59,8 @@ export interface OptimisticHost {
   skipOuter(node: Ast.Node): Ast.Node;
   nameOfProperty(name: Ast.Node | undefined): string | undefined;
   text(node: Ast.Node): string;
+  /** The schema typenames the value of an expression holds (lists too): what query data it is. */
+  carriedAt(node: Ast.Node): readonly string[];
   /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
   report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
@@ -471,11 +474,41 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const named = getNamedType(definition.type);
     const composite = isCompositeType(named);
     if (composite && isListType(getNullableType(definition.type))) {
+      // Written from the list itself (some of its objects, or all in another order): references to
+      // objects on screen, which each query shows from its own items of the list.
+      const items = host.schema.possibleTypes(named.name);
+      const itemKeys = Object.fromEntries(items.map((item) => [item, host.keyFieldsOf(item)]));
+      const base = fromList(host, entry.value, name);
+      if (base && items.every((item) => itemKeys[item]!.length) && host.carriedAt(base).some((item) => items.includes(item))) {
+        for (const { owner } of definitions) {
+          const target = owner === set.type ? set : inlineSet(set, owner);
+          let selected = target.fields.get(name);
+          if (!selected) {
+            selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'in an optimistic value' };
+            target.fields.set(name, selected);
+          }
+          for (const item of items) {
+            const at = item === named.name ? selected.set! : inlineSet(selected.set!, item);
+            for (const key of [...(host.schema.isAbstract(named.name) ? ['__typename'] : []), ...itemKeys[item]!]) {
+              if (!at.fields.has(key)) at.fields.set(key, { key, name: key, args: [], set: undefined, cond: null, note: 'in an optimistic value' });
+            }
+          }
+        }
+        (shape.lists ??= {})[name] = itemKeys;
+        continue;
+      }
       ok = false;
+      const keyValue = written.get(keys[types[0]!]?.[0] ?? 'id')?.value;
+      const owner = keyValue && host.skipOuter(keyValue).kind === k.PropertyAccessExpression
+        ? host.text((host.skipOuter(keyValue) as Ast.PropertyAccessExpression).expression)
+        : type.charAt(0).toLowerCase() + type.slice(1);
+      const item = named.name.charAt(0).toLowerCase() + named.name.slice(1);
       host.report(codes.optimisticList, entry.property,
-        `"${name}" is a list of ${named.name}: adding to it, removing from it or reordering it cannot be shown optimistically. ` +
-        'Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) ' +
-        'as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)', 'field');
+        `"${name}" is a list of ${named.name}, written here with objects that are not the list's own. To remove or reorder objects ` +
+        `already in it, write it from the list itself, like ${owner}.${name}.filter((${item}) => ...) or [...${owner}.${name}].sort(...): ` +
+        'each query then shows the list from its own objects. To add an object, insert it next to optimistic: ' +
+        `insert: { into: ${owner}.${name}, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. ` +
+        '(A list of scalars can be written: it is replaced whole.)', listRecipe(host, entry.value));
       continue;
     }
     for (const { owner } of definitions) {
@@ -572,6 +605,55 @@ function pathShape(
   return ok ? shape : undefined;
 }
 
+/**
+ * The list `name` an expression is written from, keeping only some of its objects or putting
+ * them in another order: `x.name.filter(...)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`,
+ * `[...x.name]`, and `.sort(...)` or `.reverse()` of such a copy (never of the list itself, which
+ * is query data). The access `x.name`, or undefined for anything else.
+ */
+/**
+ * The recipe of NOGQL1074 for a list of objects written as it is: an object made there is one to insert, an empty list
+ * one to leave out (it shows what the mutation returns), anything else copies of objects to write from the list itself.
+ */
+function listRecipe(host: OptimisticHost, value: Ast.Node): 'from-the-list' | 'insert' | 'field' {
+  const k = host.kind;
+  const list = host.skipOuter(value);
+  if (list.kind !== k.ArrayLiteralExpression) return 'from-the-list';
+  const elements = (list as Ast.ArrayLiteralExpression).elements;
+  if (!elements.length) return 'field';
+  return elements.some((element) => host.skipOuter(element).kind === k.ObjectLiteralExpression) ? 'insert' : 'from-the-list';
+}
+
+function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node | undefined {
+  const k = host.kind;
+  let node = host.skipOuter(value);
+  let copy = false;
+  for (;;) {
+    if (node.kind === k.ArrayLiteralExpression) {
+      const elements = (node as Ast.ArrayLiteralExpression).elements;
+      if (elements.length !== 1 || elements[0]!.kind !== k.SpreadElement) return undefined;
+      node = host.skipOuter((elements[0] as Ast.SpreadElement).expression);
+      copy = true;
+      continue;
+    }
+    if (node.kind !== k.CallExpression) break;
+    const callee = host.skipOuter((node as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression) return undefined;
+    const method = (callee as Ast.PropertyAccessExpression).name.text;
+    const receiver = host.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+    if (method === 'sort' || method === 'reverse') {
+      // In place: only of a copy made in the same expression.
+      const inner = receiver;
+      const copied = inner.kind === k.ArrayLiteralExpression || (inner.kind === k.CallExpression &&
+        ['filter', 'slice', 'toSorted', 'toReversed'].includes((host.skipOuter((inner as Ast.CallExpression).expression) as Ast.PropertyAccessExpression).name?.text ?? ''));
+      if (!copied) return undefined;
+    } else if (!['filter', 'slice', 'toSorted', 'toReversed'].includes(method)) return undefined;
+    node = receiver;
+    copy = true;
+  }
+  return copy && node.kind === k.PropertyAccessExpression && (node as Ast.PropertyAccessExpression).name.text === name ? node : undefined;
+}
+
 function inlineSet(set: SelectionSet, type: string): SelectionSet {
   let inline = set.inline.get(type);
   if (!inline) set.inline.set(type, (inline = createSelectionSet(type)));
@@ -634,12 +716,14 @@ export function nullableShapes(
     for (const set of sets) visit(set, new Set());
     return fields;
   };
-  const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[]): NullableShape | undefined => {
+  /** `abstract`: an object of an interface or union is 0 (an edge's node, whose shapes are by type), not a shape that cannot be. */
+  const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[], abstract = false): NullableShape | undefined => {
     const shape: Record<string, 0 | NullableShape> = {};
     for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
       const definition = type.getFields()[fields[0]!.name.value];
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
+      else if (!isObjectType(named) && abstract) shape[key] = 0;
       else if (!isObjectType(named)) return undefined;
       else {
         const nested = shapeOf(named, fields);
@@ -658,10 +742,13 @@ export function nullableShapes(
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named)) continue;
       const at = path ? `${path}.${key}` : key;
+      const list = isListType(getNullableType(definition.type));
+      // A connection's items: its `nodes`, or the `node` of each of its `edges`.
+      const items = (list && key === 'nodes') || (!list && key === 'node' && /(^|\.)edges$/.test(path));
       if (!isObjectType(named)) {
         // A list of an interface or union insert can add to: what its items select per type they
-        // can be (`timeline|AgentReply`), and the lists below, by those paths.
-        if (isListType(getNullableType(definition.type)) && (keyed || !path)) {
+        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those paths.
+        if ((list && (keyed || !path)) || items) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
@@ -677,10 +764,9 @@ export function nullableShapes(
         if (shape) shapes[at] = shape;
       }
       // The items of a list `insert` can add to (one of the root or of a keyed object, or a
-      // connection's edges): what a new item has to have where the list is still empty.
-      const list = isListType(getNullableType(definition.type));
-      if (list && (keyed || !path || (key === 'edges' && named.getFields().node))) {
-        const shape = shapeOf(named, fields);
+      // connection's edges or nodes): what a new item has to have where the list is still empty.
+      if (list && (keyed || !path || items || (key === 'edges' && named.getFields().node))) {
+        const shape = shapeOf(named, fields, key === 'edges');
         if (shape) shapes[at] = shape;
       }
       walk(named, fields.map((field) => field.selectionSet), at);
@@ -711,6 +797,11 @@ export interface ListOptionsHost extends OptimisticHost {
   edit(start: number, end: number, text: string): void;
   /** The list read in `into` (the field access, and the whole expression) is not a read: nothing is selected for it. */
   notRead(node: Ast.Node): void;
+  /**
+   * `insert.into` or `remove.from`: it names where the change goes, so it is not data handed
+   * to the mutation, whatever the options are typed as (no runtime types: \`any\`).
+   */
+  place(node: Ast.Node): void;
   /** Schema data whose key fields the runtime reads: they are selected wherever it comes from. */
   readsKeys(node: Ast.Node): void;
   /**
@@ -720,8 +811,8 @@ export interface ListOptionsHost extends OptimisticHost {
   keyOfRead(access: Ast.Node, emit: (key: string | undefined, paths: readonly string[] | undefined, fields?: readonly string[]) => void): void;
   /** The first call in an expression, outside the functions written in it. */
   firstCall(node: Ast.Node): Ast.Node | undefined;
-  /** The `startPages()` call a feed comes from, when it is a variable declared with one. */
-  pagesOf(node: Ast.Node): { file: string; start: number } | undefined;
+  /** Where a feed comes from, asked once the module is resolved. */
+  feedOrigin(node: Ast.Node): () => FeedOrigin;
   /** Where query data comes from, asked once the module is resolved. */
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
@@ -774,6 +865,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
   if (from) {
     const removed = propertyOf(host, node, 'value');
+    host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
     if (removed) removeTypes(host, removed, where, entities);
     return;
@@ -820,16 +912,20 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
 }
 
 /** The connection type a list type is the `edges` of: `{ edges: [Edge] }` whose edges have a `node`. */
-function connectionOf(host: OptimisticHost, type: string): { edge: string; node: string } | undefined {
+/** A connection: its `edges { node }` (the edge's typename too), or only its `nodes`; the type of the nodes. */
+function connectionOf(host: OptimisticHost, type: string): { edge: string | undefined; node: string } | undefined {
   const object = host.schema.schema.getType(type);
   if (!isObjectType(object)) return undefined;
-  const edges = object.getFields().edges;
-  if (!edges || !isListType(getNullableType(edges.type))) return undefined;
-  const edge = getNamedType(edges.type);
-  if (!isObjectType(edge)) return undefined;
-  const node = edge.getFields().node;
-  const named = node && getNamedType(node.type);
-  return named && isCompositeType(named) && !isListType(getNullableType(node.type)) ? { edge: edge.name, node: named.name } : undefined;
+  const { edges, nodes } = object.getFields();
+  if (edges && isListType(getNullableType(edges.type))) {
+    const edge = getNamedType(edges.type);
+    if (!isObjectType(edge)) return undefined;
+    const node = edge.getFields().node;
+    const named = node && getNamedType(node.type);
+    return named && isCompositeType(named) && !isListType(getNullableType(node.type)) ? { edge: edge.name, node: named.name } : undefined;
+  }
+  const named = nodes && isListType(getNullableType(nodes.type)) ? getNamedType(nodes.type) : undefined;
+  return named && isCompositeType(named) ? { edge: undefined, node: named.name } : undefined;
 }
 
 const LIST_HELP =
@@ -862,7 +958,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   }
   host.notRead(target);
   host.edit(host.start(target), host.start(target), '{ feed: ');
-  host.edit(target.end, target.end, `, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''} }`);
+  host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
   return element;
 }
 
@@ -878,6 +974,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   const into = propertyOf(host, node, 'into');
   const value = propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
+  host.place(into);
   const target = host.skipOuter(into);
   const json = JSON.stringify;
   let element: string | undefined;
@@ -887,8 +984,8 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     // A feed: the runtime finds the list in its first or last page.
     element = feedTarget(host, into, where, 'insert');
     if (!element) return;
-    const pages = host.pagesOf(target);
-    if (pages) check = { where, into: host.text(into), field: '', type: element, parents: [], pages, values: [] };
+    const source = into.getSourceFile();
+    check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
   } else {
     let access: Ast.Node | undefined;
     let call: Ast.CallExpression | undefined;
@@ -946,7 +1043,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     }
     const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
       check!.key = key;
-      const fields = `, key: ${json(key)}, type: ${json(element)}${connection ? `, edge: ${json(connection.edge)}` : ''}`;
+      const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}`;
       const argument = (paths || argumentPaths) && call?.arguments[0];
       // The runtime reads the values of the variables at `paths` from the argument, or for a
       // list a fragment reads, the values at `fields`, which it compares with the field's

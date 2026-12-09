@@ -31,6 +31,9 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
+  'NOGQL1276/hand-down': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
+  'NOGQL1276/start-in-hook': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
+  'NOGQL1001/pass-by-itself': 'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
   'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
   'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
@@ -97,6 +100,8 @@ type Mutation {
   addTodos(texts: [String!]!): [Todo!]!
   toggleTodo(id: ID!): Todo!
   renameTodo(id: ID!, text: String!): Todo!
+  removeLabel(todoId: ID!, labelId: ID!): Todo!
+  labelTodo(id: ID!, name: String!): Todo!
   assignTodo(id: ID!, userId: ID): Todo!
   deleteTodo(id: ID!): Boolean!
   archiveTodo(id: ID!): Boolean!
@@ -189,7 +194,9 @@ const alternativeTo: Record<string, string> = {
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */
-const configs: Record<string, Partial<Config>> = {};
+const configs: Record<string, Partial<Config>> = {
+  'NOGQL1245/pass-signal': { signals: true },
+};
 
 const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));
 const compiled = all.filter(({ code, key }) => !(key in notCompiled) && !WORLD_CODES.has(code));

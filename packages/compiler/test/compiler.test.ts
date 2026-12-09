@@ -794,7 +794,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '7:54 NOGQL1011',
       '12:66 NOGQL1012',
-      '18:72 NOGQL2005',
+      '18:67 NOGQL2005',
       '24:39 NOGQL1012',
     ]);
     const [missing, row, conflict, spread] = diagnostics.map((diagnostic) => diagnostic.message);
@@ -1092,7 +1092,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "Read comments with the same arguments on both paths:
         comments(first: 1) through argBindingErrors_One_todo, at argBindingErrors.tsx:50:30
         comments(first: 2) through argBindingErrors_Two_todo, at argBindingErrors.tsx:50:51
-      Or move one of them to a component that starts its own query."
+      Or give one of them its own query: render it from a component that starts one."
     `);
     // Guards: the native document widens them wherever they meet, so it stays valid.
     const wrappers = operation('argBindings.tsx', 'argBindings_GuardWrappersQuery', 'native');
@@ -1477,7 +1477,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
           "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
           "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
-          "15:78 NOGQL1074: "todos" is a list of Todo: adding to it, removing from it or reordering it cannot be shown optimistically. Leave it out; lists refresh when the mutation returns. To change an object in it, write that object (with its id) as the optimistic value of a mutation that returns it. (A list of scalars can be written: it is replaced whole.)",
+          "15:78 NOGQL1074: "todos" is a list of Todo, written here with objects that are not the list's own. To remove or reorder objects already in it, write it from the list itself, like user.todos.filter((todo) => ...) or [...user.todos].sort(...): each query then shows the list from its own objects. To add an object, insert it next to optimistic: insert: { into: user.todos, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. (A list of scalars can be written: it is replaced whole.)",
           "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
           "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
@@ -3089,28 +3089,60 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a computed field argument whose values differ, change after the query starts, or that is not computed from props alone', () => {
     const { diagnostics } = compiler.transform(file('computed/computedErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '8:34 NOGQL1005', '11:34 NOGQL1005', '17:71 NOGQL2005', '25:46 NOGQL1012',
+      '8:34 NOGQL1005', '11:34 NOGQL1005', '18:73 NOGQL2005', '26:46 NOGQL1012',
     ]);
     const [call, defaulted, twice, stale] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
+    expect(twice).toContain('this site cannot read under keys of its own: computedErrors_Doubled_user is not rendered by name in JSX here');
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
-  it('reports one child spread twice on one object with different arguments, computed or not, and compiles the same values or other objects', () => {
-    // The child reads its field under one key (`user.avatar_8958ccf1`), which holds one value per object.
-    const { diagnostics, operations } = compiler.transform(file('computed/twice.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '15:64 NOGQL2005', '19:64 NOGQL2005', '23:68 NOGQL2005', '27:68 NOGQL2005',
-    ]);
-    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/with (.*?), and here with (.*?)(?:, and \w+ reads|\.)/)!.slice(1).join(' / '))).toEqual([
-      'n: 2 / n: 3', 'n: $a / n: $b', 'n * 2: 4 / n * 2: 6', 'n * 2: $size / n * 2: 6',
-    ]);
-    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document.replace(/\s+/g, ' ');
-    expect(document('DifferentObjects')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
+  it('compiles one child spread twice on one object with different arguments, computed or not, under keys of its own for the later site', () => {
+    // The child reads its field under one key (`user.avatar_8958ccf1`); the later site's value goes under a key of its own.
+    const { diagnostics, operations, code } = compiler.transform(file('computed/twice.tsx'))!;
+    // A site rendered by a call cannot be passed keys: that stays NOGQL2005 (see computedErrors.tsx).
+    expect(diagnostics).toEqual([]);
+    const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document;
+    expect(document('ComputedMixed')).toMatchInlineSnapshot(`
+      "query twice_ComputedMixedQuery($size: Int!) {
+        viewer {
+          __typename
+          ...twice_Doubled_user_44ad1e68
+          ...twice_Doubled_user_58828ee7
+        }
+      }
+
+      fragment twice_Doubled_user_44ad1e68 on User {
+        __typename
+        avatar_da1e09ff: avatar(size: 6)
+      }
+
+      fragment twice_Doubled_user_58828ee7 on User {
+        __typename
+        avatar_8958ccf1: avatar(size: $size)
+      }
+      "
+    `);
+    // Each of the others: two sites, two keys.
+    for (const name of ['PlainLiterals', 'PlainProps', 'ComputedLiterals']) {
+      expect(new Set([...document(name).matchAll(/(avatar_[0-9a-f]{8}): avatar\(/g)].map((match) => match[1])).size, name).toBe(2);
+    }
+    // The child reads its key through the prop; the site passes it a constant.
+    const lines = code!.split('\n');
+    expect(lines.filter((line) => /function Doubled|\$nogqlKeys\?\.|<Doubled user=\{viewer\} n=\{3\}/.test(line)).join('\n')).toMatchInlineSnapshot(`
+      "function Doubled({ user, n, $nogql: $nogqlKeys }: { user: User; n: number }) {
+        return <i>{user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
+        return <i>{user[$nogqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
+        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_4dd9794d"}} /></>;
+        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_da1e09ff"}} /></>;"
+    `);
+    expect(document('DifferentObjects').replace(/\s+/g, ' ')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
     expect(document('DifferentObjects')).toContain('avatar(size: 4)');
     expect(document('DifferentObjects')).toContain('avatar(size: 6)');
+    // Equal values share the key: Same passes no keys.
+    expect(lines.find((line) => line.includes('<Doubled user={viewer} n={a} /><Doubled user={viewer} n={a} />'))).toBeDefined();
   });
 
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
@@ -4558,8 +4590,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/inserts/, src/patches/, src/choices/ and src/calls/ are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|inserts|patches|choices|calls)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/ and src/fields/ (fields.test.ts) are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',

@@ -68,7 +68,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
     expect(page).toMatch(/^import \{ cache \} from 'react';\n/);
     expect(page).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
     expect(readFileSync(join(root, 'src', 'app', 'bad', 'Use.tsx'), 'utf8')).toContain('(await shared().fetch(todoById, id))?.text');
-    expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1186'))).toEqual([]);
+    // What is left is the fixture's connect(signal) of a browser session, which has no fix: cache() would not make it the server's.
+    expect(show(after.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1186'))).toEqual(['app/session/page.tsx:13:20 NOGQL1186']);
     const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).sort();
     expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
     // What Use reads of the todo is still selected through the api it now calls.

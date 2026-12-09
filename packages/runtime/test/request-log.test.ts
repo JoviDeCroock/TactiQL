@@ -1,0 +1,85 @@
+/**
+ * `requestLog(client)`: what each entry says happened. A cache's answer given at once is
+ * `cache`; a response with neither data nor errors is `failed`, as the call that made it
+ * fails; `after` names only an entry the log still has.
+ */
+import { Client, cacheExchange, fetchExchange, gql } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { pipe, subscribe } from 'wonka';
+import { describe, expect, it } from 'vitest';
+import { connect, type CompiledDefinition } from '../src/client.ts';
+import { mockClientOf, requestLog } from '../src/testing.ts';
+import { until } from './scenarios.ts';
+
+const table = {
+  roots: { query: 'Query', mutation: 'Mutation' },
+  types: { Query: { viewer: 'User' }, Mutation: { rename: 'User' }, User: { id: 'ID!', name: 'String' } },
+  possibleTypes: {},
+};
+const viewer: CompiledDefinition = {
+  arity: 0,
+  artifact: { kind: 'query', id: 'viewer', name: 'ViewerQuery', document: 'query ViewerQuery { viewer { __typename id name } }', typenames: ['User'] },
+  variables: () => [{}, undefined],
+  read: (data) => (data as { viewer: unknown }).viewer,
+};
+const rename = { kind: 'mutation' as const, id: 'rename', name: 'Rename', document: 'mutation Rename { rename { __typename id name } }', typenames: ['User'] };
+
+describe('requestLog()', () => {
+  it("marks the cache's answer given at once (before the operation reached the log) as cache", async () => {
+    let requests = 0;
+    const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: `answer ${++requests}` }) } });
+    const query = gql`query ViewerQuery { viewer { __typename id name } }`;
+    await client.query(query, {}).toPromise();
+    const log = requestLog(client);
+    expect((await client.query<any>(query, {}).toPromise()).data.viewer.name).toBe('answer 1');
+    expect(requests).toBe(1);
+    expect(log.map((entry) => entry.outcome)).toEqual(['cache']);
+    log.stop();
+  });
+
+  it('links an entry only to one the log still has: after clear(), what the cleared mutation caused has no after', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let name = 'Ada';
+    const client = mockClientOf(table, {
+      query: { viewer: () => ({ id: '1', name }) },
+      mutation: { rename: async () => (await held, { id: '1', name: (name = 'Grace') }) },
+    });
+    const api = connect(client);
+    const names: unknown[] = [];
+    const { unsubscribe } = pipe(client.query<any>(gql`query ViewerQuery { viewer { __typename id name } }`, {}, { additionalTypenames: ['User'] }), subscribe((result) => names.push(result.data?.viewer.name)));
+    const log = requestLog(client);
+    await until(() => expect(names).toEqual(['Ada']));
+    const renaming = api.mutation(rename, 'rename');
+    await until(() => expect(log.at(-1)?.operation).toBe('rename'));
+    log.clear();
+    release();
+    await renaming;
+    await until(() => expect(names.at(-1)).toBe('Grace'));
+    expect(log).toEqual([expect.objectContaining({ reason: 'mutation', cause: { name: 'rename', types: ['User'] }, outcome: 'network' })]);
+    expect(log[0]!.after).toBeUndefined();
+    unsubscribe();
+    log.stop();
+  });
+
+  describe.each([['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+    it('marks a response with neither data nor errors as failed: a call, a mounted query, a mutation', async () => {
+      let requests = 0;
+      const client = new Client({
+        url: 'http://localhost/graphql',
+        exchanges: [cache(), fetchExchange],
+        fetch: async () => (requests++, Response.json({ data: null })),
+      });
+      const api = connect(client);
+      const log = requestLog(client);
+      await expect(api.fetch(viewer)).rejects.toThrow('neither data nor errors');
+      await expect(api.mutation(rename, 'rename')).rejects.toThrow('neither data nor errors');
+      const { unsubscribe } = pipe(client.query(gql`query Mounted { viewer { __typename id } }`, {}), subscribe(() => {}));
+      await until(() => expect(log.length).toBe(3));
+      await until(() => expect(log.map((entry) => [entry.kind, entry.outcome])).toEqual([['query', 'failed'], ['mutation', 'failed'], ['query', 'failed']]));
+      expect(requests).toBe(3);
+      unsubscribe();
+      log.stop();
+    });
+  });
+});
