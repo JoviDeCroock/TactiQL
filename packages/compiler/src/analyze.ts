@@ -19197,7 +19197,12 @@ export class ModuleAnalysis {
     }
     if (node.kind !== k.CallExpression) return undefined;
     const call = node as Ast.CallExpression;
-    if (this.schema.queryType && this.generatedEntry(call) === START_PAGES) return [call];
+    if (this.schema.queryType && this.generatedEntry(call) === START_PAGES) {
+      // `startPages(todoFeed, arg)`: the feed's pages are those of the definition's operation, at its `definePages()`.
+      const use = this.definitionUse(call);
+      const defined = use?.feed && use.fn?.parent;
+      return [defined && defined.kind === k.CallExpression ? defined as Ast.CallExpression : call];
+    }
     const fn = this.calleeFunction(call);
     const returned = fn?.body ? this.returnsOf(fn) : [];
     if (!returned.length) return undefined;

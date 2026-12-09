@@ -20,6 +20,7 @@ type Todo { id: ID! text: String! done: Boolean! status: Status! }
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
 type PageInfo { hasNextPage: Boolean! endCursor: String }
+type Mutation { addTodo(text: String!): Todo! }
 `;
 
 const FILES: Record<string, string> = {
@@ -59,6 +60,25 @@ export function Feed({ status }: { status: Status | null }) {
 
 export function Row({ todo }: { todo: Todo }) {
   return <li>{todo.text}</li>;
+}
+`,
+  // Inserts into a feed of a definition: checked against what its items read (Row reads text).
+  'Add.tsx': `import { startMutation, startPages, temporaryId } from './graphql';
+import { todoFeed } from './queries';
+import { Row } from './Row';
+
+export function Add() {
+  const feed = startPages(todoFeed, { status: null });
+  const mutation = startMutation();
+  const lacking = () => mutation.addTodo({ text: 'a' }, { insert: { into: feed, value: { id: temporaryId(), done: false, status: 'OPEN' } } });
+  const full = () => mutation.addTodo({ text: 'b' }, { insert: { into: feed, value: { id: temporaryId(), text: 'b', done: false, status: 'OPEN' } } });
+  return (
+    <ul>
+      {feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.cursor} todo={edge.node} />)}
+      <button onClick={lacking}>a</button>
+      <button onClick={full}>b</button>
+    </ul>
+  );
 }
 `,
   'All.tsx': `import { startPages } from './graphql';
@@ -254,6 +274,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
       ]
     `);
     expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchSnapshot();
+  });
+
+  it('checks a value inserted into a feed of a definition against what the feed\'s items read', () => {
+    const diagnostics = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Add.tsx'));
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message}`)).toEqual([
+      expect.stringMatching(/^8 NOGQL1129: The value addTodo\(\) inserts into feed has no "text", which Row_todo \(Row\.tsx:\d+\) reads on each Todo of that list/),
+    ]);
   });
 
   it('compiles the definition again when a reader in another module changes what it reads', { timeout: 120_000 }, async () => {

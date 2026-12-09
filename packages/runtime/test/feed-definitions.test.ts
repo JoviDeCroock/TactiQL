@@ -30,6 +30,7 @@ type Todo { id: ID! text: String! done: Boolean! status: Status! }
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
 type PageInfo { hasNextPage: Boolean! endCursor: String }
+type Mutation { addTodo(text: String!): Todo! removeTodo(id: ID!): Todo }
 `;
 const schema = buildSchema(SDL);
 
@@ -55,6 +56,26 @@ export function Feed({ status, id }: { status: Status | null; id: string }) {
     <div id={id}>
       <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.cursor} todo={edge.node} />)}</ul>
       {feed.hasMore && <button id={\`\${id}-more\`} onClick={() => feed.loadMore()}>more</button>}
+    </div>
+  );
+}
+`,
+  // Optimistic edits of a feed of the definition: a new todo first, the first one gone.
+  'Edit.tsx': `import { startMutation, startPages, temporaryId } from './graphql';
+import { todoFeed } from './queries';
+import { Row } from './Row';
+
+export function Edit() {
+  const feed = startPages(todoFeed, { status: 'OPEN' });
+  const mutation = startMutation();
+  const todos = feed.pages.flatMap((page) => page.edges).map((edge) => edge.node);
+  const add = () => mutation.addTodo({ text: 'new' }, { insert: { into: feed, value: { id: temporaryId(), text: 'new', done: false } } }).catch(() => {});
+  const remove = () => mutation.removeTodo({ id: todos[0]!.id }, { remove: { from: feed, value: todos[0]! } }).catch(() => {});
+  return (
+    <div>
+      <ul>{todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>
+      <button id="add" onClick={() => void add()}>add</button>
+      <button id="remove" onClick={() => void remove()}>remove</button>
     </div>
   );
 }
@@ -139,6 +160,15 @@ async function server() {
   const sent: { after: string | null; status: string | null }[] = [];
   const control = { fail: false, hold: undefined as Promise<void> | undefined };
   const rootValue = {
+    addTodo: ({ text }: { text: string }) => {
+      const todo: Todo = { id: `t${todos.length + 1}`, text, done: false, status: 'OPEN' };
+      todos.unshift(todo);
+      return todo;
+    },
+    removeTodo: ({ id }: { id: string }) => {
+      const index = todos.findIndex((todo) => todo.id === id);
+      return index < 0 ? null : todos.splice(index, 1)[0];
+    },
     todoPages: ({ first, after, status }: { first: number; after?: string | null; status?: string | null }) => {
       const matching = todos.filter((todo) => !status || todo.status === status);
       const start = after ? matching.findIndex((todo) => todo.id === after) + 1 : 0;
@@ -308,6 +338,59 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
       await until(() => expect(screen.text()).toBe('t1t3more'));
       expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: 'OPEN' }]);
       await screen.unmount();
+    });
+
+    describe('optimistic edits of a feed of the definition', () => {
+      type Edit = () => unknown;
+      const button = (label: string) => `#${label}`;
+
+      it('shows an inserted todo while the mutation runs, then what the server answers', async () => {
+        const { Edit } = await load<{ Edit: Edit }>('Edit.tsx');
+        const api = await server();
+        const screen = await mount(api.client, (h) => h(Edit as never));
+        await until(() => expect(screen.text()).toBe('t1t3addremove'));
+        let release!: () => void;
+        api.control.hold = new Promise<void>((resolve) => (release = resolve));
+        await screen.click(button('add'));
+        await until(() => expect(screen.text()).toBe('newt1t3addremove'));
+        api.control.hold = undefined;
+        release();
+        // The server put it first: page one is it and t1 now.
+        await until(() => expect(screen.text()).toBe('newt1addremove'));
+        await screen.unmount();
+      });
+
+      it('takes an inserted todo back when the server refuses the mutation', async () => {
+        const { Edit } = await load<{ Edit: Edit }>('Edit.tsx');
+        const api = await server();
+        const screen = await mount(api.client, (h) => h(Edit as never));
+        await until(() => expect(screen.text()).toBe('t1t3addremove'));
+        let release!: () => void;
+        api.control.hold = new Promise<void>((resolve) => (release = resolve));
+        api.control.fail = true;
+        await screen.click(button('add'));
+        await until(() => expect(screen.text()).toBe('newt1t3addremove'));
+        api.control.hold = undefined;
+        release();
+        await until(() => expect(screen.text()).toBe('t1t3addremove'));
+        await screen.unmount();
+      });
+
+      it('hides a removed todo while the mutation runs, and shows it again when the server refuses', async () => {
+        const { Edit } = await load<{ Edit: Edit }>('Edit.tsx');
+        const api = await server();
+        const screen = await mount(api.client, (h) => h(Edit as never));
+        await until(() => expect(screen.text()).toBe('t1t3addremove'));
+        let release!: () => void;
+        api.control.hold = new Promise<void>((resolve) => (release = resolve));
+        api.control.fail = true;
+        await screen.click(button('remove'));
+        await until(() => expect(screen.text()).toBe('t3addremove'));
+        api.control.hold = undefined;
+        release();
+        await until(() => expect(screen.text()).toBe('t1t3addremove'));
+        await screen.unmount();
+      });
     });
   });
 
