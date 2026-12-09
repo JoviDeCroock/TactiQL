@@ -6,6 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mutationResultTypes } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -41,7 +42,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rows = afterMutation(linked.entities, linked.typenames, queries);
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes);
     return { rows, lines: afterMutationLines('setStatus', rows, queries.length - rows.length) };
   };
 
@@ -115,6 +116,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   ViewerBadgeQuery: Member only named by the result",
       ]
     `);
+  });
+
+  it('distinguishes direct ID-only results, including lists, from nested links when predicting refetches', async () => {
+    const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
+    try {
+      const mutations = own.transform(file('mutations.tsx'))!.operations;
+      const timeline = operations.find((operation) => operation.name === 'TimelineQuery')!;
+      for (const field of ['assignTicket', 'closeAll', 'setStatusPayload']) {
+        const mutation = mutations.find((operation) => operation.name.endsWith(`${field}Mutation`))!;
+        expect(mutation.directResultTypes).toEqual(['Ticket']);
+        expect(mutation.document).not.toContain('timeline');
+        const [row] = afterMutation(mutation.entities, mutation.typenames, [timeline], mutation.directResultTypes);
+        expect(row).toMatchObject({ outcome: 'asked', why: [{ rule: 'reads Ticket.timeline(first:)' }] });
+        expect(row?.onlyLinked).toBeUndefined();
+      }
+    } finally {
+      own.close();
+    }
   });
 });
 
@@ -239,4 +258,23 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     const carried = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: ['name'] } }, ['Todo', 'User'], [authors]);
     expect(carried[0]!.feed).toBeUndefined();
   });
+});
+
+it('finds the first returned keys through selected payload fields, lists and fragments', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { queue: [Ticket!]! }
+    type Mutation { update: [Payload!]! }
+    type Payload { result: Change!, unrelated: Member! }
+    union Change = Changed | NoChange
+    type Changed { keys: [Ticket!]! }
+    type NoChange { message: String }
+    type Ticket { id: ID!, assignee: Member! }
+    type Member { id: ID! }
+  `);
+  const document = `
+    mutation Update { update { result { ... on Changed { ...ChangedFields } } } }
+    fragment ChangedFields on Changed { affected: keys { id assignee { id } } }
+  `;
+  const entities = { Ticket: { keys: ['id'], fields: ['assignee'] }, Member: { keys: ['id'], fields: [] } };
+  expect(mutationResultTypes(schema, document, entities)).toEqual(['Ticket']);
 });

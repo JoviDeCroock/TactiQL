@@ -212,6 +212,24 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline');
   });
 
+  it.each(['setStatus', 'setStatusPayload'])('refreshes a field with arguments when %s returns only the key of the displayed object', async (field) => {
+    const server = helpdeskServer();
+    const log = start(server.client(),
+      h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }),
+      h(Ticket, { key: 'b', artifact: timelineQuery, id: 't2', label: 'other' }));
+    await shown('timeline: t1 opened;other: t2 opened;');
+    log.clear();
+    const selection = field === 'setStatus' ? '__typename id' : '__typename ticket { __typename id }';
+    await seen.mutate({
+      kind: 'mutation', name: 'SetStatusKey', id: 'SetStatusKey',
+      document: `mutation SetStatusKey($id: ID!, $status: String!) { ${field}(id: $id, status: $status) { ${selection} } }`,
+      typenames: field === 'setStatus' ? ['Ticket'] : ['StatusPayload', 'Ticket'], entities: { Ticket: { keys: ['id'], fields: [] } },
+    }, field, { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('timeline: t1 opened/status CLOSED;other: t2 opened;'));
+    expect(server.after('TimelineQuery').map((request) => request.variables.id)).toEqual(['t1']);
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline');
+  });
+
   it('asks again a list of the type, and a link to it from an object nothing anchors', async () => {
     const server = helpdeskServer();
     const log = start(server.client(), h(Tickets, { key: 'list' }), h(Assigned, { key: 'assigned' }));

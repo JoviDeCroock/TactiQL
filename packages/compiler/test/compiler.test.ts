@@ -702,8 +702,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'startQuery($nogql_ArgList_ArgPageQuery, { expanded: !!(props.expanded), first: props.first, has_count: !!(props.count), count: props.count })',
     );
     // The child module compiles against the unsubstituted arguments: the alias is the
-    // same whatever the callers pass.
-    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo.comments_6f3bf6b4.map(');
+    // same whatever the callers pass, looked up in the keys a site may pass it.
+    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo[$nogqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(');
     expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8', '']);
   });
 
@@ -1086,12 +1086,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const [wrapped] = bindingErrors().filter((each) => each.line === 50);
     expect(`${wrapped?.column} ${wrapped?.code}`).toBe('51 NOGQL2005');
     expect(wrapped!.message).toContain(
-      'The same object gets comments(first: 1) through argBindingErrors_One_todo (argBindingErrors.tsx:50:30) and comments(first: 2) through argBindingErrors_Two_todo',
+      'The same object gets comments(first: 1) through One (argBindingErrors.tsx:50:30) and comments(first: 2) through Two (argBindingErrors.tsx:50:51)',
     );
     expect(wrapped!.help).toMatchInlineSnapshot(`
       "Read comments with the same arguments on both paths:
-        comments(first: 1) through argBindingErrors_One_todo, at argBindingErrors.tsx:50:30
-        comments(first: 2) through argBindingErrors_Two_todo, at argBindingErrors.tsx:50:51
+        comments(first: 1) through One, at argBindingErrors.tsx:50:30
+        comments(first: 2) through Two, at argBindingErrors.tsx:50:51
       Or give one of them its own query: render it from a component that starts one."
     `);
     // Guards: the native document widens them wherever they meet, so it stays valid.
@@ -1384,7 +1384,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       .toMatchInlineSnapshot(`
         [
           "14:15 NOGQL1010: Call "mutation.addTodo" directly, like mutation.addTodo({ ... }): each call of a mutation or subscription field is compiled into its own operation, so the field cannot be stored, passed around or picked at runtime.",
-          "8:28 NOGQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. Use values declared before the addTodo() call, without calling functions. If the value comes from the result itself, read the field in a follow-up query.",
+          "8:28 NOGQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. It comes from that result (mutation.addTodo({ text })), so it is known only once the request is answered: read the field in a follow-up query, in a component that receives the id of the object.",
         ]
       `);
   });
@@ -2383,7 +2383,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "19:14 NOGQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
           "27:20 NOGQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
           "14:13 NOGQL1018: "subscribe" may call "onSelect" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight or does not say which data it passes. Call "onSelect" here with the data, or pass it to a function of this project that does.",
-          "15:41 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "ref.current" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "15:41 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "ref.current" holds "onSelect" as it was in an earlier render, so the compiler cannot see which function runs. Call "onSelect" where it is passed in instead (onSelect(...)), which the compiler follows to every function passed for it.",
           "27:12 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "eachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "30:35 NOGQL1055: Cannot see which function "props.handlers[props.kind]" is: "ERow" calls what is passed as "onSelect" with schema data, and what that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.",
           "31:36 NOGQL1055: "Alias" calls what is passed as "onSelect" with schema data, but the compiler cannot connect this call of "Alias" to its code (it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. Call or render "Alias" by its name.",
@@ -3095,7 +3095,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
     expect(defaulted).toContain('with "n", a prop holding an object or with a default that is not a literal');
     expect(twice).toContain('with n * 2: $size, and here with n * 2: $size_2');
-    expect(twice).toContain('this site cannot read under keys of its own: computedErrors_Doubled_user is not rendered by name in JSX here');
+    expect(twice).toContain('this site cannot read under keys of its own: Doubled is not rendered by name in JSX here');
     expect(stale).toContain('but "count" is assigned to after it is declared');
   });
 
@@ -3109,19 +3109,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "query twice_ComputedMixedQuery($size: Int!) {
         viewer {
           __typename
-          ...twice_Doubled_user_44ad1e68
           ...twice_Doubled_user_58828ee7
+          ...twice_Doubled_user_eec59ad1
         }
-      }
-
-      fragment twice_Doubled_user_44ad1e68 on User {
-        __typename
-        avatar_da1e09ff: avatar(size: 6)
       }
 
       fragment twice_Doubled_user_58828ee7 on User {
         __typename
         avatar_8958ccf1: avatar(size: $size)
+      }
+
+      fragment twice_Doubled_user_eec59ad1 on User {
+        __typename
+        avatar_c41cf26b: avatar(size: 6)
       }
       "
     `);
@@ -3135,8 +3135,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "function Doubled({ user, n, $nogql: $nogqlKeys }: { user: User; n: number }) {
         return <i>{user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
         return <i>{user[$nogqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
-        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_4dd9794d"}} /></>;
-        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_da1e09ff"}} /></>;"
+        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;
+        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;"
     `);
     expect(document('DifferentObjects').replace(/\s+/g, ' ')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
     expect(document('DifferentObjects')).toContain('avatar(size: 4)');
@@ -4032,7 +4032,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "24:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
           "30:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
           "36:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
-          "42:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Read what you need of it outside the page function and pass the value in as a prop.",
+          "42:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Here it is where the list starts (after ?? viewer.name), and page one is part of the parent's query, which cannot start at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.",
           "9:16 NOGQL1165 Later pages of this list are read from Board again by its key, and the compiler finds no way to: Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
         ]
       `);
@@ -4389,7 +4389,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(diagnostics[1]!.message).toContain('pass the value as the argument, (query, { doubled }) => ...');
       expect(diagnostics[2]!.message).toContain('and "limit.value" is neither');
       expect(diagnostics[2]!.message).toContain('(query, { limit }) => ...');
-      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make it the argument, and pass it where the definition runs'))).toBe(true);
+      expect(diagnostics.every((diagnostic) => diagnostic.help?.startsWith('Make the value the argument, and pass it where the definition runs'))).toBe(true);
     });
 
     it('reports what a definition, api.query() and api.watch() cannot compile', () => {
@@ -4568,7 +4568,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         ]
       `);
       // A definition's data: other readers decide what is sent, so the message does not claim only keys are.
-      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: await connect(client).fetch(todo, 'y').text }, or pass it where it is typed with the fields it needs."`);
+      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: (await connect(client).fetch(todo, 'y')).text }, or pass it where it is typed with the fields it needs."`);
       expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
     });
 
@@ -4613,6 +4613,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'ArgList_ArgRowsQuery',
       'ArgList_ArgSpreadQuery',
       'ArgList_ArgTwiceQuery',
+      'Faces_HeaderQuery',
+      'Faces_MixedQuery',
+      'Faces_PagedQuery',
+      'Faces_Paged_feedPagesQuery',
+      'Faces_RowsQuery',
+      'Faces_add_addTodoMutation',
+      'Faces_clear_clearCompletedMutation',
+      'Faces_remove_deleteTodoMutation',
+      'Faces_rename_updateTodoMutation',
       'Feed_Board_donePagesQuery',
       'Feed_Board_openPagesQuery',
       'Feed_Discussed_feedPagesQuery',
@@ -4819,6 +4828,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'serialize_handler_readQuery',
       'shapes_avatarQuery',
       'shapes_todoCountQuery',
+      'sharedErrors_profileQuery',
       'signalReads_byGuardQuery',
       'signalReads_byPeekQuery',
       'signalReads_byValueQuery',
@@ -4850,7 +4860,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([218, 17, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
   });
 });
 

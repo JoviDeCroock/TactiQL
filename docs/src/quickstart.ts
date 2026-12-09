@@ -1,0 +1,65 @@
+export const schema = `type Query {
+  country(code: ID!): Country
+}
+
+type Country {
+  name(lang: String): String!
+  capital: String
+}`;
+
+export const countryCard = `import { startQuery } from './graphql';
+
+export function CountryCard({ code }: { code: string }) {
+  const country = startQuery().country({ code });
+  if (!country) return <p>Unknown country.</p>;
+  return <h1>{country.name}</h1>;
+}`;
+
+export const config = `import { defineConfig } from '@nogql/compiler';
+
+export default defineConfig({
+  schema: 'schema.graphql',
+  output: 'src/graphql.ts',
+  tsconfig: 'tsconfig.app.json',
+});`;
+
+export const vite = `import nogql from '@nogql/vite-plugin';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+export default defineConfig({ plugins: [nogql(), react()] });`;
+
+export const main = `import { Client, cacheExchange, fetchExchange } from '@urql/core';
+import { Provider } from '@nogql/runtime/react';
+import { createRoot } from 'react-dom/client';
+import { CountryCard } from './CountryCard';
+import { QueryRoot } from './QueryRoot';
+
+const client = new Client({
+  url: 'https://countries.trevorblades.com/graphql',
+  exchanges: [cacheExchange, fetchExchange],
+});
+
+createRoot(document.getElementById('root')!).render(
+  <Provider value={client}>
+    <QueryRoot><CountryCard code="BE" /></QueryRoot>
+  </Provider>,
+);`;
+
+export const countryTest = `import { Provider } from '@nogql/runtime/react';
+import { prerender } from 'react-dom/static';
+import { expect, it } from 'vitest';
+import { CountryCard } from './CountryCard';
+import { mockClient } from './graphql.testing';
+
+it('shows the country matching the code', async () => {
+  const client = mockClient({
+    query: {
+      country: ({ code }) => code === 'BE' ? { name: 'Belgium' } : null,
+    },
+  });
+  const { prelude } = await prerender(
+    <Provider value={client}><CountryCard code="BE" /></Provider>,
+  );
+  expect(await new Response(prelude).text()).toContain('Belgium');
+});`;

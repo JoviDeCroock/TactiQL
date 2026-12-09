@@ -8,7 +8,9 @@
     "typecheck": "tsc -b && tsc -p packages/runtime/tsconfig.test.json",
     "test": "pnpm typecheck && vitest run",
     "bench": "node --no-warnings packages/compiler/bench/compile.ts",
-    "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo"
+    "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo",
+    "docs:dev": "pnpm --filter nogql-docs dev",
+    "docs:build": "pnpm --filter nogql-docs build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

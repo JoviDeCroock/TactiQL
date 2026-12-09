@@ -89,6 +89,8 @@ export interface Logged {
   documentId?: string;
   /** Whether it carried the server's credentials: a server component's api sent it, not the browser or the server's HTML pass. */
   credentials: boolean;
+  /** The member it was sent as (`Bearer user:<name>`, or the route's `member` cookie), if any. */
+  member?: string;
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
@@ -121,6 +123,8 @@ export async function execute(body: Body, authorization: string | null = null): 
   const entry: Logged = { operation, variables: body.variables ?? {}, persisted: body.query === undefined, credentials };
   if (body.query !== undefined) entry.query = body.query;
   if (body.documentId !== undefined) entry.documentId = body.documentId;
+  const member = memberOf(authorization)?.name;
+  if (member !== undefined) entry.member = member;
   state.log.push(entry);
   if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
   return graphql({ schema, source, rootValue, variableValues: body.variables, contextValue: { authorization } });

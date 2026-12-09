@@ -12,6 +12,7 @@
  */
 import {
   getNamedType,
+  isInputObjectType,
   getNullableType,
   isCompositeType,
   isListType,
@@ -27,7 +28,7 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
-import { codes } from './diagnostics.ts';
+import { codes, type Code, type RecipeId } from './diagnostics.ts';
 import {
   createSelectionSet,
   type ArgValue,
@@ -60,9 +61,8 @@ export interface OptimisticHost {
   text(node: Ast.Node): string;
   /** The schema typenames the value of an expression holds (lists too): what query data it is. */
   carriedAt(node: Ast.Node): readonly string[];
-  /** `help` replaces the registry's recipes when the code has several causes: the one that fits this message. */
-  /** Reports `message`; its help is the recipes of `cause` (`helpFor`), which says what the fix is for this case. */
-  report(code: string, node: Ast.Node, message: string, cause: string): void;
+  /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
+  report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
 
 /**
@@ -267,7 +267,14 @@ export function optimisticShape(
   }
   const type = host.schema.compositeFieldType(field);
   if (!type || !set) return typedShape(host, field, value);
-  return objectShape(host, value, type, set, `${field.name}()`);
+  // A mutation that takes no key of what it returns, as an argument or a field of an input
+  // object it takes (`updateTodo(input: { id, ... })`), makes the object: it has no id yet.
+  const keys = host.keyFieldsOf(type);
+  const creates = !field.args.some((arg) => {
+    const named = getNamedType(arg.type);
+    return keys.includes(arg.name) || (isInputObjectType(named) && keys.some((key) => key in named.getFields()));
+  });
+  return objectShape(host, value, type, set, `${field.name}()`, creates);
 }
 
 /**
@@ -343,7 +350,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
   return ok ? { keys: {}, typed } : undefined;
 }
 
-function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: SelectionSet, where: string): OptimisticShape | undefined {
+function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: SelectionSet, where: string, creates = false, nested = false): OptimisticShape | undefined {
   const k = host.kind;
   // `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`: each arm is checked and
   // selected alone, and the runtime finds the objects of the one the call has.
@@ -352,7 +359,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const shapes: OptimisticShape[] = [];
     let ok = true;
     for (const arm of arms.nodes) {
-      const shape = objectShape(host, arm, type, set, where);
+      const shape = objectShape(host, arm, type, set, where, creates, nested);
       if (shape) shapes.push(shape);
       else ok = false;
     }
@@ -363,7 +370,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     host.report(codes.optimisticLiteral, value,
       `Write the optimistic value of ${where} as an object literal with the fields to show, like { id: todo.id, done: true } ` +
       `(or a condition between literals, c ? { ... } : null), not "${host.text(value)}": the compiler selects every field ` +
-      'written in it, so it has to see them.', 'literal');
+      'written in it, so it has to see them.', nested ? 'nested-literal' : 'literal');
     return undefined;
   }
   let ok = true;
@@ -439,7 +446,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
       host.report(codes.optimisticKey, node,
         `The ${name} in the optimistic value of ${where} has no ${missing.join(', ')}: objects on screen are found by their key ` +
         `fields, so without ${missing.length > 1 ? 'them' : 'it'} the value changes nothing; write ${missing.join(' and ')} in it. ` +
-        'An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.', 'key');
+        'An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.', creates ? 'insert-created' : 'key');
     }
     keys[name] = fields;
   }
@@ -501,7 +508,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
         `already in it, write it from the list itself, like ${owner}.${name}.filter((${item}) => ...) or [...${owner}.${name}].sort(...): ` +
         'each query then shows the list from its own objects. To add an object, insert it next to optimistic: ' +
         `insert: { into: ${owner}.${name}, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. ` +
-        '(A list of scalars can be written: it is replaced whole.)', 'field');
+        '(A list of scalars can be written: it is replaced whole.)', listRecipe(host, entry.value));
       continue;
     }
     for (const { owner } of definitions) {
@@ -512,7 +519,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
         target.fields.set(name, selected);
       }
       if (!composite || !alternatives(host, entry.value).nodes.length) continue;
-      const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`);
+      const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`, false, true);
       if (nested) (shape.fields ??= {})[name] = nested;
       else ok = false;
     }
@@ -565,7 +572,7 @@ function pathShape(
       host.report(codes.optimisticLiteral, hidden,
         `Write the optimistic value of ${where}.${name} as an object literal with the fields to show, like ` +
         `{ ${name}: { id: ${host.text(hidden)}.id, done: true } }, not "${host.text(hidden)}": the compiler selects every ` +
-        'field written in it, so it has to see them.', 'literal');
+        'field written in it, so it has to see them.', 'nested-literal');
       continue;
     }
     if (!isCompositeType(named) || !arms.nodes.length) {
@@ -590,7 +597,7 @@ function pathShape(
         selected = { key: name, name, args: [], set: createSelectionSet(named.name), cond: null, note: 'in an optimistic value' };
         target.fields.set(name, selected);
       }
-      const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`);
+      const nested = objectShape(host, entry.value, named.name, selected.set!, `${where}.${name}`, false, true);
       if (nested) (shape.fields ??= {})[name] = nested;
       else ok = false;
     }
@@ -604,6 +611,19 @@ function pathShape(
  * `[...x.name]`, and `.sort(...)` or `.reverse()` of such a copy (never of the list itself, which
  * is query data). The access `x.name`, or undefined for anything else.
  */
+/**
+ * The recipe of NOGQL1074 for a list of objects written as it is: an object made there is one to insert, an empty list
+ * one to leave out (it shows what the mutation returns), anything else copies of objects to write from the list itself.
+ */
+function listRecipe(host: OptimisticHost, value: Ast.Node): 'from-the-list' | 'insert' | 'field' {
+  const k = host.kind;
+  const list = host.skipOuter(value);
+  if (list.kind !== k.ArrayLiteralExpression) return 'from-the-list';
+  const elements = (list as Ast.ArrayLiteralExpression).elements;
+  if (!elements.length) return 'field';
+  return elements.some((element) => host.skipOuter(element).kind === k.ObjectLiteralExpression) ? 'insert' : 'from-the-list';
+}
+
 function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node | undefined {
   const k = host.kind;
   let node = host.skipOuter(value);
@@ -696,7 +716,12 @@ export function nullableShapes(
     for (const set of sets) visit(set, new Set());
     return fields;
   };
-  /** `abstract`: an object of an interface or union is 0 (an edge's node, whose shapes are by type), not a shape that cannot be. */
+  /**
+   * What `nodes` select on an object of `type`. An object of an interface or union is a shape per
+   * member, by `|` and its typename (`{ '|User': { ... }, '|Team': { ... } }`): a new object is
+   * complete or not by what the query selects on its own member. `abstract`: an edge's node of an
+   * interface or union is 0, its shapes are by type (`edges.node|AgentReply`).
+   */
   const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[], abstract = false): NullableShape | undefined => {
     const shape: Record<string, 0 | NullableShape> = {};
     for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
@@ -704,14 +729,29 @@ export function nullableShapes(
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
       else if (!isObjectType(named) && abstract) shape[key] = 0;
-      else if (!isObjectType(named)) return undefined;
-      else {
+      else if (!isObjectType(named)) {
+        const members = byMember(named.name, fields);
+        if (!members) return undefined;
+        shape[key] = members;
+      } else {
         const nested = shapeOf(named, fields);
         if (!nested) return undefined;
         shape[key] = nested;
       }
     }
     return shape;
+  };
+
+  /** What `fields` select on each member of an interface or union, by `|` and its typename. */
+  const byMember = (abstract: string, fields: readonly FieldNode[]): NullableShape | undefined => {
+    const members: Record<string, NullableShape> = {};
+    for (const possible of schema.possibleTypes(abstract)) {
+      const object = schema.schema.getType(possible);
+      const member = isObjectType(object) ? shapeOf(object, fields) : undefined;
+      if (!member) return undefined;
+      members[`|${possible}`] = member;
+    }
+    return Object.keys(members).length ? members : undefined;
   };
 
   const shapes: Record<string, NullableShape> = {};
@@ -727,12 +767,21 @@ export function nullableShapes(
       const items = (list && key === 'nodes') || (!list && key === 'node' && /(^|\.)edges$/.test(path));
       if (!isObjectType(named)) {
         // A list of an interface or union insert can add to: what its items select per type they
-        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those paths.
-        if ((list && (keyed || !path)) || items) {
+        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those
+        // paths; an object of one under an item, the lists below it (`todos.related|User.todos`).
+        // A nullable link of a keyed object to one, every member keyed: its shape per member, for an
+        // optimistic value that writes an object where the data has null (`todo.related`).
+        if (!list && !items && keyed && !definition.args.length && !isNonNullType(definition.type)) {
+          const members = schema.possibleTypes(named.name);
+          const shape = members.length && members.every((member) => keyFieldsOf(member).length) ? byMember(named.name, fields) : undefined;
+          if (shape) shapes[at] = shape;
+        }
+        if ((list && (keyed || !path)) || items || (!list && keyed && path)) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
-            const shape = shapeOf(object, fields);
+            // A single object's shape is in its item's (by member): only the lists below it here.
+            const shape = list || items ? shapeOf(object, fields) : undefined;
             if (shape) shapes[`${at}|${possible}`] = shape;
             walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`);
           }
@@ -871,9 +920,14 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       if (types.length) host.readsKeys(each);
     }
     if (!types.length) {
+      // `{ id: todo.id }`: the key of query data at hand, whose object can be passed; `{ id }` alone names no type.
+      const fromData = each.kind === k.ObjectLiteralExpression && (each as Ast.ObjectLiteralExpression).properties.some((property) => {
+        const value = property.kind === k.PropertyAssignment ? host.skipOuter((property as Ast.PropertyAssignment).initializer) : undefined;
+        return value?.kind === k.PropertyAccessExpression && host.carried(host.typeAt((value as Ast.PropertyAccessExpression).expression)).length > 0;
+      });
       host.report(codes.removeTarget, item,
         `Cannot tell which object "${host.text(item)}" removed by ${where} is: pass an object read from query data, or write ` +
-        "its type and key fields, { __typename: 'Comment', id: comment.id }.", 'object');
+        "its type and key fields, { __typename: 'Comment', id: comment.id }.", fromData ? 'object' : 'typename-and-id');
       continue;
     }
     const keyless = types.filter((type) => !keyed(host, entities, type));
@@ -903,6 +957,21 @@ function connectionOf(host: OptimisticHost, type: string): { edge: string | unde
   return named && isCompositeType(named) ? { edge: undefined, node: named.name } : undefined;
 }
 
+/**
+ * The interface or union a page's list of objects of several types is of (a feed of `search`
+ * results, `Todo | User`): the one whose members are those types, else the smallest that has
+ * them all. Undefined where none has them, or two as small do.
+ */
+function abstractOf(host: OptimisticHost, types: readonly string[]): string | undefined {
+  if (types.length < 2 || types.some((type) => !isObjectType(host.schema.schema.getType(type)))) return undefined;
+  const candidates = Object.values(host.schema.schema.getTypeMap())
+    .filter((type) => !type.name.startsWith('__') && host.schema.isAbstract(type.name))
+    .map((type) => ({ name: type.name, members: host.schema.possibleTypes(type.name) }))
+    .filter((candidate) => types.every((type) => candidate.members.includes(type)))
+    .sort((a, b) => a.members.length - b.members.length);
+  return candidates[0] && candidates[0].members.length !== candidates[1]?.members.length ? candidates[0].name : undefined;
+}
+
 const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
   'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
@@ -925,7 +994,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
   const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
-  const element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
+  const element = connection?.node ?? (carried.length === 1 ? carried[0] : abstractOf(host, carried));
   if (!element) {
     host.report(code, named,
       `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`, option === 'insert' ? 'derived' : 'feed');
@@ -1275,6 +1344,14 @@ function insertObject(
   // the item from what is written, so it is written in (the list's item type the runtime has).
   if (nested && !typename) host.edit(host.start(node) + 1, host.start(node) + 1, ` __typename: ${JSON.stringify(concrete)},`);
   const keys = host.keyFieldsOf(concrete);
+  if (!nested && !keys.length) {
+    // The runtime tells the object it shows from the one the server returns (and from the list's own) by its key.
+    host.report(codes.insertValue, node,
+      `${What} is a ${concrete}, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the ` +
+      `${concrete} the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes ` +
+      'when the mutation returns.', 'keyless');
+    return undefined;
+  }
   if (keys.length) entities[concrete] ??= { keys, fields: [] };
   const missing = keys.filter((key) => !written.has(key));
   let ok = true;

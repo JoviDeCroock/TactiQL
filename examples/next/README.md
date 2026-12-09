@@ -25,19 +25,18 @@ streamed `Suspense` boundary, and a search over a union. Read it after [todos](.
    (`__typename`, `id`, `status`) for `api.accept`.
 
 The definition's query: the page, the server components and the client component all read
-from it (the compiler sees every file the tsconfig includes, so the test that reads it is listed
-too):
+from it (a test that reads it adds nothing: what the app fetches is what the app reads):
 
 <!-- $ nogql print queries_todoByIdQuery -->
 ```graphql
 # queries_todoByIdQuery (query) in src/queries.ts
-# id: 8b5c3d648af633fcbca129fafcafdbd5fce242316555d49607a1577e403701e3
+# id: 7b7b0fbced44eff24bcc43b527e090a3a5b8e13ed3cefad989a67f2f8195e786
 # $id: ID! = $nogql_param
 # typenames: Todo, User
 # includes Author_todo from src/app/todos/[id]/Author.tsx (Author)
+# includes Avatar_user from src/app/todos/[id]/Avatar.tsx (Avatar)
 # merges LiveStatus_todoById from src/app/todos/[id]/LiveStatus.tsx (LiveStatus, what it reads from the definition todoById) into queries_todoByIdQuery
 # includes TodoCard_todo from src/app/todos/[id]/TodoCard.tsx (TodoCard)
-# merges fixture_const_todoById from test/fixture-const.test.tsx ((anonymous), what it reads from the definition todoById) into queries_todoByIdQuery
 # merges todos_id_page_TodoPage_todoById from src/app/todos/[id]/page.tsx (TodoPage, what it reads from the definition todoById) into queries_todoByIdQuery
 query queries_todoByIdQuery($id: ID!) {
   todo_ddac779b: todo(id: $id) {
@@ -59,8 +58,28 @@ fragment Author_todo on Todo {
   id  # key
 }
 
+fragment Avatar_user_270c994c on User {
+  __typename
+  avatar_aef36af9: avatar(size: 24)
+  id  # key
+  name
+}
+
+fragment Avatar_user_b4b21394 on User {
+  __typename
+  avatar_8958ccf1: avatar(size: 64)
+  id  # key
+  name
+}
+
 fragment TodoCard_todo on Todo {
   __typename
+  author {
+    __typename
+    id  # key
+    ...Avatar_user_270c994c
+    ...Avatar_user_b4b21394
+  }
   id  # key
   text
   ...Author_todo

@@ -88,7 +88,11 @@ export interface OptimisticShape {
 /** What the compiler lists per typename for patching results: key fields, and the fields a result's object patches. */
 export type EntityFields = Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
 
-/** What a query selects under a nullable object field, by response key: 0 for a leaf or a list, the shape below for an object. */
+/**
+ * What a query selects under a nullable object field, by response key: 0 for a leaf or a list, the shape below for an object.
+ * A field of an interface or union in the shape of a list's items has a shape per member, by `|` and its typename
+ * (`related: { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { ... } }`).
+ */
 export interface NullableShape {
   readonly [key: string]: 0 | NullableShape;
 }
@@ -772,9 +776,9 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
  * another such object points at it; one holding an object without key fields, or a list
  * of objects, is not patched (only the objects inside it are).
  */
-function collectResult(data: unknown, fields: EntityFields, out: Map<string, Entity>): string | undefined {
+function collectResult(data: unknown, fields: EntityFields, out: Map<string, Entity>, direct?: Set<string>): string | undefined {
   if (Array.isArray(data)) {
-    for (const item of data) collectResult(item, fields, out);
+    for (const item of data) collectResult(item, fields, out, direct);
     return undefined;
   }
   if (!isObject(data)) return undefined;
@@ -783,6 +787,7 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
   const values = type?.keys.map((name) => data[name]);
   const keyed = !!type?.keys.length && !values!.some((value) => value === undefined || value === null);
   const key = keyed ? entityKey(typename as string, values!) : undefined;
+  if (key !== undefined) direct?.add(key);
   let entity = key === undefined ? undefined : out.get(key);
   if (key !== undefined && !entity) {
     entity = { typename: typename as string, keys: Object.fromEntries(type!.keys.map((name, index) => [name, values![index]])), fields: new Map() };
@@ -791,7 +796,9 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
   const patched = new Set(type?.fields);
   for (const [name, value] of Object.entries(data)) {
     if (name === '__typename') continue;
-    const child = collectResult(value, fields, out);
+    // Payload wrappers and lists lead to the objects returned by the mutation. A field
+    // below a keyed object leads to a relationship of that object instead.
+    const child = collectResult(value, fields, out, keyed ? undefined : direct);
     if (!entity || !patched.has(name) || type!.keys.includes(name)) continue;
     if (child !== undefined) entity.fields.set(name, new Ref(child));
     else if (value === null || !(isObject(value) || (Array.isArray(value) && value.some((item) => isObject(item) || Array.isArray(item))))) {
@@ -890,6 +897,19 @@ const entityOf = (object: Record<string, unknown>, typenames: ReadonlyMap<string
   const values = keys.map((name) => object[name]);
   return values.some((value) => value === undefined || value === null) ? undefined : entityKey(typename, values);
 };
+
+/** A query's shape of a field of an interface or union: one shape per member, by `|` and its typename. */
+function byMember(shape: Readonly<Record<string, unknown>>): boolean {
+  const keys = Object.keys(shape);
+  return keys.length > 0 && keys.every((key) => key.startsWith('|'));
+}
+
+/** The shape of the member `typename` where `shape` is one per member; `shape` itself otherwise. */
+function memberOf(shape: Readonly<Record<string, unknown>>, typename: string): Readonly<Record<string, unknown>> | undefined {
+  if (!byMember(shape)) return shape;
+  const member = shape[`|${typename}`];
+  return isObject(member) ? member : undefined;
+}
 
 /**
  * `data` with the merged overlays applied, sharing every part that does not change.
@@ -1104,7 +1124,18 @@ function apply(
       const alias = ALIAS.exec(name);
       return alias && alias[1]! in value ? value[alias[1]!] : undefined;
     };
-    const build = (value: Record<string, unknown>, template: Readonly<Record<string, unknown>>, where: string, type: string): Record<string, unknown> | undefined => {
+    /**
+     * The item built to `template` (another item of the list, or the query's shape of its items): `shape`
+     * is the query's shape at this level where there is one, which gives a field of an interface or union
+     * per member (`{ '|User': { ... } }`), for a value whose member is not the one the template has.
+     */
+    const build = (
+      value: Record<string, unknown>,
+      template: Readonly<Record<string, unknown>>,
+      where: string,
+      type: string,
+      shape: Readonly<Record<string, unknown>> | undefined,
+    ): Record<string, unknown> | undefined => {
       const out: Record<string, unknown> = {};
       for (const name of Object.keys(template)) {
         if (name === '__typename') {
@@ -1117,14 +1148,31 @@ function apply(
           return undefined;
         }
         const nested = template[name];
+        const shaped = shape?.[name];
         const child = at(where, name);
-        const form: Readonly<Record<string, unknown>> | undefined = isObject(nested) ? nested : nested === null ? shapes?.[child] : undefined;
-        if (given === null) out[name] = null;
-        else if (form) {
+        if (given === null) {
+          out[name] = null;
+          continue;
+        }
+        const member = isObject(given) && typeof given.__typename === 'string' ? given.__typename : '';
+        // The template's own object where it is of the value's member; otherwise the query's shape, for that member.
+        const same = isObject(nested) && !byMember(nested) && (typeof nested.__typename !== 'string' || !member || nested.__typename === member);
+        const general: Readonly<Record<string, unknown>> | undefined = same
+          ? undefined
+          : isObject(shaped) ? shaped : isObject(nested) ? nested : nested === null ? shapes?.[child] : undefined;
+        const form = same ? (nested as Readonly<Record<string, unknown>>) : general && memberOf(general, member);
+        if (general && !form) {
+          // A member the query's shape has nothing for.
+          missing ??= name;
+          return undefined;
+        }
+        if (form) {
           if (!isObject(given)) return undefined;
+          const typed = general && byMember(general);
+          const below = isObject(shaped) ? memberOf(shaped, member) : undefined;
           // Query data with another selection (the viewer, read elsewhere) is the same object where this data has it.
           const before = missing;
-          let built = build(given, form, child, typeof given.__typename === 'string' ? given.__typename : '');
+          let built = build(given, form, typed ? `${child}|${member}` : child, member, below);
           if (!built && (built = found(given, form))) missing = before;
           if (!built) return undefined;
           out[name] = built;
@@ -1134,8 +1182,9 @@ function apply(
           for (const item of given) {
             const itemType = isObject(item) && typeof item.__typename === 'string' ? item.__typename : '';
             const sample = Array.isArray(nested) ? nested.find((each) => isObject(each) && each.__typename === itemType) : undefined;
-            const itemForm = shapes?.[`${child}|${itemType}`] ?? shapes?.[child] ?? (isObject(sample) ? sample : undefined);
-            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType) : undefined;
+            const itemShape = shapes?.[`${child}|${itemType}`] ?? shapes?.[child];
+            const itemForm = itemShape ?? (isObject(sample) ? sample : undefined);
+            const built = isObject(item) && isObject(itemForm) ? build(item, itemForm, shapes?.[`${child}|${itemType}`] ? `${child}|${itemType}` : child, itemType, itemShape) : undefined;
             if (!built) {
               missing ??= name;
               return undefined;
@@ -1172,8 +1221,9 @@ function apply(
       ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
       : form;
     const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : path;
+    const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[path];
     let item: Record<string, unknown> | undefined;
-    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename);
+    if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename, itemShape);
     if (item && edges) {
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
@@ -1238,9 +1288,12 @@ function apply(
    * changes): what the query selects on the new type is not the former object's fields, so
    * the data keeps the former object until a request brings the new one.
    */
-  const build = (target: string, template: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
+  const build = (target: string, form: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
     const entity = merged.entities.get(target);
     if (!entity) return undefined;
+    // The query's shape of a link to an interface or union, where the data has null: the one of the entity's member.
+    const template = memberOf(form, entity.typename);
+    if (!template) return undefined;
     if (typeof template.__typename === 'string' && template.__typename !== entity.typename) return undefined;
     const fields = merged.fields.get(target);
     const out: Record<string, unknown> = {};
@@ -2365,13 +2418,15 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
 /** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
 function resultOf(artifact: OperationArtifact, data: unknown): Result | undefined {
   const fields = artifact.entities;
-  if (!fields) return undefined;
+  if (!fields || !isObject(data)) return undefined;
   const objects = new Map<string, Entity>();
-  collectResult(data, fields, objects);
+  const direct = new Set<string>();
+  for (const value of Object.values(data)) collectResult(value, fields, objects, direct);
   const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
   const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
   const result: Result = {
     objects,
+    direct,
     unkeyed,
     refOf: (value) => (value instanceof Ref ? value.entity : undefined),
     keyOf: (object) => entityOf(object, keyNames),

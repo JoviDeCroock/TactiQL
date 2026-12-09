@@ -21,8 +21,9 @@
  *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
- * object of the result that carries only its key fields says which object a field links to,
- * nothing about that object: it is never asked for by what it lacks.
+ * object reached through a nested link that carries only its key fields identifies the
+ * target. A mutation returning the object itself, through a list or an unkeyed payload,
+ * can change it.
  *
  * Anything this cannot tell (a view without the lists, a type the lists do not name) asks,
  * as before: the old rule is always the safe answer.
@@ -59,6 +60,8 @@ export interface Verdict {
 export interface Result {
   /** Its keyed objects, by entity key. */
   readonly objects: ReadonlyMap<string, ResultObject>;
+  /** First entity keys on each path through the mutation's payload fields and lists. */
+  readonly direct: ReadonlySet<string>;
   /** Its types without key fields (a payload wrapper, a connection). */
   readonly unkeyed: ReadonlySet<string>;
   /** The entity key a field value of a result object points at, if it is a link. */
@@ -74,17 +77,25 @@ export interface Result {
  */
 export const countsAsReturned = (_object: ResultObject): boolean => true;
 
-/** The object only says where a field links: the result carries nothing of it but its key. */
-const onlyLinked = (object: ResultObject): boolean => object.fields.size === 0;
+/** The result carries nothing of the object but its key fields. */
+const keyOnly = (object: ResultObject): boolean => object.fields.size === 0;
+
+/**
+ * The object only says where a field links: the result carries nothing of it but its key,
+ * and reaches it through a nested link. One the mutation returns directly (through a list
+ * or an unkeyed payload) with only its key can have changed (`Result.direct`).
+ */
+const onlyLinked = (result: Result, key: string, object: ResultObject): boolean => keyOnly(object) && !result.direct.has(key);
 
 /**
  * Whether the result only names objects of a type: each carries nothing but its key fields
- * (`setStatus { assignee { id } }`). A query asked for that alone says so in its rule
- * (`link to Member (Member only named by the result)`): the requests a rule where such links
- * do not count as returned would save (`countsAsReturned`), counted in the request log.
+ * and is reached through a nested link (`setStatus { assignee { id } }`). A query asked for
+ * that alone says so in its rule (`link to Member (Member only named by the result)`): the
+ * requests a rule where such links do not count as returned would save (`countsAsReturned`),
+ * counted in the request log.
  */
 const onlyNamed = (result: Result, type: string): boolean =>
-  [...result.objects.values()].every((object) => object.typename !== type || onlyLinked(object));
+  [...result.objects].every(([key, object]) => object.typename !== type || onlyLinked(result, key, object));
 
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
@@ -129,7 +140,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
     if (!isObject(value)) return;
     const key = result.keyOf(value);
     const object = key === undefined ? undefined : result.objects.get(key);
-    if (object && countsAsReturned(object) && !onlyLinked(object)) {
+    if (key !== undefined && object && countsAsReturned(object) && (object.fields.size > 0 || result.direct.has(key))) {
       held++;
       const rule = check(result, object, value, places);
       if (rule) verdict = { ask: true, rule };
@@ -259,7 +270,7 @@ export function decideChanged(
     const parent = insertion.parent;
     if (typeof parent !== 'string') continue;
     const object = result.objects.get(parent);
-    if ((!object || onlyLinked(object)) && findIn(data, (candidate) => result.keyOf(candidate) === parent)) {
+    if ((!object || keyOnly(object)) && findIn(data, (candidate) => result.keyOf(candidate) === parent)) {
       return { ask: true, rule: `inserts into ${listOf(insertion)}` };
     }
   }
@@ -306,7 +317,7 @@ function carried(result: Result, places: Places, data: unknown, insertion: Inser
   const names = Object.keys(shape).filter((name) => name !== '__typename');
   for (const key of after) {
     const object = result.objects.get(key);
-    if (!object || onlyLinked(object)) return undefined;
+    if (!object || keyOnly(object)) return undefined;
     const item = (shown.find((each) => isObject(each) && result.keyOf(each) === key) ?? shape) as Record<string, unknown>;
     for (const name of names) {
       if (name in object.keys) continue;
@@ -382,7 +393,9 @@ function stays(result: Result, places: Places, feed: FeedOf): Places | string {
     for (const [key, object] of result.objects) {
       if (object.typename !== type) continue;
       const label = `${type} ${Object.values(object.keys).join(' ')}`;
-      if (onlyLinked(object)) return `list of ${type} (${label} only named by the result)`;
+      if (onlyLinked(result, key, object)) return `list of ${type} (${label} only named by the result)`;
+      // Returned itself with only its key: it can have changed, and the result does not say how.
+      if (keyOnly(object)) return `list of ${type} (${label} is returned with only its key)`;
       const item = shown.get(key);
       if (!item) return `list of ${type} (${label} is not in the feed)`;
       for (const [name, value] of object.fields) {

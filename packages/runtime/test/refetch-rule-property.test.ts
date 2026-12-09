@@ -6,10 +6,8 @@
  * over the server's new state). Wherever it asks, the view shows no object without a field the
  * query selects there in the meantime. A fixed seed, so a failure is a case to replay.
  *
- * What the rule takes for granted, so the generated mutations do too: a mutation changes only
- * objects its result carries with fields. An object it names by its key only (`assignee { id }`)
- * or does not return at all keeps its values (see `countsAsReturned` and the brief's open
- * question on objects a result only names).
+ * A mutation may change the ticket it returns even when it carries only the ticket's ID.
+ * Members it references through key-only links (`assignee { id }`) or omits keep their values.
  */
 import { Client } from '@urql/core';
 import { expect, it } from 'vitest';
@@ -148,8 +146,6 @@ it('leaves a query alone only where the patch shows what a request would bring, 
     // Members the result names by key only, or not at all, keep their values.
     const kept = carried(returned, after);
     for (const id of MEMBERS) if (!kept.has(id)) after.members[id] = structuredClone(before.members[id]!);
-    // The ticket too, where the result names it by its key only.
-    if (!Object.keys(returned).length) Object.assign(after, { status: before.status, assignee: before.assignee });
     const document = `query Q { ticket(id: "t1") ${text(read)} }`;
     const query = {
       typenames: ['Member', 'Ticket'],

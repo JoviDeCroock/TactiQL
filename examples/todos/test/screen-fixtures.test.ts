@@ -9,7 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, loadConfig, screenFixtureOf } from '@nogql/compiler';
 import nogql from '@nogql/vite-plugin';
@@ -28,7 +28,8 @@ beforeAll(async () => {
   const compiler = await Compiler.create(await loadConfig(root));
   try {
     for (const file of compiler.sourceFiles()) {
-      if (file.includes('/nogql-') || /graphql(\.\w+)?\.ts$|entry-server|server\.ts|main\.tsx/.test(file)) continue;
+      const path = relative(root, file);
+      if (path.split(sep).some((part) => part.startsWith('nogql-')) || /graphql(\.\w+)?\.ts$|entry-server|server\.ts|main\.tsx/.test(path)) continue;
       const source = readFileSync(file, 'utf8');
       // Exported components: a capitalized function without parameters to pass in a test.
       for (const match of source.matchAll(/export function ([A-Z]\w*)\(\)/g)) {

@@ -22,9 +22,11 @@ public-API examples: this is where mutations are.
    [value between two literals](src/TodoItem.tsx#L23): each arm is checked alone, the one the
    call has shows. It reads the viewer from the context, so the viewer's `id` is in the query of
    the component that provides it.
-3. [`src/AllTodos.tsx`](src/AllTodos.tsx#L10-L36): a feed by cursor that
-   [polls](src/AllTodos.tsx#L14) every 30 seconds, asking for each loaded page again, and shows
-   [`feed.error`](src/AllTodos.tsx#L27) with "Load more" and "Refresh all" to ask again.
+3. [`src/AllTodos.tsx`](src/AllTodos.tsx#L13-L56): a feed by cursor that
+   [polls](src/AllTodos.tsx#L19) every 30 seconds, asking for each loaded page again, and shows
+   [`feed.error`](src/AllTodos.tsx#L43) with "Load more" and "Refresh all" to ask again. A todo
+   added there is the feed's first row at once ([`insert: { into: feed }`](src/AllTodos.tsx#L28)), and
+   one removed there leaves it at once ([`remove: { from: feed }`](src/AllTodos.tsx#L39)).
 
 The main screen's query, from the list, the row, the avatar and both context readers:
 
@@ -111,7 +113,9 @@ src/TodoItem.tsx:28:35: viewer?.id
 Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over
 them), [`Search`](src/Search.tsx) (a union narrowed on `__typename`, `keepPrevious`),
 [`TodoDetails`](src/TodoDetails.tsx) (a definition from [`details.ts`](src/details.ts) and a
-list that belongs to the author), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
+list that belongs to the author), [`TodoPage`](src/TodoPage.tsx) (a part that may come later:
+the comments are a query of their own under `<Suspense>`, preloaded together with the header by
+[`preloadTodoPage`](src/pageQueries.ts)), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
 rendered to HTML). [`nogql.config.ts`](nogql.config.ts) turns on persisted operations: a build
 writes `persisted-operations.json`, and the in-page server answers ids.
 
@@ -128,7 +132,10 @@ pnpm --filter nogql-example-todos test     # the screens on the fixture client
 - [`test/App.test.tsx`](test/App.test.tsx): `TodoList` and `AllTodos` on `mockClient()`, its
   fields functions over one list so a mutation changes what a refetch reads. "Mark all done"
   shows at once and the list is asked again after it; the toggle shows its arm; a poll tick asks
-  for both loaded pages again (`refetch: poll`).
+  for both loaded pages again (`refetch: poll`); a todo added to the feed is its first row and one
+  removed leaves it, each while its mutation runs.
+- [`test/TodoPage.test.tsx`](test/TodoPage.test.tsx): both requests of `TodoPage` go out together;
+  the header shows while the comments are still on their way (`nogql agents later-parts`).
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, rendered on the
   server and used in happy-dom, with and without persisted operations.
 - [`test/fixtures.test.ts`](test/fixtures.test.ts) and

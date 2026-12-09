@@ -93,28 +93,12 @@ export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 /** The field an entry of `reads` names. */
 export const fieldOfEntry = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)![0];
 
-/**
- * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
- * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
- */
-export function queryPlaces(
-  schema: SchemaModel,
-  document: string,
-  keyFieldsOf: (type: string) => readonly string[],
-  refetch: Readonly<Record<string, string>> = {},
-): QueryPlaces {
-  const open = new Map<string, OpenPlace>();
-  const reads = new Map<string, Set<string>>();
-  const links = new Map<string, Map<string, string[]>>();
+/** Resolve the operation's fields, including named and inline fragments, for each concrete type. */
+function selectionsOf(schema: SchemaModel, document: string) {
   const parsed = parse(document, { noLocation: true });
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
   const operation = parsed.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
-  const root = schema.schema.getQueryType();
-  if (!operation || operation.operation !== 'query' || !root) return { open, reads, links };
-
-  const keyed = (type: string) => keyFieldsOf(type).length > 0;
-  const concrete = (type: string): string[] => (schema.isAbstract(type) ? [...schema.possibleTypes(type)] : [type]);
   /** Whether selections under this type condition apply to an object of `type`. */
   const applies = (condition: string | undefined, type: string) => condition === undefined || condition === type || schema.possibleTypes(condition).includes(type);
 
@@ -140,6 +124,47 @@ export function queryPlaces(
     return fields;
   };
 
+  return { operation, collect };
+}
+
+/** The first keyed objects on selected paths through a mutation's unkeyed payloads and lists. */
+export function mutationResultTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  const { operation, collect } = selectionsOf(schema, document);
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return [];
+  const types = new Set<string>();
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[]) => {
+    for (const nodes of collect(sets, owner).values()) {
+      const field = schema.field(owner, nodes[0]!.name.value);
+      if (!field) continue;
+      for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
+        if (entities[type]?.keys.length) types.add(type);
+        else visit(type, nodes.map((node) => node.selectionSet));
+      }
+    }
+  };
+  visit(schema.mutationType, [operation.selectionSet]);
+  return sorted(types);
+}
+
+/**
+ * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
+ * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
+ */
+export function queryPlaces(
+  schema: SchemaModel,
+  document: string,
+  keyFieldsOf: (type: string) => readonly string[],
+  refetch: Readonly<Record<string, string>> = {},
+): QueryPlaces {
+  const open = new Map<string, OpenPlace>();
+  const reads = new Map<string, Set<string>>();
+  const links = new Map<string, Map<string, string[]>>();
+  const { operation, collect } = selectionsOf(schema, document);
+  const root = schema.schema.getQueryType();
+  if (!operation || operation.operation !== 'query' || !root) return { open, reads, links };
+
+  const keyed = (type: string) => keyFieldsOf(type).length > 0;
+  const concrete = (type: string): string[] => (schema.isAbstract(type) ? [...schema.possibleTypes(type)] : [type]);
   /**
    * Whether a root field names the object of `type` by the query's own arguments: it
    * returns one object and takes the type's key fields and nothing else (an argument named
@@ -316,9 +341,6 @@ export type ResultEntities = Readonly<Record<string, { readonly keys: readonly s
  */
 export const countsAsReturned = (_type: string, _entity: ResultEntities[string]): boolean => true;
 
-/** Only a link: the result's object of this type carries nothing but its key fields. */
-export const onlyLinked = (entity: ResultEntities[string]): boolean => entity.fields.length === 0;
-
 /** `Ticket` → `the ticket`, for the line `asked again when it holds the ticket`. */
 const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
 
@@ -332,7 +354,10 @@ export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
   queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined }[],
+  directResultTypes: readonly string[] = [],
 ): AfterMutation[] {
+  const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
+    !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
   if (!returned.length) return [];
@@ -358,8 +383,8 @@ export function afterMutation(
       }
       if (open) continue;
       const read = places.reads.get(type);
-      // Held anchored; a result's object with only its key fields is a link, not a statement about it.
-      if (!read || onlyLinked(entity)) continue;
+      // A nested key-only link identifies its target. A directly returned object can have changed.
+      if (!read || onlyLinked(type, entity)) continue;
       const when = `when it holds ${theObject(type)}`;
       for (const entry of sorted(read)) {
         if (unpatched(entry) || !entity.fields.includes(fieldOfEntry(entry))) why.push({ rule: `reads ${type}.${entry}`, when, type });
@@ -367,7 +392,7 @@ export function afterMutation(
     }
     if (!why.length) {
       // A link the result moves to an object it has only the key of shows nothing of that object.
-      const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(entity) ? [] : [...(places.links.get(type) ?? [])]
+      const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(type, entity) ? [] : [...(places.links.get(type) ?? [])]
         .filter(([field, targets]) => entity.fields.includes(field) && targets.some((target) => {
           const read = places.reads.get(target);
           return !!read?.size && (!entities?.[target] || [...read].some((entry) => unpatched(entry) || !entities[target]!.fields.includes(fieldOfEntry(entry))));
@@ -377,8 +402,8 @@ export function afterMutation(
       continue;
     }
     const linked = [...new Set(why.map((each) => each.type))];
-    const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(entities[type]));
-    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities) });
+    const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
+    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities, onlyLinked) });
   }
   return out;
 }
@@ -387,20 +412,26 @@ export function afterMutation(
  * A feed's pages asked again for their list alone (see `stays` in the runtime's rule): the
  * fields of the result's items its `stableUnder` would have to name, or those it is paged by.
  */
-function feedOf(pagedBy: readonly string[] | undefined, why: readonly { readonly rule: string; readonly type: string }[], entities: ResultEntities | undefined): Pick<AfterMutation, 'feed'> {
+function feedOf(
+  pagedBy: readonly string[] | undefined,
+  why: readonly { readonly rule: string; readonly type: string }[],
+  entities: ResultEntities | undefined,
+  onlyLinked: (type: string, entity: ResultEntities[string]) => boolean,
+): Pick<AfterMutation, 'feed'> {
   if (!pagedBy) return {};
   const items = new Set(why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type));
   // A link from its items alone, to an object the result only names: held as an anchored one once the items stay.
   const fromItems = (reason: { readonly rule: string; readonly type: string }) => {
     const from = reason.rule.startsWith(`link to ${reason.type} from `) ? reason.rule.slice(`link to ${reason.type} from `.length) : undefined;
     const entity = entities?.[reason.type];
-    return !!from && items.has(from) && (!entity || onlyLinked(entity));
+    return !!from && items.has(from) && (!entity || onlyLinked(reason.type, entity));
   };
   if (!items.size || !why.every((reason) => items.has(reason.type) || fromItems(reason))) return {};
   const fields = new Set<string>();
   for (const type of items) {
     const entity = entities?.[type];
-    if (!entity || onlyLinked(entity)) return {};
+    // An item the result carries only the key of (named, or returned with only its key) is asked as before.
+    if (!entity || entity.fields.every((name) => entity.keys.includes(name))) return {};
     for (const field of entity.fields) if (!entity.keys.includes(field)) fields.add(field);
   }
   const paged = sorted([...fields].filter((field) => pagedBy.includes(field)));

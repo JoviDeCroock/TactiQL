@@ -6,7 +6,7 @@
  * click sends, and why.
  */
 import { Provider } from '@nogql/runtime/react';
-import { lineOf, mock, networkError, requestLog } from '@nogql/runtime/testing';
+import { mock, networkError, requestLog } from '@nogql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { prerender } from 'react-dom/static';
@@ -58,7 +58,7 @@ it('logs what a click sends, and why, on the mock client', async () => {
   const log = requestLog(client);
   const container = await mount(<Provider value={client}><Suspense fallback="loading"><LiveStatus id="t1" /></Suspense></Provider>);
   // What reached the mock client: an entry is an operation started (a suspended render starts it again), not a request.
-  const sent = () => log.filter((entry) => entry.outcome === 'network').map(lineOf);
+  const sent = () => log.sent;
   expect(sent()).toEqual(['query queries_todoByIdQuery (mount)']);
   log.clear();
   await act(async () => (container.querySelector('#toggle') as HTMLButtonElement).click());

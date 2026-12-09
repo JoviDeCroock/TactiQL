@@ -34,12 +34,16 @@ describe('diagnostics', () => {
     const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
     expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
     expect(note!.message).toContain('Its arguments are optional, but it can be null');
-    expect(note!.help).toContain('user.avatar({ size: 64 })');
+    // The recipe for this cause: call it with none.
+    expect(note!.recipe).toBe('call-with-none');
+    expect(note!.help).toContain('+ todo.note()');
     const source = readFileSync(file('uncalled.ts'), 'utf8');
     const [edit] = note!.fix!.edits;
     expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
-    expect(avatar).toMatchObject({ code: 'NOGQL1002' });
+    expect(avatar).toMatchObject({ code: 'NOGQL1002', recipe: 'pass-arguments' });
+    expect(avatar!.message).toContain('avatar({ size: <Int!> })');
+    expect(avatar!.help).toContain('user.avatar({ size: 64 })');
     expect(avatar!.fix).toBeUndefined();
   });
 
@@ -47,17 +51,29 @@ describe('diagnostics', () => {
     const diagnostics = compiler.transform(file('argErrors.tsx'))!.diagnostics;
     const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL2005')!;
     expect(conflict.related).toEqual([
-      expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
+      expect.objectContaining({ line: 18, column: 34, message: 'first site of ArgItem, with comments: 1' }),
     ]);
-    // The help is about this code, not the registry's generic example.
+    // The help is about this code, not the registry's generic example: the field the child
+    // reads with the argument, read in the parent at each place, keeps both values.
+    expect(conflict.message).toContain('and ArgItem reads comments({ first: comments }) with them');
+    expect(conflict.recipe).toBe('read-in-parent');
     expect(conflict.help).toMatchInlineSnapshot(`
       "Read comments where both are rendered, once for each, and pass the value as a prop instead of the object (the child can still take the object for its other fields):
         argErrors.tsx:18:34  todo.comments({ first: 1 })
         argErrors.tsx:18:67  todo.comments({ first: 2 })
-      Or pass ArgItem_todo the same "comments" in both places:
+      Or pass ArgItem the same "comments" in both places:
         argErrors.tsx:18:34  comments: 1
         argErrors.tsx:18:67  comments: 2
-      Or render one of them from a component that starts its own query."
+      Or render one of them from a component that starts its own query.
+      Render the component by name in JSX, where the compiler can pass it keys of its own:
+        - export function Profile() {
+        -   const viewer = startQuery().viewer;
+        -   return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;
+        - }
+        + export function Profile() {
+        +   const viewer = startQuery().viewer;
+        +   return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;
+        + }"
     `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
     expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });
@@ -341,7 +357,7 @@ export function Shared({ id }: { id: string }) {
     } finally {
       compiler.close();
     }
-  }, 60_000);
+  });
 });
 
 describe('README', () => {

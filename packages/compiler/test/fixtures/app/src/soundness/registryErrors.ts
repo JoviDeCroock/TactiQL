@@ -17,10 +17,6 @@ const cells = {
   author: (todo: Todo) => todo.author?.name,
 };
 
-function pick(key: keyof typeof cells) {
-  return cells[key];
-}
-
 function each(list: readonly Column[], visit: (column: Column) => void) {
   for (const column of list) visit(column);
 }
@@ -38,10 +34,6 @@ export function Applied() {
 export function Bound() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   return columns.map((column) => column.cell.bind(undefined)(todo));
-}
-
-export function Returned(key: keyof typeof cells) {
-  return pick(key)(startQuery().todos({ limit: 1 })[0]!);
 }
 
 export function InMap() {

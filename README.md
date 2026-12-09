@@ -46,11 +46,28 @@ fragment TodoItem_todo on Todo {
 
 ## Setup
 
+To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
+`pnpm build`, then `pnpm --filter nogql-example-todos dev`.
+
+To use NoGQL in an existing React and Vite app, install the packages from a checkout.
+The `@nogql` packages are currently distributed from source. From the app directory,
+with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+
 ```sh
-npm install @nogql/runtime urql @urql/core graphql
-npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript
-npx nogql init            # writes nogql.config.ts for your schema.graphql, generates src/graphql.ts
+git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+npx nogql init
 ```
+
+Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
+`npm ci` works from a fresh clone. `nogql init` writes `nogql.config.ts` and generates
+`src/graphql.ts` from the schema.
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
 `pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
@@ -104,6 +121,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
+| `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](#what-a-test-reads); `[]` turns that off |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -196,7 +214,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | --- | --- | --- |
 | Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
 | Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
-| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().rebuild()` | transformed modules between builds | The files an output depends on are watch files, and so are the project's directories: a module created there, even one the bundle does not import, recompiles the definitions and providers it reads |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
@@ -224,7 +242,8 @@ then follows every read:
    that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
    (`{ name: string }`) takes schema data or plain objects and selects exactly the
-   fields its type names, where the data is passed.
+   fields its type names, where the data is passed, also where the call may run it among others
+   (an implementation of an interface method, a registry's cell, a callback; a type parameter by its constraint).
 3. **Fields with arguments are methods with an object literal**: `todo.comments({ first: 2 })`,
    or a value whose type has only the field's arguments as properties (`query.repository(repo)`
    with `repo: { owner: string; name: string }`, the required ones not optional), read member by member;
@@ -610,6 +629,14 @@ query ViewerProviderQuery { viewer { id name } }
   function written in place or named (a declaration, a `const`, `useCallback`, `useMemo`, an
   import, `a ? f : g`); a function the compiler cannot find the code of (a prop, what a call
   returns) is NOGQL1139: write it in place, or read with `useContext(Ctx)`.
+- **A feed** (what `startPages()` returns) is followed the same way, as the value
+  (`createContext<Feed | null>(null)`, `<FeedContext value={feed}>`) or a member of it
+  (`{ feed, filter }`, also in `useMemo`), read with `useContext(FeedContext)!` or through a
+  hook of the project that returns that: what a reader reads of the items of `feed.pages`
+  joins the pages operation of each provider's feed (and the parent's query, for a feed
+  under an object), `hasMore`, `loading`, `error`, `loadMore()` and `refetch(feed)` select
+  nothing, and `insert: { into: feed }` in a reader is checked against what the readers of
+  every provider's feed read.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
 ```tsx error NOGQL1139
@@ -887,7 +914,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 
 - **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
 - **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (NOGQL1085), since the read would select nothing.
-- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
+- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`). A project helper such as `cell<T, K extends keyof T>(row: T, key: K)` that reads `row[key]` can take the name from its caller. For example, `cell(todo, 'done')` selects `done`. This works for scalar fields without arguments. For a field with arguments or nested data, read the values where their types are known and pass those values to the helper.
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names. A copy passed to a function that takes the whole object (`done({ ...todo, text: 'x' })`) selects what it reads on `todo`; a copy that also holds other schema data (`{ ...first, author: second.author }`) is NOGQL1007: pass the data itself, and the rest as a parameter of its own.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
@@ -896,8 +923,9 @@ Schema data can move through your code; the compiler follows it back to the quer
 - **Live queries:** what any module reads from `export const todo = api.live(definition, arg)` (its `data` signal, in components, effects, `computed()`, through props of the data or its signal) is added to the definition's operation (see [Queries as signals](#queries-as-signals)).
 - **Built-ins that box data again:** `Object.entries`, `Object.values`, `Object.fromEntries`, `structuredClone`, `new Map(...)` and `.get()`, a `new Set(...)` (iterated, spread, `.values()`, `Array.from`), `Object.groupBy` and `Map.groupBy` hand on the data they are given, also inside objects the code makes, at any depth (`Object.entries({ a: { todo } })`, `structuredClone({ list: todos })`, `new Map(todos.map((todo) => [todo.id, { todo }]))`, `Map.groupBy(todos.map((todo) => ({ todo })), (box) => box.todo.author)`), so reads of what they return select on it. So do callbacks that make boxes: `Array.from(todos, (todo) => ({ todo }))`, `todos.flatMap((todo) => [{ todo }])`, and a `reduce` that starts from `[]` or from an object holding data (`todos.reduce((list, todo) => [...list, todo], [] as Todo[])`, `list.concat(todo.author)`), and `let list = []; list = list.concat(todos)`. A generic function of the project that only hands its parameter to one of them (`function uniq<T>(items: T[]) { return new Set(items); }`) is followed per call, like any other. A list field with optional arguments read as a plain property (`query.todos`) is data wherever it is handed, not a function.
 - **Lists and collections the code fills:** a `[]`, `{}`, `new Map()`, `new Set()`, `new WeakMap()` or `m.get(key) ?? []` in a binding, filled with `push`, `unshift`, `splice`, `set` (keys and values) or `add`, or by index (`list[i] = todo`, `byId[todo.id] = todo`), selects on what is put in when it is read: taken apart (`const [first, ...rest] = list`), iterated, or returned, also in an object (`return { open, done }` of a hook). Puts through a `const` that names it again (`const out = list; out.push(todo)`), either branch of a conditional (`(todo.done ? done : open).push(todo)`), a list in an object made there (`acc.open.push(todo)` on `{ open: [], done: [] }`), a list of objects (`rows.push({ todo })`), and the lists of a `Map` or record filled by key count too: `m.set(key, [...(m.get(key) ?? []), todo])`, `rec[key] = [...(rec[key] ?? []), todo]`, `(rec[key] ??= []).push(todo)`, `if (!m.has(key)) m.set(key, []); m.get(key)!.push(todo)`, `const list = rec[key] ?? (rec[key] = []); list.push(todo)`, a list in a `const` object returned by a hook (`const lists = { open, done }`), and the accumulator of a `reduce` that starts from `{}` or `[]` (`(acc, todo) => { acc[todo.id] = todo; return acc; }`). Read back with `for…of`, `for…in`, `m.get(id)`, `m.values()`, `Object.values`/`entries` or `Array.from(m, …)`. A list taken out of it and filled is one of its lists, whatever reads them reads what goes in: by key (`const list = m.get(key); if (list) list.push(todo)`, `rec.own.push(todo)`), by iteration (`for (const list of m.values())`, `for (const [key, list] of m)`, `Object.entries(rec)`), in a callback written there (`m.forEach((list) => list.push(todo))`), in a Map of Maps (`m.get(a)!.get(b)!.push(todo)`), or by a function of the module that puts in only what it is given (`addTo(m, key, todo)`). Handed to a function of another module, a function named where its lists are handed out (`m.forEach(fill)`), a function that puts in what it is not given, or kept somewhere else (an object, a closure, a prop, another list), which could put more in, before or after it is filled, it cannot be traced: NOGQL1001 says where it went and what to write. So does a list in a class field or at module level, which keeps data across renders: make it in the function that reads it.
-- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when no module of the project adds to it, changes its items or keeps it under a second name (NOGQL1055 names the place that does; a module that loads it with `import()` or `require()` counts as one that changes it). The same holds for an object of functions (`cells.text = other` where it is imported, `Object.assign(cells, ...)`, `cells[key] = other`, through a re-export or `import * as`). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (NOGQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is NOGQL1001).
-- **Methods:** a method called with schema data (`base.render(todo)`, `this.draw(todo)`, `pickRenderer(kind).render(todo)`) selects what the method of every class or object of the project the receiver may be reads: the one its own class declares, an override in a subclass in any module, a class or object literal implementing an interface, each implementation of an abstract method. On an instance the compiler follows to where it is made (`new Circle()`, a `const` holding one, what a function of the project returns), that one; on a parameter of a class type, which a caller out of sight may fill, every class and object of the project of that type, matched as TypeScript matches types, by shape (a class whose methods have the same signatures counts too). An abstract or interface method nothing of the project implements is an error (NOGQL1007). The same holds for guards and writes: an override that runs a function out of sight widens the guards around the call, and one that writes what an argument was computed from is NOGQL1004.
+- **Callbacks held in the items of a list:** column definitions (`<Table rows={todos} columns={[{ cell: (todo) => todo.text }]} />`) select what each `cell` reads where the table calls it, written inline or in a `const` the module does not change, also one passed to several tables. A list of another module the code calls the cells of itself (`todoColumns.map((column) => column.cell(todo))`, below) is followed too, when every use of it, and of what is taken from it, in every module of the project is a read: a member read or called, an array method that does not change it (whose callbacks and result are followed in turn), `for…of`, a `const` for it or an item, a copy (`{ ...column }`), a library function, or a function or component of the project that only reads it. Anything else (an assignment through an item however it is reached, `push` however it is called, a `let` for it, a `return` of it) is NOGQL1055 naming the place (a module that loads it with `import()` or `require()` counts as one that changes it). The same holds for an object of functions (`cells.text = other` where it is imported, `Object.assign(cells, ...)`, `cells[key] = other`, through a re-export or `import * as`). Another module's list handed to a generic table (`table(todos, todoColumns)`) is followed the same way: what its cells read is selected on the rows passed with it. A list from out of sight whose items hold such callbacks, an object holding one that comes from state or `any`, or a list some module adds to, is an error (NOGQL1055). Whether a generic type of the project holds data is read off its structure: `Column<Todo>` with `cell: (row: Row) => ReactNode` takes a todo and holds none, while `{ value: Row }` or `get(): Row` holds one (a method of a generic interface returns what the object was made with: reading through it is NOGQL1001).
+- **Methods:** a method called with schema data (`base.render(todo)`, `this.draw(todo)`, `pickRenderer(kind).render(todo)`) selects what the method of every class or object of the project the receiver may be reads: the one its own class declares, an override in a subclass in any module, a class or object literal implementing an interface, each implementation of an abstract method. On an instance the compiler follows to where it is made (`new Circle()`, a `const` holding one, what a function of the project returns, `Object.assign(r, { render })`), that one; on anything else (a parameter of a class type, which a caller out of sight may fill; a factory or singleton of another module, a `let`, a field, a hook's value, `map.get(key)`), every class and object of the project of that type, matched as TypeScript matches types, by shape (a class whose methods have the same signatures counts too); a class only test modules (the config's [`tests`](#what-a-test-reads): `*.test.ts`, `*.spec.ts`, `__tests__/`, ...) make counts only for calls in test modules. What such a call returns is what any of them may return. Static methods (`F.format(todo)` with `F: typeof Format`, `this.format(todo)` in an inherited static method), the class a mixin returns and class expressions (`const Done = class extends Base {}`) count as any class does; their methods' fragments are named after the `const` or the mixin that holds the class. Arrow-function fields (`render = (todo: Todo) => ...`, also `static`), `#private` methods and methods named by a symbol (`[render](todo)`) count as methods. A class that keeps what its constructor is given in a field to use later (`new Table(columns).render(todos)`, `new TodoView(todo).title`) is an error saying to hand the data and the functions to one call (`render(rows, columns)`, `title(todo)`). An abstract or interface method nothing of the project implements is an error (NOGQL1007). The same holds for guards and writes: an override that runs a function out of sight widens the guards around the call, also where a function of the project makes the call (`this.each(f)` in a template method, a helper on a shared instance), and one that writes what an argument was computed from is NOGQL1004.
+- **Components picked at run time:** `<Widget todo={todo} />` with `Widget` a `const` or `let` picked by a conditional, an object or list of the project (`widgets[kind]`), a prop, a function of the project that returns one or returns what it is given (`passOn(DoneWidget)`, also of another module), or `memo()`/`forwardRef()` of one selects what every component it may be reads. A tag the compiler cannot follow to the components of the project (`lazy(() => import('./Item'))`, a computed destructuring) is NOGQL1055, naming it.
 - **Named render functions** (`todos.map(renderRow)`, `const renderRow = (todo) => ...`) are followed like ones written in place, fragment arguments included.
 - **Plain data next to schema data:** `<FilterChoices {...view} />` with a plain object, a query root or a feed in a hook's dependency list (`useMemo(..., [todos])`), and fixtures in tests (see [Testing](#testing)) select nothing.
 - **Data handed to code out of sight** (a declared function without a body, a component held in a variable) is checked against the type it declares: a loosely typed place (`unknown`, a type parameter) selects nothing, a structural type selects the fields it names, and a schema type is an error (NOGQL1007), since whatever that code reads would not be fetched.
@@ -969,7 +997,7 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 
 - **A guard any write may change is widened.** A condition that would become `@include` is not trusted when anything between the start and the read may write what it tests (a property of the same name, on an object the compiler cannot prove is another, including a list's `length` for an element test): the field is fetched whatever the condition is, so it is never missing. The rule for calls: **a call widens the guards around it when it runs, or is handed, a function whose code is not in the project — or a value that could hold one.** So `items.forEach(f)`, `new Promise(f)`, `useMemo(f, [])`, `useState(f)`, `JSON.parse(text, f)` or a library's `ext.iter(f)` widen when `f` comes from a prop, a parameter, a `let` or object property something reassigns (an object's, in any module, or through `import()`), or anything else whose code the compiler cannot follow to every function it may be, while the same calls with a callback written there or a project function by name do not. A value that could hold one counts the same: an object or list handed to a library (`lib.each({ onItem: f })`, `lib.all([g, f])`, `new Lib({ render: f })`), an instance of a project class whose method runs one (`lib.adopt(new Runner(f))`), and a getter or setter `Object.defineProperty` puts on an object (`{ get: f }`), wherever its properties are read after. So does a call the compiler cannot see into (a bound function, one held in a prop or made by another call, `f.call()` of one, `new` of a class held in a variable or only declared, a tagged template, a `for...of`, a spread, array destructuring, `yield*` or a built-in that iterates (`Array.from`, `new Set`, `new Map`, `Promise.all`, `Object.fromEntries`) of an iterator made elsewhere, such as a generator, a getter or setter that makes one; code the language runs for an object it converts to a primitive, `+v`, `` `${v}` ``, `v == 1`, `v + ''`, `v < 1`, `o[v]`, `String(v)`, `JSON.stringify(v)`, unless `v` is a primitive by type, a literal written there, or an object of a type the language declares such as a `Date`; `await` of a thenable that is no `Promise`; `instanceof` of a class with a static `Symbol.hasInstance` or one held in a variable; a decorator, a `using` declaration), and a project function or constructor that makes one, however deep (a helper that runs the callback it is given, unless the callback is one the compiler sees), unless the condition reads only locals that never left the function: an object literal never handed on, with every object on the way to what is read made in it too (`local.settings.on` with `local = { settings }` counts as `settings`) and no getter; and a library function handed what the condition reads, at that place or in a project function it calls (a helper that hands its parameter to a library widens where it is passed what the condition reads, not where it is passed another object). Calling a hook, a built-in of the language or a project function that calls nothing out of sight does not widen when it is handed no such function (nor a hook or built-in that keeps the function for later, `useEffect`, `useCallback`, `setTimeout`, `then`, `list.push(f)`), nor a project constructor that runs a callback written there, nor rendering JSX: a component runs after the render that made the element, and a handler or an effect after that, whether it writes what the condition reads or calls. That costs a little over-fetching and is never an error.
 - **A signal written after rendering starts the query again.** Setting a signal's `.value` (`@preact/signals`) in a function handed to an event handler, an effect or `useCallback` is not a write between the start and the read: it re-renders, and the query starts again with the new value. Any other write of a signal counts like the writes above.
-- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to (NOGQL1137); the development check catches the rest at the read, naming the context.
+- **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to, or a method an interface call may run (NOGQL1137); the development check catches the rest at the read, naming the context.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
 
@@ -1357,8 +1385,9 @@ export function TodoLines({ limit }: { limit: number }) {
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
-  the one inserting); where it cannot be (kept in a context, a prop of a component nothing
-  in the project renders), the insert is not checked and NOGQL1276 says so.
+  the one inserting), a context it is provided through (to every provider); where it cannot
+  be (kept in a store, a context no component of the project provides, a prop of a component
+  nothing in the project renders), the insert is not checked and NOGQL1276 says so.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
   query or feed of the project that shows that list: a field left out is NOGQL1129 naming
@@ -1428,7 +1457,8 @@ updates them.
   | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
-  | is asked only for an object the result names by key | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
+  | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
@@ -1768,7 +1798,11 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   call or the client's default (`new Client({ requestPolicy })`) says so: data urql's
   `ssrExchange` restored is not fetched again. Its next request (new variables, a remount,
   a `refetch`) follows the policy. Without server rendering the cache is empty at that
-  point, so the query is sent once.
+  point, so the query is sent once. With `staleWhileRevalidate`, restored data is asked
+  again once per key, for the first reader that subscribes (a component, a live query, a
+  `watch`; also when a render that suspended started over), never for two readers:
+  `stale`, `restored` in the request log. What `<Hydrate>` sent is that request's own
+  answer and is not asked again.
 - **Without a cache exchange** (`exchanges: [fetchExchange]`, or `[ssrExchange, fetchExchange]`),
   urql sends a request each time something subscribes to one. A `'cache-first'` call site
   then holds what its own request brought instead of letting urql's hook subscribe again:
@@ -2196,6 +2230,106 @@ export async function firstAdded(client: Client): Promise<string> {
   that read different fields are two queries). A component's own `startQuery()` that
   repeats a definition is not detected, so run the definition there instead.
 
+## A part that may come later
+
+There is no `@defer`. The part that may come later is a component with its own query, both
+preloaded together; a list that arrives in pieces is a feed ([Pagination](#pagination)).
+
+The header and the comments below are two definitions. One function preloads both, so both
+requests go out at once, before anything renders (on hover, on navigation, in a router's
+loader). The header shows when its answer is in; the comments, a component with its own query
+under `<Suspense>`, show their fallback until theirs is. Without the preload the comments'
+request would start only once the header rendered. A slow field slows only its own part: keep it
+out of the fast part's definition. In server components it is two `api.fetch` calls, the slow
+one awaited in a server component inside `<Suspense>`, which streams in later.
+
+```tsx
+// src/pageQueries.ts
+import { defineQuery, type Api } from './graphql';
+
+/** The part shown at once: the todo's text. */
+export const todoHeader = defineQuery((query, id: string) => query.todo({ id }));
+/** The part that may come later: its comments, a query of its own. */
+export const todoComments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null);
+
+/** Starts both requests together, before anything renders: on hover, on navigation, in a router's loader. */
+export function preloadTodoPage(api: Api, id: string) {
+  void api.preload(todoHeader, id);
+  void api.preload(todoComments, id);
+}
+
+// src/TodoPage.tsx
+import { Suspense } from 'react';
+import { startQuery } from './graphql';
+import { todoComments, todoHeader } from './pageQueries';
+
+export function TodoPage({ id }: { id: string }) {
+  const todo = startQuery(todoHeader, id);
+  if (!todo) return <p>Not found</p>;
+  return (
+    <article>
+      <h1>{todo.text}</h1>
+      <Suspense fallback={<p>Loading comments…</p>}>
+        <Comments id={id} />
+      </Suspense>
+    </article>
+  );
+}
+
+function Comments({ id }: { id: string }) {
+  const comments = startQuery(todoComments, id) ?? [];
+  return <ul>{comments.map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+// src/TodoPage.test.tsx
+import { Provider } from '@nogql/runtime/react';
+import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { act, Suspense } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it } from 'vitest';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { preloadTodoPage } from './pageQueries';
+import { TodoPage } from './TodoPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it('sends both requests together and shows the header before the slow part', async () => {
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const client = mockClient({
+    query: {
+      todo: ({ id }) => ({
+        id, text: 'Write the compiler',
+        // The slow part: its request is in flight until the test answers it.
+        comments: async () => (await slow, [{ id: 'c1', body: 'Ship it' }]),
+      }),
+    },
+  });
+  const log = requestLog(client);
+  preloadTodoPage(connect(client), 't1');
+  // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
+  const requests = () => log.filter((entry) => entry.outcome !== 'cache');
+  expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
+    ['query pageQueries_todoHeaderQuery', undefined],
+    ['query pageQueries_todoCommentsQuery', undefined],
+  ]);
+
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Provider value={client}><Suspense fallback="loading"><TodoPage id="t1" /></Suspense></Provider>));
+  expect(container.textContent).toBe('Write the compilerLoading comments…');
+  await act(async () => answer());
+  expect(container.textContent).toBe('Write the compilerShip it');
+  // The render asked for nothing more: the two preloads answered it.
+  expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
+    ['query pageQueries_todoHeaderQuery', 'network'],
+    ['query pageQueries_todoCommentsQuery', 'network'],
+  ]);
+  await act(async () => root.unmount());
+});
+```
+
 ## Queries as signals
 
 With `signals: true` in the config (`nogql init` sets it when `@preact/signals`,
@@ -2313,13 +2447,15 @@ client a signal of the token and give `connect()` the signal itself; the api fol
 ```tsx
 // src/session.ts
 import { computed, signal } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange } from 'urql';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
-/** A client per token: a new account starts with an empty cache. */
+/**
+ * A client per token: a new account starts with an empty cache. Made by connect(options),
+ * so that <Hydrate> can restore what the server sent into it.
+ */
 export const session = computed(() =>
-  token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
+  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -2350,16 +2486,31 @@ export function App() {
   `fetch`, `query`, `preload`, mutations and subscriptions use the client current when called;
   while it is `null`, `preload` resolves without sending and the others reject: nothing waits
   for the next client. A `fetch` or `query` on its way at a change rejects with an
-  `AbortError`, and a subscription ends with it. A mutation on its way settles on its own
-  client: code after `await` may run in the next session.
+  `AbortError`, and a subscription ends with it: its stream closes at the change, what it
+  received that nobody read yet is dropped, and its next read rejects. A mutation on its way settles on its own
+  client: code after `await` may run in the next session. A feed's `loadMore()` on its way (a
+  component's, under the Provider of the signal's value) resolves at the change, without its
+  page: the feed starts again from the new client's first page, and the old client's answer
+  is never shown.
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](#why-did-it-fetch)).
 - `connect(session.value)` at the top of a module holds the client of that moment for good
   (NOGQL1245). In development, a component that starts a query on another client of the
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
+- A token refreshed for the same account is not a new client: a new client is a new
+  account, and everything of the last one is dropped. Keep the client and refresh in it,
+  with urql's auth exchange among the options' `exchanges` (a client made by
+  `connect(options)`, which `<Hydrate>` can restore into):
+  `connect({ url, exchanges: [cacheExchange, authExchange(async (utils) => ({ addAuthToOperation, didAuthError: (error) => error.response?.status === 401, refreshAuth })), fetchExchange] }).client`.
+  A request the API refused with 401 is sent again with the new token, and the data on
+  screen and in the cache stays.
 - A server does not use this: a module the server runs makes a client per request
-  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
+  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
+  why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
+  restores through to the client's exchanges, which a urql `new Client` fixes when it is
+  made (under `<Hydrate>` one throws, naming this fix). Give them `{ session }` to have
+  what the server renders after a switch restored too ([Server components](#server-components)).
 
 Feeds (`startPages()`) as signals come next.
 
@@ -2473,14 +2624,29 @@ fragment Author_todo on Todo { author { id name } id }
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again, whichever client
   `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
-  the server shares between requests (made once, at module level) streams nothing, with a
-  warning: no page sends another request's data. Make it per request
+  the server shares between requests (made once, at module level) holds what each request
+  fetched: from its second request on, `<Hydrate>` renders that request from a client of
+  its own, as without a Provider, restores nothing into the shared one, and says so once,
+  so no page holds or sends another request's data. Make it per request
   (`useState(() => connect({ url }).client)`).
   `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
   below reads and requests with the new one, and a payload the page rendered for the
-  old client is not restored into it (the next one, after a navigation, is).
+  old client is not restored into it, also when the page mounts again with it (a sign-in
+  after a sign-out, a `key` on the Provider, a route the router shows again from what it
+  kept); nor is what the server's HTML pass streamed for the old client, a chunk that
+  arrives late included. A payload that first reaches the browser after the switch (a
+  navigation the old account started, or the new one's) cannot show whose it is: it is
+  not restored, and its readers ask the new client (in development, a note says so once).
+  To have it restored, give `connect({ session })` the same opaque id of the signed-in
+  session on the server and in the browser (a random id kept with the session, never a
+  credential nor derived from one): a payload and a script name it, and only a client of
+  that session restores them, after a switch, from the back/forward cache or from what the
+  router kept. Without it, a switch is seen while a `<Hydrate>` of the old client is
+  mounted, or through `connect(signal)`; a plain Provider that changes while no
+  `<Hydrate>` is mounted (a sign-out page between) is not seen, and a route the router
+  prefetched for the old account would be restored into the new one: give `session` then.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
@@ -2602,15 +2768,48 @@ export const getServiceApi = cache(() =>
   it renders as the `Suspense` fallback and the browser asks again. In development nogql
   says so, once per query, naming the flag. Or leave the flag out and fetch it in the
   server component, where the api has its options: `void api.preload(definition, arg)`.
+  Each `<Hydrate>`'s HTML pass is its own api's: a page's `<Hydrate>` of the visitor's api
+  inside a layout's `<Hydrate>` of the server's own api renders the page's client
+  components as the visitor and the layout's as an anonymous visitor (the layout's api
+  keeps no flag); it does so under a urql `Provider` too. A `<Hydrate>` without the flag
+  inside a flagged one uses the outer boundary's client, as the browser does.
 - **Never the flag on an api with the server's own token**: what client components fetch
   with it would be rendered into a page every visitor gets. `<Hydrate>` refuses a flagged
   api, with an error in the server's log, where there is no visitor (a prerender: at build
   time, for revalidation, a static shell, a `'use cache'` scope) and when it is given the
   same one in two requests; `nogql check` warns (NOGQL1270) of a flagged `connect()` at a
-  module's top level, or in a function that neither reads `cookies()` or `headers()` nor
-  takes a request.
+  module's top level, or in a function that neither reads `cookies()` or `headers()` (also
+  through a function of the project it calls, such as a `getSession()`) nor takes a
+  request. It finds the flag where the options are written: in the call, a constant, a
+  spread, under `satisfies` or `as const`, in a function that returns them. Where it cannot
+  see them, NOGQL1186 comes without its automatic fix, which would make such a client per
+  request with its flag. Neither the check nor `<Hydrate>` can tell where a token comes
+  from: an api made in a function that reads the cookie but is given the server's own
+  token is the visitor's as far as either can see.
 - **A mutation as the member** is a server action whose api is made the same way:
-  `await getApi()` there reads the action's request's cookie.
+  `await getApi()` there reads the action's request's cookie. Followed by
+  `revalidatePath()`, the page's server components run again, and client components
+  reading what they preloaded show the new data without a request of their own. A route
+  handler and `generateMetadata` make the visitor's api the same way.
+- **A session the API refuses (401).** A server component's `await api.fetch(...)`
+  rejects with urql's `CombinedError`, whose `response.status` is 401. Send the visitor to
+  sign in from one place, a helper every server fetch as the member goes through
+  (`redirect()` must be called outside urql, so not from a `fetch` option):
+
+  ```ts fragment
+  async function asMember<T>(run: (api: Api) => Promise<T>): Promise<T> {
+    try {
+      return await run(await getApi());
+    } catch (error) {
+      if ((error as CombinedError).response?.status === 401) redirect('/login');
+      throw error;
+    }
+  }
+  const viewer = await asMember((api) => api.fetch(me));
+  ```
+
+  A client component's query in the HTML pass that the API refuses renders its
+  `QueryBoundary` fallback, and the browser asks again with its own cookie.
 - **Signing out**: a server action deletes the cookie, then the page loads again in full
   (`window.location.assign('/login')`), so the tab's client starts again, empty, and asks
   as an anonymous visitor: until then it holds the member's results. A browser that holds
@@ -2620,8 +2819,10 @@ export const getServiceApi = cache(() =>
   for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
   process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
-  `<Hydrate>` uses, in the HTML pass too, so the visitor's options reach the HTML pass
-  only where no Provider is rendered there.
+  `<Hydrate>` uses in the browser (made by `connect(options)`: `connect({ url }).client`).
+  In the HTML pass a flagged api's `<Hydrate>` renders as the visitor also under a urql
+  `Provider`; an unflagged one renders from the Provider's client while that client
+  serves this request alone.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is
   answered with the first one's data, and its `<Hydrate>` sends nothing the first one
@@ -2629,7 +2830,12 @@ export const getServiceApi = cache(() =>
   `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
   `connect({ url, shared: true })` (no warning, no NOGQL1186). It is an explicit word, not
   inferred from an api without `fetchOptions`: no options does not mean public data.
-  `shared` and `clientComponentsAsVisitor` together throw.
+  `shared` and `clientComponentsAsVisitor` together throw. `shared: true` is the app's
+  promise that the api fetches the same for every visitor; in development nogql reports,
+  as an error once per url, what it can see of a broken one: `fetchOptions` given as a
+  function that returns other options from one request to the next, and the api made
+  again with other options. What else the options vary by (a `fetch` of your own reading
+  the request) it cannot see.
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the
@@ -2768,21 +2974,33 @@ grandchild the size is passed straight on to), the later site's fields are alias
 of its own (`avatar_5f0e11aa: avatar(size: 96)`) and the compiler passes that element a hidden
 prop, `$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
 through and passes on wherever it passes the value on; equal values share a key. A component
-rendered without the prop (alone in a test with `mock()`, or where nothing collides) reads the
-shared key, and only components some site passes keys to read through the prop. The compiler
+that can take the prop always reads those fields through it, and rendered without it (alone in
+a test with `mock()`, or where nothing collides) reads the shared key: its compiled code does
+not depend on the modules rendering it, so a save of it compiles it alone. The compiler
 does this only where it can prove the prop arrives (every component on the way is a function of
 the project rendered by name in JSX, `memo()` of one included, whose props are destructured or
 read by property, and whose read is in its own body); in development, with `verify`, a read
-whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose help reads the
-field where both are rendered and passes the value, or gives one of them its own query:
+whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose message names the
+components (`Chip`, not the fragment) and why, and whose help gives that cause's recipe (each
+cause has one in the registry, `nogql explain NOGQL2005`): read the field where both are rendered
+and pass the value, or give one of them its own query. The causes:
 
 - a site rendered by a call (`Chip({ user, size })`) or through `createElement`, a component
   from a prop, or a wrapper the compiler cannot see through;
-- a component that hands its props object on whole (`Object.keys(props)`, `<Inner {...props} />`);
+- a component that hands its props object on whole (`Object.keys(props)`); `<Inner {...props} />`
+  is one NOGQL1012 instead, which says the value is not passed by name there and shows
+  `<Inner size={size} />`;
 - a read in a helper function the value is passed to (`avatarOf(user, size)`);
 - a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
+- a read of data that is not only the component's (one expression over its own and another
+  root's data), which keys of its site would rename too;
 - values set inside two different children (`<One />` and `<Two />` each rendering
-  `<Page n={…} />`), which no site passes.
+  `<Page n={…} />`), which no site passes, and two components reading one definition's data
+  (`startQuery(profile)` in each) with two values.
+
+The sites of a feed's items get the same keys on page one and on the pages `loadMore()`
+adds. A fixture's field function, an inserted value's field (written once) and Graphcache
+answer every key of a field; `print --fields` gives a keyed field the reason `siteKey`.
 
 ## Testing
 
@@ -2816,11 +3034,29 @@ const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Heade
 export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
 ```
 
+- The printed fixture renders the screen as it is pasted. Each object has a key of its own,
+  counted per type (`id: '1'`, `'2'`, ...), so a normalized cache (Graphcache) keeps them
+  apart. A field the operations send arguments to as variables is a function of them, with a
+  line above it showing how to answer per value (`// one answer for every id; per value:
+  todo: ({ id }) => (id === '2' ? { ... } : null)`), and an argument the object has as a field
+  (`id`) is its value. A feed's page field ends: the first page (the page function's default:
+  `after = null`, `page = 1`) has the rows and says a next page exists (`hasNextPage: true`,
+  `next: 2`), every later page has none (`({ after }) => (after ? { edges: [], ... } : { ... })`),
+  so "load more" ends after one page. The first line renders the screen with the props it
+  must be given (`<CharacterList filter={{}} />`), a line for each one that becomes a variable
+  (`// filter: FilterCharacter; sent as $filter of CharacterList_feedPagesQuery`) or that has
+  no value to write (`undefined as never`, which the test provides), and for a module-level
+  `connect(client)` the screen's queries run on, how the test gives that client the fixture
+  (`client.value = mockClient(fixture)` for a signal). Each example's
+  `test/printed-fixture.test.tsx` pastes one and renders it.
 - Written in the call, `mockClient({ ... })`, a fixture is checked as it is typed. Kept in a
-  `const`, it needs `satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
-  `__typename: 'Todo'` to `string`, which no schema type takes, and `satisfies` also catches
-  a misspelled field there. Without it the type error's first line says so (`… parameter of
-  type '"in a const, write: const fixture = { ... } satisfies ClientFixture" | ClientFixture'`).
+  variable, it is written `defineFixture({ ... })` (from `graphql.testing.ts`) or
+  `{ ... } satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
+  `__typename: 'Todo'` to `string`, which no schema type takes, and the type error's first
+  line says so (`… parameter of type '"in a const, write: const fixture = defineFixture({ ... })" | ClientFixture'`).
+  With `defineFixture` a misspelled field is one short line at it (`Type '"OPEN"' is not
+  assignable to type '"Todo has no field staus"'`), and either way the fixture stays one a
+  test can change (`fixture.query.todo.text = 'Ship it'`).
 
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a
@@ -2890,6 +3126,30 @@ A component that starts a query, a feed or a mutation with no Provider above it 
 `nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
 `examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
 a live client component with an optimistic mutation, a feed.
+
+### What a test reads
+
+A test reads what the app fetches, and adds nothing to it. A module the config's `tests`
+globs match (that only tests import) can render the app's components and call its
+definitions as any module can, but its reads of an operation the app starts are not part of
+that operation: the document the app sends, and the persisted manifest, are what the app's
+own modules read. Each read is checked against that document instead. One of a field the app
+does not fetch is NOGQL1320 at the read: read it in the app where the data is shown, or start
+a query in the test, whose document is the test's own.
+
+```ts fragment
+const todo = await api.fetch(todoById, '1');
+expect(todo?.done).toBe(true); // NOGQL1320 when no app module reads done
+
+const done = await api.query((query) => query.todo({ id: '1' })?.done); // the test's own query
+```
+
+An operation only tests start compiles as any other, and is left out of the manifest
+(`nogql check`: `5 operation(s) OK (3 operations only tests use, not in the manifest)`;
+`test: true` in `--json`). `nogql print` lists a test's reads it leaves out
+(`# leaves out ... from test/App.test.tsx`), and `nogql why` at a test's read says whether
+the app fetches it. A read the compiler could not see fails at run time in development, and
+under a test runner the error says the same.
 
 ### Components given data
 
@@ -2994,15 +3254,17 @@ answer it, and a component that suspends starts its operation again as the rende
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
-was aborted), so a test that counts requests filters on `network`. `log.lines()` gives each
-entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one that
-was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+was aborted). `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network, in order, what the cache answered and what urql let go of left out.
+`log.lines` gives every entry as one line in a stable form, with `[cache]` or `[cancelled]`
+at the end of one that was no request (both are properties: `log.lines()` throws);
+`log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment
 const log = requestLog(client);
 await mutation.deleteComment({ id }, { refetch: ['Comment'] });
-expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+expect(log.sent).toEqual([
   'mutation deleteComment',
   'query IssueQuery (mutation: deleteComment) after 1',
   'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
@@ -3095,7 +3357,7 @@ GraphQL.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
 | Store updaters (`updater`, `commitLocalUpdate`) | None. A mutation result updates the objects it returns; lists change with `insert` / `remove` or a refetch |
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`); there is no client state in the store: keep it next to the data |
-| `@defer` / `@stream` | None: a part that should come later is a child with its own query, a second request |
+| `@defer` / `@stream` | None: the part that may come later is a component with its own query, both preloaded together; a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
 
@@ -3155,7 +3417,8 @@ nogql init [--agents]            config + codegen; --agents writes the agent gui
 nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
                                  when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
-                                 operations elsewhere their reads are part of (a hook's query)
+                                 operations elsewhere their reads are part of (a hook's query); --fix: apply
+                                 every diagnostic's fix, say what changed, and exit as the check after it
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
                                  --fixture <Component>: a mock() to paste
@@ -3166,7 +3429,7 @@ nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end 
 nogql persist [file]             write the persisted operations manifest
 nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 nogql explain [code]             explain a diagnostic and how to fix it
-nogql agents                     print the guide for coding agents
+nogql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
 Every command has `--help` with an example. Run it in the package that has the config
@@ -3228,8 +3491,8 @@ subscription's root field), `key` (a key field, on every object), `typename`, `c
 keyed object of a mutation's payload), `otherQueries` (what other queries select of its
 type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
 feed's later pages find its entity), `optimistic` (an optimistic value writes it) and
-`siteKey` (the response key is one site's own: another site reads the field on that object
-with other arguments).
+`siteKey` (`site`: the response key is that JSX site's own, because another site reads the
+field on that object with other arguments).
 A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
 file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
 needs the field whatever its guard says. In text, `print` comments each field no read
@@ -3314,23 +3577,23 @@ src/TodoItem.tsx:5:57: user.name
 
 ## Working with coding agents
 
-nogql is built to be driven by an agent that edits code, runs a command and fixes
-what it says. `nogql init --agents` writes a guide into `AGENTS.md` (between markers,
-replaced on the next run), and `nogql agents` prints it, to pipe into `CLAUDE.md` or
-wherever your agent reads instructions. Like every command, run it in the package that has
-`nogql.config.*`: at a monorepo root `pnpm exec nogql` is not found (the binary is
-installed in the app's package), and `nogql` elsewhere names the directories below that
-have a config. It holds the mental model, the argument rules,
-the [patterns](#patterns) above (tested to compile), the costs, the workflow and a
-table of every diagnostic generated from the same registry as `nogql explain`, so it
-cannot drift. The loop it teaches: edit; `nogql check <changed files> --json`; apply
-`fix.edits` or follow `help` until exit code 0; verify with `nogql print <file> --json`
-and `nogql why <file>:<line> --json`.
+Install the [NoGQL application skills](skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](skills/nogql-setup/SKILL.md) when connecting an API, [queries](skills/nogql-query/SKILL.md) or [mutations](skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](skills/nogql-server/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [diagnostic](skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+
+
+nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
+
+- `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
+- `nogql agents` prints the guide (mental model, argument rules, the [patterns](#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
+- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `testing`, `later-parts`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
+- `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
+- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`.
 
 ## What is an error, and how to fix it
 
 Each of these would otherwise be a field that is silently missing, or a document the
-server rejects. `nogql explain <code>` prints the reasoning and before/after recipes.
+server rejects. `nogql explain <code>` prints the reasoning and a before/after recipe for
+each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 | Code | Error | Fix |
 | --- | --- | --- |
@@ -3339,13 +3602,12 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before the query starts and pass that (`const args = make(paging)`); spreads (`...base`, `...(big && { offset: 1 })`, `...(big ? { offset: 1 } : {})`, `...(paging ?? {})`) are computed as JavaScript builds the object, a later one winning where it holds the argument; in a fragment, an argument several of them may write is computed by the caller and passed in; the message shows the code to write |
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
-| NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
-| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call; hand code out of sight only the values it needs |
+| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
-| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; under a definition, make the value part of its argument and read the field there |
+| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; when a helper of the module starts the query, start it in the component; under a definition, make the value part of its argument and read the field there |
 | NOGQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name |
 | NOGQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
 | NOGQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |
@@ -3355,8 +3617,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |
-| NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
-| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
+| NOGQL1033 | Two rewrites of the same code overlap | A compiler bug: report it with the code; meanwhile give the inner call a statement of its own |
+| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child that reads it from there |
 | NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |
 | NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
 | NOGQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
@@ -3417,18 +3679,22 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
-| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
+| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Provide the context it is read from where the feed starts, hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
+| NOGQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
-| NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, or move one to its own query |
+| NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, pass the same values, or move one to its own query |
 
 ## Not built yet
 
+- **`@defer` and `@stream`**: one request whose answer comes in parts. The part that may come
+  later is a component with its own query, both preloaded together; a list that arrives in pieces
+  is a feed ([A part that may come later](#a-part-that-may-come-later)).
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
@@ -3448,6 +3714,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/todos`](examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
+| [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
 | [`examples/worker`](examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
@@ -3468,36 +3735,38 @@ Where each feature of this README is shown, by file:
 | Pending state: `useAction` | [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L13-L17) |
 | Optimistic value of the object a mutation returns, between two literals | [todos/src/TodoItem.tsx](examples/todos/src/TodoItem.tsx#L23), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L14) |
 | Optimistic value through a payload wrapper | [preact/src/TodoItem.tsx](examples/preact/src/TodoItem.tsx#L14) |
+| A mutation's `userErrors` read from a payload wrapper, shown next to the field | [session/src/Notes.tsx](examples/session/src/Notes.tsx#L16-L23), [session/test/Notes.test.tsx](examples/session/test/Notes.test.tsx) |
 | A typed patch of many objects (a scalar result) | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L65-L76) |
 | `insert` carrying a list and query data, `remove` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L52) |
 | A server action's result applied with `api.accept` | [next/src/app/actions.ts](examples/next/src/app/actions.ts#L10-L14), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L17) |
 | Graphcache with the generated options | [pokedex/src/client.ts](examples/pokedex/src/client.ts#L11-L14) |
-| `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L42), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L33) |
+| `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L42), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L49) |
 | `QueryBoundary` with Retry | [pokedex/src/Root.tsx](examples/pokedex/src/Root.tsx#L10-L25), [rick-and-morty/src/Root.tsx](examples/rick-and-morty/src/Root.tsx#L10-L24) |
 | `feed.error` with a retry | [pokedex/src/PokemonGrid.tsx](examples/pokedex/src/PokemonGrid.tsx#L32-L37), [next/src/app/Feed.tsx](examples/next/src/app/Feed.tsx) |
-| A polling feed | [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L11-L15) |
+| Not running a query: a detail pane with nothing picked | [countries/src/CountryDetails.tsx](examples/countries/src/CountryDetails.tsx#L9-L11), [countries/test/App.test.tsx](examples/countries/test/App.test.tsx) |
+| A polling feed | [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L16-L20) |
+| A polling query (`startQuery(definition, { pollInterval })`) | [session/src/Notes.tsx](examples/session/src/Notes.tsx#L12), [session/test/Notes.test.tsx](examples/session/test/Notes.test.tsx) |
+| `insert: { into: feed }` and `remove: { from: feed }`, in a polled feed | [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L28), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L39), [todos/test/App.test.tsx](examples/todos/test/App.test.tsx) |
 | `keepPrevious` | [countries/src/useCountries.ts](examples/countries/src/useCountries.ts#L1-L10), [todos/src/Search.tsx](examples/todos/src/Search.tsx#L5) |
 | Request policies | [preact/src/Viewer.tsx](examples/preact/src/Viewer.tsx#L25-L28), [worker/src/report.ts](examples/worker/src/report.ts#L32) |
-| A feed by offset, by page number, by cursor | [pokedex/src/usePokedex.ts](examples/pokedex/src/usePokedex.ts#L11-L31), [rick-and-morty/src/CharacterList.tsx](examples/rick-and-morty/src/CharacterList.tsx#L8-L13), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L11-L15) |
+| A feed by offset, by page number, by cursor | [pokedex/src/usePokedex.ts](examples/pokedex/src/usePokedex.ts#L11-L31), [rick-and-morty/src/CharacterList.tsx](examples/rick-and-morty/src/CharacterList.tsx#L8-L13), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L16-L20) |
 | A list that belongs to something | [todos/src/TodoDetails.tsx](examples/todos/src/TodoDetails.tsx#L30-L46) |
 | Queries outside components (definitions, `api.query`, `watch`, `for await`) | [worker/src/report.ts](examples/worker/src/report.ts#L16-L57), [worker/src/queries.ts](examples/worker/src/queries.ts#L3-L7) |
+| A part that may come later (no `@defer`): its own query, preloaded with the rest | [todos/src/TodoPage.tsx](examples/todos/src/TodoPage.tsx), [todos/src/pageQueries.ts](examples/todos/src/pageQueries.ts), [todos/test/TodoPage.test.tsx](examples/todos/test/TodoPage.test.tsx) |
 | Preloading on hover | [rick-and-morty/src/CharacterCard.tsx](examples/rick-and-morty/src/CharacterCard.tsx#L8), [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L48) |
 | Queries as signals (`api.live`) | [rick-and-morty/src/queries.ts](examples/rick-and-morty/src/queries.ts#L9-L27), [rick-and-morty/src/CharacterPage.tsx](examples/rick-and-morty/src/CharacterPage.tsx#L7-L16) |
 | Server components and `<Hydrate>` | [next/src/app/todos/[id]/page.tsx](examples/next/src/app/todos/[id]/page.tsx#L12-L33), [next/src/api.ts](examples/next/src/api.ts#L9-L15) |
 | Server rendering without a framework | [todos/src/entry-server.tsx](examples/todos/src/entry-server.tsx#L9-L16) |
 | Testing: a screen on `mockClient()` with `requestLog` | [countries/test/App.test.tsx](examples/countries/test/App.test.tsx), [pokedex/test/App.test.tsx](examples/pokedex/test/App.test.tsx), [todos/test/App.test.tsx](examples/todos/test/App.test.tsx) |
 | Testing: Graphcache on the fixture client | [pokedex/test/App.test.tsx](examples/pokedex/test/App.test.tsx) |
-| Testing: `mockLive` and the app's client replaced | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx) |
+| Testing: `mockLive`, and the app's client set through its signal (`connect(signal)`) | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx), [rick-and-morty/src/client.ts](examples/rick-and-morty/src/client.ts) |
 | Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](examples/next/test/hydrate.test.tsx) |
 | Testing: Vitest with the nogql plugin | [countries/vitest.config.ts](examples/countries/vitest.config.ts) |
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](examples/worker/test/run.test.ts) |
 
-No example shows yet: [partial data](#partial-data) (`partial: true`, `errorsOf`), [not running a
-query](#not-running-a-query), [values every query can compute](#values-every-query-can-compute)
-in a fragment component, `startQuery({ pollInterval })` on a query (only a feed polls),
-`remove: { from: feed }` and `insert: { into: feed }`, and a mutation's `userErrors` read from a
-payload wrapper.
+No example shows yet: [partial data](#partial-data) (`partial: true`, `errorsOf`), and [values
+every query can compute](#values-every-query-can-compute) in a fragment component.
 
 ## Packages
 
@@ -3517,3 +3786,5 @@ pnpm install
 pnpm test                               # builds, then runs compiler, CLI, runtime and end-to-end tests
 pnpm --filter nogql-example-todos dev   # example app
 ```
+
+The [Pracht documentation site](docs/) covers choosing NoGQL, installing with npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
