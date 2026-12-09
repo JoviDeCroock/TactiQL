@@ -905,7 +905,7 @@ Schema data can move through your code; the compiler follows it back to the quer
 
 - **Reassignments and destructuring:** `let todo = a; todo = b` selects on both. A variable that changes after the query starts can't be used as a query argument.
 - **Narrowing:** `node.__typename === 'User'`, a type predicate (`function isUser(x: unknown): x is User`) or an assertion function narrowing an interface or union to one of its types selects through an inline fragment (`... on User { name }`). Narrowing data to a type it cannot be (`isUser(todo)` with a `Todo`, or `Todo & { name: string }`) is an error (NOGQL1085), since the read would select nothing.
-- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`).
+- **Computed keys:** `todo[key]` works when `key` is typed as a field name or a union of field names (`'text' | 'done'`). A project helper such as `cell<T, K extends keyof T>(row: T, key: K)` that reads `row[key]` can take the name from its caller. For example, `cell(todo, 'done')` selects `done`. This works for scalar fields without arguments. For a field with arguments or nested data, read the values where their types are known and pass those values to the helper.
 - **Copies, rest elements and structural types:** `{ ...todo }`, `const { text, ...rest } = todo`, or a prop typed `{ name: string }` select the fields that are read or that the type names. A copy passed to a function that takes the whole object (`done({ ...todo, text: 'x' })`) selects what it reads on `todo`; a copy that also holds other schema data (`{ ...first, author: second.author }`) is NOGQL1007: pass the data itself, and the rest as a parameter of its own.
 - **Return values:** `authorOf(todo).name` selects `author { name }` on the data you passed in. An overloaded function or method is followed into its implementation. A function returning an object (`const { todos } = useData(props)`) works per property, and so does one returning objects it makes around each item with `map` (`todos.map((todo) => ({ todo }))`).
 - **Custom hooks with their own query** (pattern 1): what each call of the hook reads is merged into the hook's query, so the fields callers read are fetched by the hook. The same goes for a hook that returns a mutation or subscription result: an event, a reducer's value, or a function that performs the mutation (`return (text: string) => mutation.addTodo({ text })`), alone or in an object; each caller's reads of what it gives are merged into the hook's operation. A caller that reads fields already selected leaves the document (and its persisted id) unchanged; `nogql print` lists each caller's reads as `# merges OpenTodos_useOpenTodos`, and `nogql why` names the caller. A hook may also be called through a `const` (`const useData = useViewer`), a property of a `const` object literal the module does not assign (`hooks.useViewer()`), or either branch of a conditional (`(mine ? useMe : useViewer)()`, which merges into both queries). A hook in a `let` or passed as a prop can't be tracked: call it where it is named and pass what it returns. Field arguments inside such reads must be constants; move dynamic ones into the hook.
@@ -3428,6 +3428,9 @@ src/TodoItem.tsx:5:57: user.name
 
 ## Working with coding agents
 
+Install the [NoGQL application skills](skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](skills/nogql-setup/SKILL.md) when connecting an API, [queries](skills/nogql-query/SKILL.md) or [mutations](skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](skills/nogql-server/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [diagnostic](skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+
+
 nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
 
 - `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
@@ -3489,7 +3492,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
 | NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
 | NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
-| NOGQL1096 | Schema data is serialized, or read by any key, without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
+| NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
@@ -3633,6 +3636,4 @@ pnpm test                               # builds, then runs compiler, CLI, runti
 pnpm --filter nogql-example-todos dev   # example app
 ```
 
-The [Pracht documentation site](docs/) opens with a worked field read. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.
-
-Repository agent skills cover [writing queries](skills/nogql-query/SKILL.md), [mutations and list updates](skills/nogql-mutation/SKILL.md), [diagnostics](skills/nogql-diagnose/SKILL.md), [testing](skills/nogql-test/SKILL.md), and [compiler development](skills/nogql-compiler/SKILL.md).
+The [Pracht documentation site](docs/) covers choosing NoGQL, installing from npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.

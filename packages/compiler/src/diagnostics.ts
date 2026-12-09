@@ -901,7 +901,8 @@ const entries = {
     explanation:
       'The compiler selects the field a read names. A computed key (`todo[key]`) works when the key is a literal or is ' +
       'typed as a string literal or a union of them, and then every field it can be is selected. Any other key (a ' +
-      '`string`, a number) could read any field at runtime, and only the ones selected are in the response.',
+      '`string`, a number) could read any field at runtime, and only the ones selected are in the response. A helper that reads ' +
+      'its input by key can use scalar field names supplied by the caller. For an unbounded record, pass an object with the fields it needs.',
     recipes: [
       {
         id: 'type-key',
@@ -1841,12 +1842,11 @@ const entries = {
     ],
   },
   NOGQL1096: {
-    title: 'Schema data is serialized, or read by any key, without reading its fields',
+    title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime, which the compiler cannot see; so does code that takes the ' +
-      'data as an object any key may be read from (`row: Record<string, unknown>`, `row[column]`): when nothing else reads a ' +
+      'any value and read every field the object has at runtime. When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',

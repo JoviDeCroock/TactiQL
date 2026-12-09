@@ -1362,6 +1362,8 @@ export class ModuleAnalysis {
   private holding = new Map<number, boolean>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
+  /** Call arguments whose indexed reads were checked in the helper at this call site. */
+  private indexedInputs = new Set<string>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
   private throwingCalls = new Map<string, boolean>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
@@ -20882,8 +20884,95 @@ export class ModuleAnalysis {
       }
       return;
     }
+    if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined &&
+        (expected.flags & this.host.backend.sync.TypeFlags.TypeParameter || !this.isLoose(expected) && this.isErased(expected)) &&
+        this.facts.direct(this.typeAt(input.expression)).length &&
+        this.selectIndexedParameter(input, context.node as Ast.CallExpression, context.fn)) {
+      this.indexedInputs.add(keyOf(input.expression));
+      return;
+    }
     if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
     this.sink(input.expression, expected, this.unseen(context));
+  }
+
+  /**
+   * A helper reading a parameter by key (`cell<T, K extends keyof T>(row: T, key: K)`):
+   * select its scalar fields at the call where the keys are known. Check every use before
+   * replacing the normal structural sink, including when the row or key is handed on.
+   */
+  private selectIndexedParameter(input: Input, call: Ast.CallExpression, fn: FnNode): boolean {
+    const k = this.kind;
+    const parameter = fn.parameters[input.index];
+    if (parameter?.name.kind !== k.Identifier || parameter.dotDotDotToken) return false;
+    const uses = this.usesOf(parameter.name as Ast.Identifier);
+    const accesses = uses.map((use) => {
+      let receiver = use;
+      while (receiver.parent && this.isWrapper(receiver.parent)) receiver = receiver.parent;
+      const member = receiver.parent;
+      if (member?.kind !== k.ElementAccessExpression && member?.kind !== k.PropertyAccessExpression) return undefined;
+      const access = member as Ast.ElementAccessExpression | Ast.PropertyAccessExpression;
+      return same(access.expression, receiver) ? access : undefined;
+    });
+    if (!accesses.some((access) => access?.kind === k.ElementAccessExpression)) {
+      // A helper with a keyof parameter can also forward or alias the row before indexing it.
+      // Its declared key identifies the data, but cannot prove what a second helper does with it.
+      const { TypeFlags } = this.host.backend.sync;
+      const row = this.typeAt(parameter);
+      if (!accesses.includes(undefined) || !(row.flags & TypeFlags.TypeParameter) || !fn.parameters.some((other) => {
+        const type = this.typeAt(other);
+        const key = type.flags & TypeFlags.TypeParameter ? this.checker.getConstraintOfTypeParameter(type as Sync.TypeParameter) : type;
+        return key && key.flags & TypeFlags.Index && (key as Sync.IndexType).getTarget().id === row.id;
+      })) return false;
+    }
+    const targets = this.resolve(input.expression).targets;
+    if (!targets.length) return false;
+    const typenames = this.facts.direct(this.typeAt(input.expression));
+    const names = new Set<string>();
+    for (const access of accesses) {
+      if (!access) {
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${this.text(call.expression)}" takes a field key and uses the whole object where the compiler cannot follow its indexed reads. Read the field directly in the helper, or pass an object with the fields it needs.`,
+          { recipe: 'type-with-fields' });
+        return true;
+      }
+      if (access.kind === k.PropertyAccessExpression) {
+        names.add((access as Ast.PropertyAccessExpression).name.text);
+        continue;
+      }
+      const key = (access as Ast.ElementAccessExpression).argumentExpression;
+      let fields = this.computedNames(key);
+      if (!fields && this.skipOuter(key).kind === k.Identifier) {
+        const binding = this.declarationOf(this.skipOuter(key));
+        const index = fn.parameters.findIndex((other) => same(other, binding));
+        const slot = fn.parameters[index];
+        if (slot?.name.kind === k.Identifier && !slot.dotDotDotToken && !slot.initializer && !call.arguments.some((arg) => arg.kind === k.SpreadElement)) {
+          const writes: Write[] = [];
+          for (const use of this.usesOf(slot.name as Ast.Identifier)) this.classifyWrite(use, writes);
+          const arg = call.arguments[index];
+          if (!writes.length && arg) fields = this.computedNames(arg);
+        }
+      }
+      if (!fields) {
+        this.report('error', codes.computedKey, input.expression,
+          `Cannot tell which field "${this.text(call.expression)}" reads on "${this.text(input.expression)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
+          { recipe: 'type-key' });
+        return true;
+      }
+      for (const field of fields) names.add(field);
+    }
+    for (const name of names) {
+      if (name !== '__typename' && typenames.some((type) => {
+        const field = this.schema.field(type, name);
+        return !field || field.args.length > 0 || this.schema.compositeFieldType(field);
+      })) {
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${this.text(call.expression)}" reads "${name}" by key. Pass a scalar field that takes no arguments, or read the field and the data it needs before passing it.`,
+          { recipe: 'type-with-fields' });
+        return true;
+      }
+      this.selectField(targets, typenames, name, input.expression);
+    }
+    return true;
   }
 
   /**
@@ -20950,7 +21039,7 @@ export class ModuleAnalysis {
     for (const { expression, targets, keyed } of this.serialized) {
       if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
-      if (!empty) continue;
+      if (!empty && !keyed) continue;
       const call = this.callAround(expression);
       // A type guard or assertion (`asserts x is User`) looks at the value, it does not copy it.
       const declaration = call && !this.checker.isUnknownSignature(this.signatureOf(call)) ? this.signatureOf(call).declaration?.resolve() : undefined;
@@ -20973,10 +21062,16 @@ export class ModuleAnalysis {
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
+      if (keyed) {
+        this.report('error', codes.computedKey, expression,
+          `"${name}" is passed where any key can be read, so the compiler cannot tell which fields to fetch. Pass an object with the fields it needs, such as ${fix}.`,
+          { recipe: 'read-by-name' });
+        continue;
+      }
       const what = shared
         ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
-        : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
           'reads no field the compiler can see.';
       this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
         { recipe: 'send-fields' });
@@ -21191,8 +21286,7 @@ export class ModuleAnalysis {
     }
     const properties = this.checker.getPropertiesOfType(type);
     const indexes = this.checker.getIndexInfosOfType(type);
-    // The data itself read by any key (`row: Record<string, unknown>`, `row[column]`): which fields is not written
-    // anywhere, as with data handed to `JSON.stringify` (see `checkSerialized`).
+    // A type that can consume any field. Direct indexed reads of a project helper were handled at its call.
     if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
       this.serialized.push({ expression: site, targets, keyed: true });
       return;
@@ -21379,6 +21473,8 @@ export class ModuleAnalysis {
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {
+      // The helper's actual reads already selected these fields, even when its declared input is an unbounded record.
+      if (this.indexedInputs.has(keyOf(node))) continue;
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
