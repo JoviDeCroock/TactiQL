@@ -22620,6 +22620,12 @@ export class ModuleAnalysis {
     return this.operationMeta.get(operation)?.pages?.kind === 'pages';
   }
 
+  /** Whether the operation is a feed's page: `startPages(page, next)` or a `definePages()` definition. */
+  isFeed(operation: OperationIR): boolean {
+    const pages = this.operationMeta.get(operation)?.pages;
+    return pages?.kind === 'pages' || (pages?.kind === 'definition' && pages.next !== undefined);
+  }
+
   /**
    * The development check of a read whose arguments hoist values: `q.todos({ limit: p.n })`
    * compiles to `q[$nogqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`

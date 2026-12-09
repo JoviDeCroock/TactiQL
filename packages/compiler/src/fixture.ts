@@ -730,7 +730,7 @@ function sampleTest(name: string, type: GraphQLInputType, depth = 0): string {
  */
 function pageVariables(compiler: Compiler, operation: OperationIR): Map<string, string | undefined> {
   const analysis = compiler.analyze(operation.file);
-  if (!analysis?.isPages(operation)) return new Map();
+  if (!analysis?.isFeed(operation)) return new Map();
   const paged = operation.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr));
   const text = analysis.sourceText.slice(operation.start, operation.end);
   const first = /\(\s*[\w$]+\s*,\s*[\w$]+\s*(?::[^=()]*?)?=\s*([^,()]+?)\s*\)\s*=>/.exec(text)?.[1];
