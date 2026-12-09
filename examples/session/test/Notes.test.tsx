@@ -1,14 +1,14 @@
 /**
- * The notes screen on the fixture client: addNote's payload wrapper. A text the server
+ * The notes screen on the fixture client: addNote's payload wrapper (a text the server
  * cannot take adds no note, and the message of its `userErrors` shows next to the field;
- * one it takes is added, and the message goes.
+ * one it takes is added, and the message goes), and the query's `pollInterval`.
  */
 import '@preact/signals';
 import { Provider } from '@nogql/runtime/preact';
 import { requestLog } from '@nogql/runtime/testing';
 import { render } from 'preact';
 import { Suspense } from 'preact/compat';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import { defineFixture, mockClient } from '../src/graphql.testing';
 import { Notes } from '../src/Notes';
 
@@ -62,4 +62,21 @@ it('shows the userErrors of the payload next to the field, and no note; a text i
     'mutation addNote',
     'query session_viewerQuery (mutation: addNote) after 7',
   ]);
+});
+
+it('asks the notes again every 30 seconds: a note added elsewhere shows', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  try {
+    render(null, container);
+    render(<Provider value={mockClient(fixture)}><Suspense fallback={<p>Loading…</p>}><Notes /></Suspense></Provider>, container);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(text()).toContain('Buy milk');
+    notes.push({ id: 'n9', text: 'From the phone' });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(text()).not.toContain('From the phone');
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(text()).toContain('From the phone');
+  } finally {
+    vi.useRealTimers();
+  }
 });

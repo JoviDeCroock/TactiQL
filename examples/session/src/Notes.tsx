@@ -3,12 +3,13 @@ import { startMutation, startQuery } from './graphql';
 import { viewer } from './session';
 
 /**
- * The main screen: the signed-in user's notes, and a note to add. addNote returns a payload
+ * The main screen: the signed-in user's notes, asked again every 30 seconds while it is on
+ * screen (a note added on another device shows), and a note to add. addNote returns a payload
  * wrapper (`{ note, userErrors }`): a text the server cannot take adds no note, and its
  * message shows next to the field it names.
  */
 export function Notes() {
-  const user = startQuery(viewer);
+  const user = startQuery(viewer, { pollInterval: 30_000 });
   const mutation = startMutation();
   const problem = useSignal('');
 
