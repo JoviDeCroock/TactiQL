@@ -2334,7 +2334,10 @@ export function App() {
   for the next client. A `fetch` or `query` on its way at a change rejects with an
   `AbortError`, and a subscription ends with it: its stream closes at the change, what it
   received that nobody read yet is dropped, and its next read rejects. A mutation on its way settles on its own
-  client: code after `await` may run in the next session.
+  client: code after `await` may run in the next session. A feed's `loadMore()` on its way (a
+  component's, under the Provider of the signal's value) resolves at the change, without its
+  page: the feed starts again from the new client's first page, and the old client's answer
+  is never shown.
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](#why-did-it-fetch)).
 - `connect(session.value)` at the top of a module holds the client of that moment for good
