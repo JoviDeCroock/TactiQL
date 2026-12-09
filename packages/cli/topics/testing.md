@@ -171,8 +171,11 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
 ```
 
-Tests that are part of the TypeScript project are compiled like the app: data in them must be `mock()`
-fixtures or come from a `mockClient()` query, never plain objects cast to schema types.
+Tests are compiled like the app: data in them is a `mock()` fixture or comes from a `mockClient()` query, never
+a plain object cast to a schema type. A test adds nothing to what the app fetches: in a module of the config's
+`tests` (`*.test.*`, `test/`, `__tests__/`, `*.stories.*`, ...), a read of the app's data that the app's document
+lacks is NOGQL1320. Read it in the app, or start the test's own query (`api.query((query) => ...)`), which is
+left out of the manifest.
 
 ## What these tools cannot test
 
