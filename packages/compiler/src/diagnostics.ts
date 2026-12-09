@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { Topic } from './topics.ts';
 
 export type Severity = 'error' | 'warning';
 
@@ -161,6 +162,8 @@ export interface Recipe {
   readonly setup?: string;
   /** For that test: `Type.field`s the documents of `after` select, so it still does what `before` meant. */
   readonly reads?: readonly string[];
+  /** The topic of the agents' guide about this cause, when it is not its code's. */
+  readonly topic?: Topic;
 }
 
 export interface CodeInfo {
@@ -170,6 +173,8 @@ export interface CodeInfo {
   /** Why nogql needs this, in one paragraph. */
   readonly explanation: string;
   readonly recipes: readonly Recipe[];
+  /** The topic of the agents' guide (`nogql agents <topic>`) its causes belong to. */
+  readonly topic?: Topic;
 }
 
 /**
@@ -665,6 +670,7 @@ const entries = {
   },
   NOGQL1009: {
     title: 'Argument is not known when the mutation or subscription is sent',
+    topic: 'mutations',
     rule: 'Compute the arguments before the call',
     explanation:
       'Fields read from the result of a mutation or subscription are part of the same request. Their arguments must be ' +
@@ -693,6 +699,7 @@ const entries = {
   },
   NOGQL1010: {
     title: 'Mutation or subscription field is not called directly',
+    topic: 'mutations',
     rule: 'Call mutation and subscription fields where they are used',
     explanation:
       'Each call of a mutation or subscription field compiles into its own operation at that call site. A field that is ' +
@@ -1062,6 +1069,7 @@ const entries = {
   },
   NOGQL1030: {
     title: 'Mutation or subscription field is picked by a key the compiler cannot read',
+    topic: 'mutations',
     rule: 'Call the field by name',
     explanation:
       'The field after `mutation` / `subscription` decides which operation is compiled at that call. A computed key only ' +
@@ -1098,6 +1106,7 @@ const entries = {
   },
   NOGQL1032: {
     title: 'A mutation or subscription call does not have its arguments and options where they go',
+    topic: 'mutations',
     rule: 'Pass the arguments object, then one options object',
     explanation:
       'The compiler rewrites the call: a mutation takes its arguments object (when the field has arguments) and then its ' +
@@ -1344,6 +1353,7 @@ const entries = {
   },
   NOGQL1060: {
     title: 'startPages() is not given two inline functions',
+    topic: 'pagination',
     rule: 'Write both functions inline',
     explanation:
       'The compiler builds the query of a paginated list from the page function, and computes its variables per page from ' +
@@ -1364,6 +1374,7 @@ const entries = {
   },
   NOGQL1061: {
     title: 'An operation is started inside a startPages() function',
+    topic: 'pagination',
     rule: 'Start other operations in the component',
     explanation:
       'The functions of startPages() run once per page, while rendering. Every page is read from the one query the page ' +
@@ -1381,6 +1392,7 @@ const entries = {
   },
   NOGQL1062: {
     title: 'The query root of a page is used other than to read from it',
+    topic: 'pagination',
     rule: 'Read fields from a query root where it is given',
     explanation:
       'The page function is given the query root of one page. What it returns is the page, and the fields read from the root ' +
@@ -1399,6 +1411,7 @@ const entries = {
   },
   NOGQL1063: {
     title: 'A startPages() function has a shape the runtime cannot call',
+    topic: 'pagination',
     rule: 'Page functions are plain, synchronous, of at most two parameters',
     explanation:
       'The page function is called as (query, pageParameter) and the second function as (page, pageParameter), once per page, ' +
@@ -1416,6 +1429,7 @@ const entries = {
   },
   NOGQL1064: {
     title: 'The page function reads nothing from its query',
+    topic: 'pagination',
     rule: 'Return from a page function what it reads',
     explanation:
       'Each page is one run of the query the page function reads from. A page function that returns nothing read from its ' +
@@ -1433,6 +1447,7 @@ const entries = {
   },
   NOGQL1065: {
     title: 'The page parameter holds schema data',
+    topic: 'pagination',
     rule: 'Make the page parameter a cursor, an offset or an id',
     explanation:
       'The page parameter becomes variables of the query that fetches each page, so it has to be something the server takes ' +
@@ -1450,6 +1465,7 @@ const entries = {
   },
   NOGQL1066: {
     title: 'refetch() is not given what startQuery() or startPages() returned',
+    topic: 'pagination',
     rule: 'Refetch what startQuery() or startPages() returned',
     explanation:
       'refetch() runs the query that returned its argument again, and the runtime knows which one only for the value ' +
@@ -1468,6 +1484,7 @@ const entries = {
   },
   NOGQL1070: {
     title: 'The optimistic value, remove or insert is not written where the compiler can read it',
+    topic: 'mutations',
     rule: 'Write the value and options as literals in the call',
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
@@ -1527,6 +1544,7 @@ const entries = {
   },
   NOGQL1071: {
     title: 'An object in the optimistic value has no key fields',
+    topic: 'mutations',
     rule: 'Write the key of the object that changes',
     explanation:
       'An optimistic value changes objects that are already on screen, found by their key fields (the keyFields config, `id` ' +
@@ -1560,6 +1578,7 @@ const entries = {
   },
   NOGQL1072: {
     title: 'The optimistic value does not say which type its object is',
+    topic: 'mutations',
     rule: 'Write the __typename as a literal the field can return',
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
@@ -1593,6 +1612,7 @@ const entries = {
   },
   NOGQL1073: {
     title: 'A field with arguments is in the optimistic value',
+    topic: 'mutations',
     rule: 'Leave the field out',
     explanation:
       'A field that takes arguments has a value per set of arguments, and an optimistic value has no way to say which one it ' +
@@ -1608,6 +1628,7 @@ const entries = {
   },
   NOGQL1074: {
     title: 'The optimistic value writes a list of objects',
+    topic: 'mutations',
     rule: 'Leave the list out, or change the objects in it',
     explanation:
       'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
@@ -1649,6 +1670,7 @@ const entries = {
   },
   NOGQL1075: {
     title: 'The optimistic value names a field the result does not have',
+    topic: 'mutations',
     rule: 'Optimistic values hold only fields of the result type',
     explanation:
       'An optimistic value is shaped like the mutation\'s result: the object it returns, with the fields that change. A ' +
@@ -1983,6 +2005,7 @@ const entries = {
   },
   NOGQL1110: {
     title: 'A plain object passed to a component that reads fields with arguments',
+    topic: 'testing',
     rule: 'Wrap the fixture in mock()',
     explanation:
       'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
@@ -2024,6 +2047,7 @@ const entries = {
   },
   NOGQL1125: {
     title: 'The optimistic value of a mutation that returns no object is not a typed patch',
+    topic: 'mutations',
     rule: 'Name the object with __typename and its key fields',
     explanation:
       'A mutation that returns a scalar, like `deleteProject: Boolean`, has no object to show. Its optimistic value names ' +
@@ -2051,6 +2075,7 @@ const entries = {
   },
   NOGQL1126: {
     title: 'remove does not name an object, or remove.from is not a feed',
+    topic: 'mutations',
     rule: 'Remove query data, or a literal with __typename and key',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
@@ -2098,6 +2123,7 @@ const entries = {
   },
   NOGQL1127: {
     title: 'insert.into is not a list of a query',
+    topic: 'mutations',
     rule: 'Insert into a list read from a query',
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
@@ -2138,6 +2164,7 @@ const entries = {
   },
   NOGQL1128: {
     title: 'The arguments of insert.into do not trace to a query',
+    topic: 'mutations',
     rule: 'Name the list the way the component reads it',
     explanation:
       'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
@@ -2157,10 +2184,12 @@ const entries = {
   },
   NOGQL1129: {
     title: 'insert.value is not an object of the list, or lacks a field the list reads',
+    topic: 'mutations',
     rule: 'Insert a literal with every field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
-      'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
+      'item type, its key fields (use `temporaryId()` for an object that has no id yet; a type without key fields cannot be ' +
+      'inserted, as nothing tells the object shown from the one the server returns) and a `__typename` when the list ' +
       'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
       'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
       'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
@@ -2224,6 +2253,13 @@ const entries = {
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
+        id: 'keyless',
+        when: 'The inserted object is of a type without key fields',
+        title: "Leave insert out: the list refreshes when the mutation returns",
+        before: "mutation.dismiss({ text }, { insert: { into: query.banners, value: { text } } })",
+        after: "mutation.dismiss({ text })",
+      },
+      {
         id: 'spread',
         when: 'The inserted value spreads an object',
         title: "Write the fields one by one instead of spreading",
@@ -2234,6 +2270,7 @@ const entries = {
   },
   NOGQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    topic: 'mutations',
     rule: 'Hand a feed down as a prop, or start it in a hook',
     explanation:
       'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
@@ -2518,6 +2555,7 @@ const entries = {
   },
   NOGQL1185: {
     title: 'A hook in a server component',
+    topic: 'server-components',
     rule: 'Await data in server components; start queries in client ones',
     explanation:
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
@@ -2552,6 +2590,7 @@ const entries = {
   },
   NOGQL1186: {
     title: 'A client made once for every request of a server',
+    topic: 'server-components',
     rule: 'Make the client per request, with cache()',
     explanation:
       'A server module is loaded once per process, so a client made at its top level serves every request: its cache ' +
@@ -2568,6 +2607,7 @@ const entries = {
   },
   NOGQL1270: {
     title: "A client flagged as the visitor's made where no visitor is known",
+    topic: 'auth',
     rule: "Flag only a client made per request from the visitor's cookies or headers",
     explanation:
       "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
@@ -2676,6 +2716,7 @@ const entries = {
   },
   NOGQL1165: {
     title: 'A list read with its parent has no way to read its entity again',
+    topic: 'pagination',
     rule: 'Give a nested list a way to read its parent again',
     explanation:
       'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
@@ -2704,6 +2745,7 @@ const entries = {
   },
   NOGQL1166: {
     title: 'refetchFrom does not lead to the entity the list belongs to',
+    topic: 'pagination',
     rule: 'refetchFrom returns the entity the list belongs to',
     explanation:
       'refetchFrom is a function written in the call, from the query root to the object the list belongs to, of the type startPages() ' +
@@ -2723,6 +2765,7 @@ const entries = {
   },
   NOGQL1167: {
     title: 'A list read with its parent captures what the parent cannot know',
+    topic: 'pagination',
     rule: 'A nested list captures only what its parent can supply',
     explanation:
       "The first page of a list read with its parent is part of the parent's query, so every value the page function captures is a " +
@@ -2741,6 +2784,7 @@ const entries = {
   },
   NOGQL1168: {
     title: 'The page parameter of a list read with its parent has no constant default',
+    topic: 'pagination',
     rule: 'Give a nested list\'s page parameter a literal default',
     explanation:
       "The first page is part of the parent's query with the page parameter at its default, so the default is written into that " +
@@ -2758,6 +2802,7 @@ const entries = {
   },
   NOGQL1169: {
     title: 'The first argument of startPages() is not schema data the function received',
+    topic: 'pagination',
     rule: 'Read it from data the function received',
     explanation:
       "Given schema data first, startPages() reads the list's first page from where that data comes from: a parameter or prop typed " +
@@ -2775,6 +2820,7 @@ const entries = {
   },
   NOGQL1170: {
     title: 'The page function of a list read with its parent reads other data',
+    topic: 'pagination',
     rule: 'Read the page parameter, props and literals',
     explanation:
       "The page function is compiled twice: into the parent's selection of its first parameter, and into the query of later pages " +
@@ -2847,6 +2893,7 @@ const entries = {
   },
   NOGQL1235: {
     title: 'The source of a nested feed may be null or undefined',
+    topic: 'pagination',
     rule: 'Start a nested list where its parent is there',
     explanation:
       "Given schema data first, startPages() reads the list's first page from it and later pages by its key, so it has to be " +
@@ -2865,6 +2912,7 @@ const entries = {
   },
   NOGQL1245: {
     title: 'connect() is given the value of a signal of clients, once',
+    topic: 'auth',
     rule: 'Pass connect() the signal, not its value',
     explanation:
       'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
@@ -3053,6 +3101,7 @@ const entries = {
       },
       {
         id: 'one-page-size',
+        topic: 'pagination',
         when: 'The field is the page of a feed',
         title: 'Load the feeds of one object with one page size',
         before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={5} /><Feed user={viewer} size={20} /></>;\n}',
@@ -3060,6 +3109,7 @@ const entries = {
       },
       {
         id: 'one-list-arguments',
+        topic: 'mutations',
         when: 'The field is a list that insert.into names',
         title: 'Show a list that is inserted into with one set of arguments on one object',
         before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={3} /><Tasks user={viewer} limit={10} /></>;\n}',
@@ -3122,6 +3172,11 @@ export function infoOf(code: string): CodeInfo | undefined {
 export function recipeOf(diagnostic: Pick<Diagnostic, 'code' | 'recipe'>): Recipe | undefined {
   const recipes = infoOf(diagnostic.code)?.recipes ?? [];
   return diagnostic.recipe !== undefined ? recipes.find((recipe) => recipe.id === diagnostic.recipe) : recipes.length === 1 ? recipes[0] : undefined;
+}
+
+/** The topic of the agents' guide a diagnostic's cause belongs to: its recipe's, else its code's. */
+export function topicOf(diagnostic: Pick<Diagnostic, 'code' | 'recipe'>): Topic | undefined {
+  return recipeOf(diagnostic)?.topic ?? infoOf(diagnostic.code)?.topic;
 }
 
 export function formatRecipe(recipe: Recipe): string {
