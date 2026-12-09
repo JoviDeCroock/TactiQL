@@ -804,6 +804,12 @@ export interface ListOptionsHost extends OptimisticHost {
   firstCall(node: Ast.Node): Ast.Node | undefined;
   /** Where a feed comes from, asked once the module is resolved. */
   feedOrigin(node: Ast.Node): () => FeedOrigin;
+  /**
+   * A list a definition returns (`timeline`, of `const timeline = startQuery(timelineQuery, id)`;
+   * `data.messages`; `live.data.value`): where it lands in each operation that fetches it, as the
+   * module of the definition and the consumer fragment spread there. Undefined for anything else.
+   */
+  definitionLists(node: Ast.Node): readonly { file: string; spread: string }[] | undefined;
   /** Where query data comes from, asked once the module is resolved. */
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
@@ -916,7 +922,9 @@ function connectionOf(host: OptimisticHost, type: string): { edge: string | unde
 
 const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
-  'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
+  'of the query root (into: query.todos({ limit: 10 })), what startPages() returned (into: feed), or a list a definition ' +
+  'returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline, where ' +
+  'timeline = startQuery(timelineQuery, id); into: data.messages; into: current.data.value)';
 
 /**
  * What `startPages()` returned, named by `insert.into` or `remove.from`: rewritten into what
@@ -987,9 +995,28 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     const parents = receiver ? host.direct(host.typeAt(receiver)) : [];
     const definition = name === undefined ? undefined : parents.length ? host.schema.field(parents[0]!, name) : undefined;
     if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
-      host.report(codes.insertTarget, into,
-        `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it (a list made in the ` +
-        `code, like feed.pages.flatMap(...) or a filtered copy, is in no query). ${LIST_HELP}.`, 'derived');
+      // A list a definition returns, as it was handed out: the runtime finds where it shows.
+      const lists = host.definitionLists(target);
+      if (!lists) {
+        host.report(codes.insertTarget, into,
+          `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it: it is not read ` +
+          `from query data where it is named, and no definition returns it as it is (a list made in the code, like ` +
+          `feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). ${LIST_HELP}.`, 'derived');
+        return;
+      }
+      const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
+      const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
+      element = connection?.node ?? (carried.length === 1 && isCompositeType(host.schema.schema.getType(carried[0]!)) ? carried[0] : undefined);
+      if (!element) {
+        host.report(codes.insertTarget, into,
+          `"${host.text(into)}" is not one list of objects of one type (it holds ${carried.join(' | ') || 'no schema type'}), so ${where} cannot insert into it. ${LIST_HELP}.`, 'derived');
+        return;
+      }
+      host.edit(host.start(target), host.start(target), '{ list: ');
+      host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
+      if (!value) return;
+      const written = insertValue(host, value, element, where, entities);
+      if (written) host.insertCheck({ where, into: host.text(into), field: '', type: element, parents: [], definition: lists, values: written });
       return;
     }
     const named = getNamedType(definition.type);

@@ -489,6 +489,8 @@ export interface InsertCheck {
   key?: string | undefined;
   /** `into: feed`: where the feed comes from, asked once the module is resolved. */
   readonly feed?: (() => FeedOrigin) | undefined;
+  /** A list a definition returns: the module of the definition and the consumer fragment spread where the list lands. */
+  readonly definition?: readonly { readonly file: string; readonly spread: string }[] | undefined;
   /** Where `insert.into` is written, for a note when the feed cannot be followed. */
   readonly at?: { readonly start: number; readonly end: number } | undefined;
   /** The value as written: one object, or one per arm of a conditional. */

@@ -137,7 +137,7 @@ for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `tod
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
 lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
-(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field the list's
+(`into`: a list read from a query, a feed, or a definition's list as `startQuery`/`api.live` handed it out; no derived array, no call in its arguments; `value`: every field the list's
 items read, `null`/`[]` for none yet, or NOGQL1129 names the reader). Mistakes: `{ ...todo, status }`, a value in a variable
 (NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
 arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's

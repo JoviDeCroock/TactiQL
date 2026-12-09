@@ -1353,8 +1353,14 @@ export function TodoLines({ limit }: { limit: number }) {
   and the object a [list that belongs to something](#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
   issue's comments): other readers of that list keep showing it, at the end too, and the
-  call site shows it again when it comes back. A list made in the
-  code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
+  call site shows it again when it comes back. A list a definition returns is named as
+  `startQuery()` or `api.live()` handed it out: `into: timeline` where
+  `timeline = startQuery(timelineQuery, id)` (the definition may read it with `?.` and fall
+  back with `?? []`), a member of what it returns (`into: data.messages`), or
+  `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
+  (and, when the list's object has key fields, in the other lists of that object's field read
+  with the same arguments). A list made in the code (`feed.pages.flatMap(...)`, a filtered
+  copy, a `?? []` written at the call) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting); where it cannot be (kept in a context, a prop of a component nothing
@@ -3555,7 +3561,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |
 | NOGQL1125 | The optimistic value of a mutation that returns no object is not a typed patch | Write `{ __typename: 'Todo', id, ...fields }`, a list of those, or `xs.map((x) => ({ __typename: 'Todo' as const, id: x.id, ... }))` |
 | NOGQL1126 | `remove` does not name an object, or `remove.from` is not a feed | Pass the object from the query, or `{ __typename: 'Todo', id }`; `from` names what `startPages()` returned; a type without key fields cannot be removed |
-| NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`query.todos({ limit })`, `todo.comments({ first })`) or the feed, not an array made in code or a list of an object without key fields |
+| NOGQL1127 | `insert.into` is not a list of a query | Write the field read (`query.todos({ limit })`, `todo.comments({ first })`), the feed, or the list a definition returns as `startQuery()`/`api.live()` handed it out, not an array made in code or a list of an object without key fields |
 | NOGQL1128 | The arguments of `insert.into` do not trace to a query | Name the list the way the component's query reads it, without function calls |
 | NOGQL1129 | `insert.value` is not an object of the list, or lacks a field the list reads | An object literal with key fields (`id: temporaryId()`) and every field the list's items read (`null` / `[]` for none yet); lists as `[]`, literals or `xs.map(...)`; query data that selects what the list reads |
 | NOGQL1135 | A value every query computes for itself is not exported | Export the const, signal, context or class (for a static) from its module |

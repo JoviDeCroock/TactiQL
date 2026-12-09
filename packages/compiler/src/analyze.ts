@@ -1423,6 +1423,8 @@ export class ModuleAnalysis {
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
   private wholeResults = new Set<FragmentIR>();
+  /** The module of the definition (or function) whose operation a consumer fragment is spread into: where `insert: { into }` finds its list. */
+  private consumerOrigins = new Map<FragmentIR, string>();
   /** Where in what a definition returns a live query's reader fragment reads: `['todo']` of `{ todo, me }`, empty for all of it. */
   private livePaths = new Map<FragmentIR, readonly string[]>();
   /** Modules whose queries spread this module's consumer fragments. */
@@ -3981,12 +3983,47 @@ export class ModuleAnalysis {
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
       feedOrigin: (node) => memo(() => this.feedOriginOf(node)),
+      definitionLists: (node) => {
+        // Data of a definition (or of a function returning its own query's data), whole: the
+        // consumer fragments readers read it through, spread where it lands in the operation.
+        if (!this.handedOut(node, 0)) return undefined;
+        const targets = this.resolve(node).targets;
+        const lists: { file: string; spread: string }[] = [];
+        for (const target of targets) {
+          const root = target.root;
+          const origin = root.kind === 'fragment' ? this.consumerOrigins.get(root as FragmentIR) : undefined;
+          if (origin === undefined || target.set !== root.set) return undefined;
+          lists.push({ file: origin, spread: `${root.file}#${root.name}` });
+        }
+        return lists.length ? lists : undefined;
+      },
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
         const path = responsePath(target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];
       }),
     };
+  }
+
+  /**
+   * Whether an expression is a value as `startQuery()` or `api.live()` handed it out, so the
+   * runtime finds it by identity where it shows: the call, a member of what it returned
+   * (`data.inbox`, `conversation.data.value`), through `const`s; not a copy the code made
+   * (`timeline.filter(...)`, `list ?? []`), whose identity no query has.
+   */
+  private handedOut(expression: Ast.Node, depth: number): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (depth > 8) return false;
+    if (node.kind === k.PropertyAccessExpression) return this.handedOut((node as Ast.PropertyAccessExpression).expression, depth + 1);
+    if (node.kind === k.CallExpression) return !!this.definitionUse(node as Ast.CallExpression);
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (!this.isConstName(variable.name) || variable.name.kind !== k.Identifier || !variable.initializer) return false;
+    // `api.live(definition, arg)` at module level: what it hands out is in its signals.
+    return this.handedOut(variable.initializer, depth + 1);
   }
 
   /** An argument value that is a literal, or a constant the checker knows (`PAGE`, `PAGE + 1`): never a variable. */
@@ -11004,6 +11041,7 @@ export class ModuleAnalysis {
       // What the definition returns whole: `refetch`, `errorsOf` and `isStale` take it.
       if (!path.length) this.wholeResults.add(fragment);
       this.livePaths.set(fragment, path);
+      this.consumerOrigins.set(fragment, live.fn.getSourceFile().fileName);
       // Editing what this reads changes the definition's operation.
       this.feeds.add(live.fn.getSourceFile().fileName);
     }
@@ -15184,6 +15222,7 @@ export class ModuleAnalysis {
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, fragment.consumer!);
       this.readerStarts.set(fragment, { node: call, context: false });
+      this.consumerOrigins.set(fragment, fn.getSourceFile().fileName);
       if (this.isDefinitionCallback(fn)) this.definitionConsumers.add(fragment);
       this.feeds.add(fn.getSourceFile().fileName);
     }

@@ -1267,9 +1267,11 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
       'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
-      '`query.todos()`, `project.issues({ first: 10 })`) or a feed from `startPages`, inside an object literal written in ' +
-      'the call. An array made in code (`todos.filter(...)`, `feed.pages.flatMap(...)`) is in no query, so it cannot be ' +
-      'found again, and a parent object without key fields cannot be found either.',
+      '`query.todos()`, `project.issues({ first: 10 })`), a feed from `startPages`, or a list a definition returns as ' +
+      '`startQuery()` or `api.live()` handed it out (`timeline`, `data.messages`, `current.data.value`; the runtime finds ' +
+      'where it shows), inside an object literal written in the call. An array made in code (`todos.filter(...)`, ' +
+      '`feed.pages.flatMap(...)`, `list ?? []` written there) is in no query, so it cannot be found again, and a parent ' +
+      'object without key fields cannot be found either.',
     recipes: [
       {
         cause: "literal",

@@ -628,6 +628,33 @@ export class Compiler implements AnalysisHost {
    * Returns the diagnostics and the modules of the readers, which the mutation's module now
    * depends on.
    */
+  /**
+   * Where a definition's result lands in its module's operations: the field whose selection
+   * spreads the consumer fragment (`file#name`), its response key and the type it is a field of.
+   */
+  private definitionListField(file: string, spread: string): { field: string; key: string; parent: string } | undefined {
+    const search = (set: SelectionSet): { field: string; key: string; parent: string } | undefined => {
+      for (const field of set.fields.values()) {
+        if (!field.set) continue;
+        if (field.set.spreads.has(spread) || [...field.set.inline.values()].some((inline) => inline.spreads.has(spread))) {
+          return { field: field.name, key: field.key, parent: set.type };
+        }
+        const deeper = search(field.set);
+        if (deeper) return deeper;
+      }
+      for (const inline of set.inline.values()) {
+        const deeper = search(inline);
+        if (deeper) return deeper;
+      }
+      return undefined;
+    };
+    for (const operation of this.analyze(file)?.operations ?? []) {
+      const found = search(operation.set);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[] } {
     const diagnostics: Diagnostic[] = [];
     const readers = new Set<string>();
@@ -695,6 +722,18 @@ export class Compiler implements AnalysisHost {
             'and the list would not show the new object until the server answers. Hand the feed down as a prop from the component that starts it, ' +
             'or start it in a hook this component calls.');
           diagnostics.push(diagnostic);
+        }
+      } else if (check.definition) {
+        // A list a definition returns: the field its result lands at in the definition's operation, and every read of it.
+        for (const list of check.definition) {
+          readers.add(list.file);
+          const found = this.definitionListField(list.file, list.spread);
+          if (!found) continue;
+          for (const read of this.readsOf(found.field)) {
+            if (read.field.key !== found.key || !read.field.set || !applies(read.owner.type, found.parent)) continue;
+            sources.push({ set: read.field.set, root: read.root, path: read.path });
+            listType = read.field.set.type;
+          }
         }
       } else if (check.key !== undefined) {
         for (const read of this.readsOf(check.field)) {

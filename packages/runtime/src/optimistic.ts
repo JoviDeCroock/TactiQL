@@ -57,6 +57,7 @@
  */
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import { pipe, subscribe } from 'wonka';
+import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
@@ -135,6 +136,11 @@ interface Inserted {
   readonly parent: string | null | undefined;
   /** The parent's typename and key fields: how to recognize it in data. */
   readonly parentType: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  /**
+   * A list a definition handed out whose object has no key fields: the query key whose data
+   * shows it, and the path to the object the list is a field of (see `listPlaceOf`).
+   */
+  readonly place?: Place | undefined;
   readonly key: string | undefined;
   /**
    * The values the read in `into` gave the variables of its arguments, by variable name
@@ -951,7 +957,7 @@ function apply(
   };
 
   // Where in the data a pass is, for an insert into a list known by its place (see `placeOf`).
-  const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined);
+  const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined || inserted.place !== undefined);
   const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] | undefined;
@@ -1074,6 +1080,9 @@ function apply(
         if (!target) continue;
         name = listIn(target, object, own, path, trail);
         if (name === undefined) continue;
+      } else if (inserted.place) {
+        if (key !== inserted.place.key || !trail || !sameTrail(trail, inserted.place.path)) continue;
+        name = inserted.key!;
       } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
         name = inserted.key!;
       } else continue;
@@ -1461,7 +1470,8 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
     if ('place' in target) return target.place.key === key;
     parent = target.parent;
     name = target.key;
-  } else if (!sameVariables(inserted, store.variables.get(key))) return false;
+  } else if (inserted.place) return inserted.place.key === key;
+  else if (!sameVariables(inserted, store.variables.get(key))) return false;
   if (!isObject(data) || name === undefined) return false;
   if (parent === null) return name in data;
   const search = (value: unknown): boolean => {
@@ -2171,6 +2181,47 @@ export function placeOf(client: Client, object: unknown): Place | undefined {
   return undefined;
 }
 
+/** Whether a path in data is the one a place names. */
+const sameTrail = (trail: readonly (string | number)[], path: readonly (string | number)[]) =>
+  trail.length === path.length && trail.every((step, index) => step === path[index]);
+
+/**
+ * Where a list a definition handed out shows (`insert: { into: timeline }`, timeline =
+ * `startQuery(timelineQuery, id)`), found by identity in what the mounted views show (as
+ * received, or as last patched): the object it is a field of, its response key, the query
+ * key and path to that object, and the values the field's argument variables have in that
+ * query (a list read with other values is another list). Undefined when nothing shows it:
+ * a fallback the code made (`?? []`), or a view that is gone.
+ */
+function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: string; place: Place; variables: Record<string, string> | undefined } | undefined {
+  const target = unguarded(list);
+  if (typeof target !== 'object' || target === null) return undefined;
+  for (const view of store.views) {
+    for (const [key, data] of view.shown()) {
+      const patched = typeof data === 'object' && data !== null ? memos.get(data)?.value : undefined;
+      const shown = [data, ...(patched !== undefined && patched !== data ? [patched] : [])];
+      for (const each of shown) {
+        const path = pathTo(each, target, []);
+        const name = path?.at(-1);
+        if (!path || typeof name !== 'string') continue;
+        const at = path.slice(0, -1);
+        const parent = at.reduce<unknown>((value, step) => (isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined), each);
+        const asked = store.variables.get(key);
+        const names = new Set<string>();
+        const collect = (node: ValueNode) => {
+          if (node.kind === 'Variable' && node.name) names.add(node.name.value);
+          for (const item of node.values ?? []) collect(item);
+          for (const field of node.fields ?? []) collect(field.value);
+        };
+        for (const field of asked?.document ? fieldsNamed(asked.document).get(name) ?? [] : []) for (const argument of field.arguments ?? []) collect(argument.value);
+        const variables = names.size ? Object.fromEntries([...names].map((variable) => [variable, stringifyVariables(asked?.variables?.[variable])])) : undefined;
+        return { parent, key: name, place: { key, path: at }, variables };
+      }
+    }
+  }
+  return undefined;
+}
+
 /** The response keys and list indexes from data to an object in it, found by identity. */
 export function pathIn(data: unknown, object: unknown): (string | number)[] | undefined {
   return typeof object === 'object' && object !== null ? pathTo(data, object, []) : undefined;
@@ -2273,15 +2324,22 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     const at = insert!.at === 'end' ? 'end' : 'start';
     const found = keyOf(value, artifact.entities, into.type);
     const feed = 'feed' in into ? into.feed : undefined;
-    const parent = feed !== undefined ? undefined : into.parent === null ? null : keyOf(into.parent, artifact.entities);
+    // `into: timeline`, a list a definition handed out: where it shows now, found by identity.
+    const listed = 'list' in into ? listPlaceOf(store, into.list) : undefined;
+    const parent = feed !== undefined ? undefined
+      : listed ? (listed.place.path.length ? keyOf(listed.parent, artifact.entities) : null)
+      : into.parent === null ? null : keyOf(into.parent, artifact.entities);
     const shows = feed !== undefined ? feedOf(feed) : undefined;
-    if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined)) {
+    // Its object without key fields: the list at its place.
+    const place = listed && parent === undefined ? listed.place : undefined;
+    if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined || place)) {
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
         parentType: parent ? { typename: parent.typename, keys: Object.keys(parent.keys) } : undefined,
-        key: typeof into.key === 'string' ? into.key : undefined,
-        variables: variablesOf(into),
+        place,
+        key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined,
+        variables: listed ? listed.variables : variablesOf(into),
         argumentValues: argumentValuesOf(into),
         feed,
         client: store.client,
