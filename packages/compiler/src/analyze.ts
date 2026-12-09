@@ -1344,7 +1344,7 @@ export class ModuleAnalysis {
   private thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
   /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
-  private serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean }[] = [];
+  private serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean; unknownKey?: Ast.Node }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
   private inPlace = new Map<VariableDef, Ast.Node>();
@@ -2562,7 +2562,15 @@ export class ModuleAnalysis {
       const sources = site.receiver && (carrying(site.receiver) || (holding(site.receiver) && !(this.isArrayCallback(fn) && this.resolve(site.receiver).page)) || given(site.receiver))
         ? [site.receiver]
         : [];
-      if (fn.parameters.some((parameter) => !parameter.type)) {
+      // A parameter the library types as what it is given (`(item: T) => K` with `items: Iterable<T>`) gets that, typed
+      // where it is written too (`Object.groupBy(todos, (todo: Todo) => ...)`; was: no source, and what it read not fetched).
+      const declared = () => {
+        if (site.name !== undefined || site.path.length) return false;
+        const callable = this.expectedAt({ node: site.node, fn: undefined, entry: undefined }, site.index, undefined, fn);
+        return !!callable && this.callSignaturesOf(this.withoutNullish(callable)).some((signature) =>
+          fn.parameters.every((parameter, index) => !parameter.type || this.isGenericData(this.checker.getParameterType(signature, index))));
+      };
+      if (fn.parameters.some((parameter) => !parameter.type) || (fn.parameters.length && declared())) {
         const why = unseen();
         if (why) return why;
         sources.push(...site.siblings.filter(holding));
@@ -21460,10 +21468,10 @@ export class ModuleAnalysis {
    * `console.log(todo)` of data that is read elsewhere stays quiet.
    */
   private checkSerialized(): void {
-    for (const { expression, targets, keyed } of this.serialized) {
+    for (const { expression, targets, keyed, unknownKey } of this.serialized) {
       if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
-      if (!empty) continue;
+      if (!empty && !unknownKey) continue;
       const call = this.callAround(expression);
       // A type guard or assertion (`asserts x is User`) looks at the value, it does not copy it.
       const declaration = call && !this.checker.isUnknownSignature(this.signatureOf(call)) ? this.signatureOf(call).declaration?.resolve() : undefined;
@@ -21489,11 +21497,65 @@ export class ModuleAnalysis {
       const what = shared
         ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
-        : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
-          'reads no field the compiler can see.';
+        : unknownKey && !empty
+          ? `"${name}" is read by a key the compiler cannot tell (${this.host.position(unknownKey)}, \`${this.foreignText(unknownKey)}\`) in code that reads it by any key (${callee}), ` +
+            'so that field is not fetched: what else reads it here is.'
+          : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
+            'reads no field the compiler can see.';
       this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
         { recipe: 'send-fields' });
     }
+  }
+
+  /**
+   * The keys a function of the project reads schema data passed to it by, where it takes the data as any key
+   * (`row: Record<string, unknown>`): each use of the parameter is `row[key]` or `row.name`, with a key the
+   * compiler can tell (a literal; a parameter of the function, from what this call passes for it). `unknown`: the
+   * first use that is not (`Object.keys(row)`, `row[key]` of another key, `row` handed on or written to).
+   * Undefined where the data is not passed to such a parameter.
+   */
+  private keysRead(site: Ast.Node): { keys: string[]; unknown?: Ast.Node } | undefined {
+    const k = this.kind;
+    let argument = site;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    const call = argument.parent;
+    if (call?.kind !== k.CallExpression) return undefined;
+    const args = (call as Ast.CallExpression).arguments;
+    const index = args.findIndex((arg) => same(arg, argument));
+    if (index < 0 || args.slice(0, index).some((arg) => arg.kind === k.SpreadElement)) return undefined;
+    const [fn, ...others] = this.calleeBodies(call as Ast.CallExpression);
+    const parameter = fn?.parameters[index];
+    if (!fn?.body || others.length || !parameter || parameter.dotDotDotToken || parameter.name.kind !== k.Identifier) return undefined;
+    const name = (parameter.name as Ast.Identifier).text;
+    const out: { keys: string[]; unknown?: Ast.Node } = { keys: [] };
+    const keysAt = (key: Ast.Node): string[] | undefined => {
+      const inner = this.skipOuter(key);
+      if (inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral) return [(inner as Ast.StringLiteral).text];
+      // `row[column]`: what this call passes for `column`.
+      const passed = this.passedFor(call as Ast.CallExpression, fn, inner);
+      return passed && passed !== 'unknown' ? this.keysOf(passed, passed, false) : undefined;
+    };
+    const visit = (node: Ast.Node): void => {
+      if (out.unknown) return;
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && !same(node, parameter.name)) {
+        const parent = node.parent;
+        // A property's name (`x.row`, `{ row: 1 }`), or another binding of the name.
+        if ((parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) ||
+            (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, node)) || !same(this.declarationOf(node), parameter)) return;
+        const keys = parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)
+          ? keysAt((parent as Ast.ElementAccessExpression).argumentExpression)
+          : parent.kind === k.PropertyAccessExpression ? [(parent as Ast.PropertyAccessExpression).name.text] : undefined;
+        let outer: Ast.Node = parent;
+        while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+        const written = outer.parent && ((this.isAssignment(outer.parent) && same(outer.parent.left, outer)) || outer.parent.kind === k.DeleteExpression);
+        if (!keys || written) out.unknown = parent.kind === k.ElementAccessExpression || parent.kind === k.PropertyAccessExpression ? parent : node;
+        else out.keys.push(...keys);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(fn.body);
+    return out;
   }
 
   /** The call an argument is passed to. */
@@ -21707,7 +21769,17 @@ export class ModuleAnalysis {
     // The data itself read by any key (`row: Record<string, unknown>`, `row[column]`): which fields is not written
     // anywhere, as with data handed to `JSON.stringify` (see `checkSerialized`).
     if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
-      this.serialized.push({ expression: site, targets, keyed: true });
+      // Unless the code reads it by keys the compiler can tell (`cell(todo, 'done')` of `cell(row, column) { return row[column]; }`):
+      // those fields are selected; a key it cannot tell is an error whatever else reads the data.
+      const read = depth === 0 ? this.keysRead(site) : undefined;
+      let unknownKey = read?.unknown;
+      for (const key of read?.keys ?? []) {
+        const definition = typenames.map((typename) => this.schema.field(typename, key)).find(Boolean);
+        if (!definition) continue;
+        if (isCompositeType(getNamedType(definition.type)) || (definition.args.length && !readableWithout(definition))) unknownKey ??= site;
+        else this.selectField(targets, typenames, key, site);
+      }
+      if (!read || unknownKey) this.serialized.push({ expression: site, targets, keyed: true, unknownKey });
       return;
     }
     for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
@@ -21988,6 +22060,18 @@ export class ModuleAnalysis {
    * not reads of the schema type, so nothing after it is followed and only key fields are
    * fetched. A cast on the way to another type (`x as any as Todo`) is not one.
    */
+  /** The call of a library function (not one of the generated module's) that a cast is an argument of. */
+  private libraryArgument(cast: Ast.Node): Ast.CallExpression | Ast.NewExpression | undefined {
+    const k = this.kind;
+    let argument = cast;
+    while (argument.parent?.kind === k.ParenthesizedExpression) argument = argument.parent;
+    const call = argument.parent;
+    if (call?.kind !== k.CallExpression && call?.kind !== k.NewExpression) return undefined;
+    if (!(call as Ast.CallExpression).arguments?.some((arg) => same(arg, argument))) return undefined;
+    const declaration = this.signatureOf(call as CallLike).declaration;
+    return declaration && isExternalPath(declaration.path) ? call as Ast.CallExpression : undefined;
+  }
+
   private checkAnyTyped(casts: readonly Ast.Node[]): void {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
@@ -21995,16 +22079,21 @@ export class ModuleAnalysis {
     const shown = (type: Sync.Type) => this.checker.typeToString(type);
     for (const cast of casts) {
       const type = (cast as Ast.AsExpression).type;
-      if (!isAny(type)) continue;
+      // `Object.groupBy(todos as never, ...)`: a library's types then say nothing of the data its result holds.
+      const into = type?.kind === k.NeverKeyword ? this.libraryArgument(cast) : undefined;
+      if (!isAny(type) && !into) continue;
       let parent = cast.parent;
       while (parent && parent.kind === k.ParenthesizedExpression) parent = parent.parent;
       if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression || parent.kind === k.SatisfiesExpression)) continue;
       const operand = (cast as Ast.AsExpression).expression;
       if (!this.carriedAt(operand).length) continue;
+      // (`<any>todos` is written before what it casts.)
+      const removed = cast.kind === k.TypeAssertionExpression ? { start: cast.getStart(this.sourceFile), end: operand.getStart(this.sourceFile) } : { start: operand.end, end: cast.end };
       this.report('error', codes.typedAny, cast,
-        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to any here, so the fields read from it cannot be ` +
-          `followed back to the query and are not fetched. Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
-        { recipe: 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
+        `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to ${into ? `never on its way into ${this.shortText(into.expression)}()` : 'any'} here, ` +
+          `so the fields read from it ${into ? 'where the call\'s result is used ' : ''}cannot be followed back to the query and are not fetched. ` +
+          `Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
+        { recipe: into ? 'remove-never-cast' : 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, ...removed, text: '' }] } });
     }
     const visit = (node: Ast.Node) => {
       if (node.kind === k.VariableDeclaration) {

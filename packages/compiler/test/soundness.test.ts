@@ -1081,31 +1081,80 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
   });
 
-  // Known gaps (it.fails until fixed: then make each an it). Both are reads that compile and are not fetched:
-  // at run time the dev check throws 'nogql: "text" was read ... but the response has no "text"', and without it
-  // the value is undefined. Either way of fixing passes: the field fetched, or the read reported where it is lost.
-  it.fails('GAP: data cast to never on its way into Object.groupBy is read and not fetched', async () => {
-    const { diagnostics, operations } = compile('gapCastGroupBy.ts');
-    // Today: no diagnostic, and the query selects only todos { __typename }; run() throws at todo.text.
-    if (failures(diagnostics).length || diagnostics.some((diagnostic) => diagnostic.line === 9)) return; // reported at the cast: one way to fix it
-    expect(operations[0]!.document).toContain('text');
-    expect((await run('gapCastGroupBy.ts', 'GroupByNever')).value).toEqual(['todo 1', 'todo 2']);
+  it('reports data cast to never on its way into Object.groupBy, at the cast, with a fix that runs', async () => {
+    // Was: no diagnostic, and the query selected only todos { __typename }; run() threw at todo.text.
+    expect(compile('gapCastGroupBy.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^8:78 NOGQL1160\[remove-never-cast\] "todos" is schema data \(readonly Todo\[\]\) cast to never on its way into Object\.groupBy\(\) here/),
+    ]);
+    // What it advises: the call without the cast (castIntoLibrary.ts, Plain).
+    expect((await run('castIntoLibrary.ts', 'Plain')).value).toEqual(['todo 1', 'todo 2']);
   });
 
-  it.fails('GAP: data read by any key while other code reads one of its fields is not reported, and the key read is not fetched', async () => {
+  it.each(['Plain', 'NonNull', 'Satisfies', 'CastCallback', 'CastResult', 'MapGroupBy'])(
+    'follows data into Object.groupBy through what keeps its type: %s', async (name) => {
+      expect(compile('castIntoLibrary.ts').diagnostics).toEqual([]);
+      expect(documents('castIntoLibrary.ts')[`castIntoLibrary_${name}Query`]).toMatch(/\btext\b/);
+      expect((await run('castIntoLibrary.ts', name)).value).toEqual(['todo 1', 'todo 2']);
+    });
+
+  it.each([
+    ['AngleNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['MapNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Map\.groupBy\(\)/],
+    ['NeverThenCast', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['AsAny', /NOGQL1160\[remove-any\] .*cast to any here/],
+    ['UnknownAndBack', /NOGQL1001\[.*\] .*passes through unknown here and comes back typed/],
+  ])('reports data cast on its way into Object.groupBy: %s', (name, message) => {
+    const { diagnostics } = compile('castIntoLibraryErrors.ts');
+    const line = readFileSync(file('castIntoLibraryErrors.ts'), 'utf8').split('\n').findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const own = diagnostics.filter((d) => d.line > line && d.line <= line + 3).map((d) => `${d.code}[${d.recipe}] ${d.message}`);
+    expect(own).toEqual([expect.stringMatching(message)]);
+    // The fix (remove the cast) applied gives castIntoLibrary.ts's Plain, which runs.
+  });
+
+  it.each([
+    ['GroupAnnotated', ['todo 2']], ['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
+  ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {
+    expect(compile('annotatedLibraryCallbacks.ts').diagnostics).toEqual([]);
+    expect((await run('annotatedLibraryCallbacks.ts', name)).value).toEqual(value);
+  });
+
+  it('selects what code reads by a key the call gives while other code reads other fields of the data', async () => {
+    // Was: todos { __typename text } and no diagnostic; run() threw at row['done'].
     const { diagnostics, operations } = compile('gapKeyedPartly.ts');
-    // Today: no diagnostic, and the query selects todos { __typename text }; run() throws at row['done'].
-    if (diagnostics.some((diagnostic) => diagnostic.code === 'NOGQL1096' && diagnostic.line === 12)) return; // reported as keyedReads.ts is
-    expect(operations[0]!.document).toContain('done');
+    expect(diagnostics).toEqual([]);
+    expect(operations[0]!.document).toMatch(/\bdone\b/);
     expect((await run('gapKeyedPartly.ts', 'Partly')).value).toEqual(['todo 1: false', 'todo 2: true']);
+  });
+
+  it.each([
+    ['KeyOfUnion', ['done'], ['todo 1: false', 'todo 2: true']],
+    ['KeysWritten', [], ['todo 1: false/1', 'todo 2: true/2']],
+    ['KeyOnly', [], ['false', 'true']],
+  ])('selects the keys code reads data by: %s', async (name, args, value) => {
+    expect(compile('keyedPartly.ts').diagnostics).toEqual([]);
+    expect((await run('keyedPartly.ts', name, ...args)).value).toEqual(value);
+  });
+
+  it.each([
+    ['KeyUnknown', /"todo" is read by a key the compiler cannot tell \(keyedPartlyErrors\.ts:4:17, `row\[column\]`\) in code that reads it by any key \(cell\)/],
+    ['EveryKey', /"todo" is read by a key the compiler cannot tell \(keyedPartlyErrors\.ts:7:22, `row`\)/],
+  ])('reports a key the compiler cannot tell, whatever else reads the data: %s', async (name, message) => {
+    const { diagnostics } = compile('keyedPartlyErrors.ts');
+    const line = readFileSync(file('keyedPartlyErrors.ts'), 'utf8').split('\n').findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    expect(diagnostics.filter((d) => d.line > line && d.line <= line + 3).map((d) => `${d.code}[${d.recipe}] ${d.message}`))
+      .toEqual([expect.stringMatching(new RegExp(`^NOGQL1096\\[send-fields\\] ${message.source}`))]);
+    // What it advises: send the fields meant.
+    expect((await run('keyedPartlyErrors.ts', 'KeyUnknownSent', 'done')).value).toEqual(['todo 1: false', 'todo 2: true']);
   });
 
   it('warns when data is handed to code that reads it by any key and nothing selects a field of it', () => {
     // Was: nothing, and the fields read by key never fetched (each cell undefined).
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['10:35 NOGQL1096[send-fields]', '15:43 NOGQL1096[send-fields]']);
-    expect(diagnostics[0]!.message).toContain('code that reads it by any key (cell) reads no field the compiler can see');
+      .toEqual(['15:43 NOGQL1096[send-fields]']);
+    expect(diagnostics[0]!.message).toContain('code that reads it by any key (a library) reads no field the compiler can see');
+    // `cell(todo, 'text')`: the key the call gives is selected (was: NOGQL1096 at 10:35).
+    expect(documents('keyedReads.ts').keyedReads_RowsQuery).toMatch(/\btext\b/);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {

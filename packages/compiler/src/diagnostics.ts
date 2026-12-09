@@ -2660,6 +2660,15 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'remove-never-cast',
+        when: 'Schema data is cast to never on its way into a library function',
+        title: 'Pass the data without the cast',
+        before: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos as never, (todo: Todo) => String(todo.done));',
+        after: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos, (todo) => String(todo.done));',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <ul>{(groups.true ?? []).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'type-parameter',
         when: 'A parameter that gets schema data is typed any',
         title: 'Type the parameter with the generated type',
