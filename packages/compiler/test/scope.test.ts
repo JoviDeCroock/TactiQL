@@ -186,6 +186,12 @@ describe('a module that may name a function by a key its text need not spell', (
     '{ a: 1,\n  [\n    key\n  ]: fn }',
     'class A { [key]<T>(value: T) {} }',
     'class A { [key]? = fn }',
+    // After a comment, a decorator (with arguments too), on the same line.
+    '{ /* c */ [key]: fn }',
+    '{ a: 1, /* the cell */ [key]: fn }',
+    '{ // c\n  [key]: fn }',
+    'class A { @bound [key]() {} }',
+    'class A { @log("x") static [key]() {} }',
   ])('counts %s', (text) => expect(computesNames(text)).toBe(true));
 
   it.each([

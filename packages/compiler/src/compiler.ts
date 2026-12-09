@@ -20,6 +20,7 @@ import {
   type Member,
   type OpaqueRun,
   type Passed,
+  type PropertyValues,
   type Returned,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
@@ -478,6 +479,10 @@ export class Compiler implements AnalysisHost {
   private readonly standIns = new WeakMap<FragmentIR, FragmentIR>();
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
+  /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
+  private returnedUses = new Map<string, Ast.Node | null>();
+  /** The modules whose calls `returnedUse` asked, by function: what a module taking the cached answer depends on too. */
+  private returnedCallers = new Map<string, Set<string>>();
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   private readonly callers = new CallerIndex();
@@ -491,6 +496,8 @@ export class Compiler implements AnalysisHost {
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
+  /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
+  readonly writesByType = new Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>();
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
@@ -628,11 +635,14 @@ export class Compiler implements AnalysisHost {
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
+    this.returnedUses.clear();
+    this.returnedCallers.clear();
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
+    this.writesByType.clear();
     this.testFiles.clear();
     this.exportTables.clear();
     // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
@@ -1400,6 +1410,25 @@ export class Compiler implements AnalysisHost {
       },
       // The fix that turns signals on edits the config file, which every module depends on.
       signalsFix: () => compiler.signalsFix(),
+      // Searches of every call of a function: they change with any module that can name it
+      // (one that starts calling it, or passes another key), and what each call says.
+      keysPassed: (fn, index) => {
+        importers.add(fileOf(fn));
+        const callers = new Set<string>();
+        const keys = compiler.keysPassed(fn, index, callers);
+        for (const caller of callers) analyses.add(caller);
+        return keys;
+      },
+      returnedUse: (fn) => {
+        importers.add(fileOf(fn));
+        const callers = new Set<string>();
+        const use = compiler.returnedUse(fn, callers);
+        for (const caller of callers) analyses.add(caller);
+        return use;
+      },
+      returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
+      // Asked after `membersNamed` for the same name, which records the modules writing one.
+      writesByType: compiler.writesByType,
     };
     /** Functions handed on: what their modules' analyses say of them. */
     const passed = (found: Passed): Passed => {
@@ -1960,6 +1989,87 @@ export class Compiler implements AnalysisHost {
     return sites;
   }
 
+  /**
+   * The keys the calls of a function pass at `index` (`by('text')` for `by(key)`), for a computed
+   * key read through that parameter: undefined unless a declaration or `const` names the function
+   * and every reference to it besides imports, exports and `typeof` is a call passing a key the
+   * compiler can tell (`ModuleAnalysis.keysAt`).
+   */
+  keysPassed(fn: FnNode, index: number, callers?: Set<string>): string[] | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    const declaration = this.namingDeclaration(fn);
+    if (!declaration) return undefined;
+    const keys = new Set<string>();
+    for (const usage of this.languageService.getSignatureUsage(declaration)) {
+      const call = usage.call?.resolve();
+      if (call?.kind === k.CallExpression) {
+        callers?.add(call.getSourceFile().fileName);
+        const found = this.analysisOf(call.getSourceFile().fileName)?.keysAt(call as Ast.CallExpression, index, fn.parameters[index]?.initializer);
+        if (!found) return undefined;
+        for (const key of found) keys.add(key);
+        continue;
+      }
+      if (!this.notAUse(usage.name.resolve())) return undefined;
+    }
+    return keys.size ? [...keys].sort() : undefined;
+  }
+
+  /** The declaration or `const` that names a function, for `getSignatureUsage`: undefined for a method or a callback. */
+  private namingDeclaration(fn: FnNode): Ast.Node | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    if (fn.kind === k.FunctionDeclaration) return (fn as Ast.FunctionDeclaration).name ? fn : undefined;
+    if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) return undefined;
+    let node = fn.parent;
+    while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression)) node = node.parent;
+    return node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier ? node : undefined;
+  }
+
+  /** Whether a reference to a function uses it: not its own name, an import or export of it, or `typeof` it. */
+  private notAUse(name: Ast.Node | undefined): boolean {
+    const k = this.backend.ast.SyntaxKind;
+    const parent = name?.parent;
+    if (!name || !parent) return true;
+    return parent.kind === k.ImportSpecifier || parent.kind === k.ExportSpecifier || parent.kind === k.ImportClause || parent.kind === k.TypeQuery ||
+      parent.kind === k.ExportAssignment || ((parent.kind === k.FunctionDeclaration || parent.kind === k.VariableDeclaration) &&
+      (parent as Ast.FunctionDeclaration).name?.pos === name.pos);
+  }
+
+  /**
+   * Where what a function of the project returns may be changed out of sight, for a list or
+   * object it returns (`return columns`): undefined when every reference to the function is a
+   * call whose result is only read (`ModuleAnalysis.unreadUse` at each call), else the first that
+   * is not. A function no declaration or `const` names (a method, a callback) is referenced where
+   * the compiler does not look: the function itself.
+   */
+  returnedUse(fn: FnNode, callers?: Set<string>): Ast.Node | undefined {
+    const k = this.backend.ast.SyntaxKind;
+    const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
+    let asked = this.returnedCallers.get(key);
+    if (this.returnedUses.has(key)) {
+      for (const caller of asked ?? []) callers?.add(caller);
+      return this.returnedUses.get(key) ?? undefined;
+    }
+    this.returnedCallers.set(key, (asked = new Set()));
+    this.returnedUses.set(key, null);
+    const declaration = this.namingDeclaration(fn);
+    let use: Ast.Node | undefined = declaration ? undefined : fn;
+    for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+      if (use) break;
+      const call = usage.call?.resolve();
+      const name = usage.name.resolve();
+      if (call?.kind === k.CallExpression) {
+        asked.add(call.getSourceFile().fileName);
+        use = this.analysisOf(call.getSourceFile().fileName)?.resultUse(call as Ast.CallExpression) ?? undefined;
+        continue;
+      }
+      // Its own name, an import or export of it, `typeof` it: no use of what it returns.
+      if (!this.notAUse(name)) use = name;
+    }
+    this.returnedUses.set(key, use ?? null);
+    for (const caller of asked) callers?.add(caller);
+    return use;
+  }
+
   listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
@@ -1989,14 +2099,20 @@ export class Compiler implements AnalysisHost {
     const cached = this.memberIndex.get(name);
     if (cached) return cached;
     const members: Member[] = [];
-    // Every module that mentions the name, in a stable order.
-    for (const file of [...this.callerIndex().filesWith(name)].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
+    // Every module that mentions the name, in a stable order. (A prototype set and a write of a name
+    // the compiler cannot tell are indexed under names no code spells: the built-ins that make them.)
+    const files = this.filesSpelling(name);
+    for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
     this.memberIndex.set(name, members);
     return members;
   }
 
   memberFunctions(member: Member): Passed {
     return this.analysisOf(member.member.getSourceFile().fileName)?.memberFunctions(member) ?? { fns: [], params: [], unknown: member.member };
+  }
+
+  returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
@@ -2155,8 +2271,17 @@ export class Compiler implements AnalysisHost {
   writesMember(file: string, names: readonly string[]): boolean {
     const analysis = this.analysisOf(file);
     if (!analysis) return false;
-    const index = this.callerIndex();
-    return names.some((name) => new Set(index.filesWith(name)).has(analysis.file) && analysis.membersNamed(name).length > 0);
+    return names.some((name) => this.filesSpelling(name).has(analysis.file) && analysis.membersNamed(name).length > 0);
+  }
+
+  /**
+   * The modules whose text can write a member of the name: those spelling it, and for a
+   * prototype set or a write of a name the compiler cannot tell (indexed under names no code
+   * spells), those spelling the built-ins that make them.
+   */
+  private filesSpelling(name: string): Set<string> {
+    const words = name === '__proto__' ? ['__proto__', 'setPrototypeOf'] : name === '\0any' ? ['defineProperty', 'defineProperties', 'assign'] : [name];
+    return new Set(words.flatMap((word) => [...this.callerIndex().filesWith(word)]));
   }
 
   /**

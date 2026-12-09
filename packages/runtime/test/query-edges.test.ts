@@ -251,6 +251,7 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
       element.remove();
     });
     await until(() => expect(committed).toBe(true));
+    await until(() => expect(element.textContent).toBe('t1,t2'));
     await sleep(100);
     expect(element.textContent).toBe('t1,t2');
     expect(server.requests).toHaveLength(1);

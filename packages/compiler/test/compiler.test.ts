@@ -2386,14 +2386,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('reports callbacks the compiler cannot connect to where they are called', () => {
-    const { diagnostics } = compiler.transform(file('callbacks/callbackErrors.tsx'))!;
+    const { diagnostics, operations } = compiler.transform(file('callbacks/callbackErrors.tsx'))!;
+    // A callback kept in a const ref (Stored) is followed to every function passed for it: what Stored's caller passes reads author.name.
+    expect(operations.map((operation) => operation.document).join('\n')).toMatch(/author \{[^}]*name/);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
           "19:14 NOGQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
           "27:20 NOGQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
           "14:13 NOGQL1018: "subscribe" may call "onSelect" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight or does not say which data it passes. Call "onSelect" here with the data, or pass it to a function of this project that does.",
-          "15:41 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "ref.current" holds "onSelect" as it was in an earlier render, so the compiler cannot see which function runs. Call "onSelect" where it is passed in instead (onSelect(...)), which the compiler follows to every function passed for it.",
           "27:12 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "eachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "30:35 NOGQL1055: Cannot see which function "props.handlers[props.kind]" is: "ERow" calls what is passed as "onSelect" with schema data, and what that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.",
           "31:36 NOGQL1055: "Alias" calls what is passed as "onSelect" with schema data, but the compiler cannot connect this call of "Alias" to its code (it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. Call or render "Alias" by its name.",

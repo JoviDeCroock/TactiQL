@@ -281,6 +281,12 @@ function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']
   return cacheOnly || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
 }
 
+/** An answer from the network: data or an error the cache did not read (whichever operation carries it). */
+function fromNetwork(result: OperationResult): boolean {
+  const read = result.operation.context.meta?.cacheOutcome;
+  return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';
+}
+
 /**
  * One line for an entry, in a stable form: `mutation approveDraft`,
  * `query ProjectDetailsQuery (refetch) after 1`,
@@ -344,6 +350,31 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
       const outcome = cached ? 'cache' : outcomeOf(result);
       const entry = byId.get(tag.id);
+      const key = result.operation.kind === 'query' ? result.operation.key : undefined;
+      const network = key !== undefined && fromNetwork(result);
+      /** The cache's earlier asks of the key that heard nothing: the answer passing now took their place. */
+      const replaced = (before: number, detail: string) => {
+        for (const earlier of byId.values()) {
+          if (earlier.id >= before || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== key) continue;
+          earlier.outcome = 'cache';
+          (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}${detail}`;
+          if (print) settle(earlier);
+        }
+      };
+      // Graphcache hands a network answer to the newest operation of its key: here a read of
+      // the cache (`cache-only`) that passed after a request went out. That request is the one
+      // the network answered (the read keeps its own outcome). Each reader of the key sees the
+      // answer pass: it is given once.
+      if (network && result.operation.context.requestPolicy === 'cache-only' && !handed.has(result.data ?? result.error!)) {
+        handed.add(result.data ?? result.error!);
+        const sent = waitingFor(key, entry?.id ?? next + 1);
+        if (sent) {
+          sent.outcome = result.data == null ? 'failed' : 'network';
+          if (print) settle(sent);
+          replaced(entry?.id ?? next + 1, `answered by #${sent.id}'s request`);
+          return;
+        }
+      }
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
       if (!entry) {
@@ -351,16 +382,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       } else if (!entry.outcome || entry.outcome === 'cancelled') {
         // The cache's own ask of a key whose request was on its way (see `RequestTag.reasked`):
         // that request is the one the network answered; this one got what the cache wrote.
-        const sent = outcome === 'network' && tag.reasked ? waitingFor(result.operation.key, entry.id) : undefined;
-        // The cache's earlier asks of the key that heard nothing: this, the newest, took their place.
-        if (tag.reasked) {
-          for (const earlier of byId.values()) {
-            if (earlier.id >= entry.id || earlier.outcome || !reasked.has(earlier) || keyOf.get(earlier) !== result.operation.key) continue;
-            earlier.outcome = 'cache';
-            (earlier as { detail?: string }).detail = `${earlier.detail ? `${earlier.detail}, ` : ''}answered as #${entry.id}`;
-            if (print) settle(earlier);
-          }
-        }
+        const sent = outcome === 'network' && tag.reasked ? waitingFor(key!, entry.id) : undefined;
+        if (key !== undefined && (network || tag.reasked)) replaced(entry.id, tag.reasked && !sent ? `answered as #${entry.id}` : `answered by #${(sent ?? entry).id}'s request`);
         if (sent) {
           sent.outcome = 'network';
           entry.outcome = 'cache';
@@ -376,10 +399,17 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!entry) return;
       entry.reason = tag.reason;
       entry.cause = tag.cause;
-      if (tag.detail) entry.detail = tag.detail;
+      if (tag.detail) entry.detail = named(tag.detail);
       const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
       if (after !== undefined) entry.after = after;
     },
+  });
+  /** Network answers handed to a read of the cache, by their data (or error): given to their request once. */
+  const handed = new WeakSet<object>();
+  /** A tag's detail names operations by their tags (`asks #12 again`): here, by their entries. */
+  const named = (detail: string) => detail.replace(/#(\d+)/g, (whole, id: string) => {
+    const entry = byId.get(Number(id));
+    return entry ? `#${entry.id}` : whole;
   });
   /** The request key of each entry of a query (or a page). */
   const keyOf = new Map<RequestEntry, number>();
@@ -407,7 +437,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       reason: tag.reason,
       ...(tag.cause ? { cause: tag.cause } : {}),
       ...(after !== undefined ? { after } : {}),
-      ...(tag.detail ? { detail: tag.detail } : {}),
+      ...(tag.detail ? { detail: named(tag.detail) } : {}),
     };
     const answered = early.get(tag.id);
     if (answered) {
