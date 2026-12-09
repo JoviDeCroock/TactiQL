@@ -22,6 +22,7 @@ const schema = buildSchema(`
     todos(limit: Int): [Todo!]!
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
+    mentions(first: Int): [Related!]!
   }
   type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
@@ -69,6 +70,8 @@ export function createServer() {
   const server = {
     todos: Array.from({ length: 5 }, (_, index): Todo => ({ id: `t${index + 1}`, text: `todo ${index + 1}`, done: false })),
     requests: [] as Request[],
+    /** What \`mentions\` lists: Users and Teams. */
+    mentions: [] as Record<string, unknown>[],
     /** Mutations answered so far. */
     answered: 0,
     /** Todos `setDone` leaves as they are. */
@@ -97,6 +100,7 @@ export function createServer() {
   const rootValue = {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
+    mentions: ({ first }: { first?: number | null }) => server.mentions.slice(0, first ?? undefined),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
       const slice = server.todos.slice(start, start + first);
@@ -1803,6 +1807,44 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         }
         // The server's row: it has no related object of its own.
         await until(() => expect(text()).toBe(`list: t6:-[]${before ? ` ${before}` : ''}`));
+      });
+    }
+
+    const mentionsQuery: OperationArtifact = {
+      ...query('MentionsPagesQuery', 'query MentionsPagesQuery($first: Int) { mentions(first: $first) { __typename ... on User { id name } ... on Team { id size } } }'),
+      nullable: { 'mentions|User': { __typename: 0, id: 0, name: 0 }, 'mentions|Team': { __typename: 0, id: 0, size: 0 } },
+    };
+    const removeTodo: OperationArtifact = {
+      ...mutation('RemoveMentionMutation', 'mutation RemoveMentionMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { User: { keys: ['id'], fields: [] }, Team: { keys: ['id'], fields: [] } },
+    };
+    const addMention: OperationArtifact = { ...addTodo, entities: { ...addTodo.entities, User: { keys: ['id'], fields: [] } } };
+    let mentions: Pages<Related[]> | undefined;
+    function Mentions() {
+      mentions = startPages<Related[]>(mentionsQuery, (after = null) => [{ first: 10 }, after], (data) => (data as { mentions: Related[] }).mentions, () => undefined);
+      return h('p', null, ['mentions:', ...mentions.pages.flat().map(named)].join(' '));
+    }
+    for (const rows of [[], [{ __typename: 'Team', id: 'g1', size: 3 }]]) {
+      it(`inserts into and removes from a feed whose pages are a list of a union${rows.length ? ' of the other member' : ', empty'}`, async () => {
+        const server = createServer();
+        server.mentions = rows.map((row) => ({ ...row }));
+        const answer = gate();
+        server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answer.promise : undefined);
+        start(server.client(), h(Mentions, { key: 'mentions' }), h(Mutator, { key: 'mutator' }));
+        const before = rows.length ? ' team of 3' : '';
+        await until(() => expect(text()).toBe(`mentions:${before}`));
+        const into = { feed: mentions, type: 'Related' };
+        const calls = [
+          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: false }),
+          ...(rows.length ? [seen.mutate(removeTodo, 'deleteTodo', { id: 'g1' }, { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false })] : []),
+        ];
+        try {
+          await until(() => expect(text()).toBe('mentions: Ann'));
+        } finally {
+          answer.release();
+          await Promise.allSettled(calls);
+        }
       });
     }
 

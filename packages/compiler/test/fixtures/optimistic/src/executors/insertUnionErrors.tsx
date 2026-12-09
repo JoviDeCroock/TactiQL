@@ -1,4 +1,4 @@
-import { startMutation, startQuery, temporaryId } from '../graphql';
+import { startMutation, startPages, startQuery, temporaryId } from '../graphql';
 
 // Inserts whose value has a field of a union or an interface the list reads per member, and
 // lacks what it reads on the member the value is (or on any member it may be).
@@ -30,4 +30,12 @@ export function InsertUnionErrors() {
     () => mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: 44 }), value: { id: temporaryId(), owner: { __typename: 'User', id: 'u1', name: 'Ann' } } } }),
     () => mutation.addTodo({ text: 'a' }, { insert: { into: query.todos({ limit: 44 }), value: { id: temporaryId(), owner: { __typename: 'Team', id: 'g1' } } } }),
   ];
+}
+
+// A feed whose pages are a list of a union.
+export function SearchFeedErrors() {
+  const mutation = startMutation();
+  const hits = startPages((root, _after: string | null = null) => root.search({ text: 'feed errors' }), () => undefined);
+  const add = () => mutation.addTodo({ text: 'a' }, { insert: { into: hits, value: { __typename: 'User', id: temporaryId() } } });
+  return [hits.pages.flatMap((page) => page.map((hit) => (hit.__typename === 'Todo' ? hit.text : hit.name))), add];
 }

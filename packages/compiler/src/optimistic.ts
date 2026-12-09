@@ -932,6 +932,21 @@ function connectionOf(host: OptimisticHost, type: string): { edge: string | unde
   return named && isCompositeType(named) ? { edge: undefined, node: named.name } : undefined;
 }
 
+/**
+ * The interface or union a page's list of objects of several types is of (a feed of `search`
+ * results, `Todo | User`): the one whose members are those types, else the smallest that has
+ * them all. Undefined where none has them, or two as small do.
+ */
+function abstractOf(host: OptimisticHost, types: readonly string[]): string | undefined {
+  if (types.length < 2 || types.some((type) => !isObjectType(host.schema.schema.getType(type)))) return undefined;
+  const candidates = Object.values(host.schema.schema.getTypeMap())
+    .filter((type) => !type.name.startsWith('__') && host.schema.isAbstract(type.name))
+    .map((type) => ({ name: type.name, members: host.schema.possibleTypes(type.name) }))
+    .filter((candidate) => types.every((type) => candidate.members.includes(type)))
+    .sort((a, b) => a.members.length - b.members.length);
+  return candidates[0] && candidates[0].members.length !== candidates[1]?.members.length ? candidates[0].name : undefined;
+}
+
 const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
   'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
@@ -954,7 +969,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
   const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
-  const element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
+  const element = connection?.node ?? (carried.length === 1 ? carried[0] : abstractOf(host, carried));
   if (!element) {
     host.report(code, named,
       `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`, option === 'insert' ? 'derived' : 'feed');

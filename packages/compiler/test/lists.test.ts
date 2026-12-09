@@ -297,6 +297,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "29:102 NOGQL1129: owner: me in the value addTodo() inserts into query.todos({ limit: 44 }) is query data without "email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where me comes from, me.__typename === 'User' ? me.email : null (so its query fetches it).",
         "30:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write email in it, or email: null. (Other lists of the same type show it only where it has every field their items read.)",
         "31:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a Team: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "39:84 NOGQL1129: The value addTodo() inserts into hits has no "name", which insertUnionErrors_SearchFeedErrors_hitsPagesQuery (insertUnionErrors.tsx:40) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
       ]
     `);
     expect(diagnostics.map((diagnostic) => diagnostic.related?.[0]?.message)).toMatchInlineSnapshot(`
@@ -308,6 +309,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "name is read here",
         "email is read here",
         "email is read here",
+        "name is read here",
         "name is read here",
       ]
     `);
@@ -333,6 +335,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       'todo.owner': { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
       'todo.related': { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
     });
+  });
+
+  it('inserts into and removes from a feed whose pages are a list of a union, checking the value against its member', () => {
+    const { code, diagnostics } = transform('inserts/SearchFeed.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain('into: { feed: hits, type: "SearchResult" }');
+    expect(code).toContain('from: { feed: hits, type: "SearchResult" }');
   });
 
   it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {
