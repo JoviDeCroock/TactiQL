@@ -2461,10 +2461,20 @@ fragment Author_todo on Todo { author { id name } id }
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
   below reads and requests with the new one, and a payload the page rendered for the
-  old client is not restored into it (the next one, after a navigation, is), also when
-  the page mounts again with it (a sign-in after a sign-out, a `key` on the Provider, a
-  route the router shows again from what it kept); nor is what the server's HTML pass
-  streamed for the old client.
+  old client is not restored into it, also when the page mounts again with it (a sign-in
+  after a sign-out, a `key` on the Provider, a route the router shows again from what it
+  kept); nor is what the server's HTML pass streamed for the old client, a chunk that
+  arrives late included. A payload that first reaches the browser after the switch (a
+  navigation the old account started, or the new one's) cannot show whose it is: it is
+  not restored, and its readers ask the new client (in development, a note says so once).
+  To have it restored, give `connect({ session })` the same opaque id of the signed-in
+  session on the server and in the browser (a random id kept with the session, never a
+  credential nor derived from one): a payload and a script name it, and only a client of
+  that session restores them, after a switch, from the back/forward cache or from what the
+  router kept. Without it, a switch is seen while a `<Hydrate>` of the old client is
+  mounted, or through `connect(signal)`; a plain Provider that changes while no
+  `<Hydrate>` is mounted (a sign-out page between) is not seen, and a route the router
+  prefetched for the old account would be restored into the new one: give `session` then.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action

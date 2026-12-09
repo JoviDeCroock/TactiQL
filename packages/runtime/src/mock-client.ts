@@ -78,6 +78,8 @@ export interface MockClientOptions {
   exchanges?: readonly Exchange[];
   /** The client's `requestPolicy`, `cache-first` unless given. */
   requestPolicy?: Operation['context']['requestPolicy'];
+  /** The session the client is (`connect({ session })`): a test of an account switch under `<Hydrate>`. */
+  session?: string;
 }
 
 const NETWORK = Symbol.for('nogql.mockNetworkError');
@@ -480,5 +482,6 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     url: 'http://nogql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
+    ...(options.session !== undefined ? { session: options.session } : {}),
   });
 }

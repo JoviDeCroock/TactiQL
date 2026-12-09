@@ -373,6 +373,26 @@ export function registerSession(signal: { peek(): Client | null }): void {
   sessionSignals.push(signal);
 }
 
+/** The client a `<Hydrate>` last had of each `connect(signal)`'s signal (see `replacedInSession`). */
+const hydratedSessions = new WeakMap<object, Client>();
+
+/**
+ * In the browser, a `<Hydrate>` renders with this client: whether it is the value of a
+ * `connect(signal)`'s signal that held another client when a `<Hydrate>` last rendered
+ * with it (another account; a sign-out in between unmounted every boundary). Then it
+ * replaced that client, and what the server rendered for that one is not its own.
+ */
+export function replacedInSession(client: Client): boolean {
+  let replaced = false;
+  for (const signal of sessionSignals) {
+    if (signal.peek() !== client) continue;
+    const last = hydratedSessions.get(signal);
+    if (last && last !== client) replaced = true;
+    hydratedSessions.set(signal, client);
+  }
+  return replaced;
+}
+
 const endpointOf = (client: Client): string => client.createRequestOperation('query', createRequest('{__typename}', {})).context.url;
 /** A client as a warning names it: a number (in the order the check met them) and its endpoint. */
 function nameOf(client: Client): string {
