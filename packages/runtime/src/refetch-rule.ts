@@ -5,8 +5,8 @@
  * (`open`, `reads`: see refetch-rule.ts in the compiler):
  *
  * - a type of a keyed object in the result has an open place in the query (a list of it, a
- *   link to it from an object the query's arguments do not name): `list of Ticket`,
- *   `link to Ticket`;
+ *   link to it from an object the query's arguments do not name, a root field that takes its
+ *   key and other arguments): `list of Ticket`, `link to Ticket`, `ticket(status:) may stop matching`;
  * - the query holds an object of the result (same type and key) and reads a field of it the
  *   result's object does not carry, or one the patch never writes (arguments, a list of
  *   objects, an object without key fields): `reads Ticket.timeline`;
@@ -106,11 +106,11 @@ function covers(result: Result, object: ResultObject | undefined, shown: Record<
  */
 export function decide(result: Result, places: Places, typenames: readonly string[] | undefined, data: unknown): Verdict {
   for (const type of result.unkeyed) if (typenames?.includes(type)) return { ask: true, rule: `${type} has no key fields` };
-  const open = new Set(places.open ?? []);
+  const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
   for (const object of returned) {
-    if (open.has(`[${object.typename}]`)) return { ask: true, rule: `list of ${object.typename}` };
-    if (open.has(object.typename)) return { ask: true, rule: `link to ${object.typename}` };
+    const rule = open.get(object.typename);
+    if (rule) return { ask: true, rule };
   }
   let held = 0;
   let verdict: Verdict | undefined;
@@ -155,4 +155,21 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
     }
   }
   return undefined;
+}
+
+/**
+ * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it,
+ * `Ticket` a link to it from an object nothing anchors, `Ticket ticket(status:)` a root field
+ * that takes its key and other arguments, which can stop matching the object.
+ */
+function openPlaces(places: Places): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const entry of places.open ?? []) {
+    const space = entry.indexOf(' ');
+    const [type, rule] = entry.startsWith('[') ? [entry.slice(1, -1), `list of ${entry.slice(1, -1)}`]
+      : space < 0 ? [entry, `link to ${entry}`]
+        : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
+    if (!out.has(type)) out.set(type, rule);
+  }
+  return out;
 }

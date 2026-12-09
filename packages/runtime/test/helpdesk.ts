@@ -13,6 +13,7 @@ const schema = buildSchema(`
   type Query {
     viewer(run: Int): Member!
     ticket(id: ID!, run: Int): Ticket
+    openTicket(id: ID!, status: String!, run: Int): Ticket
     tickets(run: Int): [Ticket!]!
   }
   type Member { id: ID! name: String! assignedTicket: Ticket }
@@ -103,6 +104,7 @@ export function helpdeskServer() {
   const rootValue = {
     viewer: () => member('m1'),
     ticket: ({ id }: { id: string }) => ticket(id),
+    openTicket: ({ id, status }: { id: string; status: string }) => (server.tickets.find((each) => each.id === id)?.status === status ? ticket(id) : null),
     tickets: () => server.tickets.map((each) => ticket(each.id)),
     setStatus,
     setStatusPayload: (args: { id: string; status: string }) => ({ __typename: 'StatusPayload', ticket: setStatus(args) }),
@@ -169,6 +171,13 @@ export const assignedQuery = query(
 );
 /** The ticket query as compiled before the lists: asked again as before. */
 export const ticketQueryUnlisted = query('UnlistedQuery', ticketQuery.document!.replace(/TicketQuery/g, 'UnlistedQuery'), { typenames: ticketQuery.typenames });
+
+/** The open ticket by id: `openTicket(id:, status: "OPEN")` answers null once it is not open. */
+export const openTicketQuery = query(
+  'OpenTicketQuery',
+  'query OpenTicketQuery($id: ID!, $run: Int) { openTicket(id: $id, status: "OPEN", run: $run) { __typename id status } }',
+  { typenames: ['Ticket'], open: ['Ticket openTicket(run:status:)'] },
+);
 
 const TICKET = 'id subject status assignee { __typename id } customer { __typename id }';
 const TICKET_FIELDS = ['assignee', 'customer', 'id', 'status', 'subject'];

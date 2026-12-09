@@ -17,6 +17,7 @@ import {
   helpdeskServer,
   markRead,
   noteQuery,
+  openTicketQuery,
   setStatus,
   setStatusOptimistic,
   setStatusPayload,
@@ -70,6 +71,10 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     const query = startQuery(artifact, { id, run });
     seen.queries.set(label, query);
     return h('p', null, `${label}: ${describeTicket(query.ticket as Shown)};`);
+  }
+  function Open() {
+    const ticket = startQuery(openTicketQuery, { id: 't1', run }).openTicket as Shown | null;
+    return h('p', null, `open: ${ticket ? describeTicket(ticket) : 'not found'};`);
   }
   function Tickets() {
     const tickets = startQuery(ticketsQuery, { run }).tickets as Shown[];
@@ -372,6 +377,19 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;assigned: Ada t1 Printer CLOSED;'));
     expect(server.after('TimelineQuery', 2)).toHaveLength(1);
+  });
+
+
+  it('asks again a query whose root field takes the key and another argument: the object may stop matching it', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Open, { key: 'a' }));
+    await shown('open: t1 OPEN;');
+    log.clear();
+    // `openTicket(id:, status: "OPEN")` answers null once the ticket is closed: the patch cannot show that.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('open: not found;'));
+    expect(queried(log)!.cause?.rule).toBe('openTicket(run:status:) may stop matching');
+    expect(mutationOf(log).skipped).toBeUndefined();
   });
 
 }
