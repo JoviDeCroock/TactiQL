@@ -2598,8 +2598,14 @@ export const getServiceApi = cache(() =>
   api, with an error in the server's log, where there is no visitor (a prerender: at build
   time, for revalidation, a static shell, a `'use cache'` scope) and when it is given the
   same one in two requests; `nogql check` warns (NOGQL1270) of a flagged `connect()` at a
-  module's top level, or in a function that neither reads `cookies()` or `headers()` nor
-  takes a request.
+  module's top level, or in a function that neither reads `cookies()` or `headers()` (also
+  through a function of the project it calls, such as a `getSession()`) nor takes a
+  request. It finds the flag where the options are written: in the call, a constant, a
+  spread, under `satisfies` or `as const`, in a function that returns them. Where it cannot
+  see them, NOGQL1186 comes without its automatic fix, which would make such a client per
+  request with its flag. Neither the check nor `<Hydrate>` can tell where a token comes
+  from: an api made in a function that reads the cookie but is given the server's own
+  token is the visitor's as far as either can see.
 - **A mutation as the member** is a server action whose api is made the same way:
   `await getApi()` there reads the action's request's cookie.
 - **Signing out**: a server action deletes the cookie, then the page loads again in full

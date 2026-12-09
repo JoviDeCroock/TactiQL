@@ -719,36 +719,104 @@ export class ServerGraph {
     return member.kind === k.PropertyAccessExpression ? { file, name: (member as Ast.PropertyAccessExpression).name.text } : undefined;
   }
 
-  /** The flags of a `connect({ ... })` written as an object literal: `true` or any value but `false`. */
-  private connectFlags(call: Ast.CallExpression): { visitor: boolean; shared: boolean } {
-    const k = this.kind;
+  /**
+   * The flags `connect()` is given (`clientComponentsAsVisitor`, `shared`): `true` or any
+   * value but `false`. Read where the options are written: an object literal (its spreads
+   * too, a later member over an earlier one), followed through a `const` of the project,
+   * `satisfies`/`as`/parentheses, either branch of `?:`, and what a function of the project
+   * returns (a helper making the options); else from the argument's type (`true` only).
+   */
+  private connectFlags(call: Ast.CallExpression): { visitor: boolean; shared: boolean; seen: boolean } {
     const argument = call.arguments[0];
-    const flags = { visitor: false, shared: false };
-    if (!argument || argument.kind !== k.ObjectLiteralExpression) return flags;
-    for (const property of (argument as Ast.ObjectLiteralExpression).properties) {
-      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) continue;
-      const name = this.propertyName((property as Ast.PropertyAssignment).name);
-      const set = property.kind === k.ShorthandPropertyAssignment ||
-        (property.kind === k.PropertyAssignment && (property as Ast.PropertyAssignment).initializer.kind !== k.FalseKeyword);
-      if (name === 'clientComponentsAsVisitor') flags.visitor = set;
-      else if (name === 'shared') flags.shared = set;
+    const found = argument ? this.flagsOf(argument, 0) : {};
+    return { visitor: !!found.visitor, shared: !!found.shared, seen: found.visitor !== undefined };
+  }
+
+  private flagsOf(node: Ast.Node, depth: number): { visitor?: boolean; shared?: boolean } {
+    const k = this.kind;
+    if (depth > 8) return {};
+    const at = this.unwrap(node);
+    const either = (all: { visitor?: boolean; shared?: boolean }[]) => ({
+      visitor: all.some((each) => each.visitor) || undefined,
+      shared: all.some((each) => each.shared) || undefined,
+    });
+    if (at.kind === k.ObjectLiteralExpression) {
+      const flags: { visitor?: boolean; shared?: boolean } = {};
+      for (const property of (at as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.SpreadAssignment) {
+          const spread = this.flagsOf((property as Ast.SpreadAssignment).expression, depth + 1);
+          if (spread.visitor !== undefined) flags.visitor = spread.visitor;
+          if (spread.shared !== undefined) flags.shared = spread.shared;
+          continue;
+        }
+        if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) continue;
+        const name = this.propertyName((property as Ast.PropertyAssignment).name);
+        const set = property.kind === k.ShorthandPropertyAssignment ||
+          this.unwrap((property as Ast.PropertyAssignment).initializer).kind !== k.FalseKeyword;
+        if (name === 'clientComponentsAsVisitor') flags.visitor = set;
+        else if (name === 'shared') flags.shared = set;
+      }
+      return flags;
     }
-    return flags;
+    if (at.kind === k.ConditionalExpression) {
+      const conditional = at as Ast.ConditionalExpression;
+      return either([this.flagsOf(conditional.whenTrue, depth + 1), this.flagsOf(conditional.whenFalse, depth + 1)]);
+    }
+    if (at.kind === k.Identifier || at.kind === k.CallExpression) {
+      const target = at.kind === k.Identifier ? at : (at as Ast.CallExpression).expression;
+      let [symbol] = this.host.checker.getSymbolAtLocation([target]);
+      if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
+      let declaration = symbol && this.declarationOf(symbol);
+      if (at.kind === k.Identifier) {
+        if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer) {
+          return this.flagsOf((declaration as Ast.VariableDeclaration).initializer!, depth + 1);
+        }
+      } else {
+        if (declaration?.kind === k.VariableDeclaration) declaration = (declaration as Ast.VariableDeclaration).initializer;
+        if (declaration && this.isFunction(this.unwrap(declaration))) {
+          const returns = this.returnsOf(this.unwrap(declaration));
+          if (returns.length) return either(returns.map((each) => this.flagsOf(each, depth + 1)));
+        }
+      }
+    }
+    // Out of sight (a parameter, a library's function): what the type says, when it says `true`.
+    const { checker } = this.host;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(at));
+    const literal = (name: string) => {
+      const property = checker.getPropertyOfType(type, name);
+      return property ? checker.typeToString(checker.getTypeOfSymbol(property)) === 'true' || undefined : undefined;
+    };
+    return { visitor: literal('clientComponentsAsVisitor'), shared: literal('shared') };
   }
 
   /**
    * Whether a call is in a function that knows the request's visitor: one that calls
-   * `cookies()` or `headers()` (Next.js's, or a framework's of the same name), or takes a
-   * request (a parameter named `request` or `req`, or typed `Request`, `NextRequest`, ...).
+   * `cookies()` or `headers()` (Next.js's, or a framework's of the same name), also through
+   * functions of the project it calls (`await getSession()`, as an auth helper reads the
+   * cookie), or takes a request (a parameter named `request` or `req`, or typed `Request`,
+   * `NextRequest`, ...). A library's function (an auth library's `auth()`) is out of sight.
    */
   private knowsVisitor(call: Ast.Node): boolean {
     const k = this.kind;
-    const reads = (node: Ast.Node): boolean => {
+    const seen = new Set<Ast.Node>();
+    const reads = (node: Ast.Node, depth: number): boolean => {
       if (node.kind === k.CallExpression) {
         const callee = (node as Ast.CallExpression).expression;
         if (callee.kind === k.Identifier && /^(cookies|headers)$/.test((callee as Ast.Identifier).text)) return true;
+        if (depth < 4 && callee.kind === k.Identifier) {
+          let [symbol] = this.host.checker.getSymbolAtLocation([callee]);
+          if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
+          let declaration = symbol && this.declarationOf(symbol);
+          if (declaration?.kind === k.VariableDeclaration) declaration = (declaration as Ast.VariableDeclaration).initializer;
+          const fn = declaration && this.unwrap(declaration);
+          const body = fn && this.isFunction(fn) ? (fn as FnLike).body : undefined;
+          if (body && !seen.has(body)) {
+            seen.add(body);
+            if (reads(body, depth + 1)) return true;
+          }
+        }
       }
-      return node.forEachChild(reads) === true;
+      return node.forEachChild((child) => reads(child, depth)) === true;
     };
     for (let at = call.parent; at && at.kind !== k.SourceFile; at = at.parent) {
       if (!this.isFunction(at)) continue;
@@ -758,7 +826,7 @@ export class ServerGraph {
         const type = parameter.type;
         if (type && type.kind === k.TypeReference && /Request$/.test(this.typeName((type as Ast.TypeReferenceNode).typeName))) return true;
       }
-      if (fn.body && reads(fn.body)) return true;
+      if (fn.body && reads(fn.body, 0)) return true;
     }
     return false;
   }
@@ -1084,11 +1152,23 @@ export class ServerGraph {
         if (options.visitor && (candidate.top || !this.knowsVisitor(candidate.call))) {
           findings.push({ code: 'visitor', start, end: candidate.call.end, name: symbol.name, top: candidate.top });
         } else if (candidate.top && !options.shared) {
-          findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call), fix: this.perRequestFix(sourceFile, candidate.call) });
+          // Its fix makes the client per request: never offered where the options may say they are the visitor's
+          // (out of sight here), which would make a module-level token a visitor's per request.
+          const fix = !options.seen && this.mayBeVisitor(candidate.call) ? undefined : this.perRequestFix(sourceFile, candidate.call);
+          findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call), fix });
         }
       }
     });
     return findings;
+  }
+
+  /** Whether the options of a `connect()` call have a `clientComponentsAsVisitor` that is not `false` by its type. */
+  private mayBeVisitor(call: Ast.CallExpression): boolean {
+    const argument = call.arguments[0];
+    if (!argument) return false;
+    const { checker } = this.host;
+    const property = checker.getPropertyOfType(checker.getNonNullableType(checker.getTypeAtLocation(argument)), 'clientComponentsAsVisitor');
+    return !!property && !['false', 'undefined', 'never'].includes(checker.typeToString(checker.getTypeOfSymbol(property)));
   }
 
   /** Whether a `connect()` call is given a signal (`connect(session)`): its argument's type has `value`, `peek` and `subscribe`. */
