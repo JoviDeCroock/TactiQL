@@ -36,6 +36,11 @@ export interface View {
   render(tree: unknown): void;
   text(): string;
   unmount(): void;
+  /**
+   * Preact: holds passive effects, which wait for a frame, until `paint()` (what a slow
+   * device does); `release()` paints and lets frames run as before.
+   */
+  frames?(): { paint(): void; release(): void };
   /** `createContext`, `useContext` and `useState` of the framework. */
   hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
 }

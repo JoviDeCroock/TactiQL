@@ -1321,10 +1321,37 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
       view.render(app(client, children));
       await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofirst t1:x t2:ofeed t1:x t2:o'));
-      await sleep(80);
-      for (const operation of ['TodosQuery', 'FirstQuery', 'Feed_feedPagesQuery']) {
-        expect(server.requests.filter((request) => request.operation === operation).map(({ after }) => after), operation).toEqual([0, 1]);
+      const asked = (operation: string) => server.requests.filter((request) => request.operation === operation).map(({ after }) => after);
+      for (const operation of ['TodosQuery', 'FirstQuery', 'Feed_feedPagesQuery']) await until(() => expect(asked(operation), operation).toEqual([0, 1]));
+      // Once: nothing more comes.
+      await sleep(30);
+      for (const operation of ['TodosQuery', 'FirstQuery', 'Feed_feedPagesQuery']) expect(asked(operation), operation).toEqual([0, 1]);
+    });
+
+    // The staleness check runs a task after a view registers (a layout effect); a feed
+    // starts its requests in a passive effect, which Preact runs after a frame. Forced here:
+    // no frame is painted (a slow device) until the feed asked; it asks once all the same.
+    it(`asks the network once for a feed that mounts again after a patch before a frame is painted (${label})`, async () => {
+      const server = createServer();
+      const client = server.client(exchange());
+      const children = [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })];
+      start(client, ...children);
+      await until(() => expect(text()).toBe('feed t1:o t2:o'));
+      view.render(app(client, [h(Mutator, { key: 'mutator' })]));
+      await until(() => expect(text()).toBe(''));
+      await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
+      const frames = view.frames?.();
+      const asked = () => server.requests.filter((request) => request.operation === 'Feed_feedPagesQuery').map(({ after }) => after);
+      try {
+        view.render(app(client, children));
+        await until(() => expect(text()).toBe('feed t1:x t2:o'));
+        await until(() => expect(asked()).toEqual([0, 1]));
+        frames?.paint();
+      } finally {
+        frames?.release();
       }
+      await sleep(30);
+      expect(asked()).toEqual([0, 1]);
     });
   }
 }
