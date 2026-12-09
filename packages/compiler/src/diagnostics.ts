@@ -2222,7 +2222,8 @@ const entries = {
     rule: 'Insert a literal with every field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
-      'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
+      'item type, its key fields (use `temporaryId()` for an object that has no id yet; a type without key fields cannot be ' +
+      'inserted, as nothing tells the object shown from the one the server returns) and a `__typename` when the list ' +
       'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
       'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
       'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
@@ -2284,6 +2285,13 @@ const entries = {
         title: "Write the value as an object literal in the call",
         before: "const value = { id: temporaryId(), text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'keyless',
+        when: 'The inserted object is of a type without key fields',
+        title: "Leave insert out: the list refreshes when the mutation returns",
+        before: "mutation.dismiss({ text }, { insert: { into: query.banners, value: { text } } })",
+        after: "mutation.dismiss({ text })",
       },
       {
         id: 'spread',

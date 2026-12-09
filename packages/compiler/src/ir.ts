@@ -521,7 +521,10 @@ export interface OptimisticShape {
   lists?: Record<string, Record<string, readonly string[]>>;
 }
 
-/** What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an object. */
+/**
+ * What a query selects under a nullable object field, by response key: 0 for a leaf or list, the shape below for an
+ * object; for an object of an interface or union, one shape per member by `|` and its typename (`{ '|User': { ... } }`).
+ */
 export interface NullableShape {
   readonly [key: string]: 0 | NullableShape;
 }

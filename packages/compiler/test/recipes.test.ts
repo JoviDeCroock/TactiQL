@@ -84,6 +84,7 @@ type Query {
   search(text: String!): [SearchResult!]!
   notifications: [Notification!]!
   board: Board!
+  banners: [Banner!]!
 }
 interface Node { id: ID! }
 type Todo implements Node {

@@ -716,7 +716,12 @@ export function nullableShapes(
     for (const set of sets) visit(set, new Set());
     return fields;
   };
-  /** `abstract`: an object of an interface or union is 0 (an edge's node, whose shapes are by type), not a shape that cannot be. */
+  /**
+   * What `nodes` select on an object of `type`. An object of an interface or union is a shape per
+   * member, by `|` and its typename (`{ '|User': { ... }, '|Team': { ... } }`): a new object is
+   * complete or not by what the query selects on its own member. `abstract`: an edge's node of an
+   * interface or union is 0, its shapes are by type (`edges.node|AgentReply`).
+   */
   const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[], abstract = false): NullableShape | undefined => {
     const shape: Record<string, 0 | NullableShape> = {};
     for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
@@ -724,14 +729,29 @@ export function nullableShapes(
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
       else if (!isObjectType(named) && abstract) shape[key] = 0;
-      else if (!isObjectType(named)) return undefined;
-      else {
+      else if (!isObjectType(named)) {
+        const members = byMember(named.name, fields);
+        if (!members) return undefined;
+        shape[key] = members;
+      } else {
         const nested = shapeOf(named, fields);
         if (!nested) return undefined;
         shape[key] = nested;
       }
     }
     return shape;
+  };
+
+  /** What `fields` select on each member of an interface or union, by `|` and its typename. */
+  const byMember = (abstract: string, fields: readonly FieldNode[]): NullableShape | undefined => {
+    const members: Record<string, NullableShape> = {};
+    for (const possible of schema.possibleTypes(abstract)) {
+      const object = schema.schema.getType(possible);
+      const member = isObjectType(object) ? shapeOf(object, fields) : undefined;
+      if (!member) return undefined;
+      members[`|${possible}`] = member;
+    }
+    return Object.keys(members).length ? members : undefined;
   };
 
   const shapes: Record<string, NullableShape> = {};
@@ -747,12 +767,21 @@ export function nullableShapes(
       const items = (list && key === 'nodes') || (!list && key === 'node' && /(^|\.)edges$/.test(path));
       if (!isObjectType(named)) {
         // A list of an interface or union insert can add to: what its items select per type they
-        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those paths.
-        if ((list && (keyed || !path)) || items) {
+        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those
+        // paths; an object of one under an item, the lists below it (`todos.related|User.todos`).
+        // A nullable link of a keyed object to one, every member keyed: its shape per member, for an
+        // optimistic value that writes an object where the data has null (`todo.related`).
+        if (!list && !items && keyed && !definition.args.length && !isNonNullType(definition.type)) {
+          const members = schema.possibleTypes(named.name);
+          const shape = members.length && members.every((member) => keyFieldsOf(member).length) ? byMember(named.name, fields) : undefined;
+          if (shape) shapes[at] = shape;
+        }
+        if ((list && (keyed || !path)) || items || (!list && keyed && path)) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
-            const shape = shapeOf(object, fields);
+            // A single object's shape is in its item's (by member): only the lists below it here.
+            const shape = list || items ? shapeOf(object, fields) : undefined;
             if (shape) shapes[`${at}|${possible}`] = shape;
             walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`);
           }
@@ -928,6 +957,21 @@ function connectionOf(host: OptimisticHost, type: string): { edge: string | unde
   return named && isCompositeType(named) ? { edge: undefined, node: named.name } : undefined;
 }
 
+/**
+ * The interface or union a page's list of objects of several types is of (a feed of `search`
+ * results, `Todo | User`): the one whose members are those types, else the smallest that has
+ * them all. Undefined where none has them, or two as small do.
+ */
+function abstractOf(host: OptimisticHost, types: readonly string[]): string | undefined {
+  if (types.length < 2 || types.some((type) => !isObjectType(host.schema.schema.getType(type)))) return undefined;
+  const candidates = Object.values(host.schema.schema.getTypeMap())
+    .filter((type) => !type.name.startsWith('__') && host.schema.isAbstract(type.name))
+    .map((type) => ({ name: type.name, members: host.schema.possibleTypes(type.name) }))
+    .filter((candidate) => types.every((type) => candidate.members.includes(type)))
+    .sort((a, b) => a.members.length - b.members.length);
+  return candidates[0] && candidates[0].members.length !== candidates[1]?.members.length ? candidates[0].name : undefined;
+}
+
 const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
   'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
@@ -950,7 +994,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   }
   const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
   const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
-  const element = connection?.node ?? (carried.length === 1 ? carried[0] : undefined);
+  const element = connection?.node ?? (carried.length === 1 ? carried[0] : abstractOf(host, carried));
   if (!element) {
     host.report(code, named,
       `The pages of "${host.text(named)}" are not one list of objects of one type, so ${where} cannot ${verb} them. ${LIST_HELP}.`, option === 'insert' ? 'derived' : 'feed');
@@ -1300,6 +1344,14 @@ function insertObject(
   // the item from what is written, so it is written in (the list's item type the runtime has).
   if (nested && !typename) host.edit(host.start(node) + 1, host.start(node) + 1, ` __typename: ${JSON.stringify(concrete)},`);
   const keys = host.keyFieldsOf(concrete);
+  if (!nested && !keys.length) {
+    // The runtime tells the object it shows from the one the server returns (and from the list's own) by its key.
+    host.report(codes.insertValue, node,
+      `${What} is a ${concrete}, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the ` +
+      `${concrete} the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes ` +
+      'when the mutation returns.', 'keyless');
+    return undefined;
+  }
   if (keys.length) entities[concrete] ??= { keys, fields: [] };
   const missing = keys.filter((key) => !written.has(key));
   let ok = true;
