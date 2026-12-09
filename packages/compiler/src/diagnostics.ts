@@ -1934,6 +1934,56 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
         before: '<Item todo={todo} first={2} />',
         after: '<ItemById id={todo.id} first={2} />  // starts its own query',
       },
+      // One cause per reason a site cannot have keys of its own (`KeyRefusalCause` in link.ts),
+      // written against one world (argumentRecipes.test.ts): Chip reads user.avatar({ size }).
+      {
+        cause: 'call',
+        title: 'Render the component by name in JSX, where the compiler can pass it keys of its own',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'whole',
+        title: 'Destructure the props the component uses instead of handing the object on',
+        before: 'function Big(props: { user: User; size: number }) {\n  return <img src={props.user.avatar({ size: props.size }) ?? \'\'} alt={Object.keys(props).join()} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} alt="user, size" />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'helper',
+        title: 'Read the field in the component, not in a function it passes the value to',
+        before: 'function avatarOf(user: User, size: number) {\n  return user.avatar({ size });\n}\nfunction Big({ user, size }: { user: User; size: number }) {\n  return <img src={avatarOf(user, size) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'feed',
+        title: 'Load the feeds of one object with one page size',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={5} /><Feed user={viewer} size={20} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={20} /><Feed user={viewer} size={20} /></>;\n}',
+      },
+      {
+        cause: 'insert',
+        title: 'Show a list that is inserted into with one set of arguments on one object',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={3} /><Tasks user={viewer} limit={10} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={10} /><Tasks user={viewer} limit={10} /></>;\n}',
+      },
+      {
+        cause: 'shared',
+        title: 'Read the field on each prop on its own, not on a value that may be either',
+        before: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  const who = size > 50 ? user : other;\n  return <img src={who.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  return <img src={(size > 50 ? user.avatar({ size }) : other.avatar({ size })) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'readers',
+        title: 'Render both sites from one component that reads the definition',
+        before: 'export const profile = defineQuery((query) => query.viewer);\nexport function Small() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={24} />;\n}\nexport function Large() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={96} />;\n}',
+        after: 'export const profile = defineQuery((query) => query.viewer);\nexport function Faces() {\n  const viewer = startQuery(profile);\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'element',
+        title: 'Give each object its own element',
+        before: 'function Pair({ a, b, size }: { a: User; b: User; size: number }) {\n  return <><Chip user={a} size={size} /><Chip user={b} size={size * 2} /></>;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Pair a={viewer} b={viewer} size={96} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /><Chip user={viewer} size={192} /></>;\n}',
+      },
     ],
   },
 };

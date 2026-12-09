@@ -2735,21 +2735,33 @@ grandchild the size is passed straight on to), the later site's fields are alias
 of its own (`avatar_5f0e11aa: avatar(size: 96)`) and the compiler passes that element a hidden
 prop, `$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
 through and passes on wherever it passes the value on; equal values share a key. A component
-rendered without the prop (alone in a test with `mock()`, or where nothing collides) reads the
-shared key, and only components some site passes keys to read through the prop. The compiler
+that can take the prop always reads those fields through it, and rendered without it (alone in
+a test with `mock()`, or where nothing collides) reads the shared key: its compiled code does
+not depend on the modules rendering it, so a save of it compiles it alone. The compiler
 does this only where it can prove the prop arrives (every component on the way is a function of
 the project rendered by name in JSX, `memo()` of one included, whose props are destructured or
 read by property, and whose read is in its own body); in development, with `verify`, a read
-whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose help reads the
-field where both are rendered and passes the value, or gives one of them its own query:
+whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose message names the
+components (`Chip`, not the fragment) and why, and whose help gives that cause's recipe (each
+cause has one in the registry, `nogql explain NOGQL2005`): read the field where both are rendered
+and pass the value, or give one of them its own query. The causes:
 
 - a site rendered by a call (`Chip({ user, size })`) or through `createElement`, a component
   from a prop, or a wrapper the compiler cannot see through;
-- a component that hands its props object on whole (`Object.keys(props)`, `<Inner {...props} />`);
+- a component that hands its props object on whole (`Object.keys(props)`); `<Inner {...props} />`
+  is one NOGQL1012 instead, which says the value is not passed by name there and shows
+  `<Inner size={size} />`;
 - a read in a helper function the value is passed to (`avatarOf(user, size)`);
 - a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
+- a read of data that is not only the component's (one expression over its own and another
+  root's data), which keys of its site would rename too;
 - values set inside two different children (`<One />` and `<Two />` each rendering
-  `<Page n={…} />`), which no site passes.
+  `<Page n={…} />`), which no site passes, and two components reading one definition's data
+  (`startQuery(profile)` in each) with two values.
+
+The sites of a feed's items get the same keys on page one and on the pages `loadMore()`
+adds. A fixture's field function, an inserted value's field (written once) and Graphcache
+answer every key of a field; `print --fields` gives a keyed field the reason `siteKey`.
 
 ## Testing
 
@@ -3195,8 +3207,8 @@ subscription's root field), `key` (a key field, on every object), `typename`, `c
 keyed object of a mutation's payload), `otherQueries` (what other queries select of its
 type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
 feed's later pages find its entity), `optimistic` (an optimistic value writes it) and
-`siteKey` (the response key is one site's own: another site reads the field on that object
-with other arguments).
+`siteKey` (`site`: the response key is that JSX site's own, because another site reads the
+field on that object with other arguments).
 A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
 file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
 needs the field whatever its guard says. In text, `print` comments each field no read
