@@ -2587,6 +2587,8 @@ const entries = {
         title: 'Read a feed definition page by page',
         before: 'const feed = startQuery(todoFeed, filter);',
         after: 'const feed = startPages(todoFeed, filter);',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export function Feed({ filter }: { filter: Status | null }) {\n  {{recipe}}\n  return <p>{feed.loading ? "Loading" : "Loaded"}</p>;\n}',
       },
       {
         id: 'pages-loop',
@@ -2594,6 +2596,8 @@ const entries = {
         title: 'Read every page outside components',
         before: 'const page = await api.fetch(todoFeed, filter);',
         after: 'for await (const page of api.pages(todoFeed, filter)) {\n  for (const edge of page.edges) console.log(edge.node.text);\n}',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export async function load(client: Client, filter: Status | null) {\n  const api = connect(client);\n  {{recipe}}\n}',
       },
     ],
   },
@@ -2786,7 +2790,8 @@ const entries = {
         after: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n' +
           '  refetchFrom: (query) => query.board({ name: board.name }),\n});',
         setup: 'export function Lists({ board }: { board: Board }) {\n  {{recipe}}\n  return <p>{feed.pages.length}</p>;\n}\n' +
-          "export function Page() {\n  const board = startQuery().board({ name: 'home' });\n  return board && <Lists board={board} />;\n}",
+          // Through a list: no path to replay (one by a root field with literal arguments has one).
+          'export function Page() {\n  return <>{startQuery().boards.map((board) => <Lists key={board.name} board={board} />)}</>;\n}',
         reads: ['Board.todoPages', 'Board.name'],
       },
     ],
