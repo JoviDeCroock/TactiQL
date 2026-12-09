@@ -3612,7 +3612,7 @@ Where each feature of this README is shown, by file:
 | Server rendering without a framework | [todos/src/entry-server.tsx](examples/todos/src/entry-server.tsx#L9-L16) |
 | Testing: a screen on `mockClient()` with `requestLog` | [countries/test/App.test.tsx](examples/countries/test/App.test.tsx), [pokedex/test/App.test.tsx](examples/pokedex/test/App.test.tsx), [todos/test/App.test.tsx](examples/todos/test/App.test.tsx) |
 | Testing: Graphcache on the fixture client | [pokedex/test/App.test.tsx](examples/pokedex/test/App.test.tsx) |
-| Testing: `mockLive` and the app's client replaced | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx) |
+| Testing: `mockLive`, and the app's client set through its signal (`connect(signal)`) | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx), [rick-and-morty/src/client.ts](examples/rick-and-morty/src/client.ts) |
 | Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](examples/next/test/hydrate.test.tsx) |
 | Testing: Vitest with the nogql plugin | [countries/vitest.config.ts](examples/countries/vitest.config.ts) |
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
