@@ -33,6 +33,8 @@ import {
   getOperationName,
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
+// `@nogql/next` puts Next.js's request store here (see `request.ts`).
+import { currentRender } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -775,9 +777,18 @@ export function htmlPassClient(config: BrowserClientConfig, handle: string | und
  */
 export function visitorClient(config: BrowserClientConfig, handle: string | undefined): Client | undefined {
   if (!onServer() || handle === undefined) return undefined;
+  // A handle in an HTML pass that is no visitor's request: the request's payload rendered
+  // again as a prerender (Next.js does, with Cache Components: in development it validates
+  // every page so, after the response). Asking there sends the query a second time for HTML
+  // nobody receives, as the visitor while the entry is filed and anonymously once it is
+  // gone: what the payload holds is answered, nothing is sent.
+  if (currentRender()?.kind === 'prerender') return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
   const filed = visitors().get(handle);
   return filed && (filed.client ??= createClient(filed.options, tabId(config)));
 }
+
+/** In place of the exchange that sends: takes every operation and answers none (what was restored is answered before it). */
+const unanswered: Exchange = () => (operations) => pipe(operations, filter((_operation): _operation is never => false));
 
 /** On a server: the server request each client a Provider gave a `<Hydrate>` served first. */
 const providedFor = new WeakMap<Client, unknown>();

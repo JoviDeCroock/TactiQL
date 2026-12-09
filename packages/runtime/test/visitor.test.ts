@@ -104,6 +104,29 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
   });
 }
 
+/**
+ * An HTML pass that a framework stops (a prerender's, aborted once its shell is in): what it
+ * rendered by then.
+ */
+function stoppedPass(tree: ReactNode, after = 50): Promise<string> {
+  const insert = () => {};
+  return new Promise((resolve, reject) => {
+    const sink = new PassThrough();
+    let html = '';
+    sink.setEncoding('utf8');
+    sink.on('data', (text: string) => (html += text));
+    sink.on('end', () => resolve(html));
+    const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
+      onShellReady: () => {
+        stream.pipe(sink);
+        setTimeout(() => stream.abort(), after);
+      },
+      onError: () => {},
+      onShellError: reject,
+    });
+  });
+}
+
 /** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
 async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'prerender' = 'request') {
   framework.scope = { kind };
@@ -289,6 +312,35 @@ describe('the HTML pass of a signed-in page', () => {
     expect(errors.join()).toContain('Not signed in');
     expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: null, cookie: null }]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("an HTML pass that is no visitor's request (Next.js renders the request's payload again as a prerender: in development, its validation of every page) sends nothing: what the payload holds renders, the rest waits", async () => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const api = visitorApi(server.fetch, 'tok-ada');
+    framework.scope = { kind: 'request' };
+    const element = await Hydrate({ api, url: '/api/graphql', children: page });
+    const fetched = await (async () => {
+      const ada = visitorApi(server.fetch, 'tok-ada');
+      await ada.fetch(viewer);
+      return Hydrate({ api: ada, url: '/api/graphql', children: page });
+    })();
+    framework.scope = undefined;
+    expect(server.requests).toHaveLength(1);
+    // While the request's entry is filed, and once the response ended and released it.
+    for (const released of [false, true]) {
+      if (released) framework.released.splice(0).forEach((release) => release());
+      framework.scope = { kind: 'prerender' };
+      try {
+        const waiting = await stoppedPass(element as ReactNode);
+        expect(waiting, `released: ${released}`).toContain('loading');
+        expect(waiting).not.toContain('Ada');
+        expect(await stoppedPass(fetched as ReactNode), `released: ${released}`).toContain('<p id="me">Ada</p>');
+      } finally {
+        framework.scope = undefined;
+      }
+      expect(server.requests, `released: ${released}`).toEqual([{ operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null }]);
+    }
   });
 
   it('the browser never looks a handle up: its client is the tab\'s for the config', () => {
