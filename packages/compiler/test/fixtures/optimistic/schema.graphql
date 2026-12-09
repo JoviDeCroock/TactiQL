@@ -9,6 +9,7 @@ type Query {
   todoPages(first: Int!, after: String, status: Status): TodoConnection!
   board(name: String!): Board
   boards: [Board!]!
+  maybeTodos(limit: Int): [Todo]!
 }
 
 """A board has no id: later pages of its lists need the config's refetch or refetchFrom."""

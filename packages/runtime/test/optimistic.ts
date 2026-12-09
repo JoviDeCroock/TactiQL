@@ -23,6 +23,7 @@ const schema = buildSchema(`
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
     mentions(first: Int): [Related!]!
+    maybeTodos(limit: Int): [Todo]!
   }
   type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
@@ -101,6 +102,8 @@ export function createServer() {
     todos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).map(note),
     todo: ({ id }: { id: string }) => find(id),
     mentions: ({ first }: { first?: number | null }) => server.mentions.slice(0, first ?? undefined),
+    // A list whose items may be null: a null after the first todo.
+    maybeTodos: ({ limit }: { limit?: number | null }) => server.todos.slice(0, limit ?? undefined).flatMap((todo, index) => (index === 0 ? [note(todo), null] : [note(todo)])),
     todoPages: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
       const slice = server.todos.slice(start, start + first);
@@ -1733,6 +1736,44 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       }
     }
   });
+  it('inserts into and removes from a list whose items may be null, keeping the null items', async () => {
+    const server = createServer();
+    server.todos.splice(2);
+    const answer = gate();
+    server.hold = ({ operation }) => (operation.endsWith('Mutation') ? answer.promise : undefined);
+    const maybe: OperationArtifact = {
+      ...query('MaybeQuery', 'query MaybeQuery($limit: Int) { maybeTodos(limit: $limit) { __typename id done } }'),
+      nullable: { maybeTodos: { __typename: 0, id: 0, done: 0 } },
+    };
+    const add: OperationArtifact = {
+      ...mutation('AddMaybeMutation', 'mutation AddMaybeMutation($text: String!) { addTodo(text: $text) { __typename id done } }'),
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+    };
+    const remove: OperationArtifact = {
+      ...mutation('DeleteMaybeMutation', 'mutation DeleteMaybeMutation($id: ID!) { deleteTodo(id: $id) }'),
+      typenames: [],
+      entities: { Todo: { keys: ['id'], fields: [] } },
+    };
+    function Maybe({ limit }: { limit: number }) {
+      const data = startQuery(maybe, { limit }) as unknown as { maybeTodos: ({ id: string } | null)[] };
+      return h('p', null, ['maybe:', ...data.maybeTodos.map((todo) => todo?.id ?? 'null')].join(' '));
+    }
+    start(server.client(), h(Maybe, { key: 'maybe', limit: run + 1 }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe('maybe: t1 null t2'));
+    const id = temporaryId();
+    const calls = [
+      seen.mutate(add, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'maybeTodos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } } }),
+      seen.mutate(remove, 'deleteTodo', { id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } }),
+    ];
+    try {
+      await until(() => expect(text()).toBe(`maybe: ${id} t1 null`));
+    } finally {
+      answer.release();
+      await Promise.allSettled(calls);
+    }
+    await until(() => expect(text()).toBe('maybe: t6 null t1'));
+  });
+
   describe('an insert whose rows have a field of a union', () => {
     /**
      * What the compiler writes for `todos { related { ... on User { name } ... on Team { size } } links { ... } }`:

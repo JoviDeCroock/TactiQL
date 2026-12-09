@@ -284,6 +284,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     // A list of a union under the row by path; a link of one per member too, for a patch that writes it where a row has null.
     expect(Object.keys(nullable).filter((path) => path !== items).sort()).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
     expect(nullable[`${items}.related`]).toEqual(nullable[items!]!.related);
+    // A list whose items may be null has the shape of its items too.
+    expect(Object.values(artifact(code!, 'Related_MaybeQuery').nullable as object)).toEqual([{ __typename: 0, id: 0, text: 0 }]);
   });
 
   it('reports an inserted value whose field of a union or interface lacks what the list reads on its member, naming the member', () => {

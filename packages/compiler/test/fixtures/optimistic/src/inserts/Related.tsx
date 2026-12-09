@@ -57,3 +57,12 @@ export function Related() {
     </div>
   );
 }
+
+// A list whose items may be null: inserted into and removed from like any other.
+export function Maybe({ id }: { id: string }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const add = () => mutation.addTodo({ text: 'maybe' }, { insert: { into: query.maybeTodos({ limit: 3 }), value: { id: temporaryId(), text: 'maybe' } } });
+  const remove = () => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } });
+  return [query.maybeTodos({ limit: 3 }).map((todo) => todo?.text ?? '-'), add, remove];
+}
