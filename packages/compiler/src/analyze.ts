@@ -1271,6 +1271,17 @@ export function moduleNameOf(file: string): string {
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
 type Narrowing = 'none' | 'calls' | 'any';
 
+/** The places several ways of getting a feed lead to, together (see `FeedOrigin`). */
+function mergeFeedOrigins(origins: readonly FeedOrigin[]): FeedOrigin {
+  const contexts = origins.flatMap((origin) => origin.contexts ?? []);
+  return {
+    pages: origins.flatMap((origin) => origin.pages),
+    params: origins.flatMap((origin) => origin.params),
+    ...(contexts.length ? { contexts } : {}),
+    lost: origins.find((origin) => origin.lost !== undefined)?.lost,
+  };
+}
+
 export class ModuleAnalysis {
   readonly file: string;
   readonly moduleName: string;
@@ -3993,19 +4004,22 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /** What `startPages()` returns (`Pages<...>`), also when it may be null or undefined. */
+  private isFeedType(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+    return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
+  }
+
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
   private listOptionsHost(host: OptimisticHost, operation: OperationIR): ListOptionsHost {
-    const { TypeFlags } = this.host.backend.sync;
     return {
       ...host,
       typeAt: (node) => this.typeAt(node),
       direct: (type) => this.facts.direct(type),
       carried: (type) => this.facts.carried(type),
-      isFeed: (type) => {
-        const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
-        const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
-        return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
-      },
+      isFeed: (type) => this.isFeedType(type),
       constantArgument: (node, type) => this.literalArgument(node, type),
       responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
       start: (node) => node.getStart(this.sourceFile),
@@ -13998,7 +14012,8 @@ export class ModuleAnalysis {
     const fn = parameter.parent;
     if (!fn || !this.isFnNode(fn) || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     const name = this.text(parameter.name);
-    const one = this.text(parameter).replace(/^\.\.\.\s*/, '');
+    // A list the query gives is readonly: the parameter takes one (`readonly Todo[]`), as a list of any kind passes there.
+    const one = this.text(parameter).replace(/^\.\.\.\s*/, '').replace(/:\s*(?!readonly\b)([^=]*\[\])$/, ': readonly $1');
     const index = (fn as FnNode).parameters.indexOf(parameter);
     // Where it is called, written with the list: `remove(...todos)` → `remove(todos)`, `f(a, b)` → `f([a, b])`.
     let call: Ast.CallExpression | undefined;
@@ -20391,7 +20406,66 @@ export class ModuleAnalysis {
     const value = this.resolve(expression);
     if (value !== CYCLE && value.feed) return { pages: [{ file: value.feed.file, start: value.feed.start }], params: [] };
     const param = this.parameterPathOf(expression);
-    return param ? { pages: [], params: [param] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+    if (param) return { pages: [], params: [param] };
+    const contexts = this.contextPathsOf(expression, [], 0);
+    return contexts ? { pages: [], params: [], contexts } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+  }
+
+  /**
+   * The contexts a value is read from and the member path into each one's value:
+   * `useContext(FeedContext)!` (`[]`), `useContext(ListContext).feed` or `const { feed } =
+   * useContext(ListContext)` (`['feed']`), through `const`s and a hook of the project that
+   * returns such a read (`useFeedContext()`). Undefined when any way the value may come
+   * leads elsewhere.
+   */
+  private contextPathsOf(expression: Ast.Node, after: readonly string[], depth: number):
+      { declaration: Ast.VariableDeclaration; path: readonly string[] }[] | undefined {
+    const k = this.kind;
+    if (depth > 8) return undefined;
+    const names: string[] = [];
+    let node = this.skipOuter(expression);
+    while (node.kind === k.PropertyAccessExpression) {
+      names.unshift((node as Ast.PropertyAccessExpression).name.text);
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    const path = [...names, ...after];
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind === k.VariableDeclaration) {
+        const variable = declaration as Ast.VariableDeclaration;
+        return variable.name.kind === k.Identifier && variable.initializer && this.isConstName(variable.name)
+          ? this.contextPathsOf(variable.initializer, path, depth + 1) : undefined;
+      }
+      // `const { feed } = useContext(ListContext)!`
+      if (declaration?.kind !== k.BindingElement) return undefined;
+      const element = declaration as Ast.BindingElement;
+      const pattern = element.parent;
+      const name = this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName);
+      if (pattern.kind !== k.ObjectBindingPattern || element.dotDotDotToken || name === undefined || pattern.parent.kind !== k.VariableDeclaration) return undefined;
+      const variable = pattern.parent as Ast.VariableDeclaration;
+      if (!variable.initializer || !(variable.parent.flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+      return this.contextPathsOf(variable.initializer, [name, ...path], depth + 1);
+    }
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    const read = this.contextReadAt(call);
+    if (read) {
+      const declaration = this.declarationOf(read.named);
+      return declaration?.kind === k.VariableDeclaration && this.contextBinding(read.named)
+        ? [{ declaration: declaration as Ast.VariableDeclaration, path }] : undefined;
+    }
+    // A hook of the project returning what it reads of a context: each value it returns.
+    const fn = this.calleeFunction(call);
+    if (!fn?.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const returned = this.returnsOf(fn);
+    if (!returned.length) return undefined;
+    const out: { declaration: Ast.VariableDeclaration; path: readonly string[] }[] = [];
+    for (const value of returned) {
+      const found = this.contextPathsOf(value, path, depth + 1);
+      if (!found) return undefined;
+      out.push(...found);
+    }
+    return out;
   }
 
   /** What a `const` an expression names was given (`useContext(FeedContext)` for `feed`), through other consts. */
@@ -20488,27 +20562,7 @@ export class ModuleAnalysis {
   feedsPassed(node: CallLike, index: number, path: readonly string[]): FeedOrigin {
     const k = this.kind;
     const origins: FeedOrigin[] = [];
-    const descend = (expression: Ast.Node, rest: readonly string[]): void => {
-      const inner = this.skipOuter(expression);
-      if (!rest.length) {
-        origins.push(this.feedOriginOf(inner));
-        return;
-      }
-      if (inner.kind === k.ObjectLiteralExpression) {
-        for (const property of [...(inner as Ast.ObjectLiteralExpression).properties].reverse()) {
-          if (property.kind === k.SpreadAssignment) return descend((property as Ast.SpreadAssignment).expression, rest);
-          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
-          if (name !== rest[0]) continue;
-          if (property.kind === k.PropertyAssignment) return descend((property as Ast.PropertyAssignment).initializer, rest.slice(1));
-          if (property.kind === k.ShorthandPropertyAssignment) return descend((property as Ast.ShorthandPropertyAssignment).name, rest.slice(1));
-          break;
-        }
-        origins.push({ pages: [], params: [], lost: this.text(expression) });
-        return;
-      }
-      const param = this.parameterPathOf(inner);
-      origins.push(param ? { pages: [], params: [{ ...param, path: [...param.path, ...rest] }] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) });
-    };
+    const descend = (expression: Ast.Node, rest: readonly string[]): void => void origins.push(this.feedAlong(expression, rest, 0));
     if (this.isCallLike(node)) {
       const arg = node.arguments?.[index];
       if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
@@ -20530,11 +20584,79 @@ export class ModuleAnalysis {
         }
       }
     }
-    return {
-      pages: origins.flatMap((origin) => origin.pages),
-      params: origins.flatMap((origin) => origin.params),
-      lost: origins.find((origin) => origin.lost !== undefined)?.lost,
-    };
+    return mergeFeedOrigins(origins);
+  }
+
+  /**
+   * Where the feed at `path` in a value comes from: the value's own origin (see
+   * `feedOriginOf`), a member of an object literal written here or held in a `const`
+   * (`{ feed, filter }`, the last that gives it winning, as in JS), or of a parameter or a
+   * context the value is read from.
+   */
+  private feedAlong(expression: Ast.Node, path: readonly string[], depth: number): FeedOrigin {
+    const k = this.kind;
+    const inner = this.skipOuter(expression);
+    if (!path.length) return this.feedOriginOf(inner);
+    if (depth < 8 && inner.kind === k.Identifier) {
+      const declaration = this.declarationOf(inner);
+      const variable = declaration?.kind === k.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;
+      if (variable?.initializer && variable.name.kind === k.Identifier && this.isConstName(variable.name) &&
+          this.skipOuter(variable.initializer).kind === k.ObjectLiteralExpression) return this.feedAlong(variable.initializer, path, depth + 1);
+    }
+    if (inner.kind === k.ObjectLiteralExpression) {
+      for (const property of [...(inner as Ast.ObjectLiteralExpression).properties].reverse()) {
+        if (property.kind === k.SpreadAssignment) return this.feedAlong((property as Ast.SpreadAssignment).expression, path, depth + 1);
+        const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        if (name !== path[0]) continue;
+        if (property.kind === k.PropertyAssignment) return this.feedAlong((property as Ast.PropertyAssignment).initializer, path.slice(1), depth + 1);
+        if (property.kind === k.ShorthandPropertyAssignment) return this.feedAlong((property as Ast.ShorthandPropertyAssignment).name, path.slice(1), depth + 1);
+        break;
+      }
+      return { pages: [], params: [], lost: this.text(expression) };
+    }
+    const param = this.parameterPathOf(inner);
+    if (param) return { pages: [], params: [{ ...param, path: [...param.path, ...path] }] };
+    const contexts = this.contextPathsOf(inner, path, 0);
+    return contexts ? { pages: [], params: [], contexts } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+  }
+
+  /**
+   * Where the feed this module's providers of a context put in its value at `path` comes
+   * from (`<FeedContext.Provider value={feed}>`, `value={{ feed, filter }}`, also made with
+   * `useMemo(() => ({ feed }), deps)`): for `Compiler.feedsOf`, which follows a feed read
+   * from a context to the `startPages()` of each provider.
+   */
+  contextFeeds(declaration: Ast.VariableDeclaration, path: readonly string[]): FeedOrigin {
+    const k = this.kind;
+    const origins: FeedOrigin[] = [];
+    for (const node of this.prepare().calls) {
+      const named = this.providerNamed(node);
+      if (!named || !same(this.declarationOf(named), declaration)) continue;
+      const value = this.jsxAttributes(node as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement).get('value');
+      if (!value) {
+        origins.push({ pages: [], params: [], lost: this.text(node) });
+        continue;
+      }
+      // `useMemo(() => ({ feed }), deps)`: what the function returns.
+      const unwrap = (expression: Ast.Node, depth: number): Ast.Node[] => {
+        const inner = this.skipOuter(expression);
+        if (depth < 4 && inner.kind === k.Identifier) {
+          const held = this.declarationOf(inner);
+          const initializer = held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name)
+            ? (held as Ast.VariableDeclaration).initializer : undefined;
+          if (initializer && this.skipOuter(initializer).kind === k.CallExpression && this.hookName((this.skipOuter(initializer) as Ast.CallExpression).expression) === 'useMemo') {
+            return unwrap(initializer, depth + 1);
+          }
+        }
+        if (inner.kind === k.CallExpression && this.hookName((inner as Ast.CallExpression).expression) === 'useMemo') {
+          const made = (inner as Ast.CallExpression).arguments[0] && this.skipOuter((inner as Ast.CallExpression).arguments[0]!);
+          if (made && this.isFunctionLiteral(made)) return this.returnsOf(made).flatMap((returned) => unwrap(returned, depth + 1));
+        }
+        return [expression];
+      };
+      for (const expression of unwrap(value, 0)) origins.push(this.feedAlong(expression, path, 0));
+    }
+    return mergeFeedOrigins(origins);
   }
 
   /**
@@ -20909,6 +21031,9 @@ export class ModuleAnalysis {
     if (this.carriedAt(expression).length) {
       const value = this.resolve(expression);
       if (!value.targets.length) {
+        // A feed handed on in sight (`useMemo(() => ({ feed, filter }), [feed])`): what is read of its pages is
+        // traced where it is read, through the value that holds it.
+        if (unseen === undefined && (value.feed || this.isFeedType(this.typeAt(expression)))) return;
         // Made here, not fetched (column definitions typed `Column<Todo>[]`, a fixture): nothing to select.
         if (!value.why && this.madeHere(expression)) return;
         const inner = this.skipOuter(expression);

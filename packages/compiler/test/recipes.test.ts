@@ -31,8 +31,9 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
-  'NOGQL1276/hand-down': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
-  'NOGQL1276/start-in-hook': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
+  'NOGQL1276/provide': 'a feed read from a context nothing provides, across modules: test/feeds.test.ts (AddUnprovided) reports it, and a provided one (AddContext) is checked',
+  'NOGQL1276/hand-down': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one handed down (AddProp) is checked',
+  'NOGQL1276/start-in-hook': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one started in a hook (AddHook) is checked',
   'NOGQL2005/render-by-name': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'NOGQL2005/destructure-props': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'NOGQL2005/read-in-component': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',

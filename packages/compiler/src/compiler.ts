@@ -667,11 +667,13 @@ export class Compiler implements AnalysisHost {
           listType = found.type;
         }
         if (feeds.lost !== undefined && check.at) {
+          const advice = feeds.unprovided !== undefined
+            ? `Provide ${feeds.unprovided} with the feed in the component that starts it (<${feeds.unprovided} value={feed}>), or start the feed in a hook this component calls.`
+            : 'Hand the feed down as a prop from the component that starts it, or start it in a hook this component calls.';
           const diagnostic = analysis.diagnostic('warning', codes.insertFeedUnchecked, check.at.start, check.at.end,
             `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
             `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
-            'and the list would not show the new object until the server answers. Hand the feed down as a prop from the component that starts it, ' +
-            'or start it in a hook this component calls.', { recipe: 'hand-down' });
+            `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
           diagnostics.push(diagnostic);
         }
       } else if (check.key !== undefined) {
@@ -916,15 +918,18 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The `startPages()` calls a feed comes from, through the callers of the functions it is
-   * handed to as a parameter (`<Add feed={feed} />`, and on through their own props), with
-   * the modules that says so and the first place it cannot be followed past, as written.
+   * handed to as a parameter (`<Add feed={feed} />`, and on through their own props) and the
+   * providers of the contexts it is read from (`useContext(FeedContext)!`), with the modules
+   * that says so and the first place it cannot be followed past, as written.
    */
-  private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined } {
+  private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined; unprovided?: string | undefined } {
     const pages = new Map<string, FeedOrigin['pages'][number]>();
     const files = new Set<string>();
     const seen = new Set<string>();
     const quote = (text: string | undefined) => (text === undefined ? undefined : `"${text}"`);
     let lost = quote(origin.lost);
+    /** The context `lost` is about when no component of the project provides it, for the advice. */
+    let unprovided: string | undefined;
     const add = (from: FeedOrigin) => {
       for (const at of from.pages) pages.set(`${at.file}:${at.start}`, at);
     };
@@ -944,14 +949,44 @@ export class Compiler implements AnalysisHost {
         files.add(file);
         const passed = this.analysisOf(file)?.feedsPassed(site, param.index, param.path);
         if (!passed) continue;
-        add(passed);
-        lost ??= quote(passed.lost);
-        for (const next of passed.params) visit(next, hops + 1);
+        follow(passed, hops + 1);
       }
+    };
+    // A feed read from a context: what each provider of the context gives as its value there.
+    const visitContext = (context: NonNullable<FeedOrigin['contexts']>[number], hops: number) => {
+      const { declaration, path } = context;
+      const id = `${declaration.getSourceFile().fileName}:${declaration.pos}:${path.join('.')}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const name = (declaration.name as Ast.Identifier).text;
+      const providers = this.contextProvidersOf(declaration);
+      if (hops > MAX_CALLBACK_HOPS) {
+        lost ??= `the context ${name}, past more providers than it follows`;
+        return;
+      }
+      if (!providers.length) {
+        if (lost === undefined) {
+          lost = `the context ${name}, which no component of the project provides`;
+          unprovided = name;
+        }
+        return;
+      }
+      for (const file of providers) {
+        files.add(file);
+        const provided = this.analysisOf(file)?.contextFeeds(declaration, path);
+        if (provided) follow(provided, hops + 1);
+      }
+    };
+    const follow = (from: FeedOrigin, hops: number) => {
+      add(from);
+      lost ??= quote(from.lost);
+      for (const next of from.params) visit(next, hops);
+      for (const next of from.contexts ?? []) visitContext(next, hops);
     };
     add(origin);
     for (const param of origin.params) visit(param, 0);
-    return { pages: [...pages.values()], files: [...files], lost };
+    for (const context of origin.contexts ?? []) visitContext(context, 0);
+    return { pages: [...pages.values()], files: [...files], lost, unprovided };
   }
 
   /** The list of a feed's pages operation whose items are of `type` (a connection's nodes): the first one, depth first. */

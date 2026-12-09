@@ -1,6 +1,6 @@
 /**
  * `insert: { into: feed }` where the feed is not started in the same module: handed down as
- * a prop, returned by a hook, kept in a context. The value inserted is checked against what
+ * a prop, returned by a hook, kept in a context (followed to each provider). The value inserted is checked against what
  * the feed's items read wherever the feed can be followed to its `startPages()`; where it
  * cannot, the insert says so in a note instead of checking nothing without a word.
  */
@@ -99,6 +99,20 @@ export function AddContext() {
   return <button onClick={() => add('new')}>add</button>;
 }
 `,
+  // A context no component of the project provides: nothing says which feed it holds.
+  'AddUnprovided.tsx': `import { createContext, useContext } from 'react';
+import { startMutation, temporaryId } from './graphql';
+import type { Feed } from './Feed';
+
+export const LostContext = createContext<Feed | null>(null);
+
+export function AddUnprovided() {
+  const feed = useContext(LostContext)!;
+  const mutation = startMutation();
+  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text } } });
+  return <button onClick={() => add('new')}>add</button>;
+}
+`,
   // A component of a library: nothing in the project renders it, so nothing says which feed it gets.
   'AddLoose.tsx': `import { startMutation, temporaryId, type Pages, type TodoConnection } from './graphql';
 
@@ -188,6 +202,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
     ]);
   });
 
+  it('says in a note on the insert that a feed read from a context nothing provides is not checked, and to provide it', () => {
+    expect(of('AddUnprovided.tsx')).toEqual([
+      '10 warning NOGQL1276: The value addTodo() inserts into feed is not checked against what the feed\'s items read: the compiler cannot follow ' +
+        'the feed to its startPages() past the context LostContext, which no component of the project provides. A field the items read ' +
+        'that the value lacks is not reported, and the list would not show the new object until the server answers. Provide LostContext ' +
+        'with the feed in the component that starts it (<LostContext value={feed}>), or start the feed in a hook this component calls.',
+    ]);
+    expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('/AddUnprovided.tsx'))?.recipe).toBe('provide');
+    expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('/AddLoose.tsx'))?.recipe).toBe('hand-down');
+  });
+
   it('checks the value against the feeds it can follow, and says where it stopped', () => {
     expect(of('AddEither.tsx')).toEqual([
       expect.stringMatching(/^6 warning NOGQL1276: The value addTodo\(\) inserts into feed is checked only against the feeds the compiler can follow it to: the compiler cannot follow the feed to its startPages\(\) past "feeds\[0\]"\./),
@@ -195,10 +220,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
     ]);
   });
 
-  it('says what a feed kept in a context comes from (a feed in a context is NOGQL1001 of its own)', () => {
+  it('checks the value against the feed a context holds, followed to the feed of its provider', () => {
     expect(of('AddContext.tsx')).toEqual([
-      expect.stringMatching(/^8 error NOGQL1001: Cannot tell where "FeedContext" comes from/),
-      expect.stringMatching(/^10 warning NOGQL1276: .* past "useContext\(FeedContext\)"\./),
+      expect.stringMatching(/^10 error NOGQL1129: The value addTodo\(\) inserts into feed has no "done", which Screen_useFeed_pages \(Screen\.tsx:12\) reads on each Todo of that list/),
     ]);
   });
 
