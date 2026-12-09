@@ -22291,6 +22291,9 @@ export class ModuleAnalysis {
   private sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
     // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
     if (this.notReads.has(keyOf(this.skipOuter(expression)))) return;
+    // `mockLive(feed, pages)` of @nogql/runtime/testing reads nothing of the live query or live feed it sets.
+    const call = expression.parent;
+    if (call?.kind === this.kind.CallExpression && same((call as Ast.CallExpression).arguments[0], expression) && this.isMock(call as Ast.CallExpression, 'mockLive')) return;
     if (this.isLoose(expected)) {
       // `JSON.stringify(todos)`, `Response.json(data)`: whatever the place reads, it reads
       // all of it. Remembered, to warn when nothing selects a field of it (see `checkSerialized`).

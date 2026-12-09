@@ -76,6 +76,15 @@ export const filter = signal<{ status: Status | null }>({ status: 'OPEN' });
 export const feed = api.live(todoFeed, filter);
 export const kept = api.live(todoFeed, filter, { keepPrevious: true });
 `,
+  // A test's mockLive() of the feed, as print --fixture writes it: it reads nothing of the feed.
+  'mocked.ts': `import { mock, mockLive } from '@nogql/runtime/testing';
+import type { TodoConnection } from './graphql';
+import { feed } from './queries';
+
+export function mocked() {
+  return mockLive(feed, mock<TodoConnection[]>([{ edges: [], pageInfo: { hasNextPage: false, endCursor: null } }]));
+}
+`,
   // A reader in another module: each item's text and done.
   'view.ts': `import { feed } from './queries';
 
