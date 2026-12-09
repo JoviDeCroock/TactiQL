@@ -19,11 +19,6 @@ async function until(done: () => boolean) {
 
 // $ nogql print --fixture PokemonGrid
 // PokemonGrid in src/PokemonGrid.tsx starts usePokedexPagesQuery: <Provider value={mockClient(fixture)}><PokemonGrid search={'search'} type={'type'} team={[]} onOpen={() => {}} onToggleTeam={() => {}} /></Provider>, or connect(mockClient(fixture)) where it gets its api
-// search: string
-// type: string
-// team: number[]
-// onOpen: (id: number) => void
-// onToggleTeam: (id: number) => void
 // import { mockClient, type ClientFixture } from './graphql.testing';
 const fixture = {
   query: {
@@ -44,10 +39,8 @@ it('shows the printed fixture\'s rows, and "More" ends', async () => {
   await act(async () => root.render(<Provider value={mockClient(fixture)}><Suspense fallback="loading"><PokemonGrid search={'search'} type={'type'} team={[]} onOpen={() => {}} onToggleTeam={() => {}} /></Suspense></Provider>));
   await until(() => container.querySelectorAll('li').length > 0);
   const more = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'More');
-  if (more()) {
-    await act(async () => more()!.click());
-    await until(() => !more());
-  }
+  // The app asks for one more than it shows and has a next page only when it came back: the first page, one row, is the last.
+  expect(more()).toBeUndefined();
   expect(container.querySelectorAll('li').length).toBeGreaterThan(0);
   await act(async () => root.unmount());
 });

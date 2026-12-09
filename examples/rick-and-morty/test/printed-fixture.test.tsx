@@ -54,10 +54,10 @@ it('shows the printed fixture\'s rows, and "More" ends', async () => {
   render(<Provider value={mockClient(fixture)}><Suspense fallback={<p>loading</p>}><CharacterList filter={{}} /></Suspense></Provider>, container);
   await until(() => container.querySelectorAll('li').length > 0);
   const more = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'More');
-  if (more()) {
-    more()!.click();
-    await until(() => !more());
-  }
+  // The first page says a next one exists; the next has no rows and ends the feed.
+  expect(more()).toBeDefined();
+  more()!.click();
+  await until(() => !more());
   expect(container.querySelectorAll('li').length).toBeGreaterThan(0);
   render(null, container);
 });

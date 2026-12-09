@@ -52,10 +52,10 @@ it('shows the printed fixture\'s rows, and "Load more" ends', async () => {
   await act(async () => root.render(<Provider value={mockClient(fixture)}><Suspense fallback="loading"><AllTodos /></Suspense></Provider>));
   await until(() => container.querySelectorAll('li').length > 0);
   const more = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Load more');
-  if (more()) {
-    await act(async () => more()!.click());
-    await until(() => !more());
-  }
+  // The first page says a next one exists; the next has no rows and ends the feed.
+  expect(more()).toBeDefined();
+  await act(async () => more()!.click());
+  await until(() => !more());
   expect(container.querySelectorAll('li').length).toBeGreaterThan(0);
   await act(async () => root.unmount());
 });
