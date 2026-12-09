@@ -162,7 +162,7 @@ describe('the HTML pass of a signed-in page', () => {
     const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('HTML pass'));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain('Me_viewerQuery was sent by the server\'s HTML pass');
-    expect(notes[0]).toContain('(its fetchOptions, fetch or exchanges)');
+    expect(notes[0]).toContain('the api of http://localhost/api/graphql, with fetchOptions, fetch or exchanges');
     expect(notes[0]).toContain('clientComponentsAsVisitor: true');
     expect(notes[0]).toContain('never for an api that holds the server\'s own token');
     expect(notes[0]).toContain('void api.preload(definition, arg)');
@@ -273,7 +273,7 @@ describe('the HTML pass of a signed-in page', () => {
     }
   });
 
-  it('a urql Provider above <Hydrate> (a client layout giving a session\'s client) is the client the HTML pass uses, not the visitor\'s options', async () => {
+  it('a flagged api\'s <Hydrate> under a urql Provider (a client layout giving a session\'s client) renders as the visitor: the boundary\'s api decides, not the client above it', async () => {
     const server = membersApi();
     // What a 'use client' layout renders on the server when it provides a client of its own
     // (a connect(signal) session's, say): one client for the server process, with no token.
@@ -282,8 +282,8 @@ describe('the HTML pass of a signed-in page', () => {
     const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
     framework.scope = undefined;
     const { html } = await htmlPass(createElement(Provider, { value: provided }, element as ReactNode));
-    expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: null, cookie: null }]);
-    expect(html).not.toContain('Ada');
+    expect(server.requests).toEqual([{ operation: 'Me_viewerQuery', authorization: 'Bearer tok-ada', cookie: null }]);
+    expect(html).toContain('<p id="me">Ada</p>');
     framework.released.splice(0).forEach((release) => release());
   });
 });

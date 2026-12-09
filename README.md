@@ -2454,8 +2454,10 @@ fragment Author_todo on Todo { author { id name } id }
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again, whichever client
   `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
-  the server shares between requests (made once, at module level) streams nothing, with a
-  warning: no page sends another request's data. Make it per request
+  the server shares between requests (made once, at module level) holds what each request
+  fetched: from its second request on, `<Hydrate>` renders that request from a client of
+  its own, as without a Provider, restores nothing into the shared one, and says so once,
+  so no page holds or sends another request's data. Make it per request
   (`useState(() => connect({ url }).client)`).
   `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
@@ -2586,6 +2588,11 @@ export const getServiceApi = cache(() =>
   it renders as the `Suspense` fallback and the browser asks again. In development nogql
   says so, once per query, naming the flag. Or leave the flag out and fetch it in the
   server component, where the api has its options: `void api.preload(definition, arg)`.
+  Each `<Hydrate>`'s HTML pass is its own api's: a page's `<Hydrate>` of the visitor's api
+  inside a layout's `<Hydrate>` of the server's own api renders the page's client
+  components as the visitor and the layout's as an anonymous visitor (the layout's api
+  keeps no flag); it does so under a urql `Provider` too. A `<Hydrate>` without the flag
+  inside a flagged one uses the outer boundary's client, as the browser does.
 - **Never the flag on an api with the server's own token**: what client components fetch
   with it would be rendered into a page every visitor gets. `<Hydrate>` refuses a flagged
   api, with an error in the server's log, where there is no visitor (a prerender: at build
@@ -2603,9 +2610,9 @@ export const getServiceApi = cache(() =>
   browser's: it takes no options, so `clientComponentsAsVisitor` and `shared` are not
   for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
-  process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
-  `<Hydrate>` uses, in the HTML pass too, so the visitor's options reach the HTML pass
-  only where no Provider is rendered there.
+  process, every visitor's. A flagged api's `<Hydrate>` renders its HTML pass as the
+  visitor also under a urql `Provider`; an unflagged one renders from the Provider's
+  client while that client serves this request alone.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is
   answered with the first one's data, and its `<Hydrate>` sends nothing the first one
