@@ -141,7 +141,8 @@ export function computesNames(text: string): boolean {
 }
 
 const COMPUTED_NAME = new RegExp(
-  String.raw`(?:^|[{,;}])\s*(?:(?:static|readonly|private|public|protected|override|declare|accessor|async|get|set)\s+|\*\s*)*` +
+  // What may come before the key: modifiers, a generator's `*`, comments (`{ /* c */ [key]: fn }`) and decorators (`@bound [key]() {}`).
+  String.raw`(?:^|[{,;}])\s*(?:(?:static|readonly|private|public|protected|override|declare|accessor|async|get|set)\s+|\*\s*|\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*|@[\p{ID_Start}$_][\p{ID_Continue}$.]*(?:\([^()]*\))?\s*)*` +
     // Not one literal, not an index signature's parameter.
     String.raw`\[(?!\s*(?:'[^'\n]*'|"[^"\n]*"|\d[\w.]*)\s*\])(?!\s*[\p{ID_Start}$_][\p{ID_Continue}$]*\s*:)` +
     // The expression: anything of one statement, a template's substitutions and one level of brackets inside it.

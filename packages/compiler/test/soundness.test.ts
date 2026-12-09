@@ -114,7 +114,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
   seen.add(helper);
   return readFileSync(file(`${helper}.ts`), 'utf8')
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
-    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
+    .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen))
+    .replace(/import\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
 
 /**
@@ -312,6 +313,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
+        // (A module imported for what it does, `import './patch'`, too.)
+        .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
@@ -554,6 +557,63 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
   });
 
+  it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
+    expect(errors('groupedReduce.ts')).toEqual([]);
+    const expected: Record<string, unknown> = {
+      OneGroup: ['todo 1', 'todo 3'], Kept: ['todo 1', 'todo 3'], EveryGroup: ['user 1', 'user 3', 'user 2'], ByKey: 'todo 1',
+      GroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']], MapGroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']],
+    };
+    for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('groupedReduce.ts', fn, 'false')).value]).toEqual([fn, value]);
+    expect(typeErrors(['groupedReduce.ts'])).toEqual([]);
+  });
+
+  it('follows a method bound to its own object given to useAction(), and names a binding that changes the call with what to write', async () => {
+    // QA p6: useAction(actions.run.bind(actions)) runs Actions.run, and this.renderer.label dispatches to both classes.
+    expect(errors('actionsBoundMethod.ts')).toEqual([]);
+    expect((await run('actionsBoundMethod.ts', 'BoundMethod', false)).value).toBe('todo 1');
+    expect((await run('actionsBoundMethod.ts', 'BoundMethod', true)).value).toBe('false');
+    expect((await run('actionsBoundMethod.ts', 'BoundFunction')).value).toBe(false);
+    const diagnostics = compile('actionsBoundMethodErrors.ts').diagnostics;
+    const lead = 'Cannot see what reads the Todo data passed as "todo": "run" runs what useAction() is given, ';
+    const follows = 'It follows a function, a function written out, and a method bound to the object it is taken from';
+    expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      `19:14 NOGQL1007[write-out-action] ${lead}actions.run.bind(actions, 'urgent'), and the compiler does not follow that binding: it binds arguments too ('urgent'), ` +
+        `so what a call of "run" passes lands on later parameters. ${follows} (actions.run.bind(actions)). ` +
+        "Give useAction() a function written out that makes the call: useAction((todo: Todo) => actions.run('urgent', todo)).",
+      `26:24 NOGQL1007[write-out-action] ${lead}actions.run.bind(other), and the compiler does not follow that binding: it runs "actions.run" with \`this\` being "other", ` +
+        `another object than the one it is taken from. ${follows} (actions.run.bind(actions)). ` +
+        'Give useAction() a function written out that makes the call: useAction((tag: string, todo: Todo) => other.run(tag, todo)).',
+      `33:14 NOGQL1007[write-out-action] ${lead}makeAction(), and the compiler cannot tell which function that is (i${follows.slice(1)}). ` +
+        'Give useAction() a function written out that calls the one it runs: useAction((todo: Todo) => ...).',
+    ]);
+    // The advice, run: the binding written out as a call.
+    expect(errors('actionsBoundMethodAdvice.ts')).toEqual([]);
+    const advised = { WithArguments: '> urgenttodo 1', OtherObject: '* urgenttodo 1', Made: 'todo 1' };
+    for (const [fn, value] of Object.entries(advised)) expect([fn, (await run('actionsBoundMethodAdvice.ts', fn)).value]).toEqual([fn, value]);
+    expect(typeErrors(['actionsBoundMethod.ts', 'actionsBoundMethodErrors.ts', 'actionsBoundMethodAdvice.ts'])).toEqual([]);
+  });
+
+  it('names a function written onto the member called that it cannot tell, and keeps an item changed through this an error, each with advice that runs', async () => {
+    const lead = 'Cannot see which functions "r.render" may be: it is called with schema data, and what those functions read has to be added to the query, but ';
+    const advice = 'and this call may run it. Declare the method in a class and make an instance of it (`class Done extends Base { override render(todo: Todo) { ... } }`, ' +
+      '`new Done().render(todo)`), or write a function there the compiler sees, one written out or named (`r.render = renderDone`).';
+    expect(compile('writtenUnknown.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      `16:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = external\` at line 15 puts there "external", which may be any function, ${advice}`,
+      `22:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = make()\` at line 21 puts there what "make()" returns, which the compiler does not follow ` +
+        `to every function it may return, ${advice}`,
+    ]);
+    expect(errors('writtenUnknownAdvice.ts')).toEqual([]);
+    expect((await run('writtenUnknownAdvice.ts', 'InClass')).value).toBe(false);
+    expect((await run('writtenUnknownAdvice.ts', 'Named')).value).toBe(false);
+    // The item kept and changed through this: each place is an error (the read, both writes, the data handed to the constructor).
+    expect(compile('heldItemSwapped.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:12 NOGQL1001[pass-as-parameter]', '19:29 NOGQL1007[type-with-fields]', '8:17 NOGQL1007[keep-the-id]', '11:17 NOGQL1007[keep-the-id]',
+    ]);
+    expect(errors('heldItemSwappedAdvice.ts')).toEqual([]);
+    expect((await run('heldItemSwappedAdvice.ts', 'Swapped')).value).toBe('todo 2');
+    expect(typeErrors(['writtenUnknown.ts', 'writtenUnknownAdvice.ts', 'heldItemSwapped.ts', 'heldItemSwappedAdvice.ts'])).toEqual([]);
+  });
+
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
@@ -564,14 +624,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     );
     expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
     // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
-    // property, held in a const, nested deeper, or returned by a hook; a hook of another module is an error whose advice runs.
+    // property, held in a const, nested deeper, or returned by a hook, also by a hook of another module (asked of that module what
+    // the object it returns holds); the form the error used to advise still runs.
     for (const fn of ['Whole', 'Held', 'Deep', 'Called']) expect([fn, (await run('actionsObjectProp.ts', fn)).value]).toEqual([fn, true]);
-    expect(errors('actionsObjectPropCross.ts')).toEqual(['17:19 NOGQL1055', '22:19 NOGQL1055', '28:19 NOGQL1055', '13:10 NOGQL1055']);
-    expect(compile('actionsObjectPropCross.ts').diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      'Cannot see which function "useRemove()" puts in "remove": "menu" calls it with schema data, and what that function reads has to be added to the query. ' +
-        'Pass "remove" in an object literal written here, as a function written here or declared in this project, or a prop of this component.',
-    );
+    expect(errors('actionsObjectPropCross.ts')).toEqual([]);
     for (const fn of ['Whole', 'Held', 'Deep', 'Called']) {
+      expect([fn, (await runLinked('actionsObjectPropCross.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
       expect([fn, (await runLinked('actionsObjectPropCrossAdvised.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
     }
     // A rest parameter: one error, in the function, naming the call to change (none at the call).
@@ -986,6 +1044,103 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
   });
 
+  it('runs what a prototype set or a method replaced after the value is made puts there, or names the statement', async () => {
+    // Object.setPrototypeOf, Reflect.setPrototypeOf, __proto__, Object.create, Object.defineProperty(ies), Object.assign onto
+    // it, X.prototype.m = f in this module and another, r.m = f, through an alias (was: the class's method, no diagnostic,
+    // the guard threw at what the new one reads).
+    expect(compile('prototypeWrites.ts').diagnostics).toEqual([]);
+    const names = exported('prototypeWrites.ts');
+    expect(names).toHaveLength(12);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('prototypeWrites.ts', name)).value;
+    expect(Object.values(values).every((value) => value !== undefined)).toBe(true);
+    expect(values.SetPrototype).toBe(false);
+    expect(values.PrototypeObject).toBe((await run('prototypeWrites.ts', 'PrototypeObject')).value);
+    // A prototype the compiler does not follow, a getter: NOGQL1055 naming the statement, and the advice compiles and runs.
+    expect(compile('prototypeWriteErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^14:10 NOGQL1055 .*"Object\.setPrototypeOf\(r, proto\)" sets the prototype of a value it may be called on/),
+      expect.stringMatching(/^20:10 NOGQL1055 .*"Object\.defineProperty\(r, 'render', \{ get: .*" writes "render"/),
+    ]);
+    expect(compile('prototypeWriteAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('prototypeWriteAdvice.ts', 'DeclaredInClass')).value).toBe(false);
+    expect((await run('prototypeWriteAdvice.ts', 'CalledByName')).value).toBeDefined();
+  });
+
+  it('runs what a function a function returns reads, kept, picked or handed to a library function, or names the call', async () => {
+    // A function written in a return or an arrow's body, of this module or another, a method, closing over a key, in an
+    // object or list returned, passed through a function returning its argument, several, nested (was: NOGQL1001 at the
+    // returned function and NOGQL1055 at the call); one handed to a library function, picked by a key, a condition or a
+    // default, or made by a call (was: compiled, and the guard threw at what it reads).
+    expect(compile('returnedFns.ts').diagnostics).toEqual([]);
+    expect(compile('returnedFnMakers.ts').diagnostics).toEqual([]);
+    const args: Record<string, unknown[]> = {
+      Several: [true], PickedByKey: ['done'], PickedByCondition: [true], PickedByDefault: [undefined],
+    };
+    const names = exported('returnedFns.ts');
+    expect(names).toHaveLength(20);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('returnedFns.ts', name, ...(args[name] ?? []))).value;
+    for (const name of names) expect([name, values[name] === undefined || String(values[name]).includes('undefined')]).toEqual([name, false]);
+    expect(values).toMatchObject({
+      AtOnce: 'todo 1', ExpressionBody: 'false', OtherKept: 'false', Method: 'todo 1', ClosedKey: 'false', ClosedKeyOther: '1',
+      ObjectOf: 'todo 1', ObjectOfAtOnce: 'false', ListOf: '1,todo 1', Identity: 'todo 1', IdentityLocal: 'false', Several: 'false',
+      Nested: '<todo 1>', MadeInList: 'todo 1,false',
+    });
+    expect((await run('returnedFns.ts', 'Several', false)).value).toBe('todo 1');
+    expect((await run('returnedFns.ts', 'PickedByKey', 'text')).value).toMatch(/^todo 1,todo 2/);
+    // The key a factory closes over is what its calls pass (`facByKey('text')`), not every field its type allows; which
+    // depends on every module that may call it.
+    const sorted = documents('returnedFns.ts').returnedFns_SortedQuery!.replace(/\s+/g, ' ');
+    expect(sorted).toContain('text');
+    expect(sorted).not.toMatch(/\bdone\b|\bauthor\b/);
+    expect(compile('returnedFns.ts').dependencies).toContain(file('prototypeWrites.ts'));
+    // A factory calling itself, a returned list a caller adds to, a function a library call picks: one error naming the call.
+    expect(compile('returnedFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^8:10 NOGQL1055\[call-function-list\] .*"facDeep\(n - 1\)" is a call of "facDeep" in itself, and the compiler follows what a call returns only 8 calls deep/),
+      expect.stringMatching(/^17:37 NOGQL1055\[write-holder-out\] .*"facShared" is changed at returnedFnErrors\.ts:20:3 \(`facSharedList\(\)\.push\(facOther\)`\)/),
+      expect.stringMatching(/^25:47 NOGQL1055\[call-function-list\] .*"facPickFrom\(facCellsOut, key\)" is a function that call returns.*`\(item\) => cells\[key\]\(item\)`/),
+    ]);
+    expect(compile('returnedFnAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('returnedFnAdvice.ts', 'Recursive')).value).toBe('todo 1');
+    expect((await run('returnedFnAdvice.ts', 'ChangedByCaller')).value).toBe('1,todo 1');
+    expect((await run('returnedFnAdvice.ts', 'LibraryPick', 'done')).value).toMatch(/^false/);
+  });
+
+  it('runs what a Map, a ref, state, a getter, an object of another module or a computed pattern keeps, or names where it is lost', async () => {
+    // A Map written out and only read, by a key, a union of keys or any key; a ref, also assigned; state, also set; a getter, of
+    // an instance or of any value of its class; a singleton of another module; one a third module fills in; `const { [kind]: W }`
+    // (was: NOGQL1055 at each, but for the singleton).
+    expect(compile('keptFns.ts').diagnostics).toEqual([]);
+    const args: Record<string, unknown[]> = { MapUnion: ['done'], MapAnyKey: ['author'], RefSet: [true], StateSet: [true], Destructured: ['done'] };
+    const names = exported('keptFns.ts');
+    expect(names).toHaveLength(12);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('keptFns.ts', name, ...(args[name] ?? []))).value;
+    expect(values).toMatchObject({
+      MapLiteral: 'false', MapUnion: 'false', MapAnyKey: 'user 1', Ref: 'false', RefSet: 'false', State: 'false',
+      // (The test's useState runs no setter: what it sets is selected, below.)
+      StateSet: 'todo 1', Getter: 'false', GetterByType: 'false', Singleton: 'false', Filled: 'todo 1', Destructured: 'false',
+    });
+    const kept = documents('keptFns.ts');
+    const document = (name: string) => kept[`keptFns_${name}Query`]!.replace(/\s+/g, ' ');
+    // A key picks its entry only; what a setter sets and what a third module fills in are selected too.
+    expect(document('MapLiteral')).not.toMatch(/\btext\b/);
+    expect(document('MapUnion')).toMatch(/\bdone\b.*\btext\b|\btext\b.*\bdone\b/);
+    expect(document('StateSet')).toMatch(/\bauthor\b/);
+    expect(document('Filled')).toMatch(/\bauthor\b/);
+    // A Map changed, a ref or setter handed on, a setter given a function the compiler cannot see the returns of: NOGQL1055 naming it.
+    expect(compile('keptFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"growing" is changed at keptFnErrors\.ts:8:3 \(`growing\.set\('done', keptDone\)`\)/),
+      expect.stringMatching(/^17:10 NOGQL1055\[keep-a-key\] .*"ref" is handed on at keptFnErrors\.ts:16:3 \(`keepRef\(ref\)`\), where what is assigned to "ref\.current" is out of sight/),
+      expect.stringMatching(/^25:10 NOGQL1055\[keep-a-key\] .*"setRender" is handed on at keptFnErrors\.ts:24:19 \(`keepSetter\(setRender\)`\), where what it sets is out of sight/),
+      expect.stringMatching(/^31:10 NOGQL1055\[keep-a-key\] .*"setRender" is given a function at keptFnErrors\.ts:30:19 \(`setRender\(pickUpdate\(\)\)`\), which React calls/),
+    ]);
+    // Each one advises keeping a key and picking from an object written out (keptFnAdvice.ts), which runs.
+    expect(compile('keptFnAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('keptFnAdvice.ts', 'KeyInState')).value).toBe('false');
+    expect((await run('keptFnAdvice.ts', 'KeyInRef')).value).toBe('false');
+  });
+
   it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
     // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
     const caller = compile('dispatchCaller.ts');
@@ -1027,12 +1182,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // A computed pattern, and what lazy() makes: NOGQL1055 at the tag, naming the value.
+    // What lazy() makes: NOGQL1055 at the tag, naming the value. (A computed pattern is followed: was NOGQL1055 at 8:58.)
     const errors = compile('pickedComponentErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
     expect(errors).toEqual([
-      expect.stringMatching(/^8:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"Widget" may be any component/),
       expect.stringMatching(/^14:58 NOGQL1055 Cannot see which component "<LazyDone>" renders: .*"lazy\(\(\) => import.*Import the component and render it by its name/),
     ]);
+    const computed = compile('pickedComponentErrors.tsx').operations.find((operation) => operation.name === 'pickedComponentErrors_FromComputedPatternQuery')!.document;
+    expect([/\bdone\b/.test(computed), /\btext\b/.test(computed)]).toEqual([true, true]);
   });
 
   it('reports a call of a function of an object another module changes, naming where', () => {
@@ -1067,15 +1223,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
   });
 
-  // Known gap: the cast cuts the data off, so the read compiles and is not fetched.
-  // at run time the dev check throws 'nogql: "text" was read ... but the response has no "text"', and without it
-  // the value is undefined. Either way of fixing passes: the field fetched, or the read reported where it is lost.
-  it.fails('GAP: data cast to never on its way into Object.groupBy is read and not fetched', async () => {
-    const { diagnostics, operations } = compile('gapCastGroupBy.ts');
-    // Today: no diagnostic, and the query selects only todos { __typename }; run() throws at todo.text.
-    if (failures(diagnostics).length || diagnostics.some((diagnostic) => diagnostic.line === 9)) return; // reported at the cast: one way to fix it
-    expect(operations[0]!.document).toContain('text');
-    expect((await run('gapCastGroupBy.ts', 'GroupByNever')).value).toEqual(['todo 1', 'todo 2']);
+  it('reports data cast to never on its way into Object.groupBy, at the cast, with a fix that runs', async () => {
+    // Was: no diagnostic, and the query selected only todos { __typename }; run() threw at todo.text.
+    expect(compile('gapCastGroupBy.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^8:78 NOGQL1160\[remove-never-cast\] "todos" is schema data \(readonly Todo\[\]\) cast to never on its way into Object\.groupBy\(\) here/),
+    ]);
+    // What it advises: the call without the cast (castIntoLibrary.ts, Plain).
+    expect((await run('castIntoLibrary.ts', 'Plain')).value).toEqual(['todo 1', 'todo 2']);
+  });
+
+  it.each(['Plain', 'NonNull', 'Satisfies', 'CastCallback', 'CastResult', 'MapGroupBy'])(
+    'follows data into Object.groupBy through what keeps its type: %s', async (name) => {
+      expect(compile('castIntoLibrary.ts').diagnostics).toEqual([]);
+      expect(documents('castIntoLibrary.ts')[`castIntoLibrary_${name}Query`]).toMatch(/\btext\b/);
+      expect((await run('castIntoLibrary.ts', name)).value).toEqual(['todo 1', 'todo 2']);
+    });
+
+  it.each([
+    ['AngleNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['MapNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Map\.groupBy\(\)/],
+    ['NeverThenCast', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['AsAny', /NOGQL1160\[remove-any\] .*cast to any here/],
+    ['UnknownAndBack', /NOGQL1001\[.*\] .*passes through unknown here and comes back typed/],
+  ])('reports data cast on its way into Object.groupBy: %s', (name, message) => {
+    const { diagnostics } = compile('castIntoLibraryErrors.ts');
+    const line = readFileSync(file('castIntoLibraryErrors.ts'), 'utf8').split('\n').findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const own = diagnostics.filter((d) => d.line > line && d.line <= line + 3).map((d) => `${d.code}[${d.recipe}] ${d.message}`);
+    expect(own).toEqual([expect.stringMatching(message)]);
+    // The fix (remove the cast) applied gives castIntoLibrary.ts's Plain, which runs.
+  });
+
+  it.each([
+    ['GroupAnnotated', ['todo 2']], ['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
+  ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {
+    expect(compile('annotatedLibraryCallbacks.ts').diagnostics).toEqual([]);
+    expect((await run('annotatedLibraryCallbacks.ts', name)).value).toEqual(value);
   });
 
   it('selects the field named at a call to a keyed or generic helper alongside other fields', async () => {
@@ -1086,6 +1268,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('genericCellCalls.ts', 'GenericCell')).value).toEqual(['todo 1: false', 'todo 2: true']);
     expect((await run('genericCellCalls.ts', 'UnionCell', 'done')).value).toEqual(['false', 'true']);
     expect((await run('genericCellCalls.ts', 'UnionCell', 'id')).value).toEqual(['1', '2']);
+  });
+
+  it.each([
+    ['KeyOfUnion', ['done'], ['todo 1: false', 'todo 2: true']],
+    ['KeysWritten', [], ['todo 1: false/1', 'todo 2: true/2']],
+    ['KeyOnly', [], ['false', 'true']],
+  ])('selects the keys code reads data by: %s', async (name, args, value) => {
+    expect(compile('keyedPartly.ts').diagnostics).toEqual([]);
+    expect((await run('keyedPartly.ts', name, ...args)).value).toEqual(value);
+  });
+
+  // (Main's keyed helper reads decide these: NOGQL1013 for a key no call tells, NOGQL1007 for a helper reading every key.)
+  it.each([
+    ['KeyUnknown', 'NOGQL1013[type-key] Cannot tell which field "cell" reads on "todo". Pass a literal field name or a union of field names, or pass an object with the fields it needs.'],
+    ['EveryKey', 'NOGQL1007[type-with-fields] "every" takes a field key and uses the whole object where the compiler cannot follow its indexed reads. ' +
+      'Read the field directly in the helper, or pass an object with the fields it needs.'],
+  ])('reports a key the compiler cannot tell, whatever else reads the data: %s', async (name, message) => {
+    const { diagnostics } = compile('keyedPartlyErrors.ts');
+    const line = readFileSync(file('keyedPartlyErrors.ts'), 'utf8').split('\n').findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    expect(diagnostics.filter((d) => d.line > line && d.line <= line + 3).map((d) => `${d.severity} ${d.code}[${d.recipe}] ${d.message}`))
+      .toEqual([`error ${message}`]);
+    // What it advises: send the fields meant.
+    expect((await run('keyedPartlyAdvice.ts', 'KeyUnknownSent', 'done')).value).toEqual(['todo 1: false', 'todo 2: true']);
   });
 
   it('reports reads by key when the caller cannot supply a scalar selection', () => {
@@ -1125,7 +1330,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(message('found')).toContain("(`found.find((column) => column.title === 'Text')!.cell");
     expect(message('protoPushed')).toContain('"protoPushed" is changed at registryItemPlugin.ts:');
     expect(message('helperPushed')).toContain('(`list.push(doneColumn)`)');
-    expect(message('returned')).toContain('"returned" is handed on at registryItemPlugin.ts:');
+    // (Returned by a function there, and changed where that function is called: `sameList(returned).push(doneColumn)`.)
+    expect(message('returned')).toContain('"returned" is changed at registryItemPlugin.ts:');
+    expect(message('returned')).toContain('(`sameList(returned).push(doneColumn)`)');
     expect(message('mine')).toContain('(`column.cell = doneCell`)');
   });
 
@@ -1134,11 +1341,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
     // result): an error naming where the function comes from, never what the first of them reads.
     expect(errors('returned.ts')).toEqual([
-      '13:58 NOGQL1001', '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
-      '19:35 NOGQL1007', '19:21 NOGQL1018', '22:10 NOGQL1055',
+      '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
+      '19:35 NOGQL1007', '19:21 NOGQL1018',
     ]);
     const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(messages).toContainEqual(expect.stringContaining('but "curried(big)" is a function that call returns, which the compiler does not follow'));
+    // (A function written in the return, `curried(big)`, is followed: see returnedFns.ts.)
     expect(messages).toContainEqual(expect.stringContaining('"new Holder()" keeps "author", and the compiler does not follow what the instance calls it with later'));
     expect(messages).toContainEqual(expect.stringContaining('"get" may run "first" (or any function of its type)'));
     // A function a call returns that is named in the project (a conditional, a key, several returns, an overload, through a const): followed.

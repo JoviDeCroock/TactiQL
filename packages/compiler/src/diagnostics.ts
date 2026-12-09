@@ -587,9 +587,10 @@ const entries = {
       },
       {
         id: 'call-where-passed',
-        when: 'A callback prop is kept in a ref (or a variable) and called later',
+        // (A `const` ref is followed to what it is made with and every value assigned to `.current`.)
+        when: 'A callback prop is kept in a ref the compiler does not follow (one held in a let, say) and called later',
         title: 'Call the callback where it is passed in, instead of a copy kept for later',
-        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
+        before: 'let ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
         after: 'return <li onClick={() => onSelect(todo)}>{todo.text}</li>;',
         setup: 'function Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  {{recipe}}\n}\n' +
           'export function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <Row todo={todo} onSelect={(picked) => console.log(picked.done)} />);\n}',
@@ -635,6 +636,17 @@ const entries = {
         after: 'return todo && <button onClick={() => run(todo)}>{todo.text}</button>;',
         setup: 'declare const pick: <T>(list: T[]) => T;\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  const [run] = useAction(async (picked: Todo) => picked.done);\n  {{recipe}}\n}",
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'write-out-action',
+        // (A function, and a method bound to the object it is taken from, `actions.run.bind(actions)`, are followed.)
+        when: 'useAction() is given a binding that changes the call (arguments bound too, a method bound to another object) or a value the compiler cannot tell the function of',
+        title: 'Give useAction() a function written out that makes the call',
+        before: "const [run] = useAction(actions.run.bind(actions, 'urgent'));\nreturn todo && <button onClick={() => run(todo)}>{todo.text}</button>;",
+        after: "const [run] = useAction((todo: Todo) => actions.run('urgent', todo));\nreturn todo && <button onClick={() => run(todo)}>{todo.text}</button>;",
+        setup: 'class Actions {\n  async run(tag: string, todo: Todo) {\n    return `${tag} ${todo.done}`;\n  }\n}\nconst actions = new Actions();\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
         reads: ['Todo.done'],
       },
       {
@@ -911,7 +923,8 @@ const entries = {
         title: 'Type the key as the field names it can be',
         before: 'function cell(todo: Todo, key: string) {\n  return todo[key];\n}',
         after: "function cell(todo: Todo, key: 'text' | 'done') {\n  return todo[key];\n}",
-        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{String(cell(todo, 'text'))}</p>;\n}",
+        // (The key a component passes, typed as the function takes it: a call passing 'text' gives the key itself.)
+        setup: "{{recipe}}\nexport function Page({ field }: { field: Parameters<typeof cell>[1] }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{String(cell(todo, field))}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
       },
       {
@@ -1234,7 +1247,7 @@ const entries = {
       },
       {
         id: 'call-function-list',
-        when: 'The function called with the data is returned by a library call, or held in a Map',
+        when: 'The function called with the data is returned by a library call',
         title: 'Call the function where its list or object is, by its key',
         before: 'String(pickFrom(cells, key)(todo))',
         after: 'String(cells[key](todo))',
@@ -1244,14 +1257,25 @@ const entries = {
         reads: ['Todo.text', 'Todo.done'],
       },
       {
+        id: 'keep-a-key',
+        when: 'The function is kept in state, a ref or a Map that is changed or handed on',
+        title: 'Keep a key, and pick the function from an object written out',
+        before: 'const ref = useRef(renders.text);\n  useEffect(() => keep(ref), []);\n  return todo && <p>{ref.current(todo)}</p>;',
+        after: "const kind = useRef<keyof typeof renders>('text');\n  useEffect(() => keep(kind), []);\n  return todo && <p>{renders[kind.current](todo)}</p>;",
+        setup: 'const renders = { text: (todo: Todo) => todo.text, done: (todo: Todo) => String(todo.done) };\n' +
+          'declare function keep(ref: { current: unknown }): void;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'render-each-by-name',
         when: 'A JSX tag may be one of several components (picked at runtime, made by lazy() or another library function)',
         title: 'Render each component by its name where it is picked',
-        before: 'const Widget = widgets.get(kind)!;\nreturn <Widget todo={todo} />;',
+        before: 'const Widget = pick(widgets, kind);\nreturn <Widget todo={todo} />;',
         after: "return kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />;",
         setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
           'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
-          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\n" +
+          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\ndeclare function pick<T>(from: Map<string, T>, key: string): T;\n" +
           "export function Page({ kind }: { kind: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
         reads: ['Todo.done', 'Todo.text'],
       },
@@ -1284,6 +1308,16 @@ const entries = {
         setup: '{{recipe}}\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => String(column.cell(todo)))}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'declare-method-in-class',
+        when: 'The method called is put on the value after it is made, by a prototype, a getter or a function written there that the compiler does not follow',
+        title: 'Declare the method in a class and make an instance of it',
+        before: 'const r = new Base();\nObject.setPrototypeOf(r, loadPrototype());',
+        after: 'class Done extends Base {\n    override render(todo: Todo) {\n      return todo.done;\n    }\n  }\n  const r = new Done();',
+        setup: 'class Base {\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\ndeclare function loadPrototype(): Base;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <p>{String(r.render(todo))}</p>;\n}",
+        reads: ['Todo.done'],
       },
       {
         id: 'const-written-list',
@@ -2664,6 +2698,15 @@ const entries = {
         after: 'const todos = startQuery().todos({ limit: 10 });',
         setup: 'export function Page() {\n  {{recipe}}\n  return <ul>{todos.map((todo: Todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text'],
+      },
+      {
+        id: 'remove-never-cast',
+        when: 'Schema data is cast to never on its way into a library function',
+        title: 'Pass the data without the cast',
+        before: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos as never, (todo: Todo) => String(todo.done));',
+        after: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos, (todo) => String(todo.done));',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <ul>{(groups.true ?? []).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
       {
         id: 'type-parameter',

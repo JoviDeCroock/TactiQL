@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 import { lazy } from './hooks';
 import { DoneWidget, TextWidget } from './pickedWidgets';
 
-// A pick the compiler does not follow is an error that names the tag's value.
+// A computed key in a pattern picks what the key may name (was: NOGQL1055 at the tag).
 export function FromComputedPattern({ kind }: { kind: 'text' | 'done' }) {
   const { [kind]: Widget } = { text: TextWidget, done: DoneWidget };
   return startQuery().todos({ limit: 1 }).map((todo) => <Widget key={todo.id} todo={todo} />);

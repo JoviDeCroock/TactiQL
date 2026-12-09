@@ -177,6 +177,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
 
+  it('asks the checker no more for a function a factory returns than for a function called by name', async () => {
+    // `count` factories each returning a closure (`make7()(todo)`), against as many functions
+    // called by name (`cell7(todo)`): following what a factory returns reads its body, which
+    // the checker already gave, so it must not cost round trips per factory.
+    const files = (factories: boolean) => (count: number) => {
+      const defs = Array.from({ length: count }, (_, n) => factories
+        ? `export function make${n}() { return (todo: Todo) => ${n % 2 ? 'todo.done' : 'todo.text'}; }`
+        : `export function cell${n}(todo: Todo) { return ${n % 2 ? 'todo.done' : 'todo.text'}; }`).join('\n');
+      const calls = Array.from({ length: count }, (_, n) => factories ? `make${n}()(todo)` : `cell${n}(todo)`).join(', ');
+      const names = Array.from({ length: count }, (_, n) => factories ? `make${n}` : `cell${n}`).join(', ');
+      return {
+        'defs.ts': `import type { Todo } from './graphql';\n${defs}\n`,
+        'site.ts': `import { startQuery } from './graphql';\nimport { ${names} } from './defs';\n` +
+          `export function Site() { return startQuery().todos({ limit: 1 }).map((todo) => [${calls}]); }\n`,
+      };
+    };
+    const requests = async (factories: boolean) => {
+      const { root, compiler } = await compilerFor(files(factories)(200));
+      try {
+        const counter = countRequests(compiler);
+        const site = compiler.transform(join(root, 'src', 'site.ts'))!;
+        expect(site.diagnostics).toEqual([]);
+        expect(site.operations[0]!.document).toMatch(/\bdone\b/);
+        expect(site.operations[0]!.document).toMatch(/\btext\b/);
+        return counter.requests;
+      } finally {
+        compiler.close();
+      }
+    };
+    const plain = await requests(false);
+    const made = await requests(true);
+    expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.05 + 10);
+    const growing = await growth(files(true), 100, (compiler, root) => {
+      compiler.transform(join(root, 'src', 'site.ts'));
+    });
+    expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
+  });
+
   it('asks the checker about a module in a few round trips, not one per call', async () => {
     // Every request is a synchronous round trip to the checker process: on plain code,
     // one per call or argument used to be most of the time a check took.
