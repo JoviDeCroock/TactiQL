@@ -713,6 +713,8 @@ const COERCING_BUILTINS = new Set([
   'String', 'Number', 'BigInt', 'Symbol', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Date', 'Date.UTC', 'JSON.stringify',
   'encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'Number.parseInt', 'Number.parseFloat', 'String.raw',
 ]);
+/** What reads a `Map` and does not change it (see `mapValues`). */
+const MAP_READS = new Set(['get', 'has', 'size', 'keys', 'values', 'entries', 'forEach']);
 const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 /** Array methods that do not change the array they are called on (see `ModuleAnalysis.unreadUse`). */
 const ARRAY_READS = new Set(['map', 'flatMap', 'forEach', 'some', 'every', 'reduce', 'reduceRight', 'find', 'findLast', 'findIndex', 'findLastIndex',
@@ -1438,6 +1440,8 @@ export class ModuleAnalysis {
   private writtenNames: Set<string> | undefined;
   private writes = new Map<string, readonly Write[]>();
   private summaries = new Map<string, readonly Returned[]>();
+  /** Why what a Map, a ref or state keeps is not followed, by the node `mapValues`, `refValues` or `boundValues` gives as unknown. */
+  private keptLost = new Map<string, string>();
   /** Whether `summaryOf` has asked for the types of what every function of the module returns. */
   private returnsFetched = false;
   /** Data of this module's own queries that functions return, by function and member path. */
@@ -7971,12 +7975,12 @@ export class ModuleAnalysis {
 
   /**
    * What an instance of the first of `chain` (a class, then those it extends: `classesOf`)
-   * holds under a member name: the method, or a field's initializer, of the nearest class
-   * that declares it. `unknown` for a getter, a parameter property, a field a constructor
+   * holds under a member name: the method, a field's initializer, or what a getter returns, of the nearest class
+   * that declares it. `unknown` for a getter with a setter, a parameter property, a field a constructor
    * or method assigns, or a class that extends one out of sight without declaring it;
    * undefined for no class of the project.
    */
-  private classMember(chain: readonly Ast.ClassLikeDeclaration[], name: string): Ast.Node | 'unknown' | undefined {
+  private classMember(chain: readonly Ast.ClassLikeDeclaration[], name: string): Ast.Node | readonly Ast.Node[] | 'unknown' | undefined {
     const k = this.kind;
     if (!chain.length) return undefined;
     const isStatic = (member: Ast.Node) => !!(member as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
@@ -8006,6 +8010,11 @@ export class ModuleAnalysis {
           return fn?.body ? fn : 'unknown';
         }
         if (member.kind === k.PropertyDeclaration) return (member as Ast.PropertyDeclaration).initializer ?? 'unknown';
+        // `get render() { return renderDone; }`: what it returns, unless a setter of the name may keep anything.
+        if (member.kind === k.GetAccessor && !cls.members.some((other) => other.kind === k.SetAccessor && !isStatic(other) &&
+            this.nameOfProperty((other as Ast.SetAccessorDeclaration).name) === name)) {
+          return this.returnedExpressions(member as Ast.GetAccessorDeclaration) ?? 'unknown';
+        }
         return 'unknown';
       }
     }
@@ -17570,7 +17579,7 @@ export class ModuleAnalysis {
       if (found) {
         const written = this.writtenMembers(node as Ast.NewExpression, name, depth, binding);
         if (found === 'unknown') return { ...none, unknown: node };
-        return { ...none, values: [found, ...written.values], unknown: written.unknown, definite: !written.values.length && !written.unknown };
+        return { ...none, values: [...(Array.isArray(found) ? found : [found as Ast.Node]), ...written.values], unknown: written.unknown, definite: !written.values.length && !written.unknown };
       }
     }
     if (node.kind === k.CallExpression) {
@@ -17597,6 +17606,9 @@ export class ModuleAnalysis {
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
         const variable = declaration as Ast.VariableDeclaration;
         if (variable.initializer && this.isConstName(variable.name)) {
+          // `ref.current` of `const ref = useRef(renderDone)`: what it is made with, and what is assigned to it.
+          const held = name === 'current' ? this.refValues(variable) : undefined;
+          if (held) return held;
           // An object this module writes into (`cells.done = ...`), or another module may (`registry.cell = ...` there):
           // see `importedRegistry`. What it holds is not all written in its literal.
           // (Not a write onto an instance made here that `writtenMembers` follows: `const r = new Base(); r.render = f`.)
@@ -17607,6 +17619,13 @@ export class ModuleAnalysis {
       }
       const registry = declaration && this.importedRegistry(declaration);
       if (registry) return this.propertyValues(registry, name, depth + 1);
+      // The state of `useState`, a computed key in a pattern: what it may hold.
+      const bound = declaration && declaration.getSourceFile().fileName === this.file ? this.boundValues(declaration, depth) : undefined;
+      if (bound) {
+        let state: PropertyValues = { ...none, params: bound.params.map((param) => ({ ...param, path: [...param.path, name] })), unknown: bound.unknown };
+        for (const value of bound.values) state = merge(state, this.propertyValues(value, name, depth + 1), false);
+        return state;
+      }
       // `const [head] = columns`, `for (const column of columns)`: what is there in the list or object.
       const source = declaration && declaration.getSourceFile().fileName === this.file &&
         (declaration.kind === k.BindingElement || declaration.kind === k.VariableDeclaration) ? this.bindingSource(declaration) : undefined;
@@ -17779,6 +17798,180 @@ export class ModuleAnalysis {
   }
 
   /**
+   * What a `const` Map of this module written out with its entries holds under the keys an
+   * expression may be (`byName.get(kind)` of `new Map([['text', renderText], ['done',
+   * renderDone]])`): the values of the entries with one of those keys, of every entry when
+   * the compiler cannot tell the key. Unknown for a Map that is changed or handed on (`set`,
+   * `delete`, passed to a function, exported) or written another way; undefined for a
+   * receiver that is no such `const`.
+   */
+  /** `unknown` for `mapValues`, `refValues`, `boundValues`, remembering why for the error (see `reportUnresolved`). */
+  private lostKept(node: Ast.Node, why: string): PropertyValues {
+    this.keptLost.set(keyOf(node), why);
+    return { values: [], params: [], unknown: node, definite: false };
+  }
+
+  /** Where a name is used, for `lostKept`: `"ref" is handed on at a.ts:3:5 (\`keep(ref)\`)`. */
+  private usedAt(name: string, how: string, node: Ast.Node): string {
+    return `"${name}" is ${how} at ${this.host.position(node)} (\`${this.foreignText(node)}\`)`;
+  }
+
+  private mapValues(receiver: Ast.Node, key: Ast.Node): PropertyValues | undefined {
+    const k = this.kind;
+    const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    const node = this.skipOuter(receiver);
+    if (node.kind !== k.Identifier) return undefined;
+    const variable = this.declarationOf(node);
+    if (variable?.kind !== k.VariableDeclaration || variable.getSourceFile().fileName !== this.file) return undefined;
+    const { initializer, name } = variable as Ast.VariableDeclaration;
+    const made = initializer && this.skipOuter(initializer);
+    if (made?.kind !== k.NewExpression || name.kind !== k.Identifier || !this.isConstName(name) ||
+        !this.isGlobalObject((made as Ast.NewExpression).expression, 'Map')) return undefined;
+    const [list, ...more] = (made as Ast.NewExpression).arguments ?? [];
+    const entries = list && this.skipOuter(list);
+    const label = (name as Ast.Identifier).text;
+    if (more.length || entries?.kind !== k.ArrayLiteralExpression) return this.lostKept(made, `${this.usedAt(label, 'made', made)} of entries the compiler does not see written out`);
+    if (this.exportedAs(variable as Ast.VariableDeclaration) !== undefined) return this.lostKept(node, `"${label}" is exported, and another module may change it`);
+    // Only read here: `get`, `has`, `size`, and what lists its entries.
+    const references = this.namesOf(variable as Ast.VariableDeclaration);
+    if (!references) return { ...none, unknown: node };
+    for (const reference of references) {
+      const parent = reference.parent;
+      const method = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, reference) ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
+      if (method !== undefined && MAP_READS.has(method)) continue;
+      const use = method !== undefined && parent.parent?.kind === k.CallExpression ? parent.parent : reference;
+      return this.lostKept(use, `${this.usedAt(label, method === 'set' || method === 'delete' || method === 'clear' ? 'changed' : 'handed on', use)}, so the functions it holds are not all the ones written where it is declared`);
+    }
+    const keys = this.keysOf(key, key, false);
+    const out: PropertyValues = { ...none, values: [] };
+    for (const element of (entries as Ast.ArrayLiteralExpression).elements) {
+      const pair = this.skipOuter(element);
+      const parts = pair.kind === k.ArrayLiteralExpression ? (pair as Ast.ArrayLiteralExpression).elements : undefined;
+      if (!parts || parts.length !== 2 || parts.some((part) => part.kind === k.SpreadElement)) return this.lostKept(element, `${this.usedAt(label, 'given an entry', element)} the compiler does not see written out`);
+      const written = this.skipOuter(parts[0]!);
+      const literal = written.kind === k.StringLiteral || written.kind === k.NoSubstitutionTemplateLiteral || written.kind === k.NumericLiteral
+        ? (written as Ast.StringLiteral).text : undefined;
+      if (keys && literal !== undefined && !keys.includes(literal)) continue;
+      out.values.push(parts[1]!);
+    }
+    return out;
+  }
+
+  /**
+   * What `ref.current` may hold, of a `const ref = useRef(value)` of this module: the value,
+   * and each one assigned to `ref.current` here. Unknown when the ref is handed on (`<input
+   * ref={ref} />`, a function given it), which may set it; undefined for a variable that
+   * `useRef` does not make.
+   */
+  private refValues(variable: Ast.VariableDeclaration): PropertyValues | undefined {
+    const k = this.kind;
+    const made = variable.initializer && this.skipOuter(variable.initializer);
+    if (made?.kind !== k.CallExpression || variable.name.kind !== k.Identifier || this.hookName((made as Ast.CallExpression).expression) !== 'useRef' ||
+        !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    const [initial] = (made as Ast.CallExpression).arguments;
+    const out: PropertyValues = { ...none, values: initial ? [initial] : [] };
+    const references = this.namesOf(variable);
+    if (!references) return { ...none, unknown: variable.name };
+    const label = (variable.name as Ast.Identifier).text;
+    for (const reference of references) {
+      const access = reference.parent;
+      if (access?.kind !== k.PropertyAccessExpression || !same((access as Ast.PropertyAccessExpression).expression, reference) ||
+          (access as Ast.PropertyAccessExpression).name.text !== 'current') {
+        const use = this.callAround(reference) ?? reference;
+        return this.lostKept(use, `${this.usedAt(label, 'handed on', use)}, where what is assigned to "${label}.current" is out of sight`);
+      }
+      let outer: Ast.Node = access;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const parent = outer.parent;
+      if (parent && this.isAssignment(parent) && same(parent.left, outer)) {
+        if (parent.operatorToken.kind !== k.EqualsToken) return this.lostKept(parent, `${this.usedAt(`${label}.current`, 'changed', parent)} with what the compiler does not follow`);
+        out.values.push(parent.right);
+      } else if (parent && (parent.kind === k.DeleteExpression || parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression)) {
+        return this.lostKept(parent, `${this.usedAt(`${label}.current`, 'changed', parent)} with what the compiler does not follow`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * What a name a pattern binds holds, where the pattern is one the compiler follows
+   * itself: the state of `useState` (`const [render, setRender] = useState(() =>
+   * renderText)`: what its initializer returns, as React calls a function it is given,
+   * or the value; and what each call of the setter here sets, a function being an update
+   * React calls); a computed key (`const { [kind]: Widget } = widgets`: what `widgets[kind]`
+   * picks). Undefined for any other declaration.
+   */
+  private boundValues(declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined {
+    const k = this.kind;
+    if (declaration?.kind !== k.BindingElement) return undefined;
+    const element = declaration as Ast.BindingElement;
+    const pattern = element.parent;
+    const variable = pattern.parent;
+    const initializer = variable?.kind === k.VariableDeclaration ? (variable as Ast.VariableDeclaration).initializer : undefined;
+    if (!initializer || element.dotDotDotToken) return undefined;
+    const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    if (pattern.kind === k.ObjectBindingPattern) {
+      if (element.propertyName?.kind !== k.ComputedPropertyName || !element.name || !this.isConstName(element.name)) return undefined;
+      const keys = this.keysOf((element.propertyName as Ast.ComputedPropertyName).expression, element, false);
+      if (!keys) return this.objectValues(initializer, depth + 1);
+      let state = none;
+      for (const key of keys) {
+        const found = this.propertyValues(initializer, key, depth + 1);
+        state = { values: [...state.values, ...found.values], params: [...state.params, ...found.params], unknown: state.unknown ?? found.unknown, definite: false };
+      }
+      return state;
+    }
+    const made = this.skipOuter(initializer);
+    if (!same((pattern as Ast.ArrayBindingPattern).elements[0], element) || made.kind !== k.CallExpression ||
+        this.hookName((made as Ast.CallExpression).expression) !== 'useState' || !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const out: PropertyValues = { ...none, values: [] };
+    const setterElement = (pattern as Ast.ArrayBindingPattern).elements[1];
+    const setterName = setterElement?.kind === k.BindingElement && (setterElement as Ast.BindingElement).name?.kind === k.Identifier
+      ? ((setterElement as Ast.BindingElement).name as Ast.Identifier).text : 'the setter';
+    const add = (value: Ast.Node | undefined, at: Ast.Node, update: boolean): void => {
+      if (!value) return;
+      const inner = this.skipOuter(value);
+      if (this.isFunctionLiteral(inner)) {
+        const returned = this.returnedExpressions(inner as FnNode);
+        if (!returned) {
+          if (!out.unknown) out.unknown = this.lostKept(at, `${this.usedAt(update ? setterName : 'useState', 'given a function', at)} whose returns the compiler does not see`).unknown;
+          return;
+        }
+        const previous = update ? (inner as FnNode).parameters[0] : undefined;
+        for (const leaf of this.returnedLeaves(returned)) {
+          // `setRender((previous) => previous)`: the state as it was.
+          const name = this.skipOuter(leaf);
+          if (previous && name.kind === k.Identifier && same(this.declarationOf(name), previous)) continue;
+          out.values.push(leaf);
+        }
+        return;
+      }
+      // A function written elsewhere, which React calls: the compiler does not follow what it returns.
+      if (this.callSignaturesOf(this.withoutNullish(this.typeAt(inner))).length) {
+        if (!out.unknown) out.unknown = this.lostKept(at, `${this.usedAt(update ? setterName : 'useState', 'given a function', at)}, which React calls for the state, and the compiler does not follow what it returns`).unknown;
+      } else out.values.push(value);
+    };
+    add((made as Ast.CallExpression).arguments[0], made, false);
+    const setter = (pattern as Ast.ArrayBindingPattern).elements[1];
+    if (setter?.kind !== k.BindingElement) return out;
+    const name = (setter as Ast.BindingElement).name;
+    const symbol = name?.kind === k.Identifier ? this.symbolAt(name) : undefined;
+    if (!symbol) return { ...none, unknown: setter };
+    for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol)) {
+      const reference = handle.resolve();
+      if (!reference || same(reference, name)) continue;
+      const call = reference.parent;
+      // Handed on (`keepSetter(setRender)`, a prop): what is set there is out of sight here.
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, reference)) {
+        const use = this.callAround(reference) ?? reference;
+        if (!out.unknown) out.unknown = this.lostKept(use, `${this.usedAt(setterName, 'handed on', use)}, where what it sets is out of sight`).unknown;
+      } else add((call as Ast.CallExpression).arguments[0], call, true);
+    }
+    return out;
+  }
+
+  /**
    * The values an expression may pick out of a list or an object written out in the
    * project: `columns[i]` (any element), `cellByKey[key]` (each property its key may
    * name), `columns.find(...)`, `columns.at(-1)`, `config.columns`. Undefined when it
@@ -17807,6 +18000,9 @@ export class ModuleAnalysis {
     if (node.kind === k.CallExpression) {
       const member = this.calleeMember((node as Ast.CallExpression).expression);
       if (member?.name && PICKED_ELEMENT.has(member.name) && this.isListValue(member.receiver)) return this.propertyValues(member.receiver, ELEMENT, depth + 1);
+      // `byName.get(kind)` of a Map written out here.
+      const [key, ...more] = (node as Ast.CallExpression).arguments;
+      if (member?.name === 'get' && key && !more.length) return this.mapValues(member.receiver, key);
     }
     return undefined;
   }
@@ -19368,7 +19564,7 @@ export class ModuleAnalysis {
     // A function read from a context (`const remove = useContext(Remove)`, `const { remove } = useContext(Actions)`, `actions.remove`): what its providers put there.
     const provided = this.providedFunctions(node);
     if (provided) return provided;
-    if (node.kind === this.kind.Identifier && !this.paramPathOf(node)) {
+    if (node.kind === this.kind.Identifier && !this.paramPathOf(node) && !this.boundValues(this.declarationOf(node), 0)) {
       const source = this.bindingSource(this.declarationOf(node));
       if (source && 'param' in source) return { fns: [], params: [source.param] };
       if (source) return this.functionsAlong(source.expression, source.path);
@@ -19520,7 +19716,8 @@ export class ModuleAnalysis {
     // type was made from. A function value it names none for: see `sink`.
     const declared = !fns.length && !found.params.length ? this.calleeFunction(node) : undefined;
     if (!fns.length && !found.params.length &&
-        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown)) return undefined;
+        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown) &&
+        !this.keptLost.has(keyOf(unknown))) return undefined;
     this.reportUnresolved(call, unknown);
     return { fixed };
   }
@@ -19711,6 +19908,15 @@ export class ModuleAnalysis {
         `query, but ${what} ${written === PROTOTYPE ? 'sets the prototype of a value it may be called on to one' : `writes "${written}" onto a value it may be called on with a value`} ` +
         'the compiler does not follow. Declare the method in a class and make an instance of it (`class Done extends Base { override render(todo: Todo) { ... } }`, ' +
         '`new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).', { recipe: 'declare-method-in-class' });
+      return;
+    }
+    // What a Map, a ref or state keeps, lost where it is changed or handed on (see `lostKept`).
+    const kept = this.keptLost.get(keyOf(unknown));
+    if (kept) {
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but ${kept}. Keep a key there instead, and pick the function from an object written out: ` +
+        '`const renders = { text: renderText, done: renderDone }`, `renders[kind](todo)`.', { recipe: 'keep-a-key' });
       return;
     }
     const { writer, holder } = this.changedHolder(unknown) ?? {};
@@ -20115,7 +20321,7 @@ export class ModuleAnalysis {
       const access = this.calleeMember(proto);
       const held = access?.name === 'prototype' ? this.classMember(this.classesOf(this.skipOuter(access.receiver)), name) : undefined;
       if (held === 'unknown') out.unknown ??= entry.member;
-      else if (held) out.values.push(held);
+      else if (held) out.values.push(...(Array.isArray(held) ? held : [held as Ast.Node]));
       else {
         const found = this.propertyValues(proto, name, depth + 1);
         out.values.push(...found.values);
@@ -20136,7 +20342,15 @@ export class ModuleAnalysis {
       // An abstract method, or an overload signature without an implementation, runs nothing of its own.
       return { fns: fn?.body ? [fn] : [], params: [] };
     }
-    if (node.kind === k.GetAccessor || node.kind === k.Parameter) return { fns: [], params: [], unknown: node };
+    // A getter: what it returns. (One returning what a setter keeps, `this.#render`, returns a field: unknown.)
+    if (node.kind === k.GetAccessor) {
+      const returned = this.returnedExpressions(node as Ast.GetAccessorDeclaration);
+      if (!returned) return { fns: [], params: [], unknown: node };
+      const found: Passed & { unknown?: Ast.Node } = { fns: [], params: [] };
+      for (const value of returned) this.callbacksIn(value, found);
+      return { fns: [...found.fns], params: [...found.params], unknown: found.unknown };
+    }
+    if (node.kind === k.Parameter) return { fns: [], params: [], unknown: node };
     if (node.kind === k.SetAccessor || !entry.value) return { fns: [], params: [] };
     // A value that is no function (`count = 0`, a string): nothing to run.
     if (!this.callSignaturesOf(this.withoutNullish(this.typeAt(entry.value))).length) return { fns: [], params: [] };
@@ -20688,7 +20902,8 @@ export class ModuleAnalysis {
     const member = depth < 8 ? this.calleeMember(node) : undefined;
     const found = member?.name !== undefined ? this.propertyValues(member.receiver, member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
     if (found) {
-      if (found.values.length || found.params.length) {
+      // (What a Map or a ref keeps that is lost says why: see `lostKept`.)
+      if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {
         for (const value of found.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...found.params);
         if (found.unknown) out.unknown ??= found.unknown;
@@ -20704,6 +20919,17 @@ export class ModuleAnalysis {
         out.fns.push(...implemented.fns);
         out.params.push(...implemented.params);
         if (implemented.unknown) out.unknown ??= implemented.unknown;
+        return out;
+      }
+    }
+    if (depth < 8 && node.kind === k.Identifier) {
+      // `const [render] = useState(() => renderText)`, `const { [kind]: Widget } = widgets`: what it may hold.
+      const declaration = this.declarationOf(node);
+      const bound = declaration && declaration.getSourceFile().fileName === this.file ? this.boundValues(declaration, depth) : undefined;
+      if (bound) {
+        for (const value of bound.values) this.callbacksIn(value, out, depth + 1);
+        out.params.push(...bound.params);
+        if (bound.unknown) out.unknown ??= bound.unknown;
         return out;
       }
     }

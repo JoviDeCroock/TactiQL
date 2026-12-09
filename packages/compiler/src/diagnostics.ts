@@ -586,9 +586,10 @@ const entries = {
       },
       {
         id: 'call-where-passed',
-        when: 'A callback prop is kept in a ref (or a variable) and called later',
+        // (A `const` ref is followed to what it is made with and every value assigned to `.current`.)
+        when: 'A callback prop is kept in a ref the compiler does not follow (one held in a let, say) and called later',
         title: 'Call the callback where it is passed in, instead of a copy kept for later',
-        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
+        before: 'let ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
         after: 'return <li onClick={() => onSelect(todo)}>{todo.text}</li>;',
         setup: 'function Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  {{recipe}}\n}\n' +
           'export function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <Row todo={todo} onSelect={(picked) => console.log(picked.done)} />);\n}',
@@ -1233,7 +1234,7 @@ const entries = {
       },
       {
         id: 'call-function-list',
-        when: 'The function called with the data is returned by a library call, or held in a Map',
+        when: 'The function called with the data is returned by a library call',
         title: 'Call the function where its list or object is, by its key',
         before: 'String(pickFrom(cells, key)(todo))',
         after: 'String(cells[key](todo))',
@@ -1243,14 +1244,25 @@ const entries = {
         reads: ['Todo.text', 'Todo.done'],
       },
       {
+        id: 'keep-a-key',
+        when: 'The function is kept in state, a ref or a Map that is changed or handed on',
+        title: 'Keep a key, and pick the function from an object written out',
+        before: 'const ref = useRef(renders.text);\n  useEffect(() => keep(ref), []);\n  return todo && <p>{ref.current(todo)}</p>;',
+        after: "const kind = useRef<keyof typeof renders>('text');\n  useEffect(() => keep(kind), []);\n  return todo && <p>{renders[kind.current](todo)}</p>;",
+        setup: 'const renders = { text: (todo: Todo) => todo.text, done: (todo: Todo) => String(todo.done) };\n' +
+          'declare function keep(ref: { current: unknown }): void;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'render-each-by-name',
         when: 'A JSX tag may be one of several components (picked at runtime, made by lazy() or another library function)',
         title: 'Render each component by its name where it is picked',
-        before: 'const Widget = widgets.get(kind)!;\nreturn <Widget todo={todo} />;',
+        before: 'const Widget = pick(widgets, kind);\nreturn <Widget todo={todo} />;',
         after: "return kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />;",
         setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
           'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
-          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\n" +
+          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\ndeclare function pick<T>(from: Map<string, T>, key: string): T;\n" +
           "export function Page({ kind }: { kind: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
         reads: ['Todo.done', 'Todo.text'],
       },

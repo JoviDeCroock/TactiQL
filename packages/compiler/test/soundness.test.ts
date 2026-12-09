@@ -1000,6 +1000,41 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('returnedFnAdvice.ts', 'LibraryPick', 'done')).value).toMatch(/^false/);
   });
 
+  it('runs what a Map, a ref, state, a getter, an object of another module or a computed pattern keeps, or names where it is lost', async () => {
+    // A Map written out and only read, by a key, a union of keys or any key; a ref, also assigned; state, also set; a getter, of
+    // an instance or of any value of its class; a singleton of another module; one a third module fills in; `const { [kind]: W }`
+    // (was: NOGQL1055 at each, but for the singleton).
+    expect(compile('keptFns.ts').diagnostics).toEqual([]);
+    const args: Record<string, unknown[]> = { MapUnion: ['done'], MapAnyKey: ['author'], RefSet: [true], StateSet: [true], Destructured: ['done'] };
+    const names = exported('keptFns.ts');
+    expect(names).toHaveLength(12);
+    const values: Record<string, unknown> = {};
+    for (const name of names) values[name] = (await run('keptFns.ts', name, ...(args[name] ?? []))).value;
+    expect(values).toMatchObject({
+      MapLiteral: 'false', MapUnion: 'false', MapAnyKey: 'user 1', Ref: 'false', RefSet: 'false', State: 'false',
+      // (The test's useState runs no setter: what it sets is selected, below.)
+      StateSet: 'todo 1', Getter: 'false', GetterByType: 'false', Singleton: 'false', Filled: 'todo 1', Destructured: 'false',
+    });
+    const kept = documents('keptFns.ts');
+    const document = (name: string) => kept[`keptFns_${name}Query`]!.replace(/\s+/g, ' ');
+    // A key picks its entry only; what a setter sets and what a third module fills in are selected too.
+    expect(document('MapLiteral')).not.toMatch(/\btext\b/);
+    expect(document('MapUnion')).toMatch(/\bdone\b.*\btext\b|\btext\b.*\bdone\b/);
+    expect(document('StateSet')).toMatch(/\bauthor\b/);
+    expect(document('Filled')).toMatch(/\bauthor\b/);
+    // A Map changed, a ref or setter handed on, a setter given a function the compiler cannot see the returns of: NOGQL1055 naming it.
+    expect(compile('keptFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"growing" is changed at keptFnErrors\.ts:8:3 \(`growing\.set\('done', keptDone\)`\)/),
+      expect.stringMatching(/^17:10 NOGQL1055\[keep-a-key\] .*"ref" is handed on at keptFnErrors\.ts:16:3 \(`keepRef\(ref\)`\), where what is assigned to "ref\.current" is out of sight/),
+      expect.stringMatching(/^25:10 NOGQL1055\[keep-a-key\] .*"setRender" is handed on at keptFnErrors\.ts:24:19 \(`keepSetter\(setRender\)`\), where what it sets is out of sight/),
+      expect.stringMatching(/^31:10 NOGQL1055\[keep-a-key\] .*"setRender" is given a function at keptFnErrors\.ts:30:19 \(`setRender\(pickUpdate\(\)\)`\), which React calls/),
+    ]);
+    // Each one advises keeping a key and picking from an object written out (keptFnAdvice.ts), which runs.
+    expect(compile('keptFnAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('keptFnAdvice.ts', 'KeyInState')).value).toBe('false');
+    expect((await run('keptFnAdvice.ts', 'KeyInRef')).value).toBe('false');
+  });
+
   it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
     // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
     const caller = compile('dispatchCaller.ts');
@@ -1041,12 +1076,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // A computed pattern, and what lazy() makes: NOGQL1055 at the tag, naming the value.
+    // What lazy() makes: NOGQL1055 at the tag, naming the value. (A computed pattern is followed: was NOGQL1055 at 8:58.)
     const errors = compile('pickedComponentErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
     expect(errors).toEqual([
-      expect.stringMatching(/^8:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"Widget" may be any component/),
       expect.stringMatching(/^14:58 NOGQL1055 Cannot see which component "<LazyDone>" renders: .*"lazy\(\(\) => import.*Import the component and render it by its name/),
     ]);
+    const computed = compile('pickedComponentErrors.tsx').operations.find((operation) => operation.name === 'pickedComponentErrors_FromComputedPatternQuery')!.document;
+    expect([/\bdone\b/.test(computed), /\btext\b/.test(computed)]).toEqual([true, true]);
   });
 
   it('reports a call of a function of an object another module changes, naming where', () => {
