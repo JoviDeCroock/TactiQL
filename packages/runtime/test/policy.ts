@@ -198,6 +198,7 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
       await until(() => expect(view.text()).toBe('failed: TodosQuery failed: The server is down'));
       expect(server.requests.length).toBe(before + 1);
     }
+    await until(() => expect(server.requests).toHaveLength(4));
     await sleep(60);
     expect(server.requests).toHaveLength(4);
     server.fail = 0;
@@ -280,6 +281,7 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     // A failed refetch is ignored: the data stays.
     server.delay = () => 5;
     server.fail = 2;
+    await until(() => expect(view.text()).toBe('t1!,t2!'));
     await sleep(100);
     expect(view.text()).toBe('t1!,t2!');
     view.unmount();

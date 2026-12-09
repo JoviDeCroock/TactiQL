@@ -647,6 +647,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       await done;
       // The fetch answers with data from before the mutation; urql dropped the cache's refetch meanwhile.
       await refetching;
+      await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
       await sleep(20);
       expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
       await until(() => expect(todosAfter(server, 1).length).toBe(1));
@@ -672,6 +673,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     expect([(one as Todo).done, (two as Todo).done]).toEqual([true, false]);
     expect(server.todos[0]!.done).toBe(false);
     await until(() => expect(plain(client)).toBe(true));
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     await sleep(50);
     expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
   });
@@ -687,6 +689,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     failing = true;
     await toggle('t1', true);
     await until(() => expect(todosAfter(server, 1).length).toBe(1));
+    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     await sleep(40);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     failing = false;
@@ -708,6 +711,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('first t1:x t2:o'));
     expect(seen.first.every((shown) => shown === 't1:x t2:o')).toBe(true);
     await done;
+    await until(() => expect(text()).toBe('first t1:x t2:o'));
     await sleep(50);
     expect(text()).toBe('first t1:x t2:o');
     view.render(app(client, [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]));
@@ -882,6 +886,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     const done = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
     await until(() => expect(server.requests.filter(({ operation }) => operation === 'SetDoneMutation')).toHaveLength(2));
     refetched.release();
+    await until(() => expect(text()).toContain('t1:x'));
     await sleep(50);
     expect(text()).toContain('t1:x');
     second.release();
@@ -1321,6 +1326,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           expect((result as { error: unknown }).error).toBeInstanceOf(CombinedError);
           expect(((result as { error: Error }).error).message).toContain('neither data nor errors');
+          await until(() => expect(server.requests.length).toBe(queries + 1));
           await sleep(30);
           // A failure changed nothing on the server: nothing is asked again.
           expect(server.requests.length).toBe(queries + 1);
@@ -1688,6 +1694,58 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         }
       });
     }
+
+    // Graphcache hands a network answer to the newest operation of its key: here the read
+    // of the cache by a second reader of the feed that mounts while the request asked again
+    // is on its way. The log still gives that request the network's answer.
+    it("Graphcache: a reader of a feed that mounts while its request asked again is on its way: the log names that request's answer", async () => {
+      const server = createServer();
+      const answer = gate();
+      const next = gate();
+      const again = gate();
+      server.hold = ({ operation, variables, after }) =>
+        operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? (after === 0 ? next.promise : again.promise) : undefined;
+      const client = server.client(graphcache());
+      const render = (count: number, readers = 1) =>
+        view.render(strict(app(client, [...Array.from({ length: readers }, (_, index) => h(Paged, { key: `view${index}`, first: count })), h(Mutator, { key: 'mutator' })])));
+      const log = requestLog(client);
+      let added: Promise<unknown> | undefined;
+      try {
+        render(1);
+        await until(() => expect(text()).toBe('t1:o'));
+        added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
+        render(2);
+        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 0)).toBe(true));
+        answer.release();
+        await added;
+        next.release();
+        // The empty answer is asked again; while that request is held, a second reader mounts.
+        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 1)).toBe(true));
+        const asked = log.find((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty')!;
+        client.readQuery(toDocument(feedQuery), { first: 2, after: null }, { requestPolicy: 'cache-only' });
+        again.release();
+        await until(() => expect(text()).toBe('t6:o t1:o'));
+        const pageTwo = log.filter((entry) => entry.variables.first === 2);
+        expect(asked.outcome).toBe('network');
+        expect(pageTwo.filter((entry) => !entry.outcome).map(lineOf)).toEqual([]);
+        // The request that came back empty, and the one asked again.
+        expect(pageTwo.filter((entry) => entry.outcome === 'network' || entry.outcome === 'failed').length).toBe(2);
+        // What the cache asks again names the entry it repeats: an earlier one of the same request.
+        for (const entry of log) {
+          for (const [, id] of entry.detail?.matchAll(/asks #(\d+) again/g) ?? []) {
+            const repeated = log.find((each) => each.id === Number(id));
+            expect(repeated?.id).toBeLessThan(entry.id);
+            expect(repeated?.variables).toEqual(entry.variables);
+          }
+        }
+      } finally {
+        log.stop();
+        answer.release();
+        next.release();
+        again.release();
+        await added?.catch(() => {});
+      }
+    });
   });
 
   // Pages that overlap (the list moved between their requests) show each object once,
@@ -1811,6 +1869,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             await until(() => expect(text()).toBe(`other: ${during}; caller: ${during}; `));
             view.render(readers(client, 1));
             await until(() => expect(text()).toMatch(/caller: (?!t1,t2)/));
+            await until(() => expect(text()).toMatch(new RegExp(`^other: ${during}; `)));
             await sleep(30);
             // The other reader still shows the list the mutation was called for, with the change.
             expect(text()).toMatch(new RegExp(`^other: ${during}; `));

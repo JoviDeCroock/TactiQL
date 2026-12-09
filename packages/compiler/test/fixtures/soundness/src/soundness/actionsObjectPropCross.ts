@@ -2,7 +2,7 @@ import { startQuery, type Todo } from '../graphql';
 import { useRemove } from './actionsObjectPropHook';
 
 // The object a hook of another module returns its action in, passed whole where a function calls the action with data:
-// one error each, saying to pass the action in an object written here (actionsObjectPropCrossAdvised.ts).
+// followed into that module, which says what the object it returns holds (once an error: actionsObjectPropCrossAdvised.ts).
 function menu({ todo, actions }: { todo: Todo; actions: { remove: (todo: Todo) => Promise<unknown> } }) {
   return actions.remove(todo);
 }

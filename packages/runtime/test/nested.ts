@@ -742,6 +742,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       try {
         view.render(app(client, h(Screen, { id: '2' })));
         await until(() => expect(server.held).toHaveLength(1));
+        await until(() => expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/));
         await sleep(30);
         // The previous issue's pages stay while the new issue loads, and say so.
         expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/);
@@ -762,6 +763,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('1c1,1c2 +'));
       await seen.feed!.loadMore();
       await until(() => expect(seen.feed!.error).toBeDefined());
+      await until(() => expect(view.text()).toBe('1c1,1c2 + !'));
       await sleep(30);
       expect(view.text()).toBe('1c1,1c2 + !');
       const pages = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
@@ -816,6 +818,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           await until(() => expect(view.text()).toBe(`other: ${during}; caller: ${during}; `));
           view.render(screen('2'));
           await until(() => expect(view.text()).toMatch(/caller: 2c1/));
+          await until(() => expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `));
           await sleep(30);
           // The other reader still shows the list the mutation was called for, with the change.
           expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `);
@@ -870,6 +873,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           await until(() => expect(view.text()).toBe(during));
           view.render(strictApp(client, h(Screen, { id: '2' })));
           await until(() => expect(server.held.map(({ operation }) => operation)).toContain('IssueQuery'));
+          await until(() => expect(view.text()).toBe(during));
           await sleep(20);
           expect(view.text()).toBe(during);
           // The mutation fails while the previous issue's pages are on screen.
@@ -973,6 +977,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         if (order === 'parent first') {
           server.release('IssueQuery');
           await refreshed;
+          await until(() => expect(view.text()).toMatch(/^1c1,1c2 \+|^1c0,1c1 \+/));
           await sleep(20);
           // The old page two waits behind the newer page one: the list on screen is the old page one alone.
           expect(view.text()).toMatch(/^1c1,1c2 \+|^1c0,1c1 \+/);
@@ -1004,6 +1009,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       seen.renders = [];
       await refetch(seen.parent);
       await until(() => expect(server.held).toHaveLength(1));
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
       await sleep(20);
       // Page one is newer than page two: the old list stays whole until page two is in again.
       expect(view.text()).toBe('1c1,1c2,1c3,1c4 +');
@@ -1169,8 +1175,10 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         await sleep(20);
         const log = requestLog(client);
         const sentBefore = server.requests.length;
-        if (late) server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
+        // Forced: page two's consistency request answers after the screen shows the remove (a slow server).
+        if (action === 'approve' && !late) server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c3';
         if (late) {
+          server.hold = (operation, variables) => operation === 'IssueComments_feedPagesQuery' && variables.after === '1c2';
           void until(() => expect(server.requests.some((request) => request.operation === 'IssueComments_feedPagesQuery' && request.variables.after === '1c3')).toBe(true), 1500).then(() => {
             server.hold = () => false;
             for (const entry of server.held.splice(0)) entry.go();
@@ -1179,17 +1187,16 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         if (action === 'edit') await mutate(editComment, 'editComment', { id: '1c3', body: 'edited' }, { optimistic: { id: '1c3', body: 'edited' } });
         else await mutate(deleteComment, 'deleteComment', { id: '1c1' }, { remove: { from: { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' }, value: { __typename: 'Comment', id: '1c1' } }, refetch: ['Comment'] });
         await until(() => expect(view.text()).toBe(action === 'edit' ? '1c1,1c2,edited,1c4,1c5,1c6' : '1c2,1c3,1c4,1c5,1c6'));
-        await sleep(60);
-        log.stop();
         // What reached the server, and why: the entries the network answered (a cache may answer others).
-        const sent = log.filter((entry) => entry.outcome === 'network');
-        const lines = log.lines.join('\n');
-        expect(server.held, lines).toEqual([]);
-        expect(sent.length, lines).toBe(server.requests.length - sentBefore);
-        // Late, which answers came first differs: the requests they follow are checked below.
-        const consistency = sent.filter((entry) => entry.reason === 'consistency').map((entry) => entry.after);
-        const [one, two] = late ? consistency : cacheName === 'Graphcache' ? [8, 11] : [4, 5];
-        expect(sent.map(lineOf), lines).toEqual(action === 'edit'
+        const sent = () => log.filter((entry) => entry.outcome === 'network');
+        if (action === 'approve' && !late) {
+          await until(() => expect(server.held).toHaveLength(1));
+          server.hold = () => false;
+          server.release();
+        }
+        // Late, which answers came first differs: the requests the consistency ones follow are read off the log, and checked below.
+        const followed = () => (late ? sent().filter((entry) => entry.reason === 'consistency').map((entry) => entry.after) : cacheName === 'Graphcache' ? [8, 11] : [4, 5]);
+        const expectedOf = ([one, two] = followed()) => action === 'edit'
           ? [
               'mutation editComment',
               // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
@@ -1208,7 +1215,18 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
               // Page one lost 1c1, so it ends at 1c3: page two is asked for after it, and page three after page two.
               `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${one}`,
               `page IssueComments_feedPagesQuery (consistency: next parameter changed) after ${two}`,
-            ]);
+            ];
+        // The consistency requests go out once the page before them answered: waited for, not timed.
+        await until(() => expect(sent().map(lineOf)).toEqual(expectedOf()), 5000);
+        await until(() => expect(sent().length).toBe(server.requests.length - sentBefore));
+        // Nothing more comes.
+        await sleep(30);
+        log.stop();
+        const lines = log.lines.join('\n');
+        const [one, two] = followed();
+        expect(server.held, lines).toEqual([]);
+        expect(sent().map(lineOf), lines).toEqual(expectedOf());
+        expect(sent().length, lines).toBe(server.requests.length - sentBefore);
         const mutation = log[0]!;
         expect([mutation.kind, mutation.operation, mutation.reason, mutation.cause?.name]).toEqual(['mutation', action === 'edit' ? 'editComment' : 'deleteComment', 'call', action === 'edit' ? 'editComment' : 'deleteComment']);
         // The consistency requests follow the answers that changed the page before them.

@@ -236,7 +236,10 @@ const showsCode = (markdown: string, heading: string | undefined): boolean => {
   return shown.files.size + shown.errors.length > 0;
 };
 
-describe('documented patterns compile and print the documents shown', () => {
+// Each test compiles a section with the compiler and tsc: a compile, not a timing test. Its
+// limit is the repository's hang detector, also when the package's tests run on their own
+// (vitest's default of 5 s is less than a compile takes on a busy machine).
+describe('documented patterns compile and print the documents shown', { timeout: 240_000 }, () => {
   const guide = readFileSync(join(here, '..', 'agents.md'), 'utf8');
   const guideSections = headings(guide).filter((heading) => showsCode(guide, heading));
   it('compiles every section of the agent guide that shows code', () => {

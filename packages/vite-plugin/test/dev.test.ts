@@ -96,14 +96,18 @@ describe('vite dev server', { timeout: 180_000 }, () => {
       'export const current = connect(client()).live(viewer);',
       '',
     ].join('\n'));
-    writeFileSync(join(root, 'src', 'liveReader.ts'), "import { current } from './live';\nexport const read = () => current.data.value?.name;\n");
+    writeFileSync(join(root, 'src', 'liveReader.ts'), "import { current } from './live';\nexport { current };\nexport const read = () => current.data.value?.name;\n");
     const server = await serve(root);
     // What a page holds: the reader module, and through it the live query, run in the dev server.
     const load = async () => {
-      const reader = (await server.ssrLoadModule('/src/liveReader.ts')) as { read(): unknown };
-      const { current } = (await server.ssrLoadModule('/src/live.ts')) as {
+      // One load: the live query the reader reads. Two loads are two instances when the
+      // dev server invalidated the module between them (a watcher event), and the test
+      // would wait for one while the reader reads the other.
+      const reader = (await server.ssrLoadModule('/src/liveReader.ts')) as {
+        read(): unknown;
         current: { data: { peek(): unknown; subscribe(fn: () => void): () => void }; error: { value: Error | undefined; peek(): Error | undefined; subscribe(fn: () => void): () => void } };
       };
+      const { current } = reader;
       // The state the test means: an answer, data or an error (which fails it with its message).
       let answer: () => void = () => {};
       const answered = new Promise<void>((resolve) => (answer = resolve));

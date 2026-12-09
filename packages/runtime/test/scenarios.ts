@@ -38,6 +38,11 @@ export interface View {
   render(tree: unknown): void;
   text(): string;
   unmount(): void;
+  /**
+   * Preact: holds passive effects, which wait for a frame, until `paint()` (what a slow
+   * device does); `release()` paints and lets frames run as before.
+   */
+  frames?(): { paint(): void; release(): void };
   /** `createContext`, `useContext` and `useState` of the framework. */
   hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
 }
@@ -577,6 +582,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
     await sleep(50);
     const mounted = server.requests.length;
+    await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
     await sleep(100);
     expect(view.text()).toBe('t1,t2t1,t2t1,t2');
     expect(server.requests).toHaveLength(mounted);
@@ -1291,6 +1297,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
         // During refetch(feed) its promise rejects instead of setting feed.error.
         expect(await refreshed).toContain('neither data nor errors');
         expect(view.text()).toBe('t1,t2,t3,t4 +');
+        await until(() => expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']));
         await sleep(30);
         // Asked once: the failure stops the chain until someone asks again.
         expect(pageRequests(server).slice(before)).toEqual(which === 'page one' ? [null] : [null, 't2']);
@@ -1454,6 +1461,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
       server.delay = (_number, variables) => (variables.offset === 2 ? 150 : 5);
       const before = server.requests.length;
       const more = seen.feed!.loadMore();
+      await until(() => expect(offsets(server, before)).toEqual([2]));
       await sleep(120);
       expect(offsets(server, before)).toEqual([2]);
       await more;
@@ -1695,6 +1703,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
             await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
             await sleep(50);
             const mounted = server.requests.length;
+            await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
             await sleep(100);
             expect(view.text()).toBe('t1,t2 +'.repeat(count));
             expect(server.requests).toHaveLength(mounted);
