@@ -1423,6 +1423,16 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       log.stop();
     });
 
+    it('asks the pages that hold what a mutation removes from the feed, whatever stableUnder says', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      // As the compiler writes `remove: { from: feed, value: todo }`: the server took it out of the feed.
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true }, { remove: { from: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: 't3' } } });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1).length).toBeGreaterThan(0));
+      await sleep(80);
+      expect(pages(log).find((entry) => (entry.variables as { after: string | null }).after === 't2')?.cause?.rule).toBe('Todo removed');
+      log.stop();
+    });
+
     it('changes nothing with Graphcache', async () => {
       const { server, log } = await loaded(graphcache(), { ruled: true, stableUnder: ['done'] });
       await seen.mutate(setDone, 'setDone', { id: 't3', done: true });

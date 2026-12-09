@@ -2333,9 +2333,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   const result = resultOf(artifact, data);
   if (!result) return undefined;
   // `insert` and `remove`: what they name beside the result (see `decideChanged`).
-  const changed: Changed | undefined = overlay && (overlay.inserts.length || overlay.removed.size)
+  // What it removes from one feed counts as removed: a query that holds it is asked.
+  const changed: Changed | undefined = overlay && (overlay.inserts.length || overlay.removed.size || overlay.scoped.length)
     ? {
-        removed: new Map([...overlay.removed].map(([key, entity]) => [key, entity.typename])),
+        removed: new Map([...[...overlay.removed].map(([key, entity]) => [key, entity.typename] as const), ...overlay.scoped.map((each) => [each.entity, each.typename] as const)]),
         inserts: overlay.inserts.map((inserted) => ({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at })),
       }
     : undefined;
