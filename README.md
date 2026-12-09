@@ -611,6 +611,14 @@ query ViewerProviderQuery { viewer { id name } }
   function written in place or named (a declaration, a `const`, `useCallback`, `useMemo`, an
   import, `a ? f : g`); a function the compiler cannot find the code of (a prop, what a call
   returns) is NOGQL1139: write it in place, or read with `useContext(Ctx)`.
+- **A feed** (what `startPages()` returns) is followed the same way, as the value
+  (`createContext<Feed | null>(null)`, `<FeedContext value={feed}>`) or a member of it
+  (`{ feed, filter }`, also in `useMemo`), read with `useContext(FeedContext)!` or through a
+  hook of the project that returns that: what a reader reads of the items of `feed.pages`
+  joins the pages operation of each provider's feed (and the parent's query, for a feed
+  under an object), `hasMore`, `loading`, `error`, `loadMore()` and `refetch(feed)` select
+  nothing, and `insert: { into: feed }` in a reader is checked against what the readers of
+  every provider's feed read.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
 ```tsx error NOGQL1139
@@ -1359,8 +1367,9 @@ export function TodoLines({ limit }: { limit: number }) {
   code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
-  the one inserting); where it cannot be (kept in a context, a prop of a component nothing
-  in the project renders), the insert is not checked and NOGQL1276 says so.
+  the one inserting), a context it is provided through (to every provider); where it cannot
+  be (kept in a store, a context no component of the project provides, a prop of a component
+  nothing in the project renders), the insert is not checked and NOGQL1276 says so.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
   query or feed of the project that shows that list: a field left out is NOGQL1129 naming
@@ -3414,7 +3423,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1171 | The config's `refetch` entry does not fit the schema | Name a Query field that returns the type (not a list) and takes the type's key fields as arguments |
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
-| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
+| NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Provide the context it is read from where the feed starts, hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |

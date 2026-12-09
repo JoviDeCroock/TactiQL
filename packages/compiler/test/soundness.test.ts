@@ -75,8 +75,9 @@ interface Artifact {
 }
 
 /**
- * The type errors of fixture modules as `tsc` reports them under the fixture app's
- * tsconfig (strict): advised code has to compile as written.
+ * The type errors of fixture modules as `tsc` reports them under the tsconfig (strict) of
+ * their project, with its global declarations (React's hooks, JSX): advised code has to
+ * compile as written.
  */
 const typeErrors = (names: readonly string[]): string[] => {
   const projects = new Set(names.map(projectOf));
@@ -84,7 +85,7 @@ const typeErrors = (names: readonly string[]): string[] => {
   const dir = join([...projects][0] ?? root, `.typecheck-${process.pid}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: names.map((name) => `../src/soundness/${name}`) }));
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: [...names.map((name) => `../src/soundness/${name}`), '../src/*.d.ts'] }));
   let output = '';
   try {
     output = execFileSync(process.execPath, [join(dir, '..', '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
@@ -578,12 +579,45 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const rest = compile('actionsRest.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(rest[0]).toContain(
       '"list" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ' +
-        'Take the list as one parameter, (list: Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
+        'Take the list as one parameter, (list: readonly Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
     );
     expect(rest[1]).toContain('texts([todos[0]!, todos[1]!]) in place of texts(todos[0]!, todos[1]!).');
     expect((await run('actionsRestAdvised.ts', 'Rest')).value).toBe(true);
     expect((await run('actionsRestAdvised.ts', 'RestItems')).value).toEqual(['todo 1', 'todo 2']);
     expect(typeErrors(['actionsBound.ts', 'actionsBoundData.ts', 'actionsObjectProp.ts', 'actionsObjectPropCross.ts', 'actionsObjectPropCrossAdvised.ts', 'actionsRest.ts', 'actionsRestAdvised.ts'])).toEqual([]);
+  });
+
+  it('follows a feed kept in a context to every provider: what its readers read of the pages joins each feed\'s pages operation, and an insert into it is checked', () => {
+    // Readers through useContext(...)!, a hook returning it, { feed, filter }, a callback and an action; providers of three contexts.
+    expect(compile('feedContextReaders.tsx').diagnostics).toEqual([]);
+    expect(compile('feedContext.tsx').diagnostics).toEqual([]);
+    const feeds = documents('feedContextFeeds.ts');
+    const screens = documents('feedContext.tsx');
+    /** What a document selects on each todo of a page. */
+    const node = (document: string) => document.slice(document.indexOf('node {'), document.indexOf('pageInfo'));
+    // Screen's feed: the rows' text, Filtered's done (the feed in { feed, filter }, made in useMemo), Authors' name (a hook
+    // returning the context's value, read in a callback). The toolbar's hasMore, error and loadMore() select nothing.
+    const screen = node(feeds.feedContextFeeds_useFeedPagesQuery!);
+    for (const field of ['text', 'done', 'author {', 'name']) expect(screen).toContain(`    ${field}\n`);
+    // A second provider of FeedContext, with its own feed (<FeedContext value={feed}>): what FeedContext's readers read, not ListContext's.
+    const open = node(screens.feedContext_OpenScreen_feedPagesQuery!);
+    for (const field of ['text', 'name']) expect(open).toContain(`    ${field}\n`);
+    expect(open).not.toContain('done');
+    // A feed under the viewer: its first page comes with the viewer's query, the later ones with its pages operation.
+    const first = screens.feedContext_UserScreenQuery!;
+    expect(node(first.slice(first.indexOf('todoPages_')))).toContain('      text\n');
+    expect(node(feeds.feedContextFeeds_useUserFeedPagesQuery!)).toContain('text');
+    // An insert into the feed of ListContext is checked against what every reader of that feed reads (Authors through FeedContext);
+    // into the feed of a context no component provides, it says so and to provide it.
+    const inserts = compile('feedContextErrors.tsx').diagnostics;
+    expect(inserts.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '10:91 error NOGQL1129 undefined', '10:91 error NOGQL1129 undefined', '18:78 warning NOGQL1276 provide',
+    ].map((line) => line.replace(' undefined', ` ${inserts[0]!.recipe}`)));
+    expect(inserts[0]!.message).toContain('has no "author", which feedContextReaders_Authors_useFeedContext_pages (feedContextReaders.tsx:19) reads on each Todo of that list');
+    expect(inserts[1]!.message).toContain('has no "done", which feedContextReaders_Filtered_ListContext_feed_pages (feedContextReaders.tsx:26) reads on each Todo of that list');
+    expect(inserts[2]!.message).toContain('past the context UnprovidedContext, which no component of the project provides. ');
+    expect(inserts[2]!.message).toContain('Provide UnprovidedContext with the feed in the component that starts it (<UnprovidedContext value={feed}>)');
+    expect(typeErrors(['feedContextFeeds.ts', 'feedContextReaders.tsx', 'feedContext.tsx', 'feedContextErrors.tsx'])).toEqual([]);
   });
 
   it('selects what a function literal provided as a context value reads where its readers call it with data', () => {

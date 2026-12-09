@@ -2234,26 +2234,34 @@ const entries = {
   },
   NOGQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
-    rule: 'Hand a feed down as a prop, or start it in a hook',
+    rule: 'Provide the context it is read from, hand a feed down as a prop, or start it in a hook',
     explanation:
       'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
       'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
-      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
-      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
-      'inserted into unchecked, and this warning says so.',
+      'hook that returns the feed, through the props it is handed down as, to every component that renders the one inserting, ' +
+      'and through a context it is provided in, to every provider of the context. A feed it cannot follow there (kept in a ' +
+      'store, read from a context no component of the project provides, a prop of a component nothing in the project renders) ' +
+      'is inserted into unchecked, and this warning says so.',
     recipes: [
       {
+        id: 'provide',
+        when: 'The feed is read from a context no component of the project provides',
+        title: 'Provide the context with the feed in the component that starts it',
+        before: 'const feed = useContext(FeedContext)!;\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: '// where the feed starts:\nconst feed = useFeed();\nreturn <FeedContext value={feed}><Add /></FeedContext>;',
+      },
+      {
         id: 'hand-down',
-        when: 'The feed is kept in a context or a store',
+        when: 'The feed is kept in a store, or handed to a component nothing in the project renders',
         title: 'Hand the feed down as a prop from the component that starts it',
-        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        before: 'const feed = useStore(feedStore).value;\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
         after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
       },
       {
         id: 'start-in-hook',
         when: 'The component inserting can start the feed itself',
         title: 'Or start the feed in a hook the component calls',
-        before: 'const feed = useContext(FeedContext);',
+        before: 'const feed = useStore(feedStore).value;',
         after: 'const feed = useFeed(); // returns startPages(...)',
       },
     ],
