@@ -391,8 +391,8 @@ export class Compiler implements AnalysisHost {
   private appLinker!: Linker;
   /** A fragment of a test module as the app's operations see it: the same, selecting nothing. */
   private readonly emptied = new WeakMap<FragmentIR, FragmentIR>();
-  /** The fragments `emptied` made. */
-  private readonly standIns = new WeakSet<FragmentIR>();
+  /** The fragments `emptied` made, to the ones they stand in for. */
+  private readonly standIns = new WeakMap<FragmentIR, FragmentIR>();
   private overlay = new Map<string, string>();
   private binders = new Map<string, Binders>();
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
@@ -565,7 +565,7 @@ export class Compiler implements AnalysisHost {
         if (!empty) {
           empty = { ...fragment, set: createSelectionSet(fragment.on), arguments: [], ambient: [] };
           this.emptied.set(fragment, empty);
-          this.standIns.add(empty);
+          this.standIns.set(empty, fragment);
         }
         return empty;
       },
@@ -2103,7 +2103,11 @@ export class Compiler implements AnalysisHost {
 
     // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
     // a text against its id (automatic persisted queries) accepts what arrives.
-    const leftOut = result.leftOut.map((fragment) => ({ name: fragment.name, file: fragment.file }));
+    // The test fragments that read something of this operation's data, which it leaves out.
+    const reads = (set: SelectionSet) => set.fields.size > 0 || set.spreads.size > 0 || set.inline.size > 0;
+    const leftOut = result.leftOut
+      .filter((fragment) => reads(this.standIns.get(fragment)?.set ?? fragment.set))
+      .map((fragment) => ({ name: fragment.name, file: fragment.file }));
     const sent = asSent(result.document);
     const persistedDocument = result.native ?? sent;
     const linked: LinkedOperation = {

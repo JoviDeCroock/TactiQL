@@ -1014,7 +1014,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     if (operation.test) lines.push('# only tests start it: not in the persisted manifest');
     for (const fragment of operation.leftOut ?? []) {
       const owner = ownerOf(compiler, fragment);
-      lines.push(`# leaves out ${fragment.name} from ${context.display(fragment.file)}${owner.function ? ` (${owner.function})` : ''}: a test reads what the app fetches and adds nothing (the config's "tests")`);
+      const who = owner.function && owner.function !== '(anonymous)' ? ` (${owner.function})` : '';
+      lines.push(`# leaves out ${fragment.name} from ${context.display(fragment.file)}${who}: a test reads what the app fetches and adds nothing (the config's "tests")`);
     }
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
