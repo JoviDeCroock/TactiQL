@@ -111,7 +111,9 @@ interface Body {
 
 /**
  * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
- * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
+ * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary,
+ * and so does a request whose variables say "slow" (a todo added as "Slow reply"), for what shows
+ * while a mutation runs.
  */
 export async function execute(body: Body, authorization: string | null = null): Promise<unknown> {
   const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
@@ -122,7 +124,7 @@ export async function execute(body: Body, authorization: string | null = null): 
   if (body.query !== undefined) entry.query = body.query;
   if (body.documentId !== undefined) entry.documentId = body.documentId;
   state.log.push(entry);
-  if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
+  if (/slow/i.test(operation) || /slow/i.test(JSON.stringify(body.variables ?? {}))) await new Promise((resolve) => setTimeout(resolve, 300));
   return graphql({ schema, source, rootValue, variableValues: body.variables, contextValue: { authorization } });
 }
 

@@ -3,8 +3,9 @@
 The todos schema in the Next.js app router, with its GraphQL endpoint as a route handler
 ([`src/app/graphql/route.ts`](src/app/graphql/route.ts)): server components that fetch and pass
 data down, client components that read the same query live after `<Hydrate>` sends it, a
-mutation shown at once, a server action whose result the tab's client accepts, a feed, a
-streamed `Suspense` boundary, and a search over a union. Read it after [todos](../todos/README.md).
+mutation shown at once, a server action whose result the tab's client accepts, a feed, an
+inbox whose first page the server fetches, a streamed `Suspense` boundary, and a search over a
+union. Read it after [todos](../todos/README.md).
 
 ## Read these first
 
@@ -102,8 +103,14 @@ src/app/todos/[id]/LiveStatus.tsx:21:31: todo.status
 Then [`src/app/page.tsx`](src/app/page.tsx) (a list read on the server, and a client
 [`Feed`](src/app/Feed.tsx) that loads in the browser and shows a page that failed with Retry),
 [`OpenTodos`](src/app/todos/[id]/OpenTodos.tsx) (a slow query streamed in its own `Suspense`
-boundary), and [`search/`](src/app/search) (a union of todos and people, narrowed in a client
-component). [`nogql.config.ts`](nogql.config.ts) turns on server components and persisted
+boundary), [`search/`](src/app/search) (a union of todos and people, narrowed in a client
+component), and [`inbox/`](src/app/inbox): a feed definition (`inbox`, `definePages` in
+[`queries.ts`](src/queries.ts)) whose first page [the page](src/app/inbox/page.tsx) fetches
+with the request's api (`await api.preload(inbox)`; in a signed-in app, the member's), shown by
+the client component [`Inbox`](src/app/inbox/Inbox.tsx) with "Load more" from the browser, while
+[`Compose`](src/app/inbox/Compose.tsx), another client component, adds a todo that shows at the
+top of the inbox at once (`insert: { into: feed }` on the same definition). Nothing is asked
+again on load: not by the server's HTML pass, not by the browser. [`nogql.config.ts`](nogql.config.ts) turns on server components and persisted
 operations (production builds send ids only).
 
 ## Run it, and its tests
@@ -119,7 +126,9 @@ pnpm --filter nogql-example-next test:e2e   # next dev and next start, heavy
 
 - [`test/hydrate.test.tsx`](test/hydrate.test.tsx): the page with `<Hydrate>` on `mockClient()`:
   the server's api and the browser's client are each a fixture client, and the browser's takes
-  what `<Hydrate>` sent without asking its fixture.
+  what `<Hydrate>` sent without asking its fixture (the inbox's first page too).
+- [`test/inbox.test.tsx`](test/inbox.test.tsx): the inbox's "Load more" and the new todo shown
+  at its top while the mutation runs.
 - [`test/screen.test.tsx`](test/screen.test.tsx): a feed, a live query and a mutation on one
   fixture client; `requestLog(client)` says what each click sends.
 - [`test/client.test.tsx`](test/client.test.tsx), [`test/server.test.tsx`](test/server.test.tsx),
@@ -127,4 +136,5 @@ pnpm --filter nogql-example-next test:e2e   # next dev and next start, heavy
   its Retry among them), a server component awaited, a server action's mutation.
 - [`e2e/next.test.ts`](e2e/next.test.ts): the app under `next dev` and `next build && next
   start`, with Turbopack and with webpack, its client bundle run in happy-dom: hydration,
-  clicks, and what each page sends from the server and from the browser.
+  clicks, and what each page sends from the server and from the browser (for the inbox, its
+  page one by the server only, in dev and in production).

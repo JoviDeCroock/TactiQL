@@ -1,4 +1,4 @@
-import { defineQuery } from './graphql';
+import { definePages, defineQuery } from './graphql';
 
 /** One todo: the page awaits it, and its client components read it live. */
 export const todoById = defineQuery((query, id: string) => query.todo({ id }));
@@ -14,3 +14,12 @@ export const allTodos = defineQuery((query) => query.todos({ limit: 10 }));
 
 /** Todos and people matching a text: a list of union members, which a client component narrows. */
 export const searchFor = defineQuery((query, text: string) => query.search({ text }));
+
+/**
+ * The inbox, two todos a page by cursor: the page fetches page one on the server, Inbox shows it
+ * with "Load more" from the browser, and Compose inserts a new todo at its top.
+ */
+export const inbox = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: 2, after }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
