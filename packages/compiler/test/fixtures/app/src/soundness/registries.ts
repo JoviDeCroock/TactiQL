@@ -137,3 +137,11 @@ export function Imported(key: keyof typeof sharedCells) {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   return [sharedCells[key](todo), ...Object.values(sharedCells).map((cell) => cell(todo)), ...sharedColumns.map(({ cell }) => cell(todo))];
 }
+
+// What a function of the project returns, when it is a function of the object: each it may return.
+function pickCell(key: keyof typeof cells) {
+  return cells[key];
+}
+export function Returned(key: keyof typeof cells) {
+  return pickCell(key)(startQuery().todos({ limit: 1 })[0]!);
+}

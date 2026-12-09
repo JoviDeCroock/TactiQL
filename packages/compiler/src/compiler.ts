@@ -337,6 +337,9 @@ function mergeEntities(
   return Object.fromEntries(Object.keys(out).sort().map((name) => [name, out[name]!]));
 }
 
+/** A test file: `*.test.ts`, `*.spec.tsx`, anything under `__tests__/` (see `Compiler.testOnly`). */
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|[\\/]__tests__[\\/]/;
+
 /** Whether what starts the server running code is a React component (a page, a layout, a route of another framework). */
 function isComponentOrigin(origin: ServerOrigin): boolean {
   if (origin.kind === 'module') return true;
@@ -385,6 +388,10 @@ export class Compiler implements AnalysisHost {
   private listWriters = new Map<string, Ast.Node | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
+  /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
+  readonly implementationsByType = new Map<string, Passed | undefined>();
+  /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
+  private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
@@ -495,6 +502,8 @@ export class Compiler implements AnalysisHost {
     this.providers.clear();
     this.listWriters.clear();
     this.memberIndex.clear();
+    this.implementationsByType.clear();
+    this.testFiles.clear();
     this.exportTables.clear();
     // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
     if (this.serverGraph) this.serverSignatures = this.serverGraph.signatures();
@@ -1657,6 +1666,11 @@ export class Compiler implements AnalysisHost {
     const contributors = new Set([self, ...operations.flatMap((operation) => [...operation.fragments.map((fragment) => fragment.file), ...operation.dependencies])]);
     const out = new Set<string>();
     for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
+    // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
+    // another module, a class implementing an interface by its shape), whether or not this module reaches it.
+    if ([...contributors].some((contributor) => this.analysisOf(contributor)?.typeDispatched)) {
+      for (const project of this.callerIndex().projectFiles()) out.add(project);
+    }
     if (this.dependsOnImporters(self)) {
       for (const importer of this.importersOf([self])) {
         out.add(importer);
@@ -1700,6 +1714,15 @@ export class Compiler implements AnalysisHost {
   }
 
   /** The project files that reach one of these files through imports, these included. */
+  testOnly(file: string): boolean {
+    let known = this.testFiles.get(file);
+    if (known === undefined) {
+      known = TEST_FILE.test(file) && this.importersOf([file]).every((importer) => TEST_FILE.test(importer));
+      this.testFiles.set(file, known);
+    }
+    return known;
+  }
+
   importersOf(files: readonly string[]): string[] {
     const index = this.callerIndex();
     if (!this.reverseImports) {
