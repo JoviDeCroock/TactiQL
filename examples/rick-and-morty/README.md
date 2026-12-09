@@ -86,11 +86,11 @@ pnpm --filter nogql-example-rick-and-morty check    # nogql check
 pnpm --filter nogql-example-rick-and-morty test     # the app on the fixture client
 ```
 
-- [`test/App.test.tsx`](test/App.test.tsx): the app on `mockClient()`, no network. queries.ts
-  makes its api from the app's one client, so the test puts the fixture client in place of
-  [`src/client.ts`](src/client.ts) (`vi.mock`), and the list, the live query and the preload
-  all run on it. The fixture ([`test/fixture.ts`](test/fixture.ts)) began as
-  `nogql print --fixture App`; `requestLog(client)` says that More asks for page 2, the status
+- [`test/App.test.tsx`](test/App.test.tsx): the app on `mockClient()`, no network. The app's
+  client is a signal ([`src/client.ts`](src/client.ts)) that queries.ts connects to
+  (`connect(client)`) and Root provides, so the test sets it, `client.value = mockClient(fixture)`,
+  and the list, the live query and the preload all run on it. The fixture ([`test/fixture.ts`](test/fixture.ts)) began as
+  `nogql print --fixture App`; `requestLog(client.value)` says that More asks for page 2, the status
   signal starts the list over, and a hover preloads the character whose page then asks for
   nothing. `mockLive(character, mock<Character>(…))` puts data in the live query directly.
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,

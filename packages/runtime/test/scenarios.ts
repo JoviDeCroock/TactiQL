@@ -1685,7 +1685,7 @@ export function scenarios(view: View, bindings: Bindings): void {
           expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
           // Every other entry says what it was: no entry is left without an outcome.
           expect(log.filter((entry) => entry.outcome === undefined || entry.outcome === 'failed')).toEqual([]);
-          expect(log.lines().filter((line) => !line.endsWith('[cache]') && !line.endsWith('[cancelled]'))).toHaveLength(1);
+          expect(log.sent).toHaveLength(1);
         } finally {
           log.stop();
         }

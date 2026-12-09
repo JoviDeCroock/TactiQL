@@ -167,12 +167,13 @@ describe('mockClient', () => {
     // `name: String!` nulls the project (`project: Project`, nullable).
     const nonNull = await run(failing('name'), screen, { id: 'p1', details: false });
     expect(nonNull.data.viewer).toEqual({ __typename: 'User', id: 'u1', project_a1: null });
-    expect(nonNull.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'name']);
+    // The thrown error once: not also "the fixture has null there" (QA round 7, finding 5).
+    expect(nonNull.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([[['viewer', 'project_a1', 'name'], 'name is down']]);
     // `reason: String!` of an item of `[Event!]!` nulls the list, which nulls the project.
     const item = mockClientOf(table, { query: { viewer: { id: 'u1', project: { ...project('p1'), events: [{ __typename: 'Closed', id: 'e2', at, reason: () => { throw new Error('no reason'); } }] } } } });
     const nested = await run(item, screen, { id: 'p1', details: false });
     expect(nested.data.viewer.project_a1).toBeNull();
-    expect(nested.error!.graphQLErrors[0]!.path).toEqual(['viewer', 'project_a1', 'events', 0, 'reason']);
+    expect(nested.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([[['viewer', 'project_a1', 'events', 0, 'reason'], 'no reason']]);
   });
 
   it('turns a null the fixture gives a non-null field into an error at its path, as a server does', async () => {

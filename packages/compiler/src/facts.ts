@@ -142,13 +142,15 @@ export class TypeFacts {
     return !!symbol && (typeof name === 'string' ? symbol.name === name : name.includes(symbol.name)) && symbol.declarations.some((declaration) => declaration.path === this.generatedPath);
   }
 
-  /** What `createContext()` of React or Preact returns: a library `Context<T>` with a `Provider` and a `Consumer`. */
+  /**
+   * What `createContext()` of React or Preact returns: a library `Context<T>` with a
+   * `Provider` (and a `Consumer`, which declarations written for a project may leave out).
+   */
   isContext(type: Sync.Type): boolean {
     const symbol = type.getSymbol();
     if (symbol?.name !== 'Context' || !symbol.declarations.length) return false;
     if (!symbol.declarations.every((declaration) => declaration.path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(declaration.path))) return false;
-    const properties = new Set(this.checker.getPropertiesOfType(type).map((property) => property.name));
-    return properties.has('Provider') && properties.has('Consumer');
+    return this.checker.getPropertiesOfType(type).some((property) => property.name === 'Provider');
   }
 
   /** What `defineQuery()` returns: it names the data its callback reads, but holds none. */

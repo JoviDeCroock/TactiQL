@@ -5,7 +5,7 @@
  */
 import '@preact/signals';
 import { batch } from '@preact/signals';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { requestLog } from '@nogql/runtime/testing';
 import { render } from 'preact';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
@@ -67,14 +67,14 @@ it('calls use the client current when made: a mutation on its way settles on its
   click('Alice');
   await until(() => text().includes('Buy milk'));
   const release = holdResponses();
-  const adding = api.mutation.addNote({ text: 'Written as Alice' });
+  const adding = api.mutation.addNote({ text: 'Written as Alice' }).then((result) => result.note?.text);
   const fetching = api.fetch(viewer, { requestPolicy: 'network-only' });
   const alice = () => requests.filter((request) => request.user === 'Alice').map((request) => request.operation);
   await until(() => alice().some((operation) => operation.endsWith('addNoteMutation')) && alice().filter((operation) => operation === 'session_viewerQuery').length >= 2);
   click('Bob');
   release();
   // The mutation settles on Alice's client and server; Bob's screen never shows it.
-  await expect(adding).resolves.toMatchObject({ text: 'Written as Alice' });
+  await expect(adding).resolves.toBe('Written as Alice');
   await expect(fetching).rejects.toMatchObject({ name: 'AbortError' });
   await until(() => text().includes('Call mum'));
   expect(notesOf('Alice')).toContain('Written as Alice');
@@ -102,7 +102,7 @@ it('api.client is the client now, or null; the request log says client for the f
     log = requestLog(api.client!);
   });
   await until(() => text().includes('Call mum'));
-  expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toContain('query session_viewerQuery (client)');
+  expect(log.sent).toContain('query session_viewerQuery (client)');
   log.stop();
   token.value = null;
   expect(api.client).toBeNull();

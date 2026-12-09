@@ -18,8 +18,9 @@
  *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
- * object of the result that carries only its key fields says which object a field links to,
- * nothing about that object: it is never asked for by what it lacks.
+ * object reached through a nested link that carries only its key fields identifies the
+ * target. A mutation returning the object itself, through a list or an unkeyed payload,
+ * can change it.
  *
  * Anything this cannot tell (a view without the lists, a type the lists do not name) asks,
  * as before: the old rule is always the safe answer.
@@ -48,6 +49,8 @@ export interface Verdict {
 export interface Result {
   /** Its keyed objects, by entity key. */
   readonly objects: ReadonlyMap<string, ResultObject>;
+  /** First entity keys on each path through the mutation's payload fields and lists. */
+  readonly direct: ReadonlySet<string>;
   /** Its types without key fields (a payload wrapper, a connection). */
   readonly unkeyed: ReadonlySet<string>;
   /** The entity key a field value of a result object points at, if it is a link. */
@@ -62,9 +65,6 @@ export interface Result {
  * change if links stop counting (`nogql print <mutation>` notes the queries that would).
  */
 export const countsAsReturned = (_object: ResultObject): boolean => true;
-
-/** The object only says where a field links: the result carries nothing of it but its key. */
-const onlyLinked = (object: ResultObject): boolean => object.fields.size === 0;
 
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
@@ -101,7 +101,7 @@ export function decide(result: Result, places: Places, typenames: readonly strin
     if (!isObject(value)) return;
     const key = result.keyOf(value);
     const object = key === undefined ? undefined : result.objects.get(key);
-    if (object && countsAsReturned(object) && !onlyLinked(object)) {
+    if (key !== undefined && object && countsAsReturned(object) && (object.fields.size > 0 || result.direct.has(key))) {
       held++;
       const rule = check(result, object, value, places);
       if (rule) verdict = { ask: true, rule };

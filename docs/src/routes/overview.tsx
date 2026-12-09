@@ -1,7 +1,7 @@
 import { base, guides, metadata } from '../guides';
 
 export function head() {
-  return metadata('NoGQL documentation', 'Install NoGQL from npm and use GraphQL data in React, Preact, or Next.js.');
+  return metadata('NoGQL documentation', 'Install NoGQL with npm and use GraphQL data in React, Preact, or Next.js.');
 }
 
 function SharedField({ capital }: { capital: boolean }) {

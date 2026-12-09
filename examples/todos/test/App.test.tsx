@@ -1,7 +1,7 @@
 /**
  * Screens on the fixture client, no server: "Mark all done" (a typed patch of many objects,
  * shown at once), a toggle (a value between two literals), and the feed of every todo, which
- * polls. The fixture began as `nogql print --fixture TodoList` (and AllTodos), trimmed by hand;
+ * polls, and adds and removes in itself at once. The fixture began as `nogql print --fixture TodoList` (and AllTodos), trimmed by hand;
  * its fields are functions over one list of todos, so a mutation changes what a refetch reads.
  * requestLog(client) says what each step sends and why.
  */
@@ -43,6 +43,17 @@ function setup() {
         for (const todo of open) todo.status = 'DONE';
         return open.length > 0;
       },
+      addTodo: async ({ text }) => {
+        await held();
+        const todo = { id: `t${todos.length + 1}`, text, status: 'OPEN' as Status, author: viewer, comments: [] as never[] };
+        todos.unshift(todo);
+        return todo;
+      },
+      deleteTodo: async ({ id }) => {
+        await held();
+        todos.splice(todos.findIndex((todo) => todo.id === id), 1);
+        return true;
+      },
       toggleTodo: async ({ id }) => {
         await held();
         const todo = todos.find((each) => each.id === id)!;
@@ -59,7 +70,7 @@ function setup() {
     todos, client, log, container,
     release: () => act(async () => release()),
     // An entry is an operation started, a cache's answer included: the requests are `network`.
-    sent: () => log.filter((entry) => entry.outcome === 'network').map(lineOf),
+    sent: () => log.sent,
     checked: () => [...container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].map((box) => box.checked),
     render: (screen: ReactNode) => act(async () => root.render(<Provider value={client}><Suspense fallback="loading">{screen}</Suspense></Provider>)),
     unmount: () => act(async () => root.unmount()),
@@ -130,6 +141,39 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
     ['page AllTodos_feedPagesQuery (refetch: poll)', 't2'],
   ]);
   expect(screen.container.textContent).toContain('Write the compiler again');
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('adds at the start of the feed and removes from it at once, while each mutation runs', async () => {
+  const screen = setup();
+  await screen.render(<AllTodos />);
+  await until(() => screen.checked().length === 2);
+  const rows = () => [...screen.container.querySelectorAll('li')].map((row) => row.textContent!.replace(/ ?Remove$/, '').trim());
+  expect(rows()).toEqual(['Write the compiler', 'Wire up urql']);
+  screen.log.clear();
+
+  // insert: { into: feed }: the new todo is the feed's first row before the server answers.
+  const input = screen.container.querySelector<HTMLInputElement>('input[name=text]')!;
+  input.value = 'Ship it';
+  await act(async () => screen.container.querySelector('form')!.requestSubmit());
+  expect(rows()[0]).toBe('Ship it');
+  await screen.release();
+  await until(() => screen.sent().length >= 2);
+
+  // remove: { from: feed }: the row leaves this feed while deleteTodo runs.
+  const remove = [...screen.container.querySelectorAll('button')].filter((button) => button.textContent === 'Remove');
+  await act(async () => remove.at(-1)!.click());
+  expect(rows()).not.toContain('Wire up urql');
+  await screen.release();
+  await until(() => screen.log.sent.includes('mutation deleteTodo'));
+  // addTodo returns a Todo (by a User): urql's document cache asks again what holds either.
+  expect(screen.sent()).toEqual([
+    'mutation addTodo',
+    'page AllTodos_feedPagesQuery (mutation: addTodo) after 8',
+    'query AllTodosQuery (mutation: addTodo) after 8',
+    'mutation deleteTodo',
+  ]);
   screen.log.stop();
   await screen.unmount();
 });

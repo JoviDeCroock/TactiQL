@@ -4,8 +4,8 @@ type Query {
 }
 
 type Mutation {
-  "Adds a note to the signed-in user's notes."
-  addNote(text: String!): Note!
+  "Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field."
+  addNote(text: String!): AddNotePayload!
 }
 
 type User {
@@ -18,4 +18,16 @@ type User {
 type Note {
   id: ID!
   text: String!
+}
+
+"What addNote did: the note it added, or the input it could not take."
+type AddNotePayload {
+  note: Note
+  userErrors: [UserError!]!
+}
+
+"An input a mutation could not take, at the field it names, and why."
+type UserError {
+  field: String!
+  message: String!
 }
