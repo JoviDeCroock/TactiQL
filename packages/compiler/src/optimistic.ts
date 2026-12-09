@@ -1319,6 +1319,14 @@ function insertObject(
   // the item from what is written, so it is written in (the list's item type the runtime has).
   if (nested && !typename) host.edit(host.start(node) + 1, host.start(node) + 1, ` __typename: ${JSON.stringify(concrete)},`);
   const keys = host.keyFieldsOf(concrete);
+  if (!nested && !keys.length) {
+    // The runtime tells the object it shows from the one the server returns (and from the list's own) by its key.
+    host.report(codes.insertValue, node,
+      `${What} is a ${concrete}, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the ` +
+      `${concrete} the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes ` +
+      'when the mutation returns.', 'keyless');
+    return undefined;
+  }
   if (keys.length) entities[concrete] ??= { keys, fields: [] };
   const missing = keys.filter((key) => !written.has(key));
   let ok = true;
