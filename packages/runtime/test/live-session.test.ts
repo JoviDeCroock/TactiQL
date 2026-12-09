@@ -237,6 +237,11 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
     expect(logA.lines()[0]).toBe('query session_todosQuery (mount) [cache]');
     expect(printedA).toEqual(logA.map(lineOf));
     expect(printedA).toContain('query session_todosQuery (mutation: renameTodo) after 5');
+    // Every entry has its outcome, and one network entry per request the server got: Graphcache
+    // asks the key again while the mutation's refetch is on its way and hands that request's
+    // answer to its own ask, which the log shows as the cache's.
+    expect(logA.filter((entry) => entry.outcome === undefined)).toEqual([]);
+    expect(sent(logA)).toHaveLength(a.server.requests.length);
     logA.stop();
     logB.stop();
     printA.stop();

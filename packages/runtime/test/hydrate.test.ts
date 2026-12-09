@@ -445,7 +445,7 @@ describe('the tab client (React)', () => {
       act(() => root.unmount());
     });
 
-    it.each(caches)('what was restored for the first client is not shown with the new one; a new payload is restored into it (%s)', async (_name, cache) => {
+    it.each(caches)('what was restored for the first client is not shown with the new one, nor is a payload that first arrives after the switch (%s)', async (_name, cache) => {
       const requests: string[] = [];
       const alice = await account('Alice', cache, requests);
       const bob = await account('Bob', cache, requests);
@@ -457,11 +457,13 @@ describe('the tab client (React)', () => {
       await settle();
       expect(container.textContent).toBe('Bob');
       expect(requests).toEqual(['Bob']);
-      // The server renders the page for Bob (a navigation, router.refresh()): its payload is Bob's client's.
+      // A payload that first arrives now: nothing shows it was rendered for Bob (it may be a
+      // navigation Alice started), so Bob's client keeps its own answer. With connect({ session })
+      // on both sides it would be restored (see hydrate-late.test.ts).
       await new Promise((resolve) => setTimeout(resolve, 5));
       await act(async () => root.render(boundary(bob, sentFor('Bob (server)'), createElement(Viewer)) as never));
       await settle();
-      expect(container.textContent).toBe('Bob (server)');
+      expect(container.textContent).toBe('Bob');
       // Back to Alice: her client has what was restored for her.
       await act(async () => root.render(boundary(alice, forAlice, createElement(Viewer)) as never));
       await settle();

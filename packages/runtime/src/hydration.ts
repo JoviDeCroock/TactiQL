@@ -56,7 +56,7 @@ export interface BrowserClientConfig {
 /**
  * What `connect(options)` takes: urql's client options (all of them reach the client:
  * `url`, `fetch`, `fetchOptions`, `preferGetMethod`, `requestPolicy`, ...), `exchanges`
- * optional (`cacheExchange` and `fetchExchange`), and two of nogql's own.
+ * optional (`cacheExchange` and `fetchExchange`), and three of nogql's own.
  */
 export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   exchanges?: Exchange[];
@@ -76,6 +76,16 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * warning when a `<Hydrate>` in another request gets it again, and no NOGQL1186.
    */
   shared?: boolean;
+  /**
+   * An opaque id of the signed-in session, the same on the server (the api `<Hydrate>` is
+   * given) and in the browser (the client of that session): a random id the app keeps with
+   * its session, never a credential nor derived from one. A payload, or what the HTML pass
+   * streamed, names the session it was rendered for, and the browser restores it only into a
+   * client of that session: also after a switch (another account, a sign-out and back), a tab
+   * restored from the back/forward cache, a payload the router kept. Without it, what first
+   * reaches the browser after the page's client changed is refused (nothing proves whose it is).
+   */
+  session?: string;
 };
 
 /** A result as it crosses to the browser (JSON text, as urql's `ssrExchange` sends it), and when it was fetched. */
@@ -105,6 +115,8 @@ export interface HydrationPayload {
    * own, which started when its oldest result was fetched.
    */
   request?: SentRequest | undefined;
+  /** The session it was rendered for (`connect({ session })` on the server), when the app names one. */
+  session?: string | undefined;
   config: BrowserClientConfig;
 }
 
@@ -139,8 +151,16 @@ interface Hydration {
    * for (see `claimStreamed`): only it takes their results, whichever client asks later.
    */
   streams: WeakSet<object>;
-  /** The server requests (`tab` and id) whose scripts are this client's. */
-  streamRequests: Set<string>;
+  /** The session `connect({ session })` named: the payloads and scripts that name it are this client's. */
+  session: string | undefined;
+  /**
+   * In the browser: this client became the page's after another one was (see `nameTab`).
+   * What first reaches the browser since may have been rendered for the other client: it
+   * takes nothing nobody restored yet, unless its session names this client's.
+   */
+  successor: boolean;
+  /** Development: what this client refused was said once (see `noteRefused`). */
+  noted: boolean;
   /** The server renders that stream what this client fetched (see `openStream`). */
   renders: number;
   /** What this client fetched from the network, by request key, on a server: what is sent to the browser. */
@@ -301,7 +321,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
  * `<Hydrate>`; restored results are handed out without a request.
  */
 export function createClient(given: ConnectOptions, tab?: string): Client {
-  const { clientComponentsAsVisitor, shared, ...options } = given;
+  const { clientComponentsAsVisitor, shared, session, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
       'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
@@ -316,7 +336,9 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     config,
     tabs: new Set(tab === undefined ? [] : [tab]),
     streams: new WeakSet(),
-    streamRequests: new Set(),
+    session,
+    successor: false,
+    noted: false,
     renders: 0,
     fetched: new Map(),
     definitions: new Set(),
@@ -390,7 +412,7 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     results[key] = result;
   }
   const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
-  return { results, sentAt: now(), request: hydration.request, config };
+  return { results, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), config };
 }
 
 /**
@@ -431,6 +453,7 @@ function take(hydration: Hydration, key: number): SentResult | undefined {
   let restored = hydration.restored.get(key);
   hydration.restored.delete(key);
   const streamed = takeStreamed(hydration, key);
+  if (!streamed) noteRefusedStreamed(hydration, key);
   if (streamed && !holdsNewer(hydration, key, streamed) && (!restored || newer(streamed, restored))) restored = streamed;
   if (!restored) return undefined;
   hold(hydration, key, restored);
@@ -443,7 +466,7 @@ function take(hydration: Hydration, key: number): SentResult | undefined {
  * What is newer than what components on screen show is handed to them by `flush`, after
  * they rendered (in a layout effect), so the update reaches them as an answer would.
  */
-export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt' | 'request'>, arrived = arrival(payload.results)): void {
+export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt' | 'request' | 'session'>, arrived = arrival(payload.results), tab?: string): void {
   const hydration = hydrations.get(client);
   if (!hydration) {
     if (Object.keys(payload.results).length) {
@@ -454,7 +477,7 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     }
     return;
   }
-  if (!ownsPayload(client, payload.results)) return;
+  if (!ownsPayload(hydration, payload, tab)) return;
   // A component renders again with the same payload: it was restored the first time.
   let done = restoredPayloads.get(client);
   if (!done) restoredPayloads.set(client, (done = new WeakSet()));
@@ -478,23 +501,68 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
 }
 
 /**
- * The client each payload (by its results) was first restored into: the one the page had
- * when it arrived, which the server rendered it for. A payload is the server's answer for
- * that client only: after a switch (signing out, another account) it is not restored into
- * the next client, also when its boundary mounts again with it (the app kept the element,
- * a router shows a route again from what it kept). The next payload is the new client's.
+ * Whose each payload is (by its results): the client it was first restored into, the one
+ * the page had when it arrived, which the server rendered it for; `null`: nobody's (it first
+ * reached a client that became the page's after another one, see `successor`). A payload is
+ * the server's answer for that client only: after a switch (signing out, another account)
+ * it is not restored into the next client, also when its boundary mounts again with it (the
+ * app kept the element, a router shows a route again from what it kept).
  */
-const payloadOwners = new WeakMap<object, WeakRef<Client>>();
+const payloadOwners = new WeakMap<object, WeakRef<Hydration> | null>();
+/**
+ * Whose each server request is (`tab` and id): every payload and script of one render
+ * names it, and they are all the client's that took the first of them (or nobody's). A late
+ * chunk of the page's stream is the page's first client's, whenever it arrives.
+ */
+const requestOwners = new Map<string, WeakRef<Hydration> | null>();
+const requestOf = (tab: string | undefined, request: SentRequest | undefined) => (tab !== undefined && request ? `${tab}\n${request.id}` : undefined);
+const ownerOf = (owner: WeakRef<Hydration> | null): Hydration | undefined => owner?.deref();
 
-/** Whether a payload is this client's: the first client to ask takes it. */
-export function ownsPayload(client: Client, results: object): boolean {
+/**
+ * Whether a payload is this client's. One that names its session (`connect({ session })`)
+ * is the client's of that session. Otherwise it is the client's that took its request
+ * first, or, the first time it is seen, the client of the boundary now, unless that client
+ * became the page's after another one: nothing shows it was rendered for this one (it may
+ * be a navigation the last account started), so it is nobody's and the readers ask.
+ */
+export function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload, 'results' | 'request' | 'session'>, tab?: string): boolean {
   if (onServer()) return true;
-  const owner = payloadOwners.get(results);
-  if (!owner) {
-    payloadOwners.set(results, new WeakRef(client));
-    return true;
+  const { results } = payload;
+  const request = requestOf(tab, payload.request);
+  if (payload.session !== undefined && hydration.session !== undefined) {
+    const mine = payload.session === hydration.session;
+    if (mine) {
+      if (!payloadOwners.has(results)) payloadOwners.set(results, new WeakRef(hydration));
+      if (request !== undefined && !ownerOf(requestOwners.get(request) ?? null)) requestOwners.set(request, new WeakRef(hydration));
+    } else noteRefused(hydration, 'it names another session (connect({ session }))');
+    return mine;
   }
-  return owner.deref() === client;
+  let owner = payloadOwners.get(results);
+  if (owner === undefined && request !== undefined) owner = requestOwners.get(request);
+  if (owner === undefined) {
+    owner = hydration.successor ? null : new WeakRef(hydration);
+    if (request !== undefined) requestOwners.set(request, owner);
+  }
+  payloadOwners.set(results, owner);
+  if (ownerOf(owner) === hydration) return true;
+  if (owner === null && hydration.successor && Object.keys(results).length) {
+    noteRefused(hydration, 'it first arrived after the page\'s client changed (another account, a sign-out), and nothing shows it was rendered for this client');
+  }
+  return false;
+}
+
+/**
+ * Development, once per client: a payload (or a script of the HTML pass) was not restored
+ * into it, and why. Its readers ask the client instead.
+ */
+function noteRefused(hydration: Hydration, why: string): void {
+  if (process.env.NODE_ENV === 'production' || hydration.noted) return;
+  hydration.noted = true;
+  console.warn(
+    `nogql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client ` +
+      'instead. To restore what the server renders for this session after a switch, give connect() the same opaque ' +
+      '{ session } on the server and in the browser (a random id kept with the session, never a credential).',
+  );
 }
 
 /** The payloads each client restored, by their results. */
@@ -675,6 +743,8 @@ interface Streamed {
   sentAt: number;
   /** The server's request whose HTML sent it. */
   request?: SentRequest;
+  /** The session it was rendered for (`connect({ session })`). */
+  session?: string;
   /** When the script ran, by the browser's clock. */
   arrived: number;
   results: Record<string, SentResult | undefined>;
@@ -686,30 +756,32 @@ function streamedList(): Streamed[] {
   return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
 }
 
-/** Scripts some client of their tab was named for first (see `claimStreamed`). */
+/** Scripts some client of their tab took as its own (see `claimStreamed`). */
 const claimedStreams = new WeakSet<object>();
-/** Server requests (`tab` and id) whose scripts some client took as its own. */
-const claimedRequests = new Set<string>();
 
 /**
  * What the server's HTML pass streamed was fetched for the client the page was rendered
- * for: the first of the tab's clients to be named for a script after it arrived takes it as
- * its own (the next scripts of the same server request too), and no other client takes its
- * results. After a switch (signing out, another account) the boundary names the next
- * client for the tab; it asks for what it reads.
+ * for. A script whose session (`connect({ session })`) names this client's is its own. Else
+ * a script of a server request some client took (a payload of it, or an earlier script) is
+ * that client's, whenever it arrives (a late Suspense chunk). One nobody took yet goes to
+ * the first of the tab's clients named for it after it arrived, unless that client became
+ * the page's after another one (`successor`): scripts are the document's first HTML
+ * stream, rendered for the page's first client, never for one that came after.
  */
 function claimStreamed(hydration: Hydration): void {
   if (onServer() || !hydration.tabs.size) return;
   for (const entry of streamedList()) {
     if (claimedStreams.has(entry) || !hydration.tabs.has(entry.tab)) continue;
-    const request = entry.request && `${entry.tab}\n${entry.request.id}`;
-    if (request !== undefined && claimedRequests.has(request) && !hydration.streamRequests.has(request)) continue;
+    const request = requestOf(entry.tab, entry.request);
+    if (entry.session !== undefined && hydration.session !== undefined) {
+      if (entry.session !== hydration.session) continue;
+    } else {
+      const owner = request === undefined ? undefined : requestOwners.get(request);
+      if (owner !== undefined ? ownerOf(owner) !== hydration : hydration.successor) continue;
+    }
     claimedStreams.add(entry);
     hydration.streams.add(entry);
-    if (request !== undefined && !claimedRequests.has(request)) {
-      claimedRequests.add(request);
-      hydration.streamRequests.add(request);
-    }
+    if (request !== undefined && !ownerOf(requestOwners.get(request) ?? null)) requestOwners.set(request, new WeakRef(hydration));
   }
 }
 
@@ -718,6 +790,16 @@ function ownStreamed(hydration: Hydration): Streamed[] {
   if (onServer() || !hydration.tabs.size) return [];
   claimStreamed(hydration);
   return streamedList().filter((entry) => hydration.streams.has(entry));
+}
+
+/** Development: a script of the tab holds a result for this key that is not this client's (see `noteRefused`). */
+function noteRefusedStreamed(hydration: Hydration, key: number): void {
+  if (process.env.NODE_ENV === 'production' || hydration.noted) return;
+  const refused = streamedList().find((entry) => entry.results[key] && hydration.tabs.has(entry.tab) && !hydration.streams.has(entry));
+  if (!refused) return;
+  noteRefused(hydration, refused.session !== undefined && hydration.session !== undefined
+    ? 'what the HTML pass streamed names another session (connect({ session }))'
+    : 'what the HTML pass streamed was rendered for the page\'s client before it changed (another account, a sign-out)');
 }
 
 function hasStreamed(hydration: Hydration, key: number): boolean {
@@ -743,13 +825,36 @@ function takeStreamed(hydration: Hydration, key: number): Restored | undefined {
 /** Characters that would end or change a script element, as JSON escapes them. */
 const UNSAFE: Record<string, string> = { '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' };
 
+/** The `<Hydrate>` boundaries mounted in the browser, by tab, and how many of each client. */
+const mountedBoundaries = new Map<string, Map<Client, number>>();
+
 /**
- * In the browser, a client of the app's own (a urql Provider) under a `<Hydrate>`: it takes
- * what the server's inserted HTML sent for the boundary's tab, as the tab's client would.
+ * In the browser, a mounted `<Hydrate>` of this tab has this client: while it is, another
+ * client named for the tab replaced it (see `nameTab`). Returns the unmount.
  */
-export function nameTab(client: Client, tab: string): void {
+export function mountBoundary(client: Client, tab: string): () => void {
+  let clients = mountedBoundaries.get(tab);
+  if (!clients) mountedBoundaries.set(tab, (clients = new Map()));
+  clients.set(client, (clients.get(client) ?? 0) + 1);
+  return () => {
+    const count = (clients.get(client) ?? 1) - 1;
+    if (count > 0) clients.set(client, count);
+    else clients.delete(client);
+  };
+}
+
+/**
+ * In the browser, the client of a `<Hydrate>` boundary of this tab (the tab's own, or the
+ * app's in a urql Provider): it takes what the server's inserted HTML sent for the tab, as
+ * the tab's client would. It replaced another client (`replaced`, or while a boundary of
+ * another client of the tab is mounted): from now on it takes only what was restored into
+ * it, or names its session (see `successor`).
+ */
+export function nameTab(client: Client, tab: string, replaced = false): void {
   const hydration = hydrations.get(client);
   if (!hydration) return;
+  const mounted = mountedBoundaries.get(tab);
+  if (replaced || (mounted && [...mounted.keys()].some((other) => other !== client))) hydration.successor = true;
   hydration.tabs.add(tab);
   claimStreamed(hydration);
 }
@@ -797,6 +902,6 @@ export function streamedScript(client: Client, tab?: string): string | undefined
     any = true;
   }
   if (!any) return undefined;
-  const json = JSON.stringify({ tab: name, sentAt: now(), request: hydration.request, results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
+  const json = JSON.stringify({ tab: name, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), results }).replace(/[<>&\u2028\u2029]/g, (character) => UNSAFE[character]!);
   return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}))`;
 }
