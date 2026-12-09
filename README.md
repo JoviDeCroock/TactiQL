@@ -3105,7 +3105,10 @@ the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` 
 undone: by the function it returns, `restoreLive()`, or when the test that called it
 finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
 Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
-prints that call, with what the component and the children it hands the data to read.
+prints that call, with what the component and the children it hands the data to read, and
+what the components it renders read of the same live query themselves (the header names
+them). A definition that returns an object gets a mock of each member:
+`mockLive(dashboard, { todo: mock<Todo>({ text: 'text' }), me: mock<User>({ name: 'name' }) })`.
 
 ### With Vitest
 

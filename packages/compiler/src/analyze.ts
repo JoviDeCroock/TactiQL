@@ -1423,6 +1423,8 @@ export class ModuleAnalysis {
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
   private wholeResults = new Set<FragmentIR>();
+  /** Where in what a definition returns a live query's reader fragment reads: `['todo']` of `{ todo, me }`, empty for all of it. */
+  private livePaths = new Map<FragmentIR, readonly string[]>();
   /** Modules whose queries spread this module's consumer fragments. */
   readonly feeds = new Set<string>();
   /**
@@ -11001,6 +11003,7 @@ export class ModuleAnalysis {
       this.liveReaders.set(fragment, live.name);
       // What the definition returns whole: `refetch`, `errorsOf` and `isStale` take it.
       if (!path.length) this.wholeResults.add(fragment);
+      this.livePaths.set(fragment, path);
       // Editing what this reads changes the definition's operation.
       this.feeds.add(live.fn.getSourceFile().fileName);
     }
@@ -21878,13 +21881,16 @@ export class ModuleAnalysis {
   }
 
   /**
-   * For what a function reads of a live query as a whole (the fragment of `current.data.value`):
-   * the live query as the function names it (`current`, `queries.current`) and whether its data
-   * is a list, for `mockLive(current, mock<Todo>(...))` of `print --fixture`. Undefined for any
-   * other fragment, and for a part of what the definition returns.
+   * For what a function reads of a live query (a fragment of `current.data.value`, or of a member
+   * of what its definition returns, `current.data.value.todo`): the live query as the function
+   * names it (`current`, `queries.current`), whether its data is a list (a feed's pages, a list
+   * the definition returns), where in it the fragment reads (`['todo']`; empty for all of it) and
+   * whether that part is a list, for `mockLive(current, ...)` of `print --fixture`. Undefined for
+   * any other fragment.
    */
-  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean } | undefined {
-    if (!this.liveReaders.has(fragment) || !this.wholeResults.has(fragment)) return undefined;
+  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean; path: readonly string[]; partList: boolean } | undefined {
+    const path = this.livePaths.get(fragment);
+    if (!this.liveReaders.has(fragment) || !path) return undefined;
     const find = (node: Ast.Node): Ast.Node | undefined => {
       if (node.getStart(this.sourceFile) === fragment.start && node.end === fragment.end) return node;
       if (node.getStart(this.sourceFile) > fragment.start || node.end < fragment.end) return undefined;
@@ -21899,7 +21905,17 @@ export class ModuleAnalysis {
     const type = this.typeAt(node);
     const data = this.checker.getTypeOfPropertyOfType(type, 'data') ?? this.checker.getTypeOfPropertyOfType(type, 'pages');
     const value = data && this.checker.getTypeOfPropertyOfType(data, 'value');
-    return { live: this.text(node), list: !!value && this.facts.isList(this.withoutNullish(value)) };
+    let part = value && this.withoutNullish(value);
+    const list = !!part && this.facts.isList(part);
+    if (!path.length) return { live: this.text(node), list, path, partList: false };
+    // The member's type, from an entry of the list.
+    const { IndexKind } = this.host.backend.sync;
+    if (part && list) part = this.checker.getIndexTypeOfType(part, IndexKind.Number);
+    for (const key of path) {
+      const member = part && this.checker.getTypeOfPropertyOfType(this.checker.getNonNullableType(part), key);
+      part = member && this.withoutNullish(member);
+    }
+    return { live: this.text(node), list, path, partList: !!part && this.facts.isList(part) };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */

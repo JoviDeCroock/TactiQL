@@ -326,6 +326,11 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
     // A component that reads the live query itself: the fixture to put in it, for a test.
     expect((await run('print', '--fixture', 'Header')).stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
+    // A definition that returns an object: a mock of each member, with what the components it renders read of it themselves.
+    expect((await run('print', '--fixture', 'Dashboard')).stdout).toBe(
+      '// dashboard_Dashboard_dashboard_todo in src/dashboard.tsx, with what Greeting (src/dashboard.tsx), Done (src/dashboard.tsx) read of it itself\n' +
+        "mockLive(dashboard, { todo: mock<Todo>({ text: 'text', done: false }), me: mock<User>({ name: 'name' }) })\n",
+    );
   });
 
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {

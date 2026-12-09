@@ -355,7 +355,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
 6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
    a component given data on `mock<Todo>({ ... })` (NOGQL1110: fields with arguments need it); `nogql print --fixture <Name>` prints
-   either, a list, Map or record prop as what it is. Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
+   either, a list, Map or record prop as what it is, a live query it reads as one `mockLive()` (each member of an object, what children read of it themselves too). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`.
 
 ## Commands
 

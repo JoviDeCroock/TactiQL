@@ -677,7 +677,8 @@ function explain(context: Context, code: string | undefined): number {
 
 /**
  * `print --fixture <Component>`: a `mock()` call per parameter of the component that
- * receives schema data, a `mockLive()` call per live query it reads; for a function that
+ * receives schema data, a `mockLive()` call per live query it reads (with what the components
+ * it renders read of it themselves); for a function that
  * starts a query (there or in what it renders), the `mockClient({ ... })` call that answers
  * them all. Files given narrow where the function is looked for.
  */
@@ -724,7 +725,11 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     // A list prop takes a list: the code is one, and the header says so.
     const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
     const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
-    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
+    // What the components it renders read of the same live query themselves is in it too.
+    const readers = fixture.readers?.length
+      ? `, with what ${fixture.readers.map((reader) => `${reader.component} (${context.display(reader.file)})`).join(', ')} read${fixture.readers.length > 1 ? '' : 's'} of it itself`
+      : '';
+    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}${readers}\n${fixture.code}${needs}`;
   });
   if (screen) {
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');

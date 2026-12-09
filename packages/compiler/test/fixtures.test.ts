@@ -338,29 +338,54 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of readers 
   });
   afterAll(() => compiler.close());
 
-  it('answer everything each reader of a live query selects', () => {
+  it('answer everything each reader of a live query selects, of each member of what the definition returns, and what the components it renders read of it themselves', () => {
     const failures: Record<string, string[]> = {};
     let checked = 0;
+    const functions = new Set<string>();
     for (const file of compiler.sourceFiles()) {
       const analysis = compiler.analyze(file)!;
       for (const fragment of analysis.fragments.values()) {
         const owner = analysis.ownerOf(fragment);
-        if (!owner.live || !owner.function || !analysis.liveFixtureOf(fragment)) continue;
-        const printed = fixturesOf(compiler, owner.function).find((fixture) => fixture.fragment === fragment.name)!;
-        const call = /^mockLive\(([\w$.]+), (mock<[\s\S]*>\([\s\S]*\))\)$/.exec(printed.code);
-        if (!call) {
-          failures[fragment.name] = [`not a mockLive() call: ${printed.code}`];
-          continue;
-        }
-        checked++;
-        const data = new Function('mock', `return ${stripTypeScriptTypes(call[2]!)}`)((value: unknown) => value);
-        // A list is the definition's list: each item answers the fragment.
-        const problems = (Array.isArray(data) ? data : [data]).flatMap((item) => missing(compiler, fragment, item));
-        if (problems.length) failures[`${fragment.name} ${printed.code}`] = problems;
+        if (owner.live && owner.function && analysis.liveFixtureOf(fragment)) functions.add(owner.function);
       }
     }
-    expect(checked).toBeGreaterThan(5);
+    /** The fragments a function reads of the live query of a definition, with where in its data each reads. */
+    const partsOf = (file: string, fn: string, consumer: string) => {
+      const analysis = compiler.analyze(file)!;
+      return [...analysis.fragments.values()].flatMap((fragment) => {
+        const live = fragment.consumer === consumer && analysis.ownerOf(fragment).function === fn ? analysis.liveFixtureOf(fragment) : undefined;
+        return live ? [{ fragment, path: live.path }] : [];
+      });
+    };
+    for (const fn of functions) {
+      for (const printed of fixturesOf(compiler, fn)) {
+        const call = /^mockLive\(([\w$.]+), ([\s\S]*)\)$/.exec(printed.code);
+        if (!call) continue;
+        const consumer = compiler.analyze(printed.file)!.fragments.get(printed.fragment)!.consumer!;
+        const data = new Function('mock', `return ${stripTypeScriptTypes(`(${call[2]!})`)}`)((value: unknown) => value);
+        const parts = [{ file: printed.file, component: fn }, ...(printed.readers ?? [])].flatMap((reader) => partsOf(reader.file, reader.component, consumer));
+        for (const { fragment, path } of parts) {
+          checked++;
+          // A list is the definition's list (a feed's pages): each item answers the fragment.
+          const at = (item: unknown) => path.reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], item);
+          const problems = (Array.isArray(data) ? data : [data]).map(at).flatMap((item) => (Array.isArray(item) ? item : [item]).flatMap((each) => missing(compiler, fragment, each)));
+          if (problems.length) failures[`${fragment.name} ${printed.code}`] = problems;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(8);
     expect(failures).toEqual({});
+  });
+
+  it('print one mockLive() of an object for a definition that returns one, with what the components it renders read of it themselves', () => {
+    const [dashboard] = fixturesOf(compiler, 'Dashboard');
+    expect(dashboard).toMatchObject({
+      fragment: 'dashboard_Dashboard_dashboard_todo',
+      code: "mockLive(dashboard, { todo: mock<Todo>({ text: 'text', done: false }), me: mock<User>({ name: 'name' }) })",
+      readers: [{ component: 'Greeting', file: join(live, 'src', 'dashboard.tsx') }, { component: 'Done', file: join(live, 'src', 'dashboard.tsx') }],
+    });
+    // A member a function reads nothing of is a mock all the same: mockLive() takes all of what the definition returns.
+    expect(fixturesOf(compiler, 'Greeting').map((fixture) => fixture.code)).toEqual(["mockLive(dashboard, { me: mock<User>({ name: 'name' }), todo: mock<Todo>({}) })"]);
   });
 });
 
