@@ -5,11 +5,12 @@
  * or every import path to it from a server module passes through one that does. The roots
  * are the files the framework runs: in a Next.js project, its route files by their place
  * (see `next.ts`), whoever else imports them; elsewhere, the modules nothing in the project
- * imports (a route, which the framework imports), except test files. `entries` in the
+ * imports (a route, which the framework imports), except tests (the config's `tests`). `entries` in the
  * config adds more either way.
  */
 import { matchesGlob, relative } from 'node:path';
 import type { Entry, Edit, FnNode } from './analyze.ts';
+import { isTestModule } from './config.ts';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import type { Fix, TextEdit } from './diagnostics.ts';
@@ -21,7 +22,7 @@ export interface ServerHost {
   readonly checker: Sync.Checker;
   readonly facts: TypeFacts;
   readonly generatedPath: string;
-  readonly config: { readonly root: string; readonly next: NextRoutes | undefined; readonly serverEntries: readonly string[] };
+  readonly config: { readonly root: string; readonly next: NextRoutes | undefined; readonly serverEntries: readonly string[]; readonly tests: readonly string[] };
   sourceFiles(): string[];
   sourceFileOf(file: string): Ast.SourceFile | undefined;
   entryFor(fn: FnNode): Entry | undefined;
@@ -29,9 +30,6 @@ export interface ServerHost {
 
 /** The hooks of the generated module: none of them can run in a server component. */
 const HOOKS = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, USE_ACTION]);
-
-/** Files that only tests import or run: never a server component's root, and their imports make nothing imported. */
-const TEST_FILE = /(^|\/)(__tests__|__mocks__)\/|\.(test|spec|stories)\.[cm]?[jt]sx?$/;
 
 /**
  * Why the framework runs a root on the server: a Next.js route file of a kind, a file the
@@ -243,10 +241,12 @@ export class ServerGraph {
         if (kind) roots.set(file, kind);
       }
     } else {
-      // Imports from tests do not count: a test importing a route does not make it anything else.
+      // Imports from tests (the config's `tests`) do not count: a test importing a route does
+      // not make it anything else, and a test is never a root.
+      const test = (file: string) => isTestModule(config, file);
       const imported = new Set<string>();
-      for (const [file, info] of modules) if (!TEST_FILE.test(file)) for (const target of info.imports) imported.add(target.file);
-      for (const file of modules.keys()) if (!imported.has(file) && !TEST_FILE.test(file)) roots.set(file, 'unimported');
+      for (const [file, info] of modules) if (!test(file)) for (const target of info.imports) imported.add(target.file);
+      for (const file of modules.keys()) if (!imported.has(file) && !test(file)) roots.set(file, 'unimported');
     }
     if (config.serverEntries.length) {
       for (const file of modules.keys()) {

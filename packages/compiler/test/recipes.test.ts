@@ -58,6 +58,8 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1148/read-where-followed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'NOGQL1148/hand-on-needed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'NOGQL1149/second-definition': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'NOGQL1320/query-in-test': 'a test module and an app module: test/test-modules.test.ts applies it to a test that reads what the app does not fetch',
+  'NOGQL1320/read-in-app': 'a test module and an app module: test/test-modules.test.ts applies it to the app module of a test that reads what the app does not fetch',
   'NOGQL1171/name-key-field': 'a nogql.config.ts error, thrown when the compiler starts: compiler.test.ts',
   'NOGQL1185/await-in-server': 'a server component: needs the rsc fixture (server.test.ts)',
   'NOGQL1185/use-client': 'a server component: needs the rsc fixture (server.test.ts)',

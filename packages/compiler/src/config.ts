@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
 import type { Fix, TextEdit } from './diagnostics.ts';
@@ -89,7 +89,26 @@ export interface NogqlConfig {
    * writes nothing.
    */
   graphcache?: boolean | 'schema';
+  /**
+   * Which modules are tests (globs, relative to the root). A test reads what the app fetches
+   * and nothing more: a read of the app's data in a test adds no field to the app's operation
+   * (a field the app does not fetch is NOGQL1320), and an operation only tests start is left
+   * out of the persisted manifest and of `graphql.cache.ts`. Default: `TEST_GLOBS`; `[]`: no
+   * module is a test (every read adds to its operation, as before).
+   */
+  tests?: string[];
 }
+
+/** The modules that are tests when the config's `tests` does not say: test and spec files, test folders, stories. */
+export const TEST_GLOBS: readonly string[] = [
+  '**/*.{test,spec}.*',
+  '**/__tests__/**',
+  '**/__mocks__/**',
+  '**/test/**',
+  '**/tests/**',
+  '**/e2e/**',
+  '**/*.stories.*',
+];
 
 export interface ResolvedConfig {
   root: string;
@@ -112,6 +131,8 @@ export interface ResolvedConfig {
   refetch: Readonly<Record<string, string>>;
   /** Undefined: when the project's package depends on Graphcache. */
   graphcache: boolean | 'schema' | undefined;
+  /** Globs (relative to the root) of the modules that are tests (see `NogqlConfig.tests`). */
+  tests: readonly string[];
   /** The file loadConfig read the config from. */
   configFile?: string | undefined;
 }
@@ -177,7 +198,19 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     next: config.serverComponents && (next || isNextProject(root)) ? nextRoutes(root, next) : undefined,
     refetch: config.refetch ?? {},
     graphcache: config.graphcache,
+    tests: config.tests ?? TEST_GLOBS,
   };
+}
+
+/**
+ * Whether a module is a test, by the config's `tests` globs: the one definition the compiler,
+ * the server graph and the manifest ask. A file outside the root is not.
+ */
+export function isTestModule(config: Pick<ResolvedConfig, 'root' | 'tests'>, file: string): boolean {
+  if (!config.tests.length) return false;
+  const path = relative(config.root, file).split(sep).join('/');
+  if (!path || path.startsWith('../') || isAbsolute(path)) return false;
+  return config.tests.some((glob) => matchesGlob(path, glob));
 }
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];

@@ -22929,6 +22929,12 @@ export class ModuleAnalysis {
    * The innermost read of schema data around an offset of this module. A position in
    * the argument list of a called read (`avatar({ size: 48 })`) means that read.
    */
+  /** The reads that landed in a root of this module, for checks across modules (see test-reads.ts). */
+  readsOf(root: RootIR): ReadProvenance[] {
+    this.run();
+    return [...this.provenance.values()].filter((entry) => entry.lands.some((land) => land.root === root));
+  }
+
   readAt(offset: number): ReadProvenance | undefined {
     let best: ReadProvenance | undefined;
     const size = (entry: ReadProvenance) => (entry.callEnd ?? entry.end) - entry.start;
