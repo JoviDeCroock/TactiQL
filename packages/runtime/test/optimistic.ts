@@ -1800,6 +1800,40 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       });
     }
 
+    it('leaves out of the list a row whose field holds query data without what the query selects on its member, without throwing', async () => {
+      const server = createServer();
+      server.todos = [
+        { id: 't1', text: 'one', done: false, related: null },
+        { id: 't2', text: 'two', done: false, related: { __typename: 'User', id: 'u9', name: 'Bob' } },
+      ];
+      const answer = gate();
+      server.hold = ({ operation }) => (operation === 'AddRelatedMutation' ? answer.promise : undefined);
+      // Another query's User, selected with its id only: the development guard throws on its name.
+      const holderQuery = query('HolderQuery', 'query HolderQuery { todo(id: "t2") { __typename id related { __typename ... on User { id } ... on Team { id } } } }');
+      let held: unknown;
+      function Holder() {
+        held = (startQuery(holderQuery) as unknown as { todo: { related: unknown } }).todo.related;
+        return h('p', null, ' held');
+      }
+      const limit = 1;
+      start(server.client(), h(Related, { key: 'related', limit }), h(Holder, { key: 'holder' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('list: t1:-[] held'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
+        insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
+        refetch: false,
+      });
+      try {
+        await sleep(30);
+        expect(text()).toBe('list: t1:-[] held');
+      } finally {
+        answer.release();
+        await done;
+        warn.mockRestore();
+      }
+      await until(() => expect(text()).toBe('list: t6:-[] held'));
+    });
+
     it('leaves out of the list a row whose member lacks a field the query selects on it', async () => {
       const server = createServer();
       server.todos = [];
