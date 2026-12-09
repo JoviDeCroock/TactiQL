@@ -48,6 +48,7 @@ import {
   resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
+  type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
 } from '@nogql/compiler';
@@ -850,6 +851,7 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
           // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
           const: constFixture(screen.code),
           ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
+          ...(screen.clients ? { clients: screen.clients.map((client) => ({ ...client, file: context.display(client.file), declaredIn: context.display(client.declaredIn) })) } : {}),
         },
       } : {}),
       scope: questionScope(compiler),
@@ -869,11 +871,33 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
         `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
+        clientHint(context, screen.file, screen.clients ?? []) +
         `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
     );
   }
   console.log(parts.join('\n\n'));
   return 0;
+}
+
+/**
+ * For a module-level `connect(client)` the screen's operations run on (a live query, a preload:
+ * no Provider reaches them): the test sets the client's signal to the fixture client, as code;
+ * a client that is no signal is made one first; a computed one, the test cannot set.
+ */
+function clientHint(context: Context, screen: string, clients: NonNullable<ScreenFixture['clients']>): string {
+  return clients.map((client) => {
+    let path = relative(dirname(screen), client.declaredIn).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
+    if (!path.startsWith('.')) path = `./${path}`;
+    const set = `// import { ${client.client} } from '${path}';\n// ${client.client}.value = mockClient(fixture);\n`;
+    const runs = `// ${context.display(client.file)} runs on ${client.api} = connect(${client.client})`;
+    if (client.holds === 'signal') return `${runs}, a signal of the client: the test sets it\n${set}`;
+    if (client.holds === 'computed') {
+      return `${runs}, computed from other signals, which a test cannot set: the test sets what ${client.client} computes from, ` +
+        `or ${client.client} becomes a signal it sets\n`;
+    }
+    return `${runs}, made once, which no Provider reaches: hold the client in a signal ` +
+      `(in ${context.display(client.declaredIn)}: export const ${client.client} = signal(new Client({ ... }))), and the test sets it\n${set}`;
+  }).join('');
 }
 
 /** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */

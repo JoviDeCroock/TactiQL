@@ -32,6 +32,8 @@ import {
   type SelectionNode,
   type SelectionSetNode,
 } from 'graphql';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import type { Compiler } from './compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
 import { modulesNamingFunction } from './scope.ts';
@@ -465,6 +467,56 @@ export interface ScreenFixture {
   types?: string[];
   /** Other modules with a screen of this name: name the module to print one of them. */
   others?: string[];
+  /**
+   * The module-level `connect(client)` calls of the modules whose operations the screen starts
+   * (a definition run by a live query or a preload runs on that api, whatever Provider is
+   * above): the api, the client's name, the module that declares the client, and what holds
+   * it: a `signal`, which a test sets to the fixture client (`client.value = mockClient(fixture)`);
+   * a `computed`, which a test cannot set; a `value`, made once.
+   */
+  clients?: { file: string; api: string; client: string; declaredIn: string; holds: 'signal' | 'computed' | 'value' }[];
+}
+
+/** `const api = connect(client)` at the top level of a module. */
+const MODULE_CONNECT = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*connect\(\s*([A-Za-z_$][\w$]*)\s*\)/gm;
+
+/** The module a relative import names, among the project's files. */
+function importedModule(compiler: Compiler, from: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined;
+  const base = resolve(dirname(from), specifier);
+  for (const candidate of [base, ...['.ts', '.tsx', '.mts', '.js', '.jsx'].map((ext) => base + ext), ...['/index.ts', '/index.tsx'].map((ext) => base + ext)]) {
+    if (existsSync(candidate) && compiler.analyze(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/** Where a module's binding is declared: this module, or the module it imports it from (one step), with the name it has there. */
+function declarationOf(compiler: Compiler, file: string, name: string): { file: string; name: string } {
+  const text = compiler.analyze(file)?.sourceText ?? '';
+  for (const match of text.matchAll(/import\s*(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+    for (const part of match[1]!.split(',')) {
+      const [imported, local] = part.trim().split(/\s+as\s+/);
+      if ((local ?? imported)?.trim() !== name) continue;
+      const module = importedModule(compiler, file, match[2]!);
+      if (module) return { file: module, name: imported!.trim() };
+    }
+  }
+  return { file, name };
+}
+
+/** The module-level `connect(client)` calls of these modules (see `ScreenFixture.clients`). Read off their text: a hint, not a proof. */
+function moduleClients(compiler: Compiler, files: readonly string[]): NonNullable<ScreenFixture['clients']> {
+  const out: NonNullable<ScreenFixture['clients']> = [];
+  for (const file of new Set(files)) {
+    const text = compiler.analyze(file)?.sourceText ?? '';
+    for (const match of text.matchAll(MODULE_CONNECT)) {
+      const declared = declarationOf(compiler, file, match[2]!);
+      const there = compiler.analyze(declared.file)?.sourceText ?? '';
+      const made = new RegExp(`(?:const|let)\\s+${declared.name}\\b[^=\\n]*=\\s*(signal|computed)\\s*[<(]`).exec(there)?.[1];
+      out.push({ file, api: match[1]!, client: match[2]!, declaredIn: declared.file, holds: made === 'signal' || made === 'computed' ? made : 'value' });
+    }
+  }
+  return out;
 }
 
 export interface ScreenFixtureOptions extends FixtureOptions {
@@ -546,6 +598,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     for (const [field, value] of subscription) events.set(field, { kind: 'leaf', text: `async function* () { yield ${print({ ...value, list: value.list }, '    ')}; }`, list: 0 });
     top.set('subscription', { kind: 'object', fields: events, list: 0 });
   }
+  const clients = moduleClients(compiler, started.map((operation) => operation.file));
   return {
     component: name,
     file,
@@ -553,6 +606,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     operations: started.map((operation) => operation.name),
     ...(context.needs.length ? { needs: context.needs } : {}),
     ...(context.types.size ? { types: [...context.types].sort() } : {}),
+    ...(clients.length ? { clients } : {}),
   };
 }
 
