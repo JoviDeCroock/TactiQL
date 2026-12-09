@@ -437,6 +437,93 @@ export default async function ComboPage() {
   );
 }
 `,
+  // A session the API refused (401): every server fetch as the member goes through one helper, which sends the visitor to sign in.
+  'expired/page.tsx': `import { redirect } from 'next/navigation';
+import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+type MemberApi = Awaited<ReturnType<typeof getMemberApi>>;
+
+/** Every server fetch as the member: a session the API refused (401) signs in again. */
+async function asMember<T>(run: (api: MemberApi) => Promise<T>): Promise<T> {
+  try {
+    return await run(await getMemberApi(false));
+  } catch (error) {
+    if ((error as { response?: { status?: number } }).response?.status === 401) redirect('/e2e/member/anonymous');
+    throw error;
+  }
+}
+
+export default async function ExpiredPage() {
+  const viewer = await asMember((api) => api.fetch(me));
+  return <p id="member">{viewer.name}</p>;
+}
+`,
+  // A server action as the member, then revalidatePath: the page's client components show what it added.
+  'member-todos/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { allTodos } from '../../../queries';
+import { getMemberApi } from '../member/api';
+import { Todos } from './Todos';
+
+export default async function MemberTodos() {
+  const api = await getMemberApi(true);
+  void api.preload(allTodos);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <Todos />
+    </Hydrate>
+  );
+}
+`,
+  'member-todos/Todos.tsx': `'use client';
+import { useState } from 'react';
+import { startQuery } from '../../../graphql';
+import { allTodos } from '../../../queries';
+import { addKept } from './actions';
+
+export function Todos() {
+  const todos = startQuery(allTodos);
+  const [added, setAdded] = useState('');
+  return (
+    <>
+      <ul id="todos">{todos.map((todo) => <li key={todo.id}>{todo.text} by {todo.author.name}</li>)}</ul>
+      <button id="add-kept" onClick={async () => setAdded(await addKept('Kept by the member'))}>{added || 'add'}</button>
+    </>
+  );
+}
+`,
+  'member-todos/actions.ts': `'use server';
+import { revalidatePath } from 'next/cache';
+import { getMemberApi } from '../member/api';
+
+export async function addKept(text: string) {
+  const api = await getMemberApi(false);
+  const todo = await api.mutation.addTodo({ text });
+  revalidatePath('/e2e/member-todos');
+  return todo.id;
+}
+`,
+  // The visitor's api in a route handler and in generateMetadata: the same options as in a page.
+  'member-route/route.ts': `import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+export async function GET() {
+  const viewer = await (await getMemberApi(false)).fetch(me);
+  return Response.json(viewer.name);
+}
+`,
+  'member-meta/page.tsx': `import { getMemberApi } from '../member/api';
+import { me } from '../private/viewer';
+
+export async function generateMetadata() {
+  const viewer = await (await getMemberApi(false)).fetch(me);
+  return { title: \`member:\${viewer.name}\` };
+}
+
+export default function MemberMeta() {
+  return <p id="meta">meta</p>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -914,6 +1001,12 @@ function isHydrated(element: object | null): boolean {
 
 const $ = (page: BrowserPage, selector: string) => page.mainFrame.document.querySelector(selector);
 const text = (page: BrowserPage, selector: string) => $(page, selector)?.textContent ?? null;
+/** The text a visitor sees: the body's, without the scripts' (inline data a framework streams is not on screen). */
+const visibleText = (page: BrowserPage) => {
+  const body = page.mainFrame.document.body.cloneNode(true) as unknown as { querySelectorAll(selector: string): { remove(): void }[]; textContent: string | null };
+  for (const element of body.querySelectorAll('script, style, template')) element.remove();
+  return body.textContent ?? '';
+};
 const click = (page: BrowserPage, selector: string) => ($(page, selector) as unknown as { click(): void }).click();
 
 /** Edits a module of the example for one test; `restore()` puts it back. */
@@ -1245,9 +1338,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
+      'actions_addKept_addTodoMutation',
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
@@ -1362,20 +1456,50 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       browserRequests.length = 0;
       click(page, '#sign-out');
       await until(() => $(page, '#signed-out') !== null, 10_000, () => page.virtualConsolePrinter.readAsString());
-      expect(page.mainFrame.document.body.textContent).not.toContain('alice');
+      expect(visibleText(page)).not.toContain('alice');
       // Signing in as bob without a navigation: bob's client asks, once, as bob; nothing of alice comes back.
       click(page, '#sign-in');
       await until(() => text(page, '#member') === 'bob', 10_000, () => `${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(browserRequests).toEqual(['viewer_meQuery']);
       expect((await log(server)).map((entry) => [entry.operation, entry.member])).toEqual([['viewer_meQuery', 'bob']]);
-      expect(page.mainFrame.document.body.textContent).not.toContain('alice');
+      expect(visibleText(page)).not.toContain('alice');
       await page.close();
       // A navigation after that is rendered with the cookie the sign-in set: bob's, hydrated, nothing asked.
       const next = await load(server, browser, '/e2e/combo', (page) => isHydrated($(page, '#member')));
       expect(text(next.page, '#member')).toBe('bob');
       expect(next.requests.browser).toEqual([]);
       await next.page.close();
+    } finally {
+      browser.defaultContext.cookieContainer.clearCookies();
+    }
+  });
+
+  it('a session the API refuses (401): a server component\'s fetch rejects with the status, and one helper sends the visitor to sign in', async () => {
+    const expired = await fetch(`${server.url}/e2e/expired`, { headers: { cookie: 'member=expired' }, redirect: 'manual' });
+    expect(expired.status).toBe(307);
+    expect(expired.headers.get('location')).toContain('/e2e/member/anonymous');
+    const signedIn = await (await fetch(`${server.url}/e2e/expired`, { headers: { cookie: 'member=alice' } })).text();
+    expect(signedIn).toContain('<p id="member">alice</p>');
+  });
+
+  it('the visitor\'s api in a route handler and in generateMetadata: the same options as in a page', async () => {
+    expect(await (await fetch(`${server.url}/e2e/member-route`, { headers: { cookie: 'member=alice' } })).json()).toBe('alice');
+    expect(await (await fetch(`${server.url}/e2e/member-meta`, { headers: { cookie: 'member=bob' } })).text()).toContain('<title>member:bob</title>');
+  });
+
+  it('a server action adds a todo as the member and calls revalidatePath: the page\'s client components show it, without a request of their own', async () => {
+    browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'dana', originURL: new URL(server.url), path: '/' }]);
+    try {
+      const { page, requests } = await load(server, browser, '/e2e/member-todos', (page) => isHydrated($(page, '#todos')));
+      expect(requests.browser).toEqual([]);
+      browserRequests.length = 0;
+      click(page, '#add-kept');
+      await until(() => (text(page, '#todos') ?? '').includes('Kept by the member by dana'), 15_000, () => `${text(page, '#todos')} ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+      expect(browserRequests).toEqual([]);
+      const id = text(page, '#add-kept');
+      await page.close();
+      await fetch(`${server.url}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: `mutation e2e_delete { deleteTodo(id: "${id}") }` }) });
     } finally {
       browser.defaultContext.cookieContainer.clearCookies();
     }
