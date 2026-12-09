@@ -38,8 +38,13 @@ export interface Diagnostic {
   column: number;
   /** Short name of the code, from the registry. */
   title?: string | undefined;
-  /** How to fix it: the call site's own advice, or the registry's recipes. */
+  /** How to fix it: the call site's own advice, or the chosen recipe. */
   help?: string | undefined;
+  /**
+   * The id of the registry's recipe for this cause (`nogql explain <code>` lists them all):
+   * the place that reports a code with several causes names the one that fixes it.
+   */
+  recipe?: string | undefined;
   related?: RelatedLocation[] | undefined;
   /** Only where the fix is unambiguous. */
   fix?: Fix | undefined;
@@ -51,7 +56,6 @@ export const codes = {
   argsNotLiteral: 'NOGQL1003',
   notHoistable: 'NOGQL1004',
   dynamicInFragment: 'NOGQL1005',
-  anonymousFragment: 'NOGQL1006',
   slotNotTraceable: 'NOGQL1007',
   typeCondition: 'NOGQL1008',
   notKnownWhenSent: 'NOGQL1009',
@@ -141,32 +145,72 @@ export const codes = {
 } as const;
 
 export interface Recipe {
+  /** Stable within its code: what a diagnostic's `recipe` names, so tools can tell causes apart. */
+  readonly id: string;
+  /** The situation it is for, in one line; `nogql explain` lists it. Needed where a code has several recipes. */
+  readonly when?: string;
   /** What the change does, in a few words. */
-  title: string;
-  before: string;
-  after: string;
+  readonly title: string;
+  readonly before: string;
+  readonly after: string;
   /**
-   * Which of the code's causes it fixes, where a code has several: a diagnostic of that
-   * cause shows only its recipes (see `helpFor`), `nogql explain` shows them all.
+   * For the test that compiles every recipe (recipes.test.ts): the module around
+   * `before` and `after`, which stand where it says `{{recipe}}`. The test adds the
+   * imports of the generated module. Without it, the program is the module.
    */
-  cause?: string;
+  readonly setup?: string;
+  /** For that test: `Type.field`s the documents of `after` select, so it still does what `before` meant. */
+  readonly reads?: readonly string[];
 }
 
 export interface CodeInfo {
-  title: string;
+  readonly title: string;
+  /** What to do whatever the cause, in a few words: the agent guide's table row. */
+  readonly rule: string;
   /** Why nogql needs this, in one paragraph. */
-  explanation: string;
-  recipes: Recipe[];
+  readonly explanation: string;
+  readonly recipes: readonly Recipe[];
 }
 
 /**
- * What every code means and how to fix it. Kept apart from `codes` so that call sites
- * only ever pass a code; a code without an entry still works, with just its message.
+ * Setups for recipes (see `Recipe.setup`): a page that starts a query and renders the
+ * component a recipe is about, so the test sees what the component's fragment selects.
+ */
+const page = (component: string, prop: string, read: string) =>
+  `\nexport function Page() {\n  const ${prop} = startQuery().${read};\n  return ${prop} && <${component} ${prop}={${prop}} />;\n}`;
+/** `Item({ todo })`, rendered with a todo of a query. */
+const onTodo = (body: string) => `function Item({ todo }: { todo: Todo }) {\n  ${body}\n}` + page('Item', 'todo', "todo({ id: '1' })");
+/** `Avatar({ user })`, rendered with the viewer. */
+const onUser = (body: string) => `function Avatar({ user }: { user: User }) {\n  ${body}\n}` + page('Avatar', 'user', 'viewer');
+/** A component that starts a query: `{{recipe}}` is its body. */
+/** `Avatar({ user, size })`, which reads `user.avatar({ size })`: `size` is a fragment argument. */
+const AVATAR = "function Avatar({ user, size }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size: size! }) ?? ''} />;\n}\n";
+/** `Row({ todo, onSelect })`, which calls `onSelect` with its todo. */
+const ROW = 'function Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <li onClick={() => onSelect(todo)}>{todo.text}</li>;\n}\n';
+/** A component that renders `{{recipe}}` with a todo of a query; `todo &&` is written by the recipe. */
+const withTodo = (setup = '') => `${setup}export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}`;
+/** `Row0` to `Row8`, each passing `onSelect` on to the next (`Row4`: the recipe), and `Row9`, which calls it. */
+const hops = Array.from({ length: 9 }, (_, i) => i === 4 ? '{{recipe}}\n' :
+  `function Row${i}({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <Row${i + 1} todo={todo} onSelect={onSelect} />;\n}\n`).join('') +
+  ROW.replace('function Row(', 'function Row9(');
+/** `Feed({ user })`, whose body is `{{recipe}}`, rendered with the viewer: a list read with its parent. */
+const FEED = 'export function Feed({ user }: { user: User }) {\n  {{recipe}}\n  return <p>{feed.pages.length}</p>;\n}\n' +
+  'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} />;\n}';
+/** The next page parameter of a connection page: its end cursor, while there is one. */
+const NEXT = '(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)';
+/** A component that renders `{{recipe}}` with the viewer. */
+const withViewer = (setup = '') => `${AVATAR}${setup}export function Page() {\n  const user = startQuery().viewer;\n  return user && {{recipe}};\n}`;
+
+/**
+ * What every code means and how to fix it, a recipe per cause. Kept apart from `codes`
+ * so that call sites only ever pass a code (and, for a code with several causes, the id
+ * of the recipe for theirs); a code without an entry still works, with just its message.
  * The agent guide and `nogql explain` are generated from this.
  */
-export const registry: Readonly<Record<string, CodeInfo>> = {
+const entries = {
   NOGQL1001: {
     title: 'Read cannot be traced to a query',
+    rule: 'Read data from startQuery() or a parameter, through code the compiler follows',
     explanation:
       'Every field you read must be added to some query, so the compiler follows each value back to where it came from: ' +
       'a startQuery() call, a mutation or subscription result, or a parameter of the function the read is in (which makes ' +
@@ -174,19 +218,93 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'see into, a module-level variable or a cast, would be read without being fetched and be undefined at runtime.',
     recipes: [
       {
+        id: 'pass-as-parameter',
+        when: 'The data comes from code the compiler does not see into, or from anywhere but a query or a parameter',
         title: 'Receive the data as a parameter instead of loading it some other way',
-        before: 'function Title() {\n  const todo = loadTodo();\n  return todo.text;\n}',
-        after: 'function Title({ todo }: { todo: Todo }) {\n  return todo.text;\n}',
+        before: 'function Title() {\n  const todo = loadTodo();\n  return <h1>{todo.text}</h1>;\n}',
+        after: 'function Title({ todo }: { todo: Todo }) {\n  return <h1>{todo.text}</h1>;\n}',
+        setup: 'declare function loadTodo(): Todo;\n{{recipe}}' + page('Title', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text'],
       },
       {
-        title: 'Read from the query in the component that starts it',
-        before: 'const todos = getTodosSomehow();\nreturn todos.length;',
-        after: 'const query = startQuery();\nconst todos = query.todos({ limit: 10 });\nreturn todos.length;',
+        id: 'pass-by-itself',
+        when: 'The compiler followed the value to data of a type it cannot be, with nothing in the code saying it is',
+        title: 'Pass each value on by itself, as a property of its own',
+        before: 'const [todo, author] = pairOf(first, viewer);\nreturn <p>{author.name}</p>;',
+        after: 'const { todo, author } = { todo: first, author: viewer };\nreturn <p>{author.name}</p>;',
+      },
+      {
+        id: 'keep-the-id',
+        when: 'State, a ref or a store keeps an object across renders',
+        title: 'Keep the id, and look the object up in the current data',
+        before: 'const [selected, select] = useState(todos[0]);\nreturn <p>{selected?.text}</p>;',
+        after: 'const [selectedId, select] = useState(todos[0]?.id);\nconst selected = todos.find((todo) => todo.id === selectedId);\nreturn <p>{selected?.text}</p>;',
+        setup: 'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'drop-the-cast',
+        when: 'A cast, or a round trip through unknown, hides where the value comes from',
+        title: 'Use the value itself, typed with the generated types',
+        before: 'const todos = startQuery().todos({ limit: 3 }) as unknown as { text: string }[];',
+        after: 'const todos = startQuery().todos({ limit: 3 });',
+        setup: 'export function List() {\n  {{recipe}}\n  return todos.map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'return-what-it-is-given',
+        when: 'A function of the project returns data it does not get from its parameters or its own query',
+        title: 'Return the data the function is given, or reads from its own query',
+        before: 'function latest(todos: readonly Todo[]) {\n  return saved ?? todos[0];\n}',
+        after: 'function latest(todos: readonly Todo[]) {\n  return todos.find((todo) => todo.id === savedId) ?? todos[0];\n}',
+        setup: 'declare const saved: Todo | undefined;\ndeclare const savedId: string;\n{{recipe}}\n' +
+          'export function Latest() {\n  return <p>{latest(startQuery().todos({ limit: 3 }))?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'fill-where-read',
+        when: 'A list, map or set is handed to code that fills it where the compiler does not follow',
+        title: 'Fill it where it is read, with what is put in',
+        before: 'groups.forEach(addPinned);',
+        after: "const pinned = startQuery().todo({ id: '3' })!;\ngroups.forEach((list) => list.push(pinned));",
+        setup: "function addPinned(list: Todo[]) {\n  list.push(startQuery().todo({ id: '3' })!);\n}\n" +
+          "export function List() {\n  const groups = new Map<string, Todo[]>([['pinned', []]]);\n  {{recipe}}\n  return [...groups.values()].flat().map((todo) => <li>{todo.text}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'local-list',
+        when: 'A list is kept in a class field or at module level, and filled elsewhere',
+        title: 'Make the list in the function that reads it',
+        before: 'for (const todo of startQuery().todos({ limit: 3 })) store.add(todo);\nreturn store.list.map((todo) => <li>{todo.text}</li>);',
+        after: 'const list: Todo[] = [];\nfor (const todo of startQuery().todos({ limit: 3 })) list.push(todo);\nreturn list.map((todo) => <li>{todo.text}</li>);',
+        setup: 'class Store {\n  list: Todo[] = [];\n  add(todo: Todo) {\n    this.list.push(todo);\n  }\n}\nconst store = new Store();\nexport function List() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'use-followed-code',
+        when: 'Data goes through a function the compiler does not see into (a library\'s), and is read from what it returns',
+        title: 'Transform the data with code the compiler follows, or hand the function plain values',
+        before: "const sorted = sortBy(todos, 'text');",
+        after: 'const sorted = todos.toSorted((a, b) => a.text.localeCompare(b.text));',
+        setup: 'declare function sortBy(todos: readonly Todo[], key: string): Todo[];\n' +
+          'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return sorted.map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'read-by-name',
+        when: 'A computed key does not name the property the compiler should follow',
+        title: 'Read the property by name, or type the key as the names it can be',
+        before: 'const people = todo as unknown as Record<string, User | null>;\nconst person = people[role];',
+        after: "const person = role === 'author' ? todo.author : null;",
+        setup: "export function Page({ role }: { role: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n" +
+          '  {{recipe}}\n  return <li>{person?.name}</li>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1002: {
     title: 'Field with arguments read without calling it',
+    rule: 'Call fields that take arguments',
     explanation:
       'Fields with arguments are methods in the generated types, because the arguments are part of what is fetched. The ' +
       'compiler aliases each call by its arguments, so the same field can be read with different arguments in one query. ' +
@@ -194,33 +312,89 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'one that can be null is only a method: call it with no arguments, `todo.note()`.',
     recipes: [
       {
-        title: 'Call the field, with its arguments or none',
+        id: 'pass-arguments',
+        when: 'The field has an argument it requires',
+        title: 'Call the field with its arguments',
         before: 'user.avatar',
         after: 'user.avatar({ size: 64 })',
+        setup: onUser('return <img src={{{recipe}}} />;'),
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'call-with-none',
+        when: 'Its arguments are all optional, but it can be null',
+        title: 'Call it with no arguments',
+        before: 'todo.note',
+        after: 'todo.note()',
+        setup: onTodo('return <p>{{{recipe}}}</p>;'),
+        reads: ['Todo.note'],
       },
     ],
   },
   NOGQL1003: {
     title: 'Arguments are not an object literal',
+    rule: 'Pass arguments as an object literal the compiler can read',
     explanation:
       'The compiler writes each argument into the document, so it has to see them one by one. A value whose type has only ' +
       'the field\'s arguments as properties, the required ones not optional, is read member by member (`query.todo(args)` ' +
       'with `args: { id: string }`), also spread into a literal or picked with `?:` or `??`; any other value hides which arguments are passed.',
     recipes: [
       {
-        title: 'Write the arguments as an object literal, or type the value with only the field\'s arguments',
-        before: 'const args: Record<string, unknown> = { limit: 10 };\nquery.todos(args);',
-        after: 'query.todos({ limit: 10 });',
+        id: 'write-out',
+        when: 'The arguments are a value whose type has more than the field\'s arguments, or is too loose to tell them',
+        title: 'Write the arguments out, each read from the value',
+        before: "const args = { limit: size, label: 'Todos' };\nconst todos = startQuery().todos(args);",
+        after: "const args = { limit: size, label: 'Todos' };\nconst todos = startQuery().todos({ limit: args.limit });",
+        setup: 'export function List({ size }: { size: number }) {\n  {{recipe}}\n  return todos.map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
       },
       {
-        title: 'Keep what a call returns in a const before the query starts, and pass that',
-        before: 'const q = startQuery();\nq.todos(make(paging));',
-        after: 'const args = make(paging);\nconst q = startQuery();\nq.todos(args);',
+        id: 'keep-call-result',
+        when: 'The arguments are what a call returns',
+        title: 'Keep what the call returns in a const before the query starts, and pass that',
+        before: 'const todos = startQuery().todos(make(paging));',
+        after: 'const args = make(paging);\nconst todos = startQuery().todos(args);',
+        setup: 'const make = (paging: { size: number }) => ({ limit: paging.size + 1 });\n' +
+          'export function List({ paging }: { paging: { size: number } }) {\n  {{recipe}}\n  return todos.map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
+      },
+      {
+        id: 'definition-argument',
+        when: 'The arguments are what a call returns, in a definition (defineQuery)',
+        title: 'Take them as the definition\'s argument, and compute them where the definition is run',
+        before: 'const todosQuery = defineQuery((query, paging: { size: number }) => query.todos(make(paging)));\n' +
+          'export function List({ paging }: { paging: { size: number } }) {\n  return startQuery(todosQuery, paging).map((todo) => <li>{todo.text}</li>);\n}',
+        after: 'const todosQuery = defineQuery((query, args: { limit: number }) => query.todos(args));\n' +
+          'export function List({ paging }: { paging: { size: number } }) {\n  return startQuery(todosQuery, make(paging)).map((todo) => <li>{todo.text}</li>);\n}',
+        setup: 'const make = (paging: { size: number }) => ({ limit: paging.size + 1 });\n{{recipe}}',
+        reads: ['Query.todos', 'Todo.text'],
+      },
+      {
+        id: 'compute-in-caller',
+        when: 'In a function whose data its callers pass, an argument is written by several members, the later ones spreads that may or may not hold it',
+        title: 'Compute the argument where the function is called, and pass it as a parameter',
+        before: 'function comments(todo: Todo, p: { more?: More }) {\n  return todo.comments({ first: 1, ...p.more }).map((comment) => comment.id);\n}\n' +
+          'export function Fragment(p: { more?: More }) {\n  return startQuery().todos({ limit: 1 }).map((todo) => comments(todo, p));\n}',
+        after: 'function comments(todo: Todo, first: number | null | undefined) {\n  return todo.comments({ first }).map((comment) => comment.id);\n}\n' +
+          'export function Fragment(p: { more?: More }) {\n  const first = typeof p.more === \'object\' && p.more !== null && \'first\' in p.more ? p.more.first : 1;\n' +
+          '  return startQuery().todos({ limit: 1 }).map((todo) => comments(todo, first));\n}',
+        setup: 'type More = { first?: number | null };\n{{recipe}}',
+        reads: ['Todo.comments'],
+      },
+      {
+        id: 'name-value',
+        when: 'An argument is written as a method, an accessor or a computed name',
+        title: 'Write it as name: value',
+        before: 'startQuery().todos({ get limit() { return size; } })',
+        after: 'startQuery().todos({ limit: size })',
+        setup: 'export function List({ size }: { size: number }) {\n  return {{recipe}}.map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
       },
     ],
   },
   NOGQL1004: {
     title: 'Argument is not known when the query starts',
+    rule: 'Compute arguments before the query starts, without calls or query data',
     explanation:
       'Arguments that are not literals become variables of the query, and their expressions move into the startQuery() ' +
       'call. They have to be computable at that point: from values declared before startQuery() runs, without calling ' +
@@ -231,57 +405,151 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'condition, which every query computes where it starts; a write in an event handler or an effect runs after rendering.',
     recipes: [
       {
+        id: 'compute-before-call',
+        when: 'An argument calls a function',
+        title: 'Compute the value before the query starts, and pass the result',
+        before: 'return startQuery().todos({ limit: Math.max(size, 1) });',
+        after: 'const limit = Math.max(size, 1);\nreturn startQuery().todos({ limit });',
+        setup: 'function Todos({ size }: { size: number }) {\n  {{recipe}}\n}\n' +
+          'export function List({ size }: { size: number }) {\n  return Todos({ size }).map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
+      },
+      {
+        id: 'declare-before',
+        when: 'An argument reads a const declared after the query starts',
+        title: 'Declare it before the query starts',
+        before: 'const query = startQuery();\nconst limit = size + 1;',
+        after: 'const limit = size + 1;\nconst query = startQuery();',
+        setup: 'export function List({ size }: { size: number }) {\n  {{recipe}}\n  return query.todos({ limit }).map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
+      },
+      {
+        id: 'compute-final-value',
+        when: 'Code changes what an argument reads after the query starts',
         title: 'Compute the final value before the query starts, or change a copy',
-        before: 'const query = startQuery();\nfilter.limit++;\nquery.todos({ limit: filter.limit });',
-        after: 'const limit = filter.limit + 1;\nconst query = startQuery();\nquery.todos({ limit });',
+        before: 'const query = startQuery();\nfilter.limit++;\nreturn query.todos({ limit: filter.limit });',
+        after: 'const limit = filter.limit + 1;\nconst query = startQuery();\nreturn query.todos({ limit });',
+        setup: 'function Todos({ filter }: { filter: { limit: number } }) {\n  {{recipe}}\n}\n' +
+          'export function List({ filter }: { filter: { limit: number } }) {\n  return Todos({ filter }).map((todo) => <li>{todo.text}</li>);\n}',
+        reads: ['Query.todos', 'Todo.text'],
       },
       {
-        title: 'Compute the value before the query starts, from props or state',
-        before: 'const query = startQuery();\nconst limit = Math.random();\nquery.todos({ limit });',
-        after: 'function List({ limit }: { limit: number }) {\n  const query = startQuery();\n  return query.todos({ limit });\n}',
+        id: 'second-query',
+        when: 'An argument is computed from data of the same query',
+        title: 'Read the data it depends on, and pass the value to a child that starts its own query',
+        before: 'const query = startQuery();\nconst limit = query.viewer?.todos.length ?? 0;\nreturn query.todos({ limit }).map((todo) => <li>{todo.text}</li>);',
+        after: 'const query = startQuery();\nreturn <Todos limit={query.viewer?.todos.length ?? 0} />;',
+        setup: 'function Todos({ limit }: { limit: number }) {\n  return startQuery().todos({ limit }).map((todo) => <li>{todo.text}</li>);\n}\n' +
+          'export function List() {\n  {{recipe}}\n}',
+        reads: ['Query.todos', 'Todo.text', 'User.todos'],
       },
       {
-        title: 'Read data that depends on other data in a second component with its own query',
-        before: 'const user = query.viewer;\nquery.todos({ author: user.id });',
-        after: '<TodosBy author={query.viewer.id} />\n// TodosBy calls startQuery() and reads query.todos({ author })',
+        id: 'declare-before-pages',
+        when: 'An argument of a page is computed in the page function',
+        title: 'Compute it before startPages(), and use it in the page function',
+        before: 'const feed = startPages((query, after: string | null = null) => {\n  const first = size * 2;\n  return query.todoPages({ first, after });\n}, (page) => page.pageInfo.endCursor);',
+        after: 'const first = size * 2;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first, after }), (page) => page.pageInfo.endCursor);',
+        setup: 'export function List({ size }: { size: number }) {\n  {{recipe}}\n  return feed.pages.map((page) => page.edges.map((edge) => <li>{edge.node.text}</li>));\n}',
+        reads: ['Query.todoPages', 'Todo.text'],
+      },
+      {
+        id: 'read-into-const',
+        when: 'An argument of api.query() reads what the call does not copy (this, a value the function uses whole)',
+        title: 'Read the value into a const before api.query(), and pass that',
+        before: 'return api.query((query) => query.todos({ limit: filter.limit }).filter((todo) => matches(todo.text, filter)));',
+        after: 'const limit = filter.limit;\nreturn api.query((query) => query.todos({ limit }).filter((todo) => matches(todo.text, filter)));',
+        setup: "import type { Client } from '@nogql/runtime/react';\ndeclare function matches(text: string, filter: { limit: number; text: string }): boolean;\n" +
+          'export function load(client: Client, filter: { limit: number; text: string }) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Query.todos', 'Todo.text'],
       },
     ],
   },
   NOGQL1005: {
     title: 'Value in a fragment is not a fragment argument',
+    rule: 'Use literals, props, or values every query computes',
     explanation:
       'A function that receives schema data is a fragment. Values it uses in field arguments become fragment arguments: ' +
       'they must be literals, the function\'s own parameters (props), with literal defaults if any, or operators over those ' +
       '(n * 2, big ? 64 : 32) that run none of the program\'s code, so that whoever spreads the fragment can compute them when the query starts.',
     recipes: [
       {
+        id: 'take-as-prop',
+        when: 'A field argument is a local or a call of the component',
         title: 'Take the value as a prop',
-        before: 'function Comments({ todo }: { todo: Todo }) {\n  const first = pageSize();\n  return todo.comments({ first });\n}',
-        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first });\n}',
+        before: 'function Comments({ todo }: { todo: Todo }) {\n  const first = pageSize();\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        setup: 'declare function pageSize(): number;\n{{recipe}}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={2} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
       },
       {
+        id: 'literal-default',
+        when: 'The prop\'s default is not a literal (or not one of the argument\'s type)',
         title: 'Give the prop a literal default',
-        before: 'function Comments({ todo, first = PAGE * 2 }: Props)',
-        after: 'function Comments({ todo, first = 10 }: Props)',
+        before: 'function Comments({ todo, first = PAGE * 2 }: { todo: Todo; first?: number }) {',
+        after: 'function Comments({ todo, first = 10 }: { todo: Todo; first?: number }) {',
+        setup: "const PAGE = 5;\n{{recipe}}\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n" +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
       },
-    ],
-  },
-  NOGQL1006: {
-    title: 'Fragment function has no name',
-    explanation:
-      'Fragments are named after the module, the function and the parameter (Module_function_param), so documents stay ' +
-      'stable and readable. An anonymous function has no name to use. (Today the reads in such a function are ' +
-      'reported as NOGQL1001: name the function to make its parameter a fragment.)',
-    recipes: [
       {
-        title: 'Name the function',
-        before: 'export default ({ todo }: { todo: Todo }) => <li>{todo.text}</li>;',
-        after: 'export default function TodoItem({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}',
+        id: 'compute-in-parent',
+        when: 'The argument is computed from props with a call, or from a prop holding an object',
+        title: 'Compute the value in the parent, and pass the result as a prop',
+        before: 'function Comments({ todo, sizes }: { todo: Todo; sizes: { first: number } }) {\n' +
+          '  return todo.comments({ first: Math.max(sizes.first, 1) }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} sizes={sizes} />;\n}",
+        after: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n' +
+          '  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page({ sizes }: { sizes: { first: number } }) {\n  const first = Math.max(sizes.first, 1);\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={first} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'unchanged-parameter',
+        when: 'The component assigns to the prop the argument reads',
+        title: 'Read the prop without changing it, and write the change in the argument',
+        before: 'first = first + 1;\nreturn todo.comments({ first }).map((comment) => <p>{comment.body}</p>);',
+        after: 'return todo.comments({ first: first + 1 }).map((comment) => <p>{comment.body}</p>);',
+        setup: 'function Comments({ todo, first }: { todo: Todo; first: number }) {\n  {{recipe}}\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Comments todo={todo} first={2} />;\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'move-into-hook',
+        when: 'The data comes from a hook that starts the query',
+        title: 'Read the field in the hook, with the value as its parameter',
+        before: "function useTodo() {\n  return startQuery().todo({ id: '1' });\n}\nexport function Comments({ first }: { first: number }) {\n  return useTodo()?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}",
+        after: "function useComments(first: number) {\n  return startQuery().todo({ id: '1' })?.comments({ first });\n}\nexport function Comments({ first }: { first: number }) {\n  return useComments(first)?.map((comment) => <p>{comment.body}</p>);\n}",
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'definition-argument',
+        when: 'The data comes from a definition (defineQuery)',
+        title: 'Make the value part of the definition\'s argument, and read the field there',
+        before: 'const todoQuery = defineQuery((query, id: string) => query.todo({ id }));\n' +
+          'export function Comments({ id, first }: { id: string; first: number }) {\n  return startQuery(todoQuery, id)?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}',
+        after: 'const commentsQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n' +
+          'export function Comments({ id, first }: { id: string; first: number }) {\n  return startQuery(commentsQuery, { id, first })?.map((comment) => <p>{comment.body}</p>);\n}',
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      {
+        id: 'into-context-value',
+        when: 'The data comes from a context, which every provider\'s query reads',
+        title: 'Read the field where the provided data comes from, and provide the result',
+        before: 'const TodoContext = createContext<Todo | null>(null);\nfunction Comments({ first }: { first: number }) {\n' +
+          '  return useContext(TodoContext)?.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <TodoContext value={todo}><Comments first={2} /></TodoContext>;\n}",
+        after: 'const CommentsContext = createContext<readonly Comment[]>([]);\nfunction Comments() {\n' +
+          '  return useContext(CommentsContext).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <CommentsContext value={todo?.comments({ first: 2 }) ?? []}><Comments /></CommentsContext>;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}",
+        reads: ['Todo.comments', 'Comment.body'],
       },
     ],
   },
   NOGQL1007: {
     title: 'Cannot see what is passed to a fragment prop, or what reads it',
+    rule: 'Hand data to code the compiler sees, or type it',
     explanation:
       'When a function takes schema data inside an object parameter, callers spread its fragment where they build that ' +
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
@@ -292,86 +560,184 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'parameter typed with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
       {
-        title: 'Call a callback where it is passed in, instead of keeping it to call later',
-        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)} />;',
-        after: 'return <li onClick={() => onSelect(todo)} />;',
+        id: 'type-with-fields',
+        when: 'Data goes to a function the compiler cannot pick out (a declared function, a function-typed value from a map or a variable)',
+        title: 'Type the parameter with only the fields it reads',
+        before: 'declare function save(todo: Todo): void;',
+        after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
+        setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
       },
       {
-        title: 'Pass an object literal at the call',
-        before: 'const props = { todo };\nrenderItem(props);',
-        after: 'renderItem({ todo });',
+        id: 'pass-data-itself',
+        when: 'A copy of schema data passed where a function takes the whole parameter also holds other schema data',
+        title: 'Pass the data itself, and what was written over it as a parameter of its own',
+        before: 'function authorName(t: Todo) {\n  return t.author?.name;\n}\n' +
+          'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName({ ...first!, author: second!.author });\n}',
+        after: 'function authorName(t: Todo, author: User | null = t.author) {\n  return author?.name;\n}\n' +
+          'export function Other() {\n  const [first, second] = startQuery().todos({ limit: 2 });\n  return authorName(first!, second!.author);\n}',
+        setup: '{{recipe}}',
+        reads: ['User.name'],
       },
       {
-        title: 'Pass only the values code out of sight needs',
-        before: 'declare function save(todo: Todo): void;\nsave(todo);',
-        after: 'declare function save(todo: { id: string; text: string }): void;\nsave({ id: todo.id, text: todo.text });',
+        id: 'call-where-passed',
+        when: 'A callback prop is kept in a ref (or a variable) and called later',
+        title: 'Call the callback where it is passed in, instead of a copy kept for later',
+        before: 'const ref = useRef(onSelect);\nreturn <li onClick={() => ref.current(todo)}>{todo.text}</li>;',
+        after: 'return <li onClick={() => onSelect(todo)}>{todo.text}</li>;',
+        setup: 'function Row({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  {{recipe}}\n}\n' +
+          'export function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <Row todo={todo} onSelect={(picked) => console.log(picked.done)} />);\n}',
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'pass-explicitly',
+        when: 'An object the compiler cannot see into is spread into a component\'s props',
+        title: 'Pass the prop explicitly, after the spread',
+        before: '<Item {...getProps()} />',
+        after: '<Item {...getProps()} todo={todo} />',
+        setup: 'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\ndeclare function getProps(): { todo: Todo; className: string };\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'keep-the-id',
+        when: 'Data is assigned to a property of an object kept elsewhere',
+        title: 'Keep the id, and look the object up in the current data',
+        before: 'selection.todo = todo;',
+        after: 'selection.todoId = todo.id;',
+        setup: 'const selection: { todo?: Todo; todoId?: string } = {};\n' +
+          "export function Page() {\n  const todo = startQuery().todos({ limit: 3 })[0]!;\n  {{recipe}}\n  return <li>{todo.text}</li>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'render-wrapped',
+        when: 'Data is passed to what a higher-order component returns, which the compiler cannot see through',
+        title: 'Render the wrapped component where the data is passed to it',
+        before: 'const Themed = withTheme(Item);\nfunction Page() {\n  return <Themed todo={todo} />;\n}',
+        after: 'function Page() {\n  return <Theme><Item todo={todo} /></Theme>;\n}',
+        setup: 'declare function withTheme<P>(component: (props: P) => JSX.Element): (props: P & { theme?: string }) => JSX.Element;\n' +
+          'declare function Theme(props: { children: unknown }): JSX.Element;\n' +
+          'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\n' +
+          "const todo = startQuery().todo({ id: '1' })!;\n{{recipe}}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'destructure-run',
+        when: 'Data is passed to a useAction() run function the compiler cannot follow back to its call',
+        title: 'Destructure run where useAction() is called, and call it from there',
+        before: 'const chosen = pick([run]);\nreturn todo && <button onClick={() => chosen(todo)}>{todo.text}</button>;',
+        after: 'return todo && <button onClick={() => run(todo)}>{todo.text}</button>;',
+        setup: 'declare const pick: <T>(list: T[]) => T;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  const [run] = useAction(async (picked: Todo) => picked.done);\n  {{recipe}}\n}",
+        reads: ['Todo.done'],
+      },
+      {
+        id: 'narrow-with-typeof',
+        when: 'Data is passed to a type guard',
+        title: 'Narrow the value with typeof, which the compiler follows',
+        before: 'return <i>{isSession(status) && status.viewer?.name}</i>;',
+        after: "return <i>{typeof status === 'object' && status.viewer?.name}</i>;",
+        setup: "import { createContext, useContext } from 'react';\n" +
+          "type Session = { viewer: User | null };\nconst Status = createContext<Session | string>('signed out');\n" +
+          "function isSession(value: Session | string): value is Session {\n  return typeof value === 'object';\n}\n" +
+          'function Badge() {\n  const status = useContext(Status);\n  {{recipe}}\n}\n' +
+          'export function Page() {\n  const query = startQuery();\n  return <Status value={{ viewer: query.viewer }}><Badge /></Status>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1008: {
     title: 'No GraphQL type for a parameter',
+    rule: 'Type a parameter with one schema type, union or interface',
     explanation:
       'A fragment is written "on" one GraphQL type. A parameter whose TypeScript type mixes schema types that share no ' +
       'interface or union cannot become one fragment.',
     recipes: [
       {
-        title: 'Use a schema union or interface, or split the parameter',
-        before: 'function Label({ item }: { item: Todo | Comment })',
-        after: 'function Label({ item }: { item: SearchResult })\n// or two parameters: { todo?: Todo; comment?: Comment }',
+        id: 'split-parameter',
+        title: 'Split the parameter into one per schema type, or use a union or interface the schema has',
+        before: "function Label({ item }: { item: Todo | PageInfo }) {\n  return <b>{'text' in item ? item.text : item.endCursor}</b>;\n}",
+        after: 'function Label({ todo, page }: { todo?: Todo; page?: PageInfo }) {\n  return <b>{todo ? todo.text : page?.endCursor}</b>;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Label todo={todo} />;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1009: {
     title: 'Argument is not known when the mutation or subscription is sent',
+    rule: 'Compute the arguments before the call',
     explanation:
       'Fields read from the result of a mutation or subscription are part of the same request. Their arguments must be ' +
       'known when it is sent, so they cannot depend on the result itself.',
     recipes: [
       {
-        title: 'Use values from before the call',
-        before: 'const todo = await mutation.addTodo({ text });\ntodo.comments({ first: todo.text.length });',
-        after: 'const first = 5;\nconst todo = await mutation.addTodo({ text });\ntodo.comments({ first });',
+        id: 'values-before-call',
+        when: 'The argument is a value computed after the call, or by calling a function',
+        title: 'Use values declared before the call, without calling functions',
+        before: 'const todo = await mutation.addTodo({ text });\nconst first = Math.max(size, 1);\nreturn todo.comments({ first });',
+        after: 'const first = size < 1 ? 1 : size;\nconst todo = await mutation.addTodo({ text });\nreturn todo.comments({ first });',
+        setup: 'export async function add(text: string, size: number) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
+        reads: ['Todo.comments'],
       },
       {
-        title: 'Read data that depends on the result in a follow-up query (a component that receives the id)',
-        before: 'todo.comments({ first: todo.count })',
-        after: '<Comments todoId={todo.id} />',
+        id: 'follow-up-query',
+        when: 'The argument is read from the result itself',
+        title: 'Read the field in a follow-up query, in a component that receives the id',
+        before: 'const todo = await mutation.addTodo({ text });\nreturn todo.comments({ first: todo.text.length });',
+        after: 'const todo = await mutation.addTodo({ text });\nreturn todo.id;',
+        setup: 'export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n}\n' +
+          'export function Comments({ id, first }: { id: string; first: number }) {\n  return startQuery().todo({ id })?.comments({ first }).map((comment) => comment.body);\n}',
+        reads: ['Mutation.addTodo', 'Todo.comments'],
       },
     ],
   },
   NOGQL1010: {
     title: 'Mutation or subscription field is not called directly',
+    rule: 'Call mutation and subscription fields where they are used',
     explanation:
       'Each call of a mutation or subscription field compiles into its own operation at that call site. A field that is ' +
       'stored, passed around or picked at runtime cannot be tied to a call site.',
     recipes: [
       {
-        title: 'Call the field where it is used; wrap it in a function to pass it around',
-        before: 'const add = mutation.addTodo;\nawait add({ text });',
-        after: 'const add = (text: string) => mutation.addTodo({ text });\nawait add(text);',
+        id: 'wrap-call',
+        title: 'Call the field where it is used; wrap the call in a function to pass it around',
+        before: 'const add = mutation.addTodo;\nreturn add({ text });',
+        after: 'const add = (value: string) => mutation.addTodo({ text: value });\nreturn add(text);',
+        setup: 'export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
+        reads: ['Mutation.addTodo'],
       },
     ],
   },
   NOGQL1011: {
     title: 'Required fragment argument is not passed',
+    rule: 'Pass the prop, or give it a literal default',
     explanation:
       'A component uses one of its props in a field argument that is required (non-null) in the schema. Every place that ' +
       'renders the component has to pass that prop, or the component has to give it a literal default.',
     recipes: [
       {
-        title: 'Pass the prop',
+        id: 'pass-prop',
+        when: 'A component that reads a required field argument from a prop is rendered without that prop',
+        title: 'Pass the prop where the component is rendered',
         before: '<Avatar user={user} />',
-        after: '<Avatar user={user} size={24} />',
+        after: '<Avatar user={user} size={32} />',
+        setup: withViewer(),
+        reads: ['User.avatar'],
       },
       {
-        title: 'Or give it a literal default where it is destructured',
-        before: 'function Avatar({ user, size }: Props)',
-        after: 'function Avatar({ user, size = 24 }: Props)',
+        id: 'literal-default',
+        when: 'The prop may be left out wherever the component is rendered',
+        title: 'Give the prop a literal default where it is destructured',
+        before: "function Sized({ user, size }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size: size! }) ?? ''} />;\n}",
+        after: "function Sized({ user, size = 32 }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size }) ?? ''} />;\n}",
+        setup: '{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Sized user={user} />;\n}',
+        reads: ['User.avatar'],
       },
     ],
   },
   NOGQL1012: {
     title: 'Fragment argument value is not known when the query starts',
+    rule: 'Pass a literal, a prop, or a value known at the start',
     explanation:
       'A prop used in a child\'s field argument becomes a fragment argument, bound where the child is rendered. Its value ' +
       'must be known when the query starts: a literal, a value the query can hoist (props or state of the component that ' +
@@ -381,57 +747,198 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'with the definition\'s argument alone: a value the reader has is not known there.',
     recipes: [
       {
-        title: 'Pass a literal or a prop, not query data',
-        before: '<Avatar user={todo.author} size={todo.text.length} />',
-        after: '<Avatar user={todo.author} size={24} />',
+        id: 'pass-literal-or-prop',
+        when: 'The value is query data or the passing component\'s own state, which no query can compute when it starts',
+        title: 'Pass a literal or one of the component\'s own props',
+        before: 'function Card({ user }: { user: User }) {\n  const [size] = useState(32);\n  return <Avatar user={user} size={size} />;\n}',
+        after: 'function Card({ user }: { user: User }) {\n  return <Avatar user={user} size={32} />;\n}',
+        setup: "import { useState } from 'react';\n" + AVATAR + '{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Card user={user} />;\n}',
+        reads: ['User.avatar'],
       },
       {
-        title: 'Pass the prop after a spread attribute, so the spread cannot override it',
-        before: '<Item todo={todo} first={1} {...rest} />',
-        after: '<Item todo={todo} {...rest} first={1} />',
+        id: 'start-in-component',
+        when: 'The data comes from a function of the module that starts the query, where the passing component\'s props are not known',
+        title: 'Start the query in the component that passes the value',
+        before: 'const viewer = () => startQuery().viewer;\nexport function Page({ size }: { size: number }) {\n  const user = viewer();\n  return user && <Avatar user={user} size={size} />;\n}',
+        after: 'export function Page({ size }: { size: number }) {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} size={size} />;\n}',
+        setup: AVATAR + '{{recipe}}',
+        reads: ['User.avatar'],
       },
       {
-        title: 'Under a definition, make the value part of its argument and read the field in the definition',
-        before: 'const todoQuery = defineQuery((query, id: string) => query.todo({ id }));\n<Comments todo={startQuery(todoQuery, id)} first={first} />',
-        after: 'const todoQuery = defineQuery((query, { id, first }: { id: string; first: number }) => query.todo({ id })?.comments({ first }));\n<Comments comments={startQuery(todoQuery, { id, first })} />',
+        id: 'declare-before',
+        when: 'The value is declared after the query starts, or calls a function',
+        title: 'Compute the value from values declared before startQuery(), without calls',
+        before: 'const q = startQuery();\nconst size = Math.max(props.size, 16);\nconst user = q.viewer;',
+        after: 'const size = props.size < 16 ? 16 : props.size;\nconst q = startQuery();\nconst user = q.viewer;',
+        setup: AVATAR + 'export function Page(props: { size: number }) {\n  {{recipe}}\n  return user && <Avatar user={user} size={size} />;\n}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'never-reassigned',
+        when: 'The value is a variable assigned to after it is declared',
+        title: 'Pass a value that is never reassigned',
+        before: 'let size = 32;\nif (props.large) size = 64;',
+        after: 'const size = props.large ? 64 : 32;',
+        setup: AVATAR + 'export function Page(props: { large: boolean }) {\n  {{recipe}}\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} size={size} />;\n}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'guard-or-property-reads',
+        when: 'The value may throw where the query starts, before the guards around the call run',
+        title: 'Compute the value with property reads, guarded by values known when the query starts',
+        before: "<Sized user={user} size={'large' in props.opts ? 64 : 32} />",
+        after: '<Sized user={user} size={props.large ? 64 : 32} />',
+        setup: "import { useState } from 'react';\nfunction Sized({ user, size = 32 }: { user: User; size?: number }) {\n  return <img src={user.avatar({ size }) ?? ''} />;\n}\n" +
+          'export function Page(props: { opts: unknown; large: boolean }) {\n  const user = startQuery().viewer;\n  const [open] = useState(false);\n' +
+          "  return user && open && typeof props.opts === 'object' && props.opts !== null && {{recipe}};\n}",
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'pass-after-spread',
+        when: 'A spread attribute after the prop may override it',
+        title: 'Pass the prop after the spread, so the spread cannot override it',
+        before: 'export function Page({ rest }: { rest: { className?: string } }) {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} size={32} {...rest} />;\n}',
+        after: 'export function Page({ rest }: { rest: { className?: string } }) {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} {...rest} size={32} />;\n}',
+        setup: AVATAR + '{{recipe}}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'pass-by-name',
+        when: 'The props are handed on whole with a spread attribute, and the child needs a value of them',
+        title: 'Destructure the props the component uses, and pass the value by name',
+        before: 'function Outer(props: { user: User; size: number }) {\n  return <Avatar {...props} />;\n}',
+        after: 'function Outer({ user, size }: { user: User; size: number }) {\n  return <Avatar user={user} size={size} />;\n}',
+        setup: AVATAR + '{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Outer user={user} size={32} />;\n}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'plain-key',
+        when: 'A computed key in the object passed after the property may override it',
+        title: 'Use plain property names, or pass the property after the computed key',
+        before: 'Comments({ todo, n: 1, [key]: 2 })',
+        after: 'Comments({ todo, [key]: 2, n: 1 })',
+        setup: 'function Comments({ todo, n }: { todo: Todo; n?: number }) {\n  return todo.comments({ first: n }).length;\n}\n' +
+          "export function Page({ key }: { key: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}",
+        reads: ['Todo.comments'],
+      },
+      {
+        id: 'call-directly',
+        when: 'The value is passed in a way the compiler cannot see (spread into the arguments, the props object as a whole)',
+        title: 'Call the child directly, with the value as a literal or a prop',
+        before: 'avatar(user, ...sizes)',
+        after: 'avatar(user, sizes[0])',
+        setup: 'function avatar(user: User, size: number) {\n  return user.avatar({ size });\n}\n' +
+          "export function Page({ sizes }: { sizes: [number] }) {\n  const user = startQuery().viewer;\n  return user && <img src={{{recipe}} ?? ''} />;\n}",
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'literal-default',
+        when: 'Nothing is passed, and the default that applies is not a literal',
+        title: 'Use a literal default, or compute the value where the query starts and pass it',
+        before: 'function Card({ user, size = defaultSize() }: { user: User; size?: number }) {\n  return <Avatar user={user} size={size} />;\n}',
+        after: 'function Card({ user, size = 32 }: { user: User; size?: number }) {\n  return <Avatar user={user} size={size} />;\n}',
+        setup: 'declare function defaultSize(): number;\n' + AVATAR + '{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Card user={user} />;\n}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'valid-value',
+        when: 'The value passed, or the value the child computes from it, is not valid for the argument\'s type',
+        title: 'Pass a value of the argument\'s type',
+        before: '<Avatar user={user} size={1.5} />',
+        after: '<Avatar user={user} size={2} />',
+        setup: withViewer(),
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'always-defined',
+        when: 'A required argument is passed only behind a condition the query cannot evaluate when it starts',
+        title: 'Give the prop a literal default, which the query sends where the call is not reached',
+        before: 'function Sized({ todo, size }: { todo: Todo; size: number }) {\n  return todo.author?.avatar({ size });\n}',
+        after: 'function Sized({ todo, size = 32 }: { todo: Todo; size?: number }) {\n  return todo.author?.avatar({ size });\n}',
+        setup: "{{recipe}}\nexport function Page(props?: { size: number }) {\n  const todo = startQuery().todo({ id: '1' });\n  const ready = props !== undefined;\n" +
+          '  return ready && todo && <Sized todo={todo} size={props!.size} />;\n}',
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'ambient-or-prop',
+        when: 'A child computes the argument from a prop and from a value every query computes for itself',
+        title: 'Read the module-level value in the component that starts the query and pass it, or read the prop where the child is rendered',
+        before: 'function Row({ todo, extra }: { todo: Todo; extra: number }) {\n  return todo.author && <Sum user={todo.author} a={extra} b={SIZES.avatar} />;\n}\n' +
+          'export function Page() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Row key={todo.id} todo={todo} extra={4} />);\n}',
+        after: 'function Row({ todo, extra, base }: { todo: Todo; extra: number; base: number }) {\n  return todo.author && <Sum user={todo.author} a={extra} b={base} />;\n}\n' +
+          'export function Page() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Row key={todo.id} todo={todo} extra={4} base={SIZES.avatar} />);\n}',
+        setup: "import { SIZES } from '../ambient/passed/settings';\nfunction Sum({ user, a, b }: { user: User; a: number; b: number }) {\n  return <i>{user.avatar({ size: a + b })}</i>;\n}\n{{recipe}}",
+        reads: ['User.avatar'],
+      },
+      {
+        id: 'read-in-reader',
+        when: 'A reader of a live query passes a value that is not one of its own parameters',
+        title: 'Read the field in the reader with the value as its argument, or pass a literal',
+        before: '<Avatar user={user} size={size} />',
+        after: 'user.avatar({ size })',
+      },
+      {
+        id: 'definition-argument',
+        when: 'The data comes from a definition, whose query starts with its argument alone',
+        title: 'Make the value part of the definition\'s argument and read the field in the definition',
+        before: 'const viewerQuery = defineQuery((query) => query.viewer);\nexport function Page({ size }: { size: number }) {\n  const user = startQuery(viewerQuery);\n  return user && <Avatar user={user} size={size} />;\n}',
+        after: 'const viewerQuery = defineQuery((query, size: number) => query.viewer?.avatar({ size }));\nexport function Page({ size }: { size: number }) {\n  const src = startQuery(viewerQuery, size);\n  return <img src={src ?? \'\'} />;\n}',
+        setup: AVATAR + '{{recipe}}',
+        reads: ['User.avatar'],
       },
     ],
   },
   NOGQL1013: {
     title: 'Computed key on schema data does not name a field',
+    rule: 'Read fields by name, or type the key',
     explanation:
       'The compiler selects the field a read names. A computed key (`todo[key]`) works when the key is a literal or is ' +
       'typed as a string literal or a union of them, and then every field it can be is selected. Any other key (a ' +
       '`string`, a number) could read any field at runtime, and only the ones selected are in the response.',
     recipes: [
       {
+        id: 'type-key',
+        when: 'The key is a parameter typed as any string',
         title: 'Type the key as the field names it can be',
         before: 'function cell(todo: Todo, key: string) {\n  return todo[key];\n}',
         after: "function cell(todo: Todo, key: 'text' | 'done') {\n  return todo[key];\n}",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{String(cell(todo, 'text'))}</p>;\n}",
+        reads: ['Todo.text', 'Todo.done'],
       },
       {
-        title: 'Or read the field by name',
-        before: 'return todo[column.key];',
-        after: "return column.key === 'text' ? todo.text : todo.done;",
+        id: 'read-by-name',
+        when: 'The key is read from other data (a column, a setting)',
+        title: 'Read the field by name',
+        before: 'String(todo[column.key])',
+        after: "String(column.key === 'text' ? todo.text : todo.done)",
+        setup: "const columns: { key: string }[] = [{ key: 'text' }];\n" +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => {{recipe}})}</p>;\n}",
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },
   NOGQL1014: {
     title: 'Two field reads get the same response key',
+    rule: 'Read one of the two fields from its own query',
     explanation:
       'Each call of a field with arguments is aliased by a short hash of its arguments, so one selection can read the same ' +
       'field with different arguments. When two different argument sets hash to the same alias, one response would ' +
       'overwrite the other. This is rare and depends on the exact values.',
     recipes: [
       {
+        id: 'own-query',
         title: 'Read one of them from its own query, in a child component',
-        before: 'const a = todo.comments({ first: x });\nconst b = todo.comments({ first: y });',
-        after: 'const a = todo.comments({ first: x });\nreturn <OtherComments id={todo.id} first={y} />; // starts its own query',
+        before: 'const a = q.todos({ limit: 67493 });\nconst b = q.todos({ limit: 48275 });\nreturn <p>{a.length}{b.length}</p>;',
+        after: 'const a = q.todos({ limit: 67493 });\nreturn <p>{a.length}<Count limit={48275} /></p>;',
+        setup: 'function Count({ limit }: { limit: number }) {\n  return <>{startQuery().todos({ limit }).length}</>;\n}\n' +
+          'export function Page() {\n  const q = startQuery();\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1015: {
     title: 'Query argument is guarded by something not known when the query starts',
+    rule: 'Guard arguments with values known before the query starts',
     explanation:
       'A non-literal argument becomes a variable, computed where the query starts. An expression that is only safe under a ' +
       'guard (`p.opts ? q.todos({ limit: p.opts.limit }) : []`) is evaluated under the same guard there. When the guard ' +
@@ -440,46 +947,67 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'left empty when its guard does not hold either.',
     recipes: [
       {
-        title: 'Guard with values known before the query starts',
-        before: 'const q = startQuery();\nconst user = q.viewer;\nreturn user && q.todos({ owner: props.filter.owner });',
-        after: 'const q = startQuery();\nreturn props.filter && q.todos({ owner: props.filter.owner });',
+        id: 'guard-known-values',
+        when: 'The argument may throw before its guards run, or is guarded by something the query cannot evaluate when it starts',
+        title: 'Guard the argument with values known when the query starts',
+        before: 'if (!check()) return null;\nreturn <p>{q.todos({ limit: props.filter!.limit }).length}</p>;',
+        after: 'return <p>{props.filter && q.todos({ limit: props.filter.limit }).length}</p>;',
+        setup: 'declare function check(): boolean;\n' +
+          'export function Page(props: { filter?: { limit: number } }) {\n  const q = startQuery();\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
       },
       {
-        title: 'Or pass the value to a child component that starts its own query',
-        before: 'return todo.done && q.related({ to: todo.id });',
-        after: 'return todo.done && <Related to={todo.id} />;',
+        id: 'child-with-value',
+        when: 'A required argument is known only when its guard holds, and its type has no value to send otherwise',
+        title: 'Pass the value to a child component that starts its own query',
+        before: 'return <p>{todo && q.todo({ id: todo.text })?.done}</p>;',
+        after: 'return <p>{todo && <Done id={todo.text} />}</p>;',
+        setup: 'function Done({ id }: { id: string }) {\n  return <>{String(startQuery().todo({ id })?.done)}</>;\n}\n' +
+          "export function Page() {\n  const q = startQuery();\n  const todo = q.todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['Todo.done'],
       },
     ],
   },
   NOGQL1016: {
     title: 'Field with arguments read as a plain property through a structural type',
+    rule: 'Call the field where the data is; pass the result',
     explanation:
       'Schema data passed where a structural type (`{ avatar: string }`) is expected selects the fields that type ' +
       'names. A field with a required argument, or a nullable one with arguments, has no single value to select without ' +
       'them, so it cannot be read as a property.',
     recipes: [
       {
+        id: 'call-and-pass',
         title: 'Call the field where the data is, and pass the result',
-        before: '<Avatar user={user} />\n// function Avatar(props: { user: { avatar: string | null } })',
-        after: '<Avatar src={user.avatar({ size: 64 })} />\n// function Avatar(props: { src: string | null })',
+        before: "function Avatar({ user }: { user: { avatar: string | null } }) {\n  return <img src={user.avatar ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} />;\n}',
+        after: "function Avatar({ src }: { src: string | null }) {\n  return <img src={src ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar src={user.avatar({ size: 64 })} />;\n}',
+        reads: ['User.avatar'],
       },
     ],
   },
   NOGQL1017: {
     title: 'Structural type nests deeper than the compiler follows',
+    rule: 'Take the schema type where a structural type nests without end',
     explanation:
       'Schema data passed where a structural type is expected selects every field the type names, level by level. A type ' +
       'that nests very deep, or refers to itself, would select without end, so the compiler stops and reports it.',
     recipes: [
       {
+        id: 'take-schema-type',
         title: 'Take the schema type itself, which becomes a fragment of what is read',
-        before: 'type Deep = { author: { todos: Deep[] } | null };\nfunction show(value: Deep) { ... }',
-        after: 'function show(value: Todo) { ... }',
+        before: 'type Deep = { text: string; author: { todos: Deep[] } | null };\nfunction show(value: Deep): string {',
+        after: 'function show(value: Todo): string {',
+        setup: "{{recipe}}\n  return value.text;\n}\n" +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{show(todo)}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1018: {
     title: 'Callback or component passed by reference could get data from anywhere',
+    rule: 'Hand it only to code that passes it your data',
     explanation:
       'A function or component handed to another one (a render prop, a callback, a higher-order component) is called by ' +
       'that code, with whatever data it chooses. When the callee is a function of this project and calls the callback where ' +
@@ -490,51 +1018,87 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'only needs some fields can say so in its type: those fields are then selected where the callee calls it.',
     recipes: [
       {
+        id: 'type-callback-parameter',
+        when: 'A function written here is called by code out of sight that declares the data it passes',
+        title: 'Type the callback\'s parameter with the fields it reads',
+        before: 'eachTodo((todo) => out.push(todo.text));',
+        after: "eachTodo((todo: Pick<Todo, 'text'>) => out.push(todo.text));",
+        setup: 'declare function eachTodo(visit: (todo: Todo) => void): void;\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  const out: string[] = [];\n  {{recipe}}\n  return <p>{todos.length}{out}</p>;\n}',
+        reads: ['Query.todos'],
+      },
+      {
+        id: 'make-callee-generic',
+        when: 'A function of the project is passed by name to code out of sight that may call it with data from anywhere',
         title: 'Make the callee whose code is out of sight generic in the data it passes on',
-        before: 'declare function eachTodo(todos: Todo[], visit: (todo: Todo) => void): void;',
-        after: 'declare function eachTodo<T>(todos: T[], visit: (todo: T) => void): void;',
+        before: 'declare function eachTodo(items: Todo[], visit: (todo: Todo) => void): void;',
+        after: 'declare function eachTodo<T>(items: T[], visit: (todo: T) => void): void;',
+        setup: '{{recipe}}\nfunction show(todo: Todo) {\n  console.log(todo.text);\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  eachTodo(todos, show);\n  return <p>{todos.length}</p>;\n}',
+        reads: ['Todo.text'],
       },
       {
-        title: 'Type a callback\'s parameter with the fields it reads',
-        before: 'declare function subscribe(listener: (todo: Todo) => void): void;',
-        after: "declare function subscribe(listener: (todo: Pick<Todo, 'id' | 'text'>) => void): void;",
-      },
-      {
+        id: 'render-wrapped',
+        when: 'A component is wrapped by a higher-order component, and nothing passed with it carries its data',
         title: 'Render the component where the data is, instead of wrapping it',
-        before: 'const Bordered = withBorder(TodoItem);\nreturn <Bordered todo={todo} />;',
-        after: 'return <Border><TodoItem todo={todo} /></Border>;',
+        before: 'const Bordered = withBorder(Item);\nexport function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return todo && <Bordered todo={todo} />;\n}',
+        after: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return todo && <Border><Item todo={todo} /></Border>;\n}',
+        setup: 'declare function withBorder<P>(component: (props: P) => JSX.Element): (props: P) => JSX.Element;\n' +
+          'declare function Border(props: { children: unknown }): JSX.Element;\n' +
+          'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}\n{{recipe}}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'call-where-data',
+        when: 'A function is kept by an object, or handed on with nothing that carries its data, to be called later',
+        title: 'Call the function where the data is',
+        before: 'const runner = new Runner(show);\nreturn <p>{todos.length}{String(!!runner)}</p>;',
+        after: 'todos.forEach(show);\nreturn <p>{todos.length}</p>;',
+        setup: 'class Runner {\n  constructor(public visit: (todo: Todo) => void) {}\n}\nfunction show(todo: Todo) {\n  console.log(todo.text);\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1030: {
     title: 'Mutation or subscription field is picked by a key the compiler cannot read',
+    rule: 'Call the field by name',
     explanation:
       'The field after `mutation` / `subscription` decides which operation is compiled at that call. A computed key only ' +
       'works when its type is one string literal; anything else could name a different field at runtime than the one compiled.',
     recipes: [
       {
-        title: 'Name the field',
-        before: 'const field = pickField();\nawait mutation[field]({ id });',
-        after: 'await (archive ? mutation.archiveTodo({ id }) : mutation.deleteTodo({ id }));',
+        id: 'call-by-name',
+        title: 'Call each field by its name, and choose between the calls',
+        before: "const field: string = pickField();\nreturn mutation[field as 'deleteTodo']({ id });",
+        after: 'return archive ? mutation.pin({ id }) : mutation.deleteTodo({ id });',
+        setup: "declare function pickField(): 'deleteTodo' | 'pin';\n" +
+          'export async function remove(id: string, archive: boolean) {\n  const mutation = startMutation();\n  {{recipe}}\n}',
+        reads: ['Mutation.deleteTodo'],
       },
     ],
   },
   NOGQL1031: {
     title: 'Subscription reducer cannot be followed',
+    rule: 'Pass a subscription one reducer, inline or declared in the project',
     explanation:
       'What a reducer reads from each event decides which fields the subscription selects. The compiler has to see the ' +
       'reducer function itself: written inline, or a function declared in the project and passed by name.',
     recipes: [
       {
+        id: 'one-reducer',
         title: 'Pass one reducer function, not an expression that picks one',
-        before: 'subscription.todoAdded({ listId }, newestFirst ? prepend : append);',
-        after:
-          'subscription.todoAdded({ listId }, (all: Todo[] = [], todo) =>\n  newestFirst ? [todo, ...all] : [...all, todo],\n);',
+        before: 'startSubscription().todoAdded({}, reducers[kind]!)',
+        after: "startSubscription().todoAdded({}, (all: string[] = [], todo) => (kind === 'first' ? [todo.text, ...all] : [...all, todo.text]))",
+        setup: 'declare const reducers: Record<string, (all: string[] | undefined, todo: Todo) => string[]>;\n' +
+          'export function Feed({ kind }: { kind: string }) {\n  const texts = {{recipe}};\n  return <p>{texts?.join()}</p>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1032: {
     title: 'A mutation or subscription call does not have its arguments and options where they go',
+    rule: 'Pass the arguments object, then one options object',
     explanation:
       'The compiler rewrites the call: a mutation takes its arguments object (when the field has arguments) and then its ' +
       'options, `addTodo({ text }, { optimistic })`; a mutation without arguments takes only the options, ' +
@@ -544,31 +1108,36 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'spread arguments, whose values could go anywhere, is an error.',
     recipes: [
       {
-        cause: 'spread',
+        id: 'spread',
+        when: 'The arguments are spread from an array or tuple',
         title: 'Pass the arguments object and the options explicitly',
         before: 'const args = [{ text }, { refetch: false }] as const;\nmutation.addTodo(...args)',
         after: 'mutation.addTodo({ text }, { refetch: false })',
       },
       {
-        cause: 'none',
+        id: 'none',
+        when: 'A mutation without arguments is given an arguments object before its options',
         title: 'Pass only the options to a mutation without arguments',
         before: "mutation.markAllRead({}, { optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
         after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
       },
       {
-        cause: 'arity',
+        id: 'arity',
+        when: 'The call has more values than the arguments object and one options object',
         title: 'Pass the arguments object, then one options object',
         before: 'mutation.addTodo({ text }, { refetch: false }, { context: {} })',
         after: 'mutation.addTodo({ text }, { refetch: false, context: {} })',
       },
       {
-        cause: 'order',
+        id: 'order',
+        when: 'Options are written into the arguments object',
         title: 'Pass the options second, after the arguments',
         before: 'mutation.toggleTodo({ id: todo.id, optimistic: { id: todo.id, done: !todo.done } })',
         after: 'mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })',
       },
       {
-        cause: 'option',
+        id: 'option',
+        when: 'An option the runtime does not have',
         title: 'Use the options the runtime has',
         before: "mutation.addTodo({ text }, { refetchQueries: ['Todo'] })",
         after: "mutation.addTodo({ text }, { refetch: ['Todo'] })",
@@ -577,12 +1146,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1033: {
     title: 'Two rewrites of the same code overlap',
+    rule: 'Give each call its own statement',
     explanation:
       'The compiler rewrites calls of fields with arguments, startQuery() and mutation/subscription calls in place. Two ' +
-      'rewrites that only partly overlap cannot both be applied. This is not expected to happen: please report it with the code.',
+      'rewrites that only partly overlap cannot both be applied. Rewrites are made inside out, so this is a bug in the ' +
+      'compiler: please report it with the code. Until it is fixed, moving the inner call into a statement of its own ' +
+      'gives each call a rewrite of its own.',
     recipes: [
       {
-        title: 'Split the expression so each call stands on its own',
+        id: 'report-it',
+        title: 'Report it with the code, and meanwhile give the inner call a statement of its own',
         before: 'const text = (await mutation.addTodo({ text: query.todos({ limit })[0].text })).text;',
         after: 'const first = query.todos({ limit })[0];\nconst added = await mutation.addTodo({ text: first.text });',
       },
@@ -590,20 +1163,23 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1040: {
     title: 'Component passes too many props on for the query to follow',
+    rule: 'Pass a child\'s argument from the component that starts the query',
     explanation:
       'A prop that a child uses in a field argument is followed through every component that passes it on. A component ' +
       'that hands many different parts of its props to the components it renders multiplies the combinations, so past a ' +
       'limit they are no longer followed: conditions are then fetched regardless, but an argument value has to be known.',
     recipes: [
       {
-        title: 'Compute the value where the query starts and pass it straight down',
-        before: '<Tree todo={todo} options={props.options} />\n// ...many levels each passing options.a, options.b, ... on',
-        after: '<Tree todo={todo} comments={props.options.comments} />',
+        id: 'pass-from-start',
+        title: 'Compute the value in the component that starts the query, and render the child that reads it from there',
+        before: 'function Many({ todo, p }: Props) {\n  // ...32 other parts of p passed on\n  return <Comments todo={todo} first={p.first} />;\n}',
+        after: 'export function Page(props: Props) {\n  const todo = startQuery().todo({ id: \'1\' });\n  return todo && <>{<Many todo={todo} p={props} />}<Comments todo={todo} first={props.first} /></>;\n}',
       },
     ],
   },
   NOGQL1055: {
     title: 'Cannot see which function is passed for a callback that gets schema data',
+    rule: 'Pass a function written here or declared in the project',
     explanation:
       'A function passed to a project component or function that calls it with schema data (`onSelect={(todo) => ...}`, ' +
       '`renderItem={renderRow}`) reads fields the query must fetch: the compiler finds those functions from where the ' +
@@ -618,29 +1194,124 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'by a function of the project) is this error, rather than a call of the first of them.',
     recipes: [
       {
-        title: 'Pass a function written here, or declared in the project',
-        before: '<Row todo={todo} onSelect={handlers[kind]} />',
-        after: '<Row todo={todo} onSelect={(picked) => handlers[kind](picked.id)} />',
+        id: 'pass-function-written',
+        when: 'The function passed is picked at runtime, or returned by a call',
+        title: 'Pass a function written here, which calls the one picked with what it needs',
+        before: '<Row todo={todo} onSelect={handlers[kind]!} />',
+        after: '<Row todo={todo} onSelect={(picked) => handlers[kind]!(picked.id)} />',
+        setup: ROW + 'export function Page({ handlers, kind }: { handlers: Record<string, (id: string) => void>; kind: string }) {\n' +
+          "  const todo = startQuery().todo({ id: '1' });\n  return todo && {{recipe}};\n}",
+        reads: ['Todo.id'],
       },
       {
-        title: 'Pass the callback explicitly after a spread',
-        before: 'const handlers = { onSelect: (todo: Todo) => select(todo.id) };\nreturn <Row todo={todo} {...handlers} />;',
-        after: 'return <Row todo={todo} {...handlers} onSelect={(picked) => select(picked.id)} />;',
+        id: 'pass-callback-explicitly',
+        when: 'The callback is in an object spread into the props that the compiler cannot see into',
+        title: 'Pass the callback explicitly after the spread',
+        before: '<Row todo={todo} {...getHandlers()} />',
+        after: '<Row todo={todo} {...getHandlers()} onSelect={(picked) => select(picked.id)} />',
+        setup: ROW + 'declare function getHandlers(): { onSelect: (todo: Todo) => void };\ndeclare function select(id: string): void;\n' + withTodo(),
+        reads: ['Todo.id'],
       },
       {
+        id: 'render-component-name',
+        when: 'The component that calls the callback is rendered through a variable or a wrapper',
         title: 'Render the component by its name',
-        before: 'const Item = pickRow(kind);\nreturn <Item todo={todo} onSelect={(t) => select(t.id)} />;',
-        after: 'return <Row todo={todo} onSelect={(t) => select(t.id)} />;',
+        before: '<Alias todo={todo} onSelect={(picked) => select(picked.id)} />',
+        after: '<Row todo={todo} onSelect={(picked) => select(picked.id)} />',
+        setup: ROW + 'const Alias = Row;\ndeclare function select(id: string): void;\n' + withTodo(),
+        reads: ['Todo.id'],
       },
       {
-        title: 'Call the function where its list or object is iterated, or by its key',
-        before: 'const render = pickCell(key);\nreturn render(todo);',
-        after: 'return cells[key](todo);',
+        id: 'call-function-list',
+        when: 'The function called with the data is returned by a library call, or held in a Map',
+        title: 'Call the function where its list or object is, by its key',
+        before: 'String(pickFrom(cells, key)(todo))',
+        after: 'String(cells[key](todo))',
+        setup: 'const cells = { text: (todo: Todo) => todo.text, done: (todo: Todo) => todo.done };\n' +
+          'declare function pickFrom<T>(holder: Record<string, T>, key: string): T;\n' +
+          "export function Page({ key }: { key: keyof typeof cells }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'render-each-by-name',
+        when: 'A JSX tag may be one of several components (picked at runtime, made by lazy() or another library function)',
+        title: 'Render each component by its name where it is picked',
+        before: 'const Widget = widgets.get(kind)!;\nreturn <Widget todo={todo} />;',
+        after: "return kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />;",
+        setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
+          'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
+          "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\n" +
+          "export function Page({ kind }: { kind: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Todo.done', 'Todo.text'],
+      },
+      {
+        id: 'bind-in-function',
+        when: 'Schema data is bound to a function with .bind()',
+        title: 'Call the function with the data in a function written there',
+        before: 'const run = show.bind(null, todo);',
+        after: 'const run = () => show(todo);',
+        setup: 'function show(todo: Todo) {\n  return todo.text;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <p>{run()}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'call-directly',
+        when: 'The function is called through .call() or .apply()',
+        title: 'Call the function directly',
+        before: 'cells.text.call(undefined, todo)',
+        after: 'cells.text(todo)',
+        setup: 'const cells = { text: (todo: Todo) => todo.text };\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'write-holder-out',
+        when: 'The list or object holding the functions is added to or changed after it is declared',
+        title: 'Write every function where the list or object is declared, and make another one to add more',
+        before: 'const columns = [{ cell: (todo: Todo) => todo.text as unknown }];\ncolumns.push({ cell: (todo: Todo) => todo.done });',
+        after: 'const base = [{ cell: (todo: Todo) => todo.text as unknown }];\nconst columns = [...base, { cell: (todo: Todo) => todo.done as unknown }];',
+        setup: '{{recipe}}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => String(column.cell(todo)))}</p>;\n}",
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'const-written-list',
+        when: 'The list holding the functions is not a const of the project with its items written out',
+        title: 'Hold the functions in a const list written out, or pass one written here',
+        before: '<Table todo={todo} columns={getColumns()} />',
+        after: '<Table todo={todo} columns={[{ cell: (t) => t.text }]} />',
+        setup: 'type Column = { cell: (todo: Todo) => unknown };\n' +
+          'function Table({ todo, columns }: { todo: Todo; columns: readonly Column[] }) {\n' +
+          '  return <tr>{columns.map((column) => <td>{String(column.cell(todo))}</td>)}</tr>;\n}\n' +
+          'declare function getColumns(): Column[];\n' + withTodo(),
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'pass-fewer-times',
+        when: 'The callback is passed on through more than 8 components or functions before it is called',
+        title: 'Pass the callback on fewer times: render the component that calls it nearer to where it is written',
+        before: 'function Row4({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <Row5 todo={todo} onSelect={onSelect} />;\n}',
+        after: 'function Row4({ todo, onSelect }: { todo: Todo; onSelect: (todo: Todo) => void }) {\n  return <Row9 todo={todo} onSelect={onSelect} />;\n}',
+        setup: hops + 'declare function select(id: string): void;\n' + withTodo().replace('{{recipe}}', '<Row0 todo={todo} onSelect={(picked) => select(picked.id)} />'),
+        reads: ['Todo.id', 'Todo.text'],
+      },
+      {
+        id: 'call-items-here',
+        when: 'A list of another module is handed to a function out of sight that calls its functions with the data',
+        title: 'Call the functions of its items here, where the data is, and hand on the results',
+        before: 'renderTable(todos, columns)',
+        after: 'renderRows(todos.map((todo) => columns.map((column) => column.cell(todo))))',
+        setup: "import { columns } from './columns';\n" +
+          'declare function renderTable<T>(rows: T[], columns: { title: string; cell: (row: T) => unknown }[]): string;\n' +
+          'declare function renderRows(rows: unknown[][]): string;\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  return {{recipe}};\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },
   NOGQL1056: {
     title: 'A callback returns data it does not get through its parameters',
+    rule: 'A callback returns data from its parameters',
     explanation:
       'When a component calls a callback and reads the result (`props.pick(todos).text`), those reads are added to what ' +
       'the component passed to the callback, which works when every function passed for it returns data it was called ' +
@@ -648,117 +1319,156 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'function out of sight) returns something the component\'s reads cannot be added to.',
     recipes: [
       {
-        title: 'Return data from the parameters',
-        before: '<Picker todos={todos} pick={() => selected} />',
-        after: '<Picker todos={todos} pick={(all) => all.find((todo) => todo.id === selectedId)} />',
+        id: 'return-from-parameters',
+        when: 'A callback returns data it does not get through its parameters, and its result is read where it is called',
+        title: 'Return data from what the callback is called with',
+        before: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'export function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected} />;\n}',
+        after: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'export function Page({ selectedId }: { selectedId: string }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={(all) => all.find((todo) => todo.id === selectedId)} />;\n}',
+        reads: ['Todo.text'],
       },
       {
-        title: 'Read the fields in the callback instead',
-        before: 'const picked = props.pick(todos);\nreturn <b>{picked.text}</b>;',
-        after: '// pick: (todos: Todo[]) => string, returning the text it reads\nreturn <b>{props.pick(todos)}</b>;',
+        id: 'read-in-callback',
+        when: 'The callback has the data it means to return, and the caller only shows what it reads of it',
+        title: 'Read the fields in the callback, and return what it reads',
+        before: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => Todo | undefined }) {\n  return <b>{pick(todos)?.text}</b>;\n}\n" +
+          'function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected} />;\n}\n' +
+          "export function Root() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Page selected={todo} />;\n}",
+        after: "function Picker({ todos, pick }: { todos: Todo[]; pick: (all: Todo[]) => string | undefined }) {\n  return <b>{pick(todos)}</b>;\n}\n" +
+          'function Page({ selected }: { selected: Todo }) {\n  const todos = startQuery().todos({ limit: 3 });\n  return <Picker todos={todos} pick={() => selected.text} />;\n}\n' +
+          "export function Root() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Page selected={todo} />;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1060: {
     title: 'startPages() is not given two inline functions',
+    rule: 'Write both functions inline',
     explanation:
       'The compiler builds the query of a paginated list from the page function, and computes its variables per page from ' +
       'the page parameter, so it has to see the function itself. The second function says which page comes next; the runtime ' +
       'runs it on every page it loads.',
     recipes: [
       {
+        id: 'write-both-inline',
         title: 'Write both functions inline',
-        before: 'const feed = startPages(readPage, nextCursor);',
-        after:
-          'const feed = startPages(\n  (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n' +
-          '  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined),\n);',
+        before: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), next)',
+        after: 'startPages(\n  (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n' +
+          '  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n)',
+        setup: 'declare const next: (page: { pageInfo: { endCursor: string | null } }) => string | null;\n' +
+          'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1061: {
     title: 'An operation is started inside a startPages() function',
+    rule: 'Start other operations in the component',
     explanation:
       'The functions of startPages() run once per page, while rendering. Every page is read from the one query the page ' +
       'function is given, so starting another query, a mutation or a subscription there would start one per page.',
     recipes: [
       {
-        title: 'Read the data from the page query, or start the operation in the component',
-        before: '(query, after = null) => {\n  const viewer = startQuery().viewer;\n  return query.todoPages({ first: 10, after });\n}',
-        after: 'const viewer = startQuery().viewer;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), next);',
+        id: 'start-in-component',
+        title: 'Start the other operation in the component, and read the page from the query the page function is given',
+        before: 'const feed = startPages((query, after: string | null = null) => {\n  const viewer = startQuery().viewer;\n  return { list: query.todoPages({ first: 10, after }), name: viewer?.name };\n}, (page) => (page.list.pageInfo.hasNextPage ? page.list.pageInfo.endCursor : null));\nreturn <p>{feed.pages.length}</p>;',
+        after: 'const viewer = startQuery().viewer;\nconst feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\nreturn <p>{viewer?.name}{feed.pages.length}</p>;',
+        setup: 'export function Feed() {\n  {{recipe}}\n}',
+        reads: ['User.name', 'PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1062: {
     title: 'The query root of a page is used other than to read from it',
+    rule: 'Read fields from a query root where it is given',
     explanation:
       'The page function is given the query root of one page. What it returns is the page, and the fields read from the root ' +
       'are what gets fetched; the root itself handed on or kept elsewhere would be the data of one page, read where the compiler ' +
       'does not follow it.',
     recipes: [
       {
-        title: 'Read the fields in the page function and return them',
-        before: '(query, after = null) => ({ query, after })',
+        id: 'read-from-root',
+        title: 'Read the fields in the page function, and return them',
+        before: '(query, after: string | null = null) => ({ query, after })',
         after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todoPages'],
       },
     ],
   },
   NOGQL1063: {
     title: 'A startPages() function has a shape the runtime cannot call',
+    rule: 'Page functions are plain, synchronous, of at most two parameters',
     explanation:
       'The page function is called as (query, pageParameter) and the second function as (page, pageParameter), once per page, ' +
       'while rendering. Rest parameters, more parameters, async functions and generators do not fit that.',
     recipes: [
       {
+        id: 'plain-function',
         title: 'Take the query and the page parameter, and return synchronously',
-        before: 'async (query, after = null) => query.todoPages({ first: 10, after })',
+        before: 'async (query, after: string | null = null) => query.todoPages({ first: 10, after })',
         after: '(query, after: string | null = null) => query.todoPages({ first: 10, after })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todoPages'],
       },
     ],
   },
   NOGQL1064: {
     title: 'The page function reads nothing from its query',
+    rule: 'Return from a page function what it reads',
     explanation:
       'Each page is one run of the query the page function reads from. A page function that returns nothing read from its ' +
       'query leaves nothing to fetch.',
     recipes: [
       {
+        id: 'return-page-reads',
         title: 'Return what the page reads from the query',
         before: '(query, offset = 0) => offset',
         after: '(query, offset = 0) => query.todos({ limit: 10, offset })',
+        setup: 'export function Feed() {\n  const feed = startPages({{recipe}}, () => null);\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1065: {
     title: 'The page parameter holds schema data',
+    rule: 'Make the page parameter a cursor, an offset or an id',
     explanation:
       'The page parameter becomes variables of the query that fetches each page, so it has to be something the server takes ' +
       'to find a page: a cursor, an offset or an id. Schema data cannot be sent as a variable.',
     recipes: [
       {
+        id: 'pass-cursor',
         title: 'Pass the cursor or the id instead of the object',
-        before: '(page) => page.edges.at(-1)?.node',
-        after: '(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined)',
+        before: 'startPages((query, after: Todo | null = null) => query.todoPages({ first: 10, after: after?.id }), (page) => page.edges.at(-1)?.node)',
+        after: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null))',
+        setup: 'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
       },
     ],
   },
   NOGQL1066: {
     title: 'refetch() is not given what startQuery() or startPages() returned',
+    rule: 'Refetch what startQuery() or startPages() returned',
     explanation:
       'refetch() runs the query that returned its argument again, and the runtime knows which one only for the value ' +
       'startQuery() or startPages() returned (or a hook returned of it). Data read from a query, or received by a component, ' +
       'cannot tell which query it came from.',
     recipes: [
       {
-        title: 'Refetch where the query starts, and pass a callback down',
-        before: 'function TodoList({ todos }: { todos: Todo[] }) {\n  return <button onClick={() => refetch(todos)}>Refresh</button>;\n}',
-        after:
-          'function TodoList({ todos, onRefresh }: { todos: Todo[]; onRefresh: () => void }) {\n' +
-          '  return <button onClick={onRefresh}>Refresh</button>;\n}\n// in the parent: <TodoList todos={query.todos()} onRefresh={() => refetch(query)} />',
+        id: 'refetch-query',
+        title: 'Refetch the query where it starts, and pass a callback down to a child that refreshes it',
+        before: 'const todo = startQuery().todo({ id: \'1\' });\nreturn <button onClick={() => todo && refetch(todo)}>{todo?.text}</button>;',
+        after: 'const query = startQuery();\nconst todo = query.todo({ id: \'1\' });\nreturn <button onClick={() => refetch(query)}>{todo?.text}</button>;',
+        setup: 'export function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1070: {
     title: 'The optimistic value, remove or insert is not written where the compiler can read it',
+    rule: 'Write the value and options as literals in the call',
     explanation:
       'Every field written in an optimistic value is selected by the mutation, so the server answers with its own value for ' +
       'each of them, and the runtime finds each object written in it by its key fields. The compiler has to see the fields: ' +
@@ -772,37 +1482,43 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'for the whole value, a nested object or an item of a list, each arm a literal the compiler checks alone.',
     recipes: [
       {
-        cause: "literal",
+        id: 'literal',
+        when: 'The optimistic value is a variable or an expression, not an object literal',
         title: "Write the value as a literal, or a condition between literals",
         before: "const patch = todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic: patch })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: todo.done ? { id: todo.id, done: false } : { id: todo.id, done: true } })",
       },
       {
-        cause: "literal",
+        id: 'nested-literal',
+        when: 'A nested object of the value is a variable, not a literal',
         title: "Write a nested object as a literal, or null",
         before: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user } })",
         after: "mutation.assignTodo({ id: todo.id, userId: user?.id }, { optimistic: { id: todo.id, author: user ? { id: user.id, name: user.name } : null } })",
       },
       {
-        cause: "spread",
+        id: 'spread',
+        when: 'The value spreads an object',
         title: "Write the fields that change, and the id",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { ...todo, done: !todo.done } })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: !todo.done } })",
       },
       {
-        cause: "variable",
+        id: 'variable',
+        when: 'The value is held in a variable or a computed name',
         title: "Write the literal in the call instead of a variable",
         before: "const optimistic = { id: todo.id, done: true };\nmutation.toggleTodo({ id: todo.id }, { optimistic })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
       },
       {
-        cause: "spread-options",
+        id: 'spread-options',
+        when: 'The options spread an object whose type may hold optimistic, remove or insert',
         title: "Spread only options without an optimistic value",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true }, ...options })",
         after: "mutation.toggleTodo({ id: todo.id }, { context: options.context, optimistic: { id: todo.id, done: true } })",
       },
       {
-        cause: "options",
+        id: 'options',
+        when: 'The options are a variable or have a computed name',
         title: "Write the options in the call, with plain names",
         before: "const options = { remove: todo };\nmutation.deleteTodo({ id: todo.id }, options)",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
@@ -811,6 +1527,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1071: {
     title: 'An object in the optimistic value has no key fields',
+    rule: 'Write the key of the object that changes',
     explanation:
       'An optimistic value changes objects that are already on screen, found by their key fields (the keyFields config, `id` ' +
       'by default). An object of a type with key fields changes nothing without them. An object of a type without key ' +
@@ -819,19 +1536,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'with `insert: { into, value }`.',
     recipes: [
       {
-        cause: "key",
+        id: 'key',
+        when: 'The object changes one that exists: the mutation takes its key',
         title: "Write the id of the object that changes",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { text } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
       {
-        cause: "key",
+        id: 'insert-created',
+        when: 'The mutation creates the object, which has no id yet',
         title: "Insert an object that is being created",
         before: "mutation.addTodo({ text }, { optimistic: { text, done: false } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "payload",
+        id: 'payload',
+        when: 'The object is of a type without key fields (a payload wrapper)',
         title: "Write a payload wrapper as the path to the object inside it",
         before: "mutation.updateIssue({ id, title }, { optimistic: { clientMutationId: '1', issue: { title } } })",
         after: "mutation.updateIssue({ id, title }, { optimistic: { issue: { id, title } } })",
@@ -840,6 +1560,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1072: {
     title: 'The optimistic value does not say which type its object is',
+    rule: 'Write the __typename as a literal the field can return',
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
       'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
@@ -848,19 +1569,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'changes the same way.',
     recipes: [
       {
-        cause: "missing",
+        id: 'missing',
+        when: 'The value of an interface or union has no __typename',
         title: "Write the __typename",
         before: "mutation.pin({ id: item.id }, { optimistic: { id: item.id, pinned: true } })",
         after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
       },
       {
-        cause: "literal",
+        id: 'literal',
+        when: 'The __typename is not a string literal',
         title: "Write the __typename as a string literal",
         before: "mutation.pin({ id: item.id }, { optimistic: { __typename: item.__typename, id: item.id, pinned: true } })",
         after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
       },
       {
-        cause: "wrong",
+        id: 'wrong',
+        when: 'The __typename names a type the field cannot return',
         title: "Write a type the field can return",
         before: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Label', id: item.id, pinned: true } })",
         after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
@@ -869,12 +1593,13 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1073: {
     title: 'A field with arguments is in the optimistic value',
+    rule: 'Leave the field out',
     explanation:
       'A field that takes arguments has a value per set of arguments, and an optimistic value has no way to say which one it ' +
       'changes. The field shows its new value when the mutation returns.',
     recipes: [
       {
-        cause: "arguments",
+        id: 'arguments',
         title: "Leave the field out",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true, comments: [] } })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
@@ -883,6 +1608,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1074: {
     title: 'The optimistic value writes a list of objects',
+    rule: 'Leave the list out, or change the objects in it',
     explanation:
       'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
       'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
@@ -892,25 +1618,29 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
-        cause: "result",
+        id: 'result',
+        when: 'The mutation returns a list',
         title: "Leave the value out: the list refreshes when the mutation returns",
         before: "mutation.addTodos({ texts: [text] }, { optimistic: [{ id: temporaryId(), text }] })",
         after: "mutation.addTodos({ texts: [text] })",
       },
       {
-        cause: "field",
+        id: 'from-the-list',
+        when: 'The list is written with objects that are not its own (copies of them, or new ones)',
         title: "Remove or reorder objects already in the list: write it from the list itself",
         before: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.map((label) => ({ id: label.id, name: label.name })).filter((label) => label.id !== id) } })",
         after: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.filter((label) => label.id !== id) } })",
       },
       {
-        cause: "field",
+        id: 'insert',
+        when: 'An object is added to the list',
         title: "Add an object: insert it into the list",
         before: "mutation.labelTodo({ id: todo.id, name: text }, { optimistic: { id: todo.id, labels: [...todo.labels, { id: temporaryId(), name: text }] } })",
         after: "mutation.labelTodo({ id: todo.id, name: text }, { insert: { into: todo.labels, value: { id: temporaryId(), name: text } } })",
       },
       {
-        cause: "field",
+        id: 'field',
+        when: 'A field of the value is a list of objects',
         title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
@@ -919,12 +1649,13 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1075: {
     title: 'The optimistic value names a field the result does not have',
+    rule: 'Optimistic values hold only fields of the result type',
     explanation:
       'An optimistic value is shaped like the mutation\'s result: the object it returns, with the fields that change. A ' +
       'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either.',
     recipes: [
       {
-        cause: "field",
+        id: 'field',
         title: "Write fields of the type the mutation returns",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, isDone: true } })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
@@ -933,6 +1664,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1085: {
     title: 'A field is read on schema data that cannot have it',
+    rule: 'Narrow data by __typename, to a type it can be',
     explanation:
       'The compiler selects a field on the schema types the value can be. A type predicate or assertion ' +
       '(`function isUser(x: unknown): x is User`), a cast or an intersection can give schema data a type it cannot be: ' +
@@ -942,19 +1674,30 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'inline fragment and is fine.',
     recipes: [
       {
-        title: 'Check the __typename of a value that can be several types',
-        before: 'const todo = query.todos()[0];\nif (isUser(todo)) return todo.name;',
-        after: 'const result = query.search({ text })[0];\nif (result.__typename === \'User\') return result.name;',
+        id: 'check-typename',
+        when: 'The data can be several schema types, and a type guard or cast gives it one it cannot be',
+        title: 'Check __typename to tell which of its types it is, and read the fields that type has',
+        before: 'result && isComment(result) ? result.body : null',
+        after: "result && (result.__typename === 'Todo' ? result.text : result.name)",
+        setup: 'declare function isComment(value: unknown): value is Comment;\n' +
+          "export function Page() {\n  const result = startQuery().search({ text: 'a' })[0];\n  return <p>{{{recipe}}}</p>;\n}",
+        reads: ['Todo.text', 'User.name'],
       },
       {
-        title: 'Read the other type where it is in the schema',
-        before: 'if (isUser(todo)) return todo.name;',
-        after: 'return todo.author?.name;',
+        id: 'read-where-schema-has-it',
+        when: 'The data is one schema type, and a type guard or cast gives it another',
+        title: 'Read the field where the schema has it, through a field that leads to that type',
+        before: 'if (todo && isUser(todo)) return <p>{todo.name}</p>;\nreturn null;',
+        after: 'return <p>{todo?.author?.name}</p>;',
+        setup: 'declare function isUser(value: unknown): value is User;\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  {{recipe}}\n}",
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1090: {
     title: 'A definition is not a module-level const with an inline callback',
+    rule: 'Define it as a module-level const, function inline',
     explanation:
       'defineQuery() is compiled into plain data: the operation built from the callback, and a function computing its ' +
       'variables from the argument. The compiler has to see the callback, and the definition has to be one value with one ' +
@@ -962,27 +1705,44 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'a function, a component or a factory would be a new definition, and a new cache entry, each time it runs.',
     recipes: [
       {
-        title: 'Define it at the top level of a module and pass what changes as its argument',
-        before: 'function IssuePage({ number }: { number: number }) {\n  const issue = defineQuery((query) => query.issue({ number }));\n  return startQuery(issue)?.title;\n}',
-        after: 'export const issue = defineQuery((query, number: number) => query.issue({ number }));\n\nfunction IssuePage({ number }: { number: number }) {\n  return startQuery(issue, number)?.title;\n}',
+        id: 'define-top-level',
+        when: 'A definition is made inside a function, a component or a factory',
+        title: 'Define it at the top level of a module, and pass what changes as its argument',
+        before: "export function Page({ id }: { id: string }) {\n  const one = defineQuery((query) => query.todo({ id }));\n  return <p>{startQuery(one)?.text}</p>;\n}",
+        after: "const one = defineQuery((query, id: string) => query.todo({ id }));\nexport function Page({ id }: { id: string }) {\n  return <p>{startQuery(one, id)?.text}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'write-inline',
+        when: 'defineQuery() is given a function by name, or a function made by a call',
+        title: 'Write the function inline in defineQuery()',
+        before: "const read = (query: Query, id: string) => query.todo({ id });\nconst one = defineQuery(read);",
+        after: 'const one = defineQuery((query, id: string) => query.todo({ id }));',
+        setup: "{{recipe}}\nexport function Page({ id }: { id: string }) {\n  return <p>{startQuery(one, id)?.text}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1091: {
     title: 'A definition takes more than one argument',
+    rule: 'Pass several values as one object',
     explanation:
       'Every way of running a definition passes one argument after the definition: startQuery(issue, arg), ' +
       'api.preload(issue, arg), api.fetch(issue, arg). The callback is called as (query, arg) and returns synchronously.',
     recipes: [
       {
+        id: 'one-object',
         title: 'Pass several values as one object',
-        before: 'defineQuery((query, owner: string, name: string) => query.repository({ owner, name }))',
-        after: 'defineQuery((query, { owner, name }: { owner: string; name: string }) => query.repository({ owner, name }))',
+        before: 'const page = defineQuery((query, limit: number, offset: number) => query.todos({ limit, offset }));',
+        after: 'const page = defineQuery((query, { limit, offset }: { limit: number; offset: number }) => query.todos({ limit, offset }));',
+        setup: '{{recipe}}\nexport function Page() {\n  return <p>{startQuery(page, { limit: 2, offset: 0 }).map((todo) => todo.text)}</p>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1092: {
     title: 'A definition reads something other than its argument and module constants',
+    rule: 'Read only the argument and module constants',
     explanation:
       'A definition runs outside components: in a loader, a hover handler, a Worker. The values its query is sent with are ' +
       'computed from its argument alone (and module constants and their members, `page.limit`), so that preloading and ' +
@@ -990,28 +1750,36 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'not known there, and could change without the definition knowing.',
     recipes: [
       {
-        title: 'Make it the argument, and pass it where the definition runs',
-        before: 'export const todos = defineQuery((query) => query.todos({ status: filter.value }));',
-        after: 'export const todos = defineQuery((query, status: Status | null) => query.todos({ status }));\n// startQuery(todos, filter.value), api.preload(todos, filter.value)',
+        id: 'make-argument',
+        title: 'Make the value the argument, and pass it where the definition runs',
+        before: 'const list = defineQuery((query) => query.todos({ limit: limit.value }));\nexport function Page() {\n  return <p>{startQuery(list).length}</p>;\n}',
+        after: 'const list = defineQuery((query, limit: number) => query.todos({ limit }));\nexport function Page() {\n  return <p>{startQuery(list, limit.value).length}</p>;\n}',
+        setup: "import { signal } from '@preact/signals';\nconst limit = signal(3);\n{{recipe}}",
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1093: {
     title: 'An operation is started inside a definition or api.query()',
+    rule: 'Read from the query root the definition is given',
     explanation:
       'The callback of defineQuery() or api.query() is the body of one operation, read from the query root it is given. ' +
       'startQuery(), startPages() or another definition inside it would be a second operation, started every time the ' +
       'data is read.',
     recipes: [
       {
-        title: 'Read the data from the query root',
-        before: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: startQuery().viewer }))',
-        after: 'defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: query.viewer }))',
+        id: 'read-from-query',
+        title: 'Read the data from the query root the definition is given',
+        before: "const page = defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: startQuery().viewer }));",
+        after: "const page = defineQuery((query, id: string) => ({ todo: query.todo({ id }), viewer: query.viewer }));",
+        setup: "{{recipe}}\nexport function Page() {\n  const data = startQuery(page, '1');\n  return <p>{data.todo?.text}{data.viewer?.name}</p>;\n}",
+        reads: ['Todo.text', 'User.name'],
       },
     ],
   },
   NOGQL1094: {
     title: 'Two definitions are the same query',
+    rule: 'Run the definition that already asks for the same fields',
     explanation:
       'Every reader of a definition adds its fields to the definition\'s one operation, so one definition serves every ' +
       'component, loader and script that needs that data. A second definition that asks for the same root fields with ' +
@@ -1023,14 +1791,17 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'write the query twice.)',
     recipes: [
       {
+        id: 'run-existing',
         title: 'Import the definition that exists and run it',
-        before: '// IssueHeader.tsx\nconst header = defineQuery((query, number: number) => query.issue({ number }));',
-        after: "// IssueHeader.tsx\nimport { issue } from './queries';\nconst data = startQuery(issue, number);",
+        before: "const byId = defineQuery((query, id: string) => query.todo({ id }));\nexport function Page() {\n  return <p>{startQuery(byId, '1')?.text}</p>;\n}",
+        after: "import { todo } from '../definitions/queries';\nexport function Page() {\n  return <p>{startQuery(todo, '1')?.text}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1095: {
     title: 'A definition is run without its name',
+    rule: 'Run a definition by its declared name',
     explanation:
       'startQuery(definition, arg), api.fetch() and api.watch() return what the definition\'s callback returns, and what ' +
       'is read from it is added to that definition\'s operation. The compiler finds the definition by its name: a const ' +
@@ -1038,76 +1809,115 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'runtime could be any of them. api.preload() reads nothing and takes any definition.',
     recipes: [
       {
+        id: 'run-by-name',
         title: 'Run the definition where it is named',
-        before: 'async function load(definition: QueryDefinition<Todo | null, [string]>) {\n  return (await api.fetch(definition, id))?.text;\n}',
-        after: "import { todo } from './queries';\nasync function load() {\n  return (await api.fetch(todo, id))?.text;\n}",
+        before: "async function load(api: Api, definition: QueryDefinition<Todo | null, [string]>) {\n  return (await api.fetch(definition, '1'))?.text;\n}\nexport const loaded = (api: Api) => load(api, todo);",
+        after: "async function load(api: Api) {\n  return (await api.fetch(todo, '1'))?.text;\n}\nexport const loaded = (api: Api) => load(api);",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\n{{recipe}}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1096: {
-    title: 'Schema data is serialized without reading its fields',
+    title: 'Schema data is serialized, or read by any key, without reading its fields',
+    rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime, which the compiler cannot see: when nothing else reads a ' +
+      'any value and read every field the object has at runtime, which the compiler cannot see; so does code that takes the ' +
+      'data as an object any key may be read from (`row: Record<string, unknown>`, `row[column]`): when nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
+        id: 'send-fields',
+        when: 'Data is serialized or copied whole, and nothing reads its fields',
         title: 'Send the fields you mean',
-        before: 'return Response.json(await api.fetch(issues, repo));',
-        after: 'const list = await api.fetch(issues, repo);\nreturn Response.json(list.map((issue) => ({ number: issue.number, title: issue.title })));',
+        before: 'return Response.json(startQuery().todos({ limit: 3 }));',
+        after: 'return Response.json(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
       {
-        title: 'Or pass it where it is typed with the fields it needs',
-        before: 'send(JSON.stringify(todo));',
-        after: 'function send(todo: { id: string; text: string }) { socket.send(JSON.stringify(todo)); }\nsend(todo);',
+        id: 'pass-typed',
+        when: 'The data is handed to a function that serializes it',
+        title: 'Pass it where it is typed with the fields it needs',
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(JSON.stringify(todo))}>Send</button>;\n}',
+        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(JSON.stringify(todo));\n}\n' +
+          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
+        setup: 'declare function send(body: string): void;\n{{recipe}}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1097: {
     title: 'api.query() is not given an inline function of the query root',
+    rule: 'Give api.query() an inline function of the query root alone',
     explanation:
       'Each api.query() call is an operation of its own, built from what its function reads from the query root. The ' +
       'compiler has to see the function, which takes the query root only: values it needs come from around the call, ' +
       'where they are evaluated when the call runs.',
     recipes: [
       {
-        title: 'Write the function inline and capture the values',
-        before: 'const read = (query: Query) => query.todos({ limit });\nawait api.query(read);',
-        after: 'await api.query((query) => query.todos({ limit }));',
+        id: 'write-inline',
+        when: 'api.query() is given a function by name',
+        title: 'Write the function inline, and capture the values it needs',
+        before: 'const read = (query: Query) => query.todos({ limit });\nreturn api.query(read);',
+        after: 'return api.query((query) => query.todos({ limit }));',
+        setup: 'export async function load(client: Client, limit: number) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
+      },
+      {
+        id: 'query-root-only',
+        when: 'The function takes more than the query root, or is async',
+        title: 'Take the query root only and return what it reads; capture other values from around the call',
+        before: 'return api.query(async (query) => query.todos({ limit }));',
+        after: 'return api.query((query) => query.todos({ limit }));',
+        setup: 'export async function load(client: Client, limit: number) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Query.todos'],
       },
     ],
   },
   NOGQL1098: {
     title: 'The listener of api.watch() is not written inline',
+    rule: 'Write the listener of api.watch() inline',
     explanation:
       'What the listener reads from state.data is added to the definition\'s operation, as it is for any reader of a ' +
       'definition. The compiler follows an inline function; a listener passed by name could read anything.',
     recipes: [
       {
+        id: 'write-inline',
         title: 'Write the listener inline, and hand on the values it reads',
-        before: 'api.watch(todo, id, render);',
-        after: 'api.watch(todo, id, (state) => render(state.data?.text, state.loading));',
+        before: "return connect(client).watch(todo, 'a', listener);",
+        after: "return connect(client).watch(todo, 'a', (state) => show(state.data?.text));",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\ndeclare function show(text: string | undefined): void;\n" +
+          'function listener(state: WatchState<Todo | null>) {\n  show(state.data?.text);\n}\n' +
+          'export function Watched(client: Client) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1099: {
     title: 'A subscription of connect(client) is not read with for await',
+    rule: 'Loop over the events with for await',
     explanation:
       'api.subscription.field(args) returns an async iterable of the events. The compiler selects what the body of a ' +
       'for await loop reads from each event; an iterator driven by hand, or a stream passed to another function or ' +
       'returned, could read anything. Breaking out of the loop (or returning from it) unsubscribes.',
     recipes: [
       {
+        id: 'for-await',
         title: 'Loop over the events with for await',
-        before: 'const events = api.subscription.todoAdded()[Symbol.asyncIterator]();\nconst { value } = await events.next();\nshow(value.text);',
-        after: 'for await (const todo of api.subscription.todoAdded()) {\n  show(todo.text);\n  break;\n}',
+        before: 'const events = api.subscription.todoAdded({})[Symbol.asyncIterator]();\nconst { value } = await events.next();\nreturn value?.text;',
+        after: 'for await (const todo of api.subscription.todoAdded({})) {\n  return todo.text;\n}',
+        setup: 'export async function first(client: Client) {\n  const api = connect(client);\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1100: {
     title: '`errorsOf()` is given a query not started with `partial: true`',
+    rule: 'Start the query with { partial: true }',
     explanation:
       'A query whose result has errors throws to the error boundary on its first load, also when the result carries ' +
       'partial data, and a later result with errors never replaces the data on screen. So the data of a query is never ' +
@@ -1115,19 +1925,27 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'data that came with errors (the fields that failed are null); errorsOf() returns those errors, by field names.',
     recipes: [
       {
-        title: 'Show partial data, and its errors',
-        before: 'const query = startQuery();\nconst failed = errorsOf(query);',
-        after: 'const query = startQuery({ partial: true });\nconst failed = errorsOf(query); // [{ message, path: [\'viewer\', \'project\'] }]',
+        id: 'start-partial',
+        when: 'The component means to show partial data and its errors',
+        title: 'Start the query with { partial: true }',
+        before: 'const query = startQuery();',
+        after: 'const query = startQuery({ partial: true });',
+        setup: 'export function Page() {\n  {{recipe}}\n  const viewer = query.viewer;\n  return <p>{viewer?.name}{errorsOf(query).length}</p>;\n}',
+        reads: ['User.name'],
       },
       {
-        title: 'Or handle the error in the boundary',
-        before: 'const failed = errorsOf(query);',
-        after: '<QueryBoundary fallback={(error, retry) => <ErrorCard error={error} onRetry={retry} />}>...</QueryBoundary>',
+        id: 'handle-in-boundary',
+        when: 'The component only means to show that the query failed',
+        title: 'Drop errorsOf(), and handle the error in the error boundary',
+        before: 'export function Page() {\n  const query = startQuery();\n  return <p>{query.viewer?.name}{errorsOf(query).length}</p>;\n}',
+        after: 'export function Page() {\n  const query = startQuery();\n  return <p>{query.viewer?.name}</p>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1101: {
     title: 'A guard around a root field cannot be decided when the query starts (warning)',
+    rule: 'Compute the condition before the query starts',
     explanation:
       'A query whose every root field is excluded by its conditions sends no request. A condition is evaluated where the ' +
       'query starts; one that cannot be (a function call, a value computed after the query starts) is left out, so the ' +
@@ -1135,14 +1953,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'condition is false. This is a warning, not an error: the code works, it only sends more than it needs to.',
     recipes: [
       {
+        id: 'compute-before',
         title: 'Compute the condition before the query starts',
         before: 'const query = startQuery();\nconst viewer = isTokenValid() ? query.viewer : null;',
         after: 'const signedIn = isTokenValid();\nconst query = startQuery();\nconst viewer = signedIn ? query.viewer : null;',
+        setup: 'declare function isTokenValid(): boolean;\nexport function Page() {\n  {{recipe}}\n  return <p>{viewer?.name}</p>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1102: {
     title: '`startQuery()` is called in a function that is neither a component nor a hook (warning)',
+    rule: 'Start queries in components and hooks',
     explanation:
       'startQuery() and startPages() are hooks: they run while a component renders and follow the rules of hooks. Called in ' +
       'a plain function (an event handler, a loader, a helper whose name does not start with use), they compile, and then ' +
@@ -1150,14 +1972,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'run it with connect(client) (api.fetch, api.preload); to share a query between components, put it in a hook whose name starts with use.',
     recipes: [
       {
+        id: 'name-as-hook',
         title: 'Name the function as a hook, and call it while rendering',
-        before: 'function loadViewer() {\n  return startQuery().viewer;\n}',
-        after: 'function useViewer() {\n  return startQuery().viewer;\n}',
+        before: 'function loadViewer() {\n  return startQuery().viewer;\n}\nexport function Page() {\n  return <button onClick={() => show(loadViewer()?.name)}>Show</button>;\n}',
+        after: 'function useViewer() {\n  return startQuery().viewer;\n}\nexport function Page() {\n  const viewer = useViewer();\n  return <button onClick={() => show(viewer?.name)}>Show</button>;\n}',
+        setup: 'declare function show(name: string | undefined): void;\n{{recipe}}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1110: {
     title: 'A plain object passed to a component that reads fields with arguments',
+    rule: 'Wrap the fixture in mock()',
     explanation:
       'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
       'schema data, in a test say: it selects nothing. But the compiled component reads a field with arguments by its ' +
@@ -1166,16 +1992,20 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'a function of the arguments. `nogql print --fixture <Component>` prints the object to start from.',
     recipes: [
       {
+        id: 'wrap-in-mock',
         title: 'Wrap the fixture in mock()',
-        before: "render(<TodoItem todo={{ id: '1', text: 'Write tests', comments: [] }} />);",
-        after:
-          "import { mock } from '@nogql/runtime/testing';\n" +
-          "render(<TodoItem todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />);",
+        before: "export const fixture = <Item todo={{ id: '1', text: 'Write tests', comments: [] } as unknown as Todo} />;",
+        after: "export const fixture = <Item todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />;",
+        setup: "import { mock } from '@nogql/runtime/testing';\n" +
+          'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}{todo.comments({ first: 2 }).length}</li>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Item todo={todo} />;\n}\n{{recipe}}",
+        reads: ['Todo.comments'],
       },
     ],
   },
   NOGQL1120: {
     title: 'A method of connect(client) is not called on it',
+    rule: 'Call methods on what connect(client) returned',
     explanation:
       'The compiler finds the definition a call runs, and the callback of an ad-hoc query, at calls written as ' +
       'api.fetch(definition, arg), api.preload(...), api.watch(...) and api.query(...). A method taken off the object ' +
@@ -1183,14 +2013,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'these, so what is read from its result would not be fetched.',
     recipes: [
       {
+        id: 'call-on-api',
         title: 'Call the method on what connect(client) returned',
-        before: 'const { fetch } = connect(client);\nconst todo = await fetch(todoById, id);',
-        after: 'const api = connect(client);\nconst todo = await api.fetch(todoById, id);',
+        before: "const { fetch } = connect(client);\nreturn (await fetch(todo, '1'))?.text;",
+        after: "const api = connect(client);\nreturn (await api.fetch(todo, '1'))?.text;",
+        setup: "const todo = defineQuery((query, id: string) => query.todo({ id }));\nexport async function load(client: Client) {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1125: {
     title: 'The optimistic value of a mutation that returns no object is not a typed patch',
+    rule: 'Name the object with __typename and its key fields',
     explanation:
       'A mutation that returns a scalar, like `deleteProject: Boolean`, has no object to show. Its optimistic value names ' +
       'the objects it changes instead: an object literal with a `__typename` (a string literal of an object type), its key ' +
@@ -1200,13 +2034,15 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'success the queries that show those objects refetch, on failure the whole patch is taken back.',
     recipes: [
       {
-        cause: 'typename',
+        id: 'typename',
+        when: 'An object of the patch has no __typename of an object type',
         title: 'Name the object with __typename and its key fields',
         before: "mutation.archiveTodo({ id: todo.id }, { optimistic: { done: true } })",
         after: "mutation.archiveTodo({ id: todo.id }, { optimistic: { __typename: 'Todo', id: todo.id, done: true } })",
       },
       {
-        cause: 'literal',
+        id: 'literal',
+        when: 'The patch, or an item of it, is not a literal or a map that returns one',
         title: 'Write each object as a literal, or map a list to one',
         before: "const read = (n: Notification) => ({ __typename: 'Notification' as const, id: n.id, read: true });\nmutation.markAllRead({ optimistic: unread.map(read) })",
         after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
@@ -1215,6 +2051,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1126: {
     title: 'remove does not name an object, or remove.from is not a feed',
+    rule: 'Remove query data, or a literal with __typename and key',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
       'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
@@ -1223,31 +2060,36 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'compile time like `insert.into`.',
     recipes: [
       {
-        cause: "feed",
+        id: 'feed',
+        when: 'remove.from is not a feed of startPages()',
         title: "Hide the object from every list, or name a feed",
         before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
       {
-        cause: "object",
+        id: 'object',
+        when: 'The removed value has the key of query data, but no type',
         title: "Pass the object from the query",
         before: "mutation.deleteTodo({ id: todo.id }, { remove: { id: todo.id } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
       {
-        cause: "object",
+        id: 'typename-and-id',
+        when: 'The removed value names no type, and no query data is at hand',
         title: "Or write its typename and id",
         before: "mutation.deleteTodo({ id }, { remove: { id } })",
         after: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })",
       },
       {
-        cause: "key",
+        id: 'key',
+        when: 'The removed object literal has a __typename but not its key fields',
         title: "Write the key fields of the object",
         before: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo' } })",
         after: "mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })",
       },
       {
-        cause: "keyless",
+        id: 'keyless',
+        when: 'The removed type has no key fields',
         title: "Leave remove out: the lists refresh when the mutation returns",
         before: "mutation.dismiss({ text }, { remove: { __typename: 'Banner', text } })",
         after: "mutation.dismiss({ text })",
@@ -1256,6 +2098,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1127: {
     title: 'insert.into is not a list of a query',
+    rule: 'Insert into a list read from a query',
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
       'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
@@ -1264,25 +2107,29 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'found again, and a parent object without key fields cannot be found either.',
     recipes: [
       {
-        cause: "literal",
+        id: 'literal',
+        when: 'insert is a variable, not written in the call',
         title: "Write insert in the call",
         before: "const insert = { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } };\nmutation.addTodo({ text }, { insert })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "derived",
+        id: 'derived',
+        when: 'insert.into is an array made in code',
         title: "Insert into the field read, not a derived array",
         before: "const open = todos.filter((each) => !each.done);\nmutation.addTodo({ text }, { insert: { into: open, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "field",
+        id: 'field',
+        when: 'insert.into is not a list of objects',
         title: "Name a list of objects",
         before: "mutation.addTodo({ text }, { insert: { into: query.viewer, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "keyless",
+        id: 'keyless',
+        when: 'The list belongs to an object without key fields',
         title: "Leave insert out: the list refreshes when the mutation returns",
         before: "mutation.addTodo({ text }, { insert: { into: query.board.todos, value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text })",
@@ -1291,6 +2138,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1128: {
     title: 'The arguments of insert.into do not trace to a query',
+    rule: 'Name the list the way the component reads it',
     explanation:
       'A list field with arguments has a list per set of arguments, and the runtime finds the list to insert into by its response key. ' +
       'Literals and constants give that key at compile time; other arguments are read like the query that shows the list reads them, ' +
@@ -1300,7 +2148,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'screen was read with its value.',
     recipes: [
       {
-        cause: "call",
+        id: 'call',
         title: "Pass the arguments the way the list is read: the same values, no call",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: Math.min(limit, 50) }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
@@ -1309,6 +2157,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1129: {
     title: 'insert.value is not an object of the list, or lacks a field the list reads',
+    rule: 'Insert a literal with every field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
       'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
@@ -1319,55 +2168,64 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'that reads it. Other lists of the same type show it where it has every field their items read.',
     recipes: [
       {
-        cause: "key",
+        id: 'key',
+        when: 'The new object has no key fields',
         title: "Give the new object a temporary id",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { text, done: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "fill",
+        id: 'fill',
+        when: "The new object lacks a field the list's items read",
         title: "Write every field the list's items read: null or [] for what the new object has none of yet",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "data",
+        id: 'data',
+        when: 'Query data in the value does not select what the list reads',
         title: "Read what the list shows of query data where it comes from, or write it as a literal",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: viewer, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: { id: viewer.id, name: viewer.name }, labels: [] } } })",
       },
       {
-        cause: "list",
+        id: 'list',
+        when: 'A list in the value is not [], literals, or a map that returns objects',
         title: "Write a list of objects as [], a list of literals, or a map that returns one",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.map((name) => ({ id: temporaryId(), name })) } } })",
       },
       {
-        cause: "item",
+        id: 'item',
+        when: 'An item of an inserted list may be nothing',
         title: "Leave out the items that are not there, before the map",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.map((name) => (name ? { id: temporaryId(), name } : null)) } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: picked.filter((name) => name).map((name) => ({ id: temporaryId(), name })) } } })",
       },
       {
-        cause: "field",
+        id: 'field',
+        when: 'A field of the value is not on the item type',
         title: "Write fields of the list's item type",
         before: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, isDone: false, author: null, labels: [] } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "type",
+        id: 'type',
+        when: 'An object of an interface or union list names no type',
         title: "Say which type an object of an interface or union is",
         before: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { id: temporaryId(), text } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.search({ text }), value: { __typename: 'Todo', id: temporaryId(), text } } })",
       },
       {
-        cause: "literal",
+        id: 'literal',
+        when: 'The inserted value is not an object literal',
         title: "Write the value as an object literal in the call",
         before: "const value = { id: temporaryId(), text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
-        cause: "spread",
+        id: 'spread',
+        when: 'The inserted value spreads an object',
         title: "Write the fields one by one instead of spreading",
         before: "const draft = { text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), ...draft } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
@@ -1376,6 +2234,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    rule: 'Hand a feed down as a prop, or start it in a hook',
     explanation:
       'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
       'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
@@ -1384,11 +2243,15 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'inserted into unchecked, and this warning says so.',
     recipes: [
       {
+        id: 'hand-down',
+        when: 'The feed is kept in a context or a store',
         title: 'Hand the feed down as a prop from the component that starts it',
         before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
         after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
       },
       {
+        id: 'start-in-hook',
+        when: 'The component inserting can start the feed itself',
         title: 'Or start the feed in a hook the component calls',
         before: 'const feed = useContext(FeedContext);',
         after: 'const feed = useFeed(); // returns startPages(...)',
@@ -1397,13 +2260,15 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1135: {
     title: 'A value every query computes for itself is not exported',
+    rule: 'Export it',
     explanation:
       'A module-level const, signal or context a fragment reads in a field argument or guard is computed again where each ' +
       'query that includes the fragment starts, in the module of that query, which imports it. A binding its module does ' +
       'not export cannot be imported there.',
     recipes: [
       {
-        title: 'Export it',
+        id: 'export',
+        title: 'Export it, so every query that renders the child can compute it',
         before: "const currency = signal<Currency>('USD');",
         after: "export const currency = signal<Currency>('USD');",
       },
@@ -1411,6 +2276,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1136: {
     title: 'A context read is not of a module-level context',
+    rule: 'Create contexts once, at the top of a module',
     explanation:
       'A context the compiler follows (a value every query computes for itself, or schema data passed through a provider) ' +
       'is read where the query starts with the same useContext() call, so it must be one object the compiler can name: a ' +
@@ -1418,14 +2284,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'cannot be read there.',
     recipes: [
       {
+        id: 'module-level-context',
         title: 'Create the context once, at the top of a module',
-        before: "function Shop() {\n  const CurrencyContext = createContext('USD');\n  ...\n}",
-        after: "export const CurrencyContext = createContext<Currency>('USD');",
+        before: "function useSizeContext() {\n  return createContext(32);\n}\nfunction Avatar({ user }: { user: User }) {\n  const Size = useSizeContext();\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}",
+        after: "export const Size = createContext(32);\nfunction Avatar({ user }: { user: User }) {\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}",
+        setup: "import { createContext, useContext } from 'react';\n{{recipe}}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Avatar user={user} />;\n}",
+        reads: ['User.avatar'],
       },
     ],
   },
   NOGQL1137: {
     title: 'A context is provided between the query and a read of it',
+    rule: 'Provide the context above the component that starts the query',
     explanation:
       'A context read in a fragment\'s field argument or guard is computed where the query starts, from the context there. ' +
       'A provider of the same context between that component and the reader gives the reader another value, so the ' +
@@ -1435,33 +2305,52 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'check catches the others at the read, naming the context.',
     recipes: [
       {
+        id: 'provide-above',
+        when: 'A provider of the context is between the component that starts the query and the reader',
         title: 'Provide the context above the component that starts the query',
-        before: 'const page = startQuery().products();\nreturn <CurrencyContext value="EUR"><ProductList products={page} /></CurrencyContext>;',
-        after: '<CurrencyContext value="EUR"><ProductPage /></CurrencyContext>\n// ProductPage starts the query',
+        before: "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <Locale value=\"fr\">{todo && <Note todo={todo} />}</Locale>;\n}",
+        after: "function TodoPage() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Note todo={todo} />;\n}\n" +
+          'export function Page() {\n  return <Locale value="fr"><TodoPage /></Locale>;\n}',
+        setup: "import { createContext, useContext } from 'react';\nexport const Locale = createContext('en');\n" +
+          'function Note({ todo }: { todo: Todo }) {\n  return <i>{todo.note({ locale: useContext(Locale) })}</i>;\n}\n{{recipe}}',
+        reads: ['Todo.note'],
       },
       {
+        id: 'pass-as-prop',
+        when: 'The reader can take the value as a prop instead of reading the context',
         title: 'Or pass the value as a prop',
-        before: '<CurrencyContext value="EUR"><Price money={product.price} /></CurrencyContext>',
-        after: '<Price money={product.price} currency="EUR" />',
+        before: 'function Note({ todo }: { todo: Todo }) {\n  return <i>{todo.note({ locale: useContext(Locale) })}</i>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return <Locale value=\"fr\">{todo && <Note todo={todo} />}</Locale>;\n}",
+        after: 'function Note({ todo, locale }: { todo: Todo; locale: string }) {\n  return <i>{todo.note({ locale })}</i>;\n}\n' +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Note todo={todo} locale=\"fr\" />;\n}",
+        setup: "import { createContext, useContext } from 'react';\nexport const Locale = createContext('en');\n{{recipe}}",
+        reads: ['Todo.note'],
       },
     ],
   },
   NOGQL1138: {
     title: 'A context is read where a query starts outside components',
+    rule: 'Pass the value as the definition\'s argument',
     explanation:
       'A value read from a context in a fragment\'s field argument is computed where the query starts. A definition ' +
       '(defineQuery) runs outside components (api.preload, api.fetch, a route loader), and so do api.query(), mutations ' +
       'and subscriptions sent from a handler: no context can be read there. Module-level consts and signals are fine.',
     recipes: [
       {
-        title: 'Make the value part of the definition\'s argument, and pass it as a prop',
-        before: "const product = defineQuery((query, id: string) => query.product({ id }));\n// Price reads useContext(CurrencyContext)",
-        after: "const product = defineQuery((query, { id, currency }: { id: string; currency: Currency }) => query.product({ id }));\n// Price takes currency as a prop",
+        id: 'definition-argument',
+        title: 'Make the value part of the definition\'s argument, and read the field in the definition',
+        before: "const viewer = defineQuery((query) => query.viewer);\nfunction Avatar({ user }: { user: User }) {\n  return <img src={user.avatar({ size: useContext(Size) }) ?? ''} />;\n}\n" +
+          'export function Page() {\n  const user = startQuery(viewer);\n  return user && <Avatar user={user} />;\n}',
+        after: 'const avatar = defineQuery((query, size: number) => query.viewer?.avatar({ size }));\n' +
+          "export function Page() {\n  const size = useContext(Size);\n  const src = startQuery(avatar, size);\n  return <img src={src ?? ''} />;\n}",
+        setup: "import { createContext, useContext } from 'react';\nconst Size = createContext(32);\n{{recipe}}",
+        reads: ['User.avatar'],
       },
     ],
   },
   NOGQL1139: {
     title: 'Schema data passed through a context cannot be followed',
+    rule: 'Provide query data from a module-level context',
     explanation:
       'What components read from a context holding schema data is added to the query of every provider of that context. ' +
       'That needs every provider in sight with a value the compiler can trace (query data, an object literal or useMemo ' +
@@ -1470,24 +2359,66 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'where the compiler cannot see it.',
     recipes: [
       {
-        title: 'Provide query data, or an object literal holding it',
-        before: '<ViewerContext value={load()}>{children}</ViewerContext>',
-        after: 'const viewer = startQuery().viewer;\nreturn <ViewerContext value={viewer}>{children}</ViewerContext>;',
+        id: 'provide-query-data',
+        when: 'A provider\'s value is not query data the compiler can follow (state, a call, a prop that is not a fragment)',
+        title: 'Provide query data, or an object literal or useMemo holding it',
+        before: 'const [viewer] = useState<User | null>(null);',
+        after: 'const viewer = startQuery().viewer;',
+        setup: "import { createContext, useContext, useState } from 'react';\n" +
+          'const Session = createContext<{ viewer: User | null } | null>(null);\n' +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n' +
+          'export function Page() {\n  {{recipe}}\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        reads: ['User.name'],
       },
       {
-        title: 'Give the context a default without data',
-        before: 'export const ViewerContext = createContext<User>(guest);',
-        after: 'export const ViewerContext = createContext<User | null>(null);',
+        id: 'give-context-default',
+        when: 'The context\'s default value holds schema data, which a reader outside every provider would read',
+        title: 'Give the context a default without data: null or undefined',
+        before: 'const Session = createContext<{ viewer: User | null }>({ viewer: guest });',
+        after: 'const Session = createContext<{ viewer: User | null } | null>(null);',
+        setup: "import { createContext, useContext } from 'react';\ndeclare const guest: User;\n{{recipe}}\n" +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        reads: ['User.name'],
       },
       {
-        title: 'Provide and read the context in JSX and with its hook, not as a value',
-        before: 'createElement(ViewerContext.Provider, { value: viewer }, children)',
-        after: '<ViewerContext value={viewer}>{children}</ViewerContext>',
+        id: 'provide-read-context',
+        when: 'The context is used as a value (put in a list, passed on, given to createElement), so it may be provided out of sight',
+        title: 'Provide the context in JSX and read it with useContext, by its name',
+        before: 'const providers = [Session];\nexport function Page() {\n  const viewer = startQuery().viewer;\n  const [Provider] = providers;\n  return <Provider value={{ viewer }}><Name /></Provider>;\n}',
+        after: 'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Session value={{ viewer }}><Name /></Session>;\n}',
+        setup: "import { createContext, useContext } from 'react';\n" +
+          'const Session = createContext<{ viewer: User | null } | null>(null);\n' +
+          'function Name() {\n  return <b>{useContext(Session)?.viewer?.name}</b>;\n}\n{{recipe}}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'import-by-name',
+        when: 'The context is reached through a namespace import, where its providers and readers are not looked for',
+        title: 'Import the context by its name',
+        before: "import * as Contexts from '../context/viewer';\nexport function Page() {\n  const viewer = startQuery().viewer;\n  return <Contexts.ViewerContext value={{ viewer, signOut() {} }}><Name /></Contexts.ViewerContext>;\n}",
+        after: "import { ViewerContext } from '../context/viewer';\nexport function Page() {\n  const viewer = startQuery().viewer;\n  return <ViewerContext value={{ viewer, signOut() {} }}><Name /></ViewerContext>;\n}",
+        setup: "import { useContext } from 'react';\nimport { ViewerContext as Viewer } from '../context/viewer';\n" +
+          'function Name() {\n  return <b>{useContext(Viewer)?.viewer?.name}</b>;\n}\n{{recipe}}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'write-consumer-function',
+        when: 'The child of a <Context.Consumer> is a function the compiler cannot follow to its code',
+        title: 'Write the function in place, or read the context with useContext',
+        before: '<Author.Consumer>{renderers[kind]!}</Author.Consumer>',
+        after: '<Author.Consumer>{(user) => user?.name}</Author.Consumer>',
+        setup: "import { createContext } from 'react';\nconst Author = createContext<User | null>(null);\n" +
+          'declare const renderers: Record<string, (user: User | null) => string | undefined>;\n' +
+          'function Byline({ kind }: { kind: string }) {\n  return {{recipe}};\n}\n' +
+          'export function Page() {\n  const viewer = startQuery().viewer;\n  return <Author value={viewer}><Byline kind="short" /></Author>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1145: {
     title: 'A live query is not bound to a module-level const',
+    rule: 'Bind a live query to a module-level const',
     explanation:
       'What is read from a live query is added to its definition\'s operation, so the compiler finds every reader by the name ' +
       'that holds it: a module-level const, followed into every module that imports it. A live query made in a component, a ' +
@@ -1495,6 +2426,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'server render), the query belongs in that request: api.fetch(), api.watch(), or startQuery() in a component.',
     recipes: [
       {
+        id: 'module-level-const',
         title: 'Bind it to a module-level const, with the argument as a signal',
         before: 'function Detail({ id }: { id: string }) {\n  const todo = api.live(todoQuery, id);\n}',
         after: 'export const selected = signal(\'1\');\nexport const todo = api.live(todoQuery, selected);',
@@ -1503,17 +2435,22 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1146: {
     title: 'The argument of a live query is neither a value nor a signal',
+    rule: 'Pass a value or the signal itself',
     explanation:
       'api.live() runs the definition again when a signal argument changes. Reading the signal (selected.value) when the module ' +
       'loads passes the value it has then, and the query never follows it; a function is not called for its value.',
     recipes: [
       {
+        id: 'pass-signal',
+        when: 'The argument reads a signal\'s value when the module loads',
         title: 'Pass the signal itself',
         before: 'export const todo = api.live(todoQuery, selected.value);',
         after: 'export const todo = api.live(todoQuery, selected);',
       },
       {
-        title: 'Derive the argument with computed()',
+        id: 'computed-argument',
+        when: 'The argument is a function, or computes a value from signals once',
+        title: 'Derive the argument in computed()',
         before: 'export const todo = api.live(todoQuery, () => ({ id: selected.value }));',
         after: 'export const todo = api.live(todoQuery, computed(() => ({ id: selected.value })));',
       },
@@ -1521,11 +2458,13 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1147: {
     title: 'api.live() needs signals: true',
+    rule: 'Turn the option on',
     explanation:
       'Live queries are signals of @preact/signals-core. Only with signals: true in nogql.config.ts does the generated module take ' +
       'connect from @nogql/runtime/signals, whose api has live(); without it, an app that does not use signals never loads them.',
     recipes: [
       {
+        id: 'turn-option',
         title: 'Turn the option on',
         before: 'export default defineConfig({ schema: \'./schema.graphql\' });',
         after: 'export default defineConfig({ schema: \'./schema.graphql\', signals: true });',
@@ -1534,6 +2473,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1148: {
     title: 'A live query is handed somewhere the compiler cannot follow',
+    rule: 'Read it in a component, an effect or a computed',
     explanation:
       'Every read of a live query\'s data is added to its definition\'s operation. The compiler follows its data into components, ' +
       'hooks, effects, computed signals and functions of the project, in any module; a live query put in an object, stored in a ' +
@@ -1541,19 +2481,24 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'and what is read there would not be fetched.',
     recipes: [
       {
+        id: 'read-where-followed',
+        when: 'The live query is handed whole to code the compiler cannot follow',
         title: 'Read the data where it is used',
         before: 'register({ todo });',
         after: 'effect(() => register({ text: todo.data.value?.text }));',
       },
       {
-        title: 'Hand on only what is needed, as a computed projection',
+        id: 'hand-on-needed',
+        when: 'Other code needs some of its data',
+        title: 'Hand on only what is needed, in a computed',
         before: 'export const current = { todo };',
-        after: 'export const author = computed(() => ({ name: todo.data.value?.author.name }));',
+        after: 'export const author = computed(() => ({ name: todo.data.value?.author?.name }));',
       },
     ],
   },
   NOGQL1149: {
     title: 'A field argument computed from the live query that fetches it',
+    rule: 'Read it with a second definition',
     explanation:
       'A live query computes its variables before it sends its request, and again when a signal they read changes. A field ' +
       'argument read from its own data (or its loading and error signals) would be needed before the data is there, and would ' +
@@ -1562,6 +2507,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'is fetched whatever it says.)',
     recipes: [
       {
+        id: 'second-definition',
         title: 'A second definition, run on the first one\'s data',
         before: 'current.data.value?.comments({ first: current.data.value?.tags.length })',
         after:
@@ -1572,6 +2518,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1185: {
     title: 'A hook in a server component',
+    rule: 'Await data in server components; start queries in client ones',
     explanation:
       'With serverComponents on, a module is a server component unless it, or a module on every import path to it, ' +
       "starts with 'use client' (React's rule). Server components run once per request and have no hooks or state: " +
@@ -1588,12 +2535,16 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'kept where only the run decides (a let assigned later, an array or a Map filled at run time); React reports that one.',
     recipes: [
       {
-        title: 'Await the definition in the server component, pass the data as props',
+        id: 'await-in-server',
+        when: 'The server component only shows the data',
+        title: 'Await the definition in the server component, and pass the data on as props',
         before: 'export default function Page({ id }) {\n  const todo = startQuery(todoById, id);',
         after: 'export default async function Page({ params }) {\n  const todo = await getApi().fetch(todoById, (await params).id);',
       },
       {
-        title: 'Make the module a client component (live data, mutations)',
+        id: 'use-client',
+        when: 'The component needs live data, mutations or state',
+        title: 'Make the module a client component',
         before: "import { startQuery } from './graphql';",
         after: "'use client';\nimport { startQuery } from './graphql';",
       },
@@ -1601,12 +2552,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1186: {
     title: 'A client made once for every request of a server',
+    rule: 'Make the client per request, with cache()',
     explanation:
       'A server module is loaded once per process, so a client made at its top level serves every request: its cache ' +
       'hands one user\'s data to the next, and <Hydrate> sends it to every browser. Make a client per request with ' +
       "React's cache(), which keeps one per request.",
     recipes: [
       {
+        id: 'cache-per-request',
         title: "Wrap it in React's cache()",
         before: 'export const api = connect({ url: process.env.API_URL! });',
         after: "import { cache } from 'react';\nexport const getApi = cache(() => connect({ url: process.env.API_URL! }));",
@@ -1615,6 +2568,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1270: {
     title: "A client flagged as the visitor's made where no visitor is known",
+    rule: "Flag only a client made per request from the visitor's cookies or headers",
     explanation:
       "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
       "signed-in visitor's of this request: <Hydrate> lends them to the server's HTML pass, which sends client components' " +
@@ -1625,6 +2579,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'the flag (an api with the server\'s own token never has it).',
     recipes: [
       {
+        id: 'per-request',
+        when: 'The client is made once, when the module loads, for every request',
         title: 'Make it per request, from the request\'s cookies',
         before: "export const api = connect({\n  url,\n  fetchOptions: { headers: { authorization: `Bearer ${token}` } },\n  clientComponentsAsVisitor: true,\n});",
         after:
@@ -1633,6 +2589,8 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
           "    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },\n    clientComponentsAsVisitor: true,\n  });\n});",
       },
       {
+        id: 'drop-flag',
+        when: 'The client is made in a function that reads no request: often one with the server\'s own token',
         title: "An api with the server's own token: no flag",
         before: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),\n);",
         after: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),\n);",
@@ -1641,6 +2599,7 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL1160: {
     title: 'Schema data typed any',
+    rule: 'Never type schema data any',
     explanation:
       'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
       'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
@@ -1649,19 +2608,28 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'handed to code out of sight that takes any or unknown (JSON.stringify, a library) is another matter: NOGQL1096.',
     recipes: [
       {
-        title: 'Leave out the annotation',
+        id: 'remove-any',
+        when: 'Schema data is cast to any, or a variable that holds it is annotated any',
+        title: 'Leave out the annotation or the cast',
         before: 'const todos: any = startQuery().todos({ limit: 10 });',
         after: 'const todos = startQuery().todos({ limit: 10 });',
+        setup: 'export function Page() {\n  {{recipe}}\n  return <ul>{todos.map((todo: Todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
       },
       {
-        title: 'Type a parameter with the generated type',
+        id: 'type-parameter',
+        when: 'A parameter that gets schema data is typed any',
+        title: 'Type the parameter with the generated type',
         before: 'function describe(todo: any) {\n  return todo.text;\n}',
-        after: "import type { Todo } from './graphql';\n\nfunction describe(todo: Todo) {\n  return todo.text;\n}",
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1215: {
     title: 'Schema data typed unknown is cast or narrowed back',
+    rule: 'Type the parameter with what it reads',
     explanation:
       'A parameter or variable typed unknown (or object) says nothing about the fields it holds, so the caller passing schema ' +
       'data selects none of them for it. Casting it back (value as Todo) or narrowing it with a type predicate tells the type ' +
@@ -1669,14 +2637,18 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'response. Type it with the generated type, or with the fields it reads, so the caller selects them.',
     recipes: [
       {
-        title: 'Type the parameter with what it reads',
+        id: 'type-with-reads',
+        title: 'Type the parameter with the fields it reads',
         before: 'function describe(todo: unknown) {\n  return (todo as Todo).text;\n}',
         after: "function describe(todo: Pick<Todo, 'text'>) {\n  return todo.text;\n}",
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL1161: {
     title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
+    rule: 'Ask about the const startQuery() returned',
     explanation:
       'errorsOf(), isStale() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
       'const declares with startQuery(definition, arg), they are compiled against that call, whatever the definition returns. ' +
@@ -1684,137 +2656,198 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'cannot tell which query it came from: the helper would find nothing.',
     recipes: [
       {
-        title: 'Call the helper on the name declared with startQuery()',
-        before: 'const name = useViewerName();\nconst failed = errorsOf(name);',
-        after: 'const name = startQuery(viewerName, { partial: true });\nconst failed = errorsOf(name);',
+        id: 'call-on-const',
+        when: 'The helper is given a copy of the result, or a name declared with let',
+        title: 'Call the helper on the const declared with startQuery()',
+        before: 'export function Page() {\n  let name = startQuery(viewerName, undefined, { partial: true });\n  const shown = name;\n  return <p>{shown}{errorsOf(shown).length}</p>;\n}',
+        after: 'export function Page() {\n  const name = startQuery(viewerName, undefined, { partial: true });\n  return <p>{name}{errorsOf(name).length}</p>;\n}',
+        setup: 'const viewerName = defineQuery((query) => query.viewer?.name);\n{{recipe}}',
+        reads: ['User.name'],
       },
       {
-        title: 'Return an object from the definition',
-        before: 'export const viewerName = defineQuery((query) => query.viewer.name);',
-        after: 'export const viewerName = defineQuery((query) => ({ name: query.viewer.name }));',
+        id: 'return-object',
+        when: 'The result is handed on before the helper is called',
+        title: 'Make the definition return an object',
+        before: 'const viewerName = defineQuery((query) => query.viewer?.name);\nexport function Page() {\n  let name = startQuery(viewerName, undefined, { partial: true });\n  const shown = name;\n  return <p>{shown}{errorsOf(shown).length}</p>;\n}',
+        after: 'const viewerName = defineQuery((query) => ({ name: query.viewer?.name }));\nexport function Page() {\n  let result = startQuery(viewerName, undefined, { partial: true });\n  const shown = result;\n  return <p>{shown.name}{errorsOf(shown).length}</p>;\n}',
+        reads: ['User.name'],
       },
     ],
   },
   NOGQL1165: {
     title: 'A list read with its parent has no way to read its entity again',
+    rule: 'Give a nested list a way to read its parent again',
     explanation:
       'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
       "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
       'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives.',
     recipes: [
       {
+        id: 'config-refetch',
+        when: 'The type has a Query field that takes its key fields as arguments',
         title: 'Name the Query field that reads the type by its key in the config',
         before: "export default defineConfig({ schema: 'schema.graphql' });",
-        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Repository: 'repository' } });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Board: 'board' } });",
       },
       {
-        title: 'Or give the call the way to the entity',
-        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
-        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next, {\n' +
-          '  refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number }),\n})',
+        id: 'refetch-from',
+        when: 'The parent is read some other way, or the config cannot name one field for every place',
+        title: 'Give the call a way to read the parent again: refetchFrom',
+        before: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n' +
+          '  refetchFrom: (query) => query.board({ name: board.name }),\n});',
+        setup: 'export function Lists({ board }: { board: Board }) {\n  {{recipe}}\n  return <p>{feed.pages.length}</p>;\n}\n' +
+          "export function Page() {\n  const board = startQuery().board({ name: 'home' });\n  return board && <Lists board={board} />;\n}",
+        reads: ['Board.todoPages', 'Board.name'],
       },
     ],
   },
   NOGQL1166: {
     title: 'refetchFrom does not lead to the entity the list belongs to',
+    rule: 'refetchFrom returns the entity the list belongs to',
     explanation:
       'refetchFrom is a function written in the call, from the query root to the object the list belongs to, of the type startPages() ' +
       'is given: the query of later pages is built from it. Values it captures become variables, known when the list starts.',
     recipes: [
       {
-        title: 'Return the entity, read from the query it is given',
-        before: 'refetchFrom: (query) => query.repository({ owner, name })',
-        after: 'refetchFrom: (query) => query.repository({ owner, name })?.issue({ number: issue.number })',
+        id: 'return-entity',
+        title: 'Return the entity, read by a root field from the query it is given',
+        before: 'refetchFrom: (query) => query.viewer as never,',
+        after: 'refetchFrom: (query) => query.board({ name: board.name }),',
+        setup: 'export function Lists({ board }: { board: Board }) {\n' +
+          '  const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n    {{recipe}}\n  });\n' +
+          "  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const board = startQuery().board({ name: 'home' });\n  return board && <Lists board={board} />;\n}",
+        reads: ['Board.todoPages'],
       },
     ],
   },
   NOGQL1167: {
     title: 'A list read with its parent captures what the parent cannot know',
+    rule: 'A nested list captures only what its parent can supply',
     explanation:
       "The first page of a list read with its parent is part of the parent's query, so every value the page function captures is a " +
       'fragment argument: a prop, a literal, or a value every query computes for itself. State of the component is known only after ' +
       'the parent sent its query.',
     recipes: [
       {
-        title: 'A list filtered by local state is its own query',
-        before: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after, label }), next)',
-        after: 'startPages((query, after = null) => query.node({ id: issue.id })?.comments({ first: 10, after, label }), next)',
+        id: 'own-query',
+        title: 'Make a list filtered by local state a query of its own',
+        before: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after, status }), ' + NEXT + ');',
+        after: 'const feed = startPages((query, after: string | null = null) => query.todoPages({ first: 10, after, status }), ' + NEXT + ');',
+        setup: "import { useState } from 'react';\n" + FEED.replace('{{recipe}}', "const [status] = useState<'OPEN' | 'DONE'>('OPEN');\n  {{recipe}}"),
+        reads: ['Query.todoPages'],
       },
     ],
   },
   NOGQL1168: {
     title: 'The page parameter of a list read with its parent has no constant default',
+    rule: 'Give a nested list\'s page parameter a literal default',
     explanation:
       "The first page is part of the parent's query with the page parameter at its default, so the default is written into that " +
       'document: it must be a literal.',
     recipes: [
       {
+        id: 'literal-default',
         title: 'Give the page parameter a literal default',
-        before: '(issue, after: string | null = start()) => issue.comments({ first: 10, after })',
-        after: '(issue, after: string | null = null) => issue.comments({ first: 10, after })',
+        before: 'const feed = startPages(user, (user, after: string | null = start()) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        setup: 'declare function start(): string | null;\n' + FEED,
+        reads: ['User.todoPages'],
       },
     ],
   },
   NOGQL1169: {
     title: 'The first argument of startPages() is not schema data the function received',
+    rule: 'Read it from data the function received',
     explanation:
       "Given schema data first, startPages() reads the list's first page from where that data comes from: a parameter or prop typed " +
       'with a schema type, data from startQuery() in the same function, or the query root. Its key must be known where the call is.',
     recipes: [
       {
+        id: 'pass-received',
         title: 'Pass the data the component received',
-        before: 'startPages(findIssue(id), (issue, after = null) => issue.comments({ first: 10, after }), next)',
-        after: 'startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)',
+        before: 'const feed = startPages(current, (other, after: string | null = null) => other.todoPages({ first: 10, after }), ' + NEXT + ');',
+        after: 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');',
+        setup: 'declare const current: User;\n' + FEED,
+        reads: ['User.todoPages'],
       },
     ],
   },
   NOGQL1170: {
     title: 'The page function of a list read with its parent reads other data',
+    rule: 'Read the page parameter, props and literals',
     explanation:
       "The page function is compiled twice: into the parent's selection of its first parameter, and into the query of later pages " +
       'under that entity. Data from anywhere else is in neither place.',
     recipes: [
       {
-        title: 'Read only from the first parameter; pass other values in as props',
-        before: '(issue, after = null) => issue.comments({ first: 10, after, author: viewer.id })',
-        after: '(issue, after = null) => issue.comments({ first: 10, after, author: viewerId })',
+        id: 'pass-as-prop',
+        when: 'The other data is an argument of its own (first: viewer.todos.length)',
+        title: 'Read what it needs of other data outside the page function, and pass the value in as a prop',
+        before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: viewer.todos.length, after }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
+        after: 'export function Feed({ user, first }: { user: User; first: number }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first, after }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} first={10} />;\n}',
+        reads: ['User.todoPages'],
+      },
+      {
+        id: 'own-query',
+        when: 'It is combined with the page parameter, as where the list starts (after: after ?? viewer.name)',
+        title: 'Start the list as a query of its own, with the value as a prop',
+        before: 'export function Feed({ user, viewer }: { user: User; viewer: User }) {\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after: after ?? viewer.name }), ' + NEXT + ');\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed user={user} viewer={user} />;\n}',
+        after: 'export function Feed({ start }: { start: string }) {\n  const feed = startPages((query, after: string | null = null) => query.viewer?.todoPages({ first: 10, after: after ?? start }),\n' +
+          '    (page) => (page?.pageInfo.hasNextPage ? page.pageInfo.endCursor : null));\n' +
+          '  return <p>{feed.pages.length}</p>;\n}\nexport function Page() {\n  const user = startQuery().viewer;\n  return user && <Feed start={user.name} />;\n}',
+        reads: ['User.todoPages', 'PageInfo.endCursor', 'User.name'],
       },
     ],
   },
   NOGQL1171: {
     title: "The config's refetch names a field that does not fit the schema",
+    rule: 'Name a Query field that takes the type\'s key fields',
     explanation:
       'Each entry of refetch names, for a type, a Query field that returns it and whose arguments are fields of the type (its key ' +
       'fields), so that an object of the type can be read again from what a query read of it.',
     recipes: [
       {
+        id: 'name-key-field',
         title: 'Name a field that takes the key fields as arguments',
-        before: "refetch: { Issue: 'search' }",
-        after: "refetch: { Issue: 'issue' }",
+        before: "refetch: { Board: 'boards' }",
+        after: "refetch: { Board: 'board' }",
       },
     ],
   },
   NOGQL1175: {
     title: 'Nothing is read from a query (warning)',
+    rule: 'Read something from every query you start',
     explanation:
       'The component calls startQuery() but reads no field of what it returns and hands it to nothing the compiler ' +
       'follows, so the query asks the server for nothing ({ __typename }) on every render. A read the compiler cannot ' +
       'trace is an error of its own; this warning is for a query with no reads at all.',
     recipes: [
       {
-        title: 'Read the fields the component shows, or hand the data to a component that does',
+        id: 'read-fields',
+        when: 'The component means to show data of the query',
+        title: 'Read the fields the component shows, or hand the data to a component that reads them',
         before: 'const query = startQuery();\nreturn <Header />;',
-        after: 'const viewer = startQuery().viewer;\nreturn <Header viewer={viewer} />;',
+        after: 'const viewer = startQuery().viewer;\nreturn viewer && <Header viewer={viewer} />;',
+        setup: 'function Header({ viewer }: { viewer?: User }) {\n  return <h1>{viewer?.name}</h1>;\n}\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['User.name'],
       },
       {
-        title: 'Or remove the call',
+        id: 'remove-call',
+        when: 'The query is not needed',
+        title: 'Remove the call',
         before: 'startQuery();\nreturn <p>Hello</p>;',
         after: 'return <p>Hello</p>;',
+        setup: 'export function Page() {\n  {{recipe}}\n}',
       },
     ],
   },
   NOGQL1235: {
     title: 'The source of a nested feed may be null or undefined',
+    rule: 'Start a nested list where its parent is there',
     explanation:
       "Given schema data first, startPages() reads the list's first page from it and later pages by its key, so it has to be " +
       'there when the feed starts: a list of no object has no first page. A value that may be missing (data of a query whose ' +
@@ -1822,14 +2855,17 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'return: the feed starts in a component rendered once the value is there.',
     recipes: [
       {
-        title: 'Start the feed in a component that gets the value once it is there',
-        before: 'const viewer = startQuery().viewer;\nconst feed = startPages(viewer, (viewer, after = null) => viewer.todoPages({ first: 10, after }), next);',
-        after: 'const viewer = startQuery().viewer;\nreturn viewer && <Todos user={viewer} />;\n// in Todos({ user }: { user: User }):\nconst feed = startPages(user, (user, after = null) => user.todoPages({ first: 10, after }), next);',
+        id: 'narrow-in-component',
+        title: 'Start the feed in a component that gets the parent once it is there',
+        before: 'export function Page() {\n  const user = startQuery().viewer;\n  const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');\n  return <p>{feed.pages.length}</p>;\n}',
+        after: FEED.replace('{{recipe}}', 'const feed = startPages(user, (user, after: string | null = null) => user.todoPages({ first: 10, after }), ' + NEXT + ');'),
+        reads: ['User.todoPages'],
       },
     ],
   },
   NOGQL1245: {
     title: 'connect() is given the value of a signal of clients, once',
+    rule: 'Pass connect() the signal, not its value',
     explanation:
       'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
       'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
@@ -1837,25 +2873,32 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'still has no client, and after a sign-out it keeps the last user\'s.',
     recipes: [
       {
+        id: 'pass-signal',
         title: 'Pass the signal itself',
         before: 'export const api = connect(session.value);',
         after: 'export const api = connect(session);',
+        setup: 'import { signal } from \'@preact/signals\';\nconst session = signal<Client | null>(null);\n{{recipe}}',
       },
     ],
   },
   NOGQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
+    rule: 'Update Graphcache to 8.1 or later',
     explanation:
       'graphql.cache.ts gives Graphcache each interface and union with its object types (possibleTypes), so it matches ' +
       'fragments by the schema. Graphcache reads that option since 8.1.0; an older one ignores it without a word, keeps ' +
       'guessing which fragments match ("Heuristic Fragment Matching") and can answer a narrowed field as missing.',
     recipes: [
       {
+        id: 'update-graphcache',
+        when: 'The installed Graphcache predates possibleTypes (8.1.0)',
         title: 'Update Graphcache',
         before: '"@urql/exchange-graphcache": "^7.0.0"',
         after: '"@urql/exchange-graphcache": "^9.0.0"',
       },
       {
+        id: 'stop-generating',
+        when: 'Graphcache has to stay at a version before 8.1.0',
         title: 'Or stop generating the options (the config)',
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\ngraphcache: false,",
@@ -1864,12 +2907,14 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
+    rule: 'Rename one of the functions or files',
     explanation:
       'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
       'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names.',
     recipes: [
       {
-        title: 'Rename one of the functions or files',
+        id: 'rename',
+        title: 'Rename one of the functions or modules',
         before: 'src/a/List.tsx: export function List()\nsrc/b/List.tsx: export function List()',
         after: 'src/a/List.tsx: export function List()\nsrc/b/TodoList.tsx: export function TodoList()',
       },
@@ -1877,47 +2922,73 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   },
   NOGQL2002: {
     title: 'Fragment spreads itself',
+    rule: 'Start a query per level of a recursive component',
     explanation:
       'GraphQL fragments cannot be recursive, so a component that renders itself with schema data (a tree of comments, ' +
       'say) cannot be one fragment.',
     recipes: [
       {
+        id: 'query-per-level',
         title: 'Start a query per level, passing the id down',
-        before: 'function Thread({ comment }: { comment: Comment }) {\n  return comment.replies.map((reply) => <Thread comment={reply} />);\n}',
-        after: 'function Thread({ id }: { id: string }) {\n  const query = startQuery();\n  return query.comment({ id }).replies.map((reply) => <Thread id={reply.id} />);\n}',
+        before: "function Item({ todo }: { todo: Todo }): JSX.Element {\n  return <li>{todo.text}<ul>{todo.author?.todos.map((t) => <Item key={t.id} todo={t} />)}</ul></li>;\n}\n" +
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Item todo={todo} />;\n}",
+        after: "function Item({ id }: { id: string }): JSX.Element {\n  const todo = startQuery().todo({ id });\n  return <li>{todo?.text}<ul>{todo?.author?.todos.map((t) => <Item key={t.id} id={t.id} />)}</ul></li>;\n}\n" +
+          'export function Page() {\n  return <Item id="1" />;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
   NOGQL2003: {
     title: 'The generated document is not valid GraphQL',
+    rule: 'Read it differently, or report it with nogql why',
     explanation:
       'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
       'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
       'to read it instead. At the operation, with no read to point at, it is a compiler bug.',
     recipes: [
       {
-        title: 'At a read: read it differently; at the operation: inspect the document and report it',
+        id: 'read-in-own-query',
+        when: 'At a read: a field the types of a union return with different types, which one query cannot select under one name',
+        title: 'Read it where the value is one type, in a component that starts its own query',
+        before: 'return startQuery().attachments.map((attachment) => attachment.size);',
+        after: "return startQuery().attachments.map((attachment) =>\n  attachment.__typename === 'Photo' ? <PhotoSize id={attachment.id} /> : <NoteSize id={attachment.id} />);",
+      },
+      {
+        id: 'report-bug',
+        when: 'At the operation, with no read to point at: the compiler built a wrong document',
+        title: 'Look at the document, and report a bug with it',
         before: 'nogql check',
-        after: 'nogql print <OperationName>   # look at the document, then report a bug with it',
+        after: 'nogql print <OperationName>   # report a bug with the document',
       },
     ],
   },
   NOGQL2004: {
     title: 'Spread fragment was not found',
+    rule: 'Include the module in tsconfig.json',
     explanation:
       'An operation spreads a fragment from another module that the analysis of that module did not produce, usually ' +
       'because the module is not part of the TypeScript project. When it is (the message says so), it is a compiler bug: ' +
       'report it with the document nogql print shows.',
     recipes: [
       {
+        id: 'include-module',
+        when: 'The module the fragment comes from is not part of the TypeScript project',
         title: 'Include the module in tsconfig.json',
         before: '"include": ["src/app"]',
         after: '"include": ["src"]',
+      },
+      {
+        id: 'report-bug',
+        when: 'The module is part of the project, and its analysis made no fragment of that name',
+        title: 'Report it with the document; meanwhile read what you need where the data is',
+        before: 'nogql check',
+        after: 'nogql print <OperationName>   # report a bug with the document',
       },
     ],
   },
   NOGQL2005: {
     title: 'One field read with two sets of arguments on one object',
+    rule: 'Read it where both are rendered, or use one set of values',
     explanation:
       'Two sites put the same field of the same object under one response key with different arguments, and a key holds one ' +
       'value. A JSX site that renders its component by name gets keys of its own for such fields, passed in a hidden prop; this ' +
@@ -1925,100 +2996,162 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       'the value is passed straight on to), or the read is in the component that starts the query itself.',
     recipes: [
       {
+        id: 'read-in-parent',
+        when: 'One function is called twice on one object with different values for a field it reads (the function is yours to change)',
         title: 'Read the field where both are rendered, and pass the value',
-        before: '<Avatar user={viewer} size={32} />\n<Avatar user={viewer} size={128} />',
-        after: '<Avatar user={viewer} src={viewer.avatar({ size: 32 })} />\n<Avatar user={viewer} src={viewer.avatar({ size: 128 })} />',
+        before: 'function avatar(user: User, size: number) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
+          'function Header({ viewer }: { viewer: User }) {\n  return [avatar(viewer, 32), avatar(viewer, 64)];\n}',
+        after: 'function avatar(src: string | null, size: number) {\n  return <img src={src ?? \'\'} width={size} />;\n}\n' +
+          'function Header({ viewer }: { viewer: User }) {\n  return [avatar(viewer.avatar({ size: 32 }), 32), avatar(viewer.avatar({ size: 64 }), 64)];\n}',
+        setup: '{{recipe}}' + page('Header', 'viewer', 'viewer'),
+        reads: ['User.avatar'],
       },
       {
-        title: 'Or render one of them from its own query',
-        before: '<Item todo={todo} first={2} />',
-        after: '<ItemById id={todo.id} first={2} />  // starts its own query',
+        id: 'own-query',
+        when: 'The function cannot be changed (it is shared), or two reads of the parent\'s own collide',
+        title: 'Render one of them from a component that starts its own query',
+        before: '[avatar(viewer, 32), avatar(viewer, 64)]',
+        after: '[avatar(viewer, 32), <ViewerAvatar size={64} />]',
+        setup: 'function avatar(user: User, size: number) {\n  return <img src={user.avatar({ size }) ?? \'\'} width={size} />;\n}\n' +
+          'function ViewerAvatar({ size }: { size: number }) {\n  const viewer = startQuery().viewer;\n  return viewer && avatar(viewer, size);\n}\n' +
+          'function Header({ viewer }: { viewer: User }) {\n  return {{recipe}};\n}' + page('Header', 'viewer', 'viewer'),
+        reads: ['User.avatar'],
       },
-      // One cause per reason a site cannot have keys of its own (`KeyRefusalCause` in link.ts),
-      // written against one world (argumentRecipes.test.ts): Chip reads user.avatar({ size }).
       {
-        cause: 'call',
+        id: 'same-values',
+        when: 'Two functions read one field of the same object with different arguments',
+        title: 'Pass the same values, so both read the field with the same arguments',
+        before: '[comments(todo, 3), commentCount(todo, 10)]',
+        after: '[comments(todo, 10), commentCount(todo, 10)]',
+        setup: 'function comments(todo: Todo, first: number) {\n  return todo.comments({ first }).map((comment) => <p>{comment.body}</p>);\n}\n' +
+          'function commentCount(todo: Todo, first: number) {\n  return <span>{todo.comments({ first }).length}</span>;\n}\n' +
+          'function Item({ todo }: { todo: Todo }) {\n  return {{recipe}};\n}' + page('Item', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.comments', 'Comment.body'],
+      },
+      // One recipe per reason a site cannot have keys of its own (`KEY_RECIPES` in link.ts), shown in the
+      // help with the others: written against one world (argumentRecipes.test.ts), Chip reads user.avatar({ size }).
+      {
+        id: 'render-by-name',
+        when: 'A site of the component is a call, not an element that names it',
         title: 'Render the component by name in JSX, where the compiler can pass it keys of its own',
         before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;\n}',
         after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
       },
       {
-        cause: 'whole',
+        id: 'destructure-props',
+        when: 'The component hands its props object on as a whole, or takes it as a rest parameter',
         title: 'Destructure the props the component uses instead of handing the object on',
         before: 'function Big(props: { user: User; size: number }) {\n  return <img src={props.user.avatar({ size: props.size }) ?? \'\'} alt={Object.keys(props).join()} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
         after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} alt="user, size" />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
       },
       {
-        cause: 'helper',
+        id: 'read-in-component',
+        when: 'The field is read in a function the component passes the value to',
         title: 'Read the field in the component, not in a function it passes the value to',
         before: 'function avatarOf(user: User, size: number) {\n  return user.avatar({ size });\n}\nfunction Big({ user, size }: { user: User; size: number }) {\n  return <img src={avatarOf(user, size) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
         after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
       },
       {
-        cause: 'feed',
+        id: 'one-page-size',
+        when: 'The field is the page of a feed',
         title: 'Load the feeds of one object with one page size',
         before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={5} /><Feed user={viewer} size={20} /></>;\n}',
         after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={20} /><Feed user={viewer} size={20} /></>;\n}',
       },
       {
-        cause: 'insert',
+        id: 'one-list-arguments',
+        when: 'The field is a list that insert.into names',
         title: 'Show a list that is inserted into with one set of arguments on one object',
         before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={3} /><Tasks user={viewer} limit={10} /></>;\n}',
         after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={10} /><Tasks user={viewer} limit={10} /></>;\n}',
       },
       {
-        cause: 'shared',
+        id: 'read-on-each-prop',
+        when: 'The field is read on a value that may be either of two props',
         title: 'Read the field on each prop on its own, not on a value that may be either',
         before: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  const who = size > 50 ? user : other;\n  return <img src={who.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
         after: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  return <img src={(size > 50 ? user.avatar({ size }) : other.avatar({ size })) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
       },
       {
-        cause: 'readers',
+        id: 'one-reader',
+        when: 'Two components read the data of one definition',
         title: 'Render both sites from one component that reads the definition',
         before: 'export const profile = defineQuery((query) => query.viewer);\nexport function Small() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={24} />;\n}\nexport function Large() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={96} />;\n}',
         after: 'export const profile = defineQuery((query) => query.viewer);\nexport function Faces() {\n  const viewer = startQuery(profile);\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
       },
       {
-        cause: 'element',
+        id: 'element-each',
+        when: 'One element passes data whose fields would need two keys',
         title: 'Give each object its own element',
         before: 'function Pair({ a, b, size }: { a: User; b: User; size: number }) {\n  return <><Chip user={a} size={size} /><Chip user={b} size={size * 2} /></>;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Pair a={viewer} b={viewer} size={96} /></>;\n}',
         after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /><Chip user={viewer} size={192} /></>;\n}',
       },
     ],
   },
-};
+} as const satisfies Record<string, CodeInfo>;
+
+export const registry: Readonly<Record<string, CodeInfo>> = entries;
+
+type Entries = typeof entries;
+/** A code of the registry. */
+export type Code = keyof Entries;
+/** The ids of a code's recipes. */
+export type RecipeId<C extends Code> = Entries[C]['recipes'][number]['id'];
+
+/**
+ * What the place that reports a code adds to the diagnostic. A code with several causes
+ * has several recipes, and the place names the one for its cause; the types make it.
+ */
+export type Extra<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help'>> = Base &
+  (C extends Code ? (Single<C> extends true ? { recipe?: RecipeId<C> } : { recipe: RecipeId<C> }) : { recipe?: undefined });
+
+/** `[extra?]` for a code with one recipe (or none, for a position), `[extra]` for one with several. */
+export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help'>> = C extends Code
+  ? Single<C> extends true ? [extra?: Extra<C, Base>] : [extra: Extra<C, Base>]
+  : [extra?: Extra<C, Base>];
+
+/** Whether a code has one recipe, so its call sites need not choose. */
+type Single<C extends Code> = Entries[C]['recipes'] extends readonly [Recipe] ? true : false;
 
 /** Lowercase code, so `nogql explain nogql1001` works too. */
 export function infoOf(code: string): CodeInfo | undefined {
   return registry[code.toUpperCase()];
 }
 
-export function formatRecipes(info: CodeInfo): string {
-  return info.recipes
-    .map((recipe) => `${recipe.title}:\n${indent(recipe.before, '  - ')}\n${indent(recipe.after, '  + ')}`)
-    .join('\n');
+/** The recipe a diagnostic names, or the only one of its code. */
+export function recipeOf(diagnostic: Pick<Diagnostic, 'code' | 'recipe'>): Recipe | undefined {
+  const recipes = infoOf(diagnostic.code)?.recipes ?? [];
+  return diagnostic.recipe !== undefined ? recipes.find((recipe) => recipe.id === diagnostic.recipe) : recipes.length === 1 ? recipes[0] : undefined;
 }
 
-/**
- * The help of a diagnostic whose code has several causes: the recipes of this one. Every
- * cause a call site names has recipes (a test compiles each `before` and `after`).
- */
-export function helpFor(code: string, cause: string): string {
-  const info = infoOf(code);
-  const recipes = info?.recipes.filter((recipe) => recipe.cause === cause) ?? [];
-  if (!recipes.length) throw new Error(`nogql: ${code} has no recipe for the cause "${cause}"`);
-  return formatRecipes({ ...info!, recipes });
+export function formatRecipe(recipe: Recipe): string {
+  return `${recipe.title}:\n${indent(recipe.before, '  - ')}\n${indent(recipe.after, '  + ')}`;
+}
+
+/** Every recipe of a code, each under the situation it is for. */
+export function formatRecipes(info: CodeInfo): string {
+  return info.recipes
+    .map((recipe) => (recipe.when && info.recipes.length > 1 ? `[${recipe.id}] ${recipe.when}\n` : '') + formatRecipe(recipe))
+    .join(info.recipes.length > 1 ? '\n\n' : '\n');
 }
 
 const indent = (text: string, prefix: string) =>
   text.split('\n').map((line) => prefix + line).join('\n');
 
-/** Adds what the registry knows about a diagnostic's code: its title and the recipes. */
+/**
+ * Adds what the registry knows about a diagnostic's code: its title, and as help the
+ * recipe its place chose (the call site's own advice, when it has some, comes first).
+ * A code with several recipes and none chosen gets them all; a test keeps that from
+ * happening.
+ */
 export function enrich(diagnostic: Diagnostic): Diagnostic {
   const info = infoOf(diagnostic.code);
   if (!info) return diagnostic;
   diagnostic.title ??= info.title;
-  diagnostic.help ??= formatRecipes(info);
+  const recipe = recipeOf(diagnostic);
+  if (diagnostic.recipe !== undefined && !recipe) throw new Error(`nogql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
+  if (recipe) diagnostic.recipe = recipe.id;
+  diagnostic.help ??= recipe ? formatRecipe(recipe) : formatRecipes(info);
   return diagnostic;
 }
 

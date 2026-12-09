@@ -22,7 +22,7 @@ const fixture = (account: string, name: string) => ({
     todo: ({ id }) => (asked.push(`${account} todo ${id}`), {
       id, text: 'Write tests', status: account === 'alice' ? 'OPEN' : 'DONE',
       author: { id: 'u1', name: 'Ada', avatar: ({ size }) => `/ada-${size}.png` },
-      comments: ({ first }) => (asked.push(`${account} comments ${first}`), [{ id: `c-${account}`, body: `${name}'s note`, author: { id: account, name } }]),
+      comments: ({ first }) => (asked.push(`${account} comments ${first}`), [{ id: `c-${account}`, body: `${name}'s note`, author: { id: account, name, avatar: ({ size }) => `/${account}-${size}.png` } }]),
     }),
     todos: [],
   },

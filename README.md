@@ -3151,7 +3151,8 @@ nogql init [--agents]            config + codegen; --agents writes the agent gui
 nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
                                  when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
-                                 operations elsewhere their reads are part of (a hook's query)
+                                 operations elsewhere their reads are part of (a hook's query); --fix: apply
+                                 every diagnostic's fix, say what changed, and exit as the check after it
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
                                  --fixture <Component>: a mock() to paste
@@ -3320,13 +3321,14 @@ have a config. It holds the mental model, the argument rules,
 the [patterns](#patterns) above (tested to compile), the costs, the workflow and a
 table of every diagnostic generated from the same registry as `nogql explain`, so it
 cannot drift. The loop it teaches: edit; `nogql check <changed files> --json`; apply
-`fix.edits` or follow `help` until exit code 0; verify with `nogql print <file> --json`
+`fix.edits` (`nogql check --fix` applies them all) or follow `help` until exit code 0; verify with `nogql print <file> --json`
 and `nogql why <file>:<line> --json`.
 
 ## What is an error, and how to fix it
 
 Each of these would otherwise be a field that is silently missing, or a document the
-server rejects. `nogql explain <code>` prints the reasoning and before/after recipes.
+server rejects. `nogql explain <code>` prints the reasoning and a before/after recipe for
+each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 | Code | Error | Fix |
 | --- | --- | --- |
@@ -3335,13 +3337,12 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before the query starts and pass that (`const args = make(paging)`); spreads (`...base`, `...(big && { offset: 1 })`, `...(big ? { offset: 1 } : {})`, `...(paging ?? {})`) are computed as JavaScript builds the object, a later one winning where it holds the argument; in a fragment, an argument several of them may write is computed by the caller and passed in; the message shows the code to write |
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
-| NOGQL1006 | Fragment function has no name | Name the function (reserved: today an anonymous function's reads are NOGQL1001) |
-| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call; hand code out of sight only the values it needs |
+| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
 | NOGQL1011 | Required fragment argument is not passed | Pass the prop, or give it a literal default |
-| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; under a definition, make the value part of its argument and read the field there |
+| NOGQL1012 | Fragment argument value is not known when the query starts | Pass a literal or a prop, after any `{...spread}`; when a helper of the module starts the query, start it in the component; under a definition, make the value part of its argument and read the field there |
 | NOGQL1013 | Computed key on schema data does not name a field | Type the key as the field names it can be (`'text' \| 'done'`), or read the field by name |
 | NOGQL1014 | Two field reads get the same response key | Read one of them from its own query, in a child component |
 | NOGQL1015 | Query argument is guarded by something not known when the query starts | Guard it with values known before `startQuery()`, or pass the value to a child that starts its own query |
@@ -3351,8 +3352,8 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | NOGQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | NOGQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |
-| NOGQL1033 | Two rewrites of the same code overlap | Split the expression so each call stands on its own, and report it |
-| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value where the query starts and pass it straight down |
+| NOGQL1033 | Two rewrites of the same code overlap | A compiler bug: report it with the code; meanwhile give the inner call a statement of its own |
+| NOGQL1040 | Component passes too many props on for the query to follow | Compute the value in the component that starts the query, and render the child that reads it from there |
 | NOGQL1055 | Cannot see which function is passed for a callback that gets schema data | Pass a function written here or declared in the project; pass the callback explicitly after a spread; render the component by its name; call the function where its list or object is iterated, or by its key |
 | NOGQL1056 | A callback returns data it does not get through its parameters | Return data from the parameters; read the fields in the callback instead |
 | NOGQL1060 | `startPages()` is not given two inline functions | Write the page function and the next-parameter function inline in the call |
@@ -3375,7 +3376,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL1093 | An operation is started inside a definition or `api.query()`, there or in a function of the module it calls | Read the data from the query root it is given |
 | NOGQL1094 | Two definitions are the same query (warning) | Import the one that exists and run it; never write the query twice |
 | NOGQL1095 | A definition is run without its name | Pass the definition by its name (declared or imported) to `startQuery`, `api.fetch` and `api.watch` |
-| NOGQL1096 | Schema data is serialized without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
+| NOGQL1096 | Schema data is serialized, or read by any key, without reading its fields (warning) | Send the fields you mean (`todos.map((t) => ({ text: t.text }))`), or pass it where it is typed with them |
 | NOGQL1097 | `api.query()` is not given an inline function of the query root | Write `api.query((query) => query.todos({ limit }))`, capturing the values it needs |
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
@@ -3421,7 +3422,7 @@ server rejects. `nogql explain <code>` prints the reasoning and before/after rec
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
-| NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, or move one to its own query |
+| NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, pass the same values, or move one to its own query |
 
 ## Not built yet
 

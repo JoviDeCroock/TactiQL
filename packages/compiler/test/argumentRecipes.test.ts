@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, infoOf, resolveConfig, type Diagnostic } from '../src/index.ts';
+import { KEY_RECIPES } from '../src/link.ts';
 
 const SDL = `
 type Query { viewer: User node(id: ID!): Node }
@@ -50,7 +51,8 @@ void defineQuery;
 ${code}
 `;
 
-const cases = infoOf('NOGQL2005')!.recipes.flatMap((recipe) => (recipe.cause ? [{ ...recipe, cause: recipe.cause }] : []));
+const recipes = infoOf('NOGQL2005')!.recipes;
+const cases = Object.entries(KEY_RECIPES).map(([cause, id]) => ({ ...recipes.find((recipe) => recipe.id === id)!, cause }));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a site keeps NOGQL2005, compiled on %s', (backend) => {
   let compiler: Compiler;

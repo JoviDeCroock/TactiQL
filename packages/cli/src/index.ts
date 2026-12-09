@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  applyFixes,
   afterMutation,
   afterMutationLines,
   compactPlaces,
@@ -12,6 +13,7 @@ import {
   screenFixtureOf,
   loadConfig,
   printFragment,
+  recipeOf,
   registry,
   rootFieldsOf,
   scalarsHint,
@@ -82,10 +84,13 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql codegen --check',
   },
   check: {
-    usage: 'nogql check [files...]',
+    usage: 'nogql check [files...] [--fix]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
+      '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
+      'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
+      'code is that check\'s. A fix of the config file (NOGQL1147) regenerates the schema module.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
       '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
       'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
@@ -209,6 +214,8 @@ interface JsonDiagnostic {
   title: string | undefined;
   message: string;
   help: string | undefined;
+  /** The registry's recipe for this cause: `id` tells causes of one code apart. */
+  recipe: { id: string; title: string; before: string; after: string } | undefined;
   file: string;
   range: { start: Position; end: Position };
   related: { file: string; range: { start: Position; end: Position }; message: string }[];
@@ -236,6 +243,11 @@ class Positions {
 
   range(file: string, start: number, end: number): { start: Position; end: Position } {
     return { start: this.at(file, start), end: this.at(file, end) };
+  }
+
+  /** A file was written: its offsets are read again. */
+  forget(file: string): void {
+    this.texts.delete(file);
   }
 }
 
@@ -279,6 +291,7 @@ class Context {
       title: diagnostic.title,
       message: diagnostic.message,
       help: diagnostic.help,
+      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
       related: (diagnostic.related ?? []).map((related) => ({
@@ -385,6 +398,7 @@ export async function main(argv: string[]): Promise<void> {
         fixture: { type: 'string' },
         type: { type: 'string' },
         check: { type: 'boolean' },
+        fix: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -513,6 +527,69 @@ async function withCompiler<T>(context: Context, file: string | undefined, use: 
   }
 }
 
+interface FixedEntry {
+  code: string;
+  file: string;
+  line: number;
+  column: number;
+  description: string;
+  changed: string[];
+}
+
+/**
+ * `nogql check --fix`: the fixes of what check reports, applied and written, in rounds (a fix
+ * whose edits overlap one taken in this round is reported again, at its new offsets, by the
+ * next check). A round that changes the config file starts the compiler again from it, with
+ * the schema module generated for it (signals: true changes what connect() returns).
+ */
+async function fixProject(context: Context, configFile: string | undefined, args: string[]): Promise<FixedEntry[]> {
+  const fixed: FixedEntry[] = [];
+  let regenerate = false;
+  for (let round = 0, restart = true; restart && round < 10;) {
+    restart = false;
+    await withCompiler(context, configFile, (compiler) => {
+      if (regenerate) {
+        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema));
+        compiler.update({ changed: [compiler.config.output] });
+        regenerate = false;
+      }
+      const files = args.length ? modules(context, compiler, args) : undefined;
+      for (; round < 10; round++) {
+        const fixable = compiler.check(files).diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length);
+        const changes = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
+        if (!changes.length) return;
+        for (const { file, text } of changes) {
+          writeFileSync(file, text);
+          context.positions.forget(file);
+        }
+        // One line per fix, with every file it changed.
+        const entries = new Map<string, FixedEntry>();
+        for (const change of changes) {
+          for (const fix of change.fixes) {
+            const key = `${fix.code} ${fix.file}:${fix.line}:${fix.column}`;
+            const entry = entries.get(key) ?? { code: fix.code, file: context.display(fix.file), line: fix.line, column: fix.column, description: fix.description, changed: [] };
+            entry.changed.push(context.display(change.file));
+            entries.set(key, entry);
+          }
+        }
+        for (const entry of entries.values()) {
+          fixed.push(entry);
+          if (!context.json) context.log(`Fixed ${entry.code} at ${entry.file}:${entry.line}:${entry.column}: ${entry.description} (changed ${entry.changed.join(', ')})`);
+        }
+        const config = context.config.configFile;
+        if (config && changes.some(({ file }) => file === config)) {
+          regenerate = restart = true;
+          round++;
+          return;
+        }
+        compiler.update({ changed: changes.map(({ file }) => file) });
+      }
+    });
+  }
+  if (!context.json) context.log(fixed.length ? `Applied ${fixed.length} fix(es)` : 'Nothing to fix');
+  return fixed;
+}
+
 /** Resolves module arguments, which must be part of the project. */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
@@ -537,6 +614,7 @@ async function run(
     fixture?: string | undefined;
     type?: string | undefined;
     check?: boolean | undefined;
+    fix?: boolean | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -587,7 +665,8 @@ async function run(
       }
       return ok ? 0 : 1;
     }
-    case 'check':
+    case 'check': {
+      const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const result = compiler.check(files);
@@ -596,6 +675,7 @@ async function run(
         if (context.json) {
           context.emit({
             ok,
+            ...(fixed ? { fixed } : {}),
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -622,6 +702,7 @@ async function run(
         }
         return ok ? 0 : 1;
       });
+    }
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
