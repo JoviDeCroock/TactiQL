@@ -2914,10 +2914,13 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 ```
 
 - Written in the call, `mockClient({ ... })`, a fixture is checked as it is typed. Kept in a
-  `const`, it needs `satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
-  `__typename: 'Todo'` to `string`, which no schema type takes, and `satisfies` also catches
-  a misspelled field there. Without it the type error's first line says so (`… parameter of
-  type '"in a const, write: const fixture = { ... } satisfies ClientFixture" | ClientFixture'`).
+  variable, it is written `defineFixture({ ... })` (from `graphql.testing.ts`) or
+  `{ ... } satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
+  `__typename: 'Todo'` to `string`, which no schema type takes, and the type error's first
+  line says so (`… parameter of type '"in a const, write: const fixture = defineFixture({ ... })" | ClientFixture'`).
+  With `defineFixture` a misspelled field is one short line at it (`Type '"OPEN"' is not
+  assignable to type '"Todo has no field staus"'`), and either way the fixture stays one a
+  test can change (`fixture.query.todo.text = 'Ship it'`).
 
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a

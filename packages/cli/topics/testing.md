@@ -69,7 +69,7 @@ it('renders the first page; the log says what each step sent', async () => {
 });
 ```
 
-- A `const` fixture needs `satisfies ClientFixture` (a `const` alone widens `'OPEN'` to `string`).
+- A fixture in a variable is `defineFixture({ ... })` or `{ ... } satisfies ClientFixture` (a `const` alone widens `'OPEN'` to `string`).
 - The data is exactly what the documents select: a fixture field the operation does not select is not in
   the answer; a selected field the fixture lacks fails the request, naming the path.
 - Mutations run through the real cache and optimistic code: an `optimistic` value shows before the fixture's

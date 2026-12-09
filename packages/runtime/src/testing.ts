@@ -183,15 +183,16 @@ export function restoreLive(): void {
 }
 
 export { networkError };
-export type { Answer, Answered, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
+export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
   /**
    * A fixture kept in a `const` loses its literal types (`status: 'OPEN'` becomes `string`), and
-   * then is not one: the string in this union is what the type error's first line shows of it.
+   * then is not one: the string in this union is what the type error's first line shows of it
+   * (`defineFixture({ ... })` keeps them, as does `{ ... } satisfies ClientFixture`).
    */
-  (fixture: F | 'in a const, write: const fixture = { ... } satisfies ClientFixture', options?: MockClientOptions): import('@urql/core').Client;
+  (fixture: F | 'in a const, write: const fixture = defineFixture({ ... })', options?: MockClientOptions): import('@urql/core').Client;
   /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
   networkError: typeof networkError;
 }
