@@ -22,11 +22,14 @@ export {
   infoOf,
   recipeOf,
   registry,
+  topicOf,
   undocumentedCodes,
   useColor,
 } from './diagnostics.ts';
 export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { applyFixes } from './fixes.ts';
+export { findTopic, TOPIC_NAMES, TOPICS } from './topics.ts';
+export type { Topic, TopicInfo } from './topics.ts';
 export type { FixedFile } from './fixes.ts';
 export { printFragment, printOperation } from './print.ts';
 export { ambientText } from './ir.ts';

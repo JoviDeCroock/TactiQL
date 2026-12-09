@@ -1081,6 +1081,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
   });
 
+  // Known gaps (it.fails until fixed: then make each an it). Both are reads that compile and are not fetched:
+  // at run time the dev check throws 'nogql: "text" was read ... but the response has no "text"', and without it
+  // the value is undefined. Either way of fixing passes: the field fetched, or the read reported where it is lost.
+  it.fails('GAP: data cast to never on its way into Object.groupBy is read and not fetched', async () => {
+    const { diagnostics, operations } = compile('gapCastGroupBy.ts');
+    // Today: no diagnostic, and the query selects only todos { __typename }; run() throws at todo.text.
+    if (failures(diagnostics).length || diagnostics.some((diagnostic) => diagnostic.line === 9)) return; // reported at the cast: one way to fix it
+    expect(operations[0]!.document).toContain('text');
+    expect((await run('gapCastGroupBy.ts', 'GroupByNever')).value).toEqual(['todo 1', 'todo 2']);
+  });
+
+  it.fails('GAP: data read by any key while other code reads one of its fields is not reported, and the key read is not fetched', async () => {
+    const { diagnostics, operations } = compile('gapKeyedPartly.ts');
+    // Today: no diagnostic, and the query selects todos { __typename text }; run() throws at row['done'].
+    if (diagnostics.some((diagnostic) => diagnostic.code === 'NOGQL1096' && diagnostic.line === 12)) return; // reported as keyedReads.ts is
+    expect(operations[0]!.document).toContain('done');
+    expect((await run('gapKeyedPartly.ts', 'Partly')).value).toEqual(['todo 1: false', 'todo 2: true']);
+  });
+
   it('warns when data is handed to code that reads it by any key and nothing selects a field of it', () => {
     // Was: nothing, and the fields read by key never fetched (each cell undefined).
     const { diagnostics } = compile('keyedReads.ts');

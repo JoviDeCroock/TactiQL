@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, registry, resolveConfig, type BackendName, type NogqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
+import { Compiler, findTopic, registry, resolveConfig, TOPIC_NAMES, TOPICS, type BackendName, type NogqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
@@ -250,6 +250,19 @@ const show = (diagnostics: readonly Diagnostic[]) =>
   diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe ?? '-'}] ${diagnostic.message}`);
 
 describe('the recipe list', () => {
+  it('names only topics of the agents guide (`nogql agents <topic>`), and each topic is found by its name and its other names', () => {
+    for (const [code, info] of Object.entries(registry)) {
+      for (const topic of [info.topic, ...info.recipes.map((recipe) => recipe.topic)]) if (topic) expect(TOPIC_NAMES, code).toContain(topic);
+    }
+    for (const topic of TOPIC_NAMES) {
+      expect(findTopic(topic)).toBe(topic);
+      for (const alias of TOPICS[topic].aliases) expect(findTopic(alias), alias).toBe(topic);
+    }
+    // No name finds two topics.
+    const names = TOPIC_NAMES.flatMap((topic) => [topic, ...TOPICS[topic].aliases]);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it('names a recipe that exists for each one not compiled, and every code with several causes says when each is for', () => {
     const keys = new Set(all.map(({ key }) => key));
     for (const key of Object.keys(notCompiled)) expect(keys, key).toContain(key);
