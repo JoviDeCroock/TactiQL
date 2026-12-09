@@ -29,6 +29,8 @@ export interface Mutation {
   addTodo(args: { text: string }): Todo;
   /** Marks an open todo done, or a done one open again. */
   toggleTodo(args: { id: string }): Todo;
+  /** Marks the todos done. True when any of them was open. */
+  markDone(args: { ids: readonly string[] }): boolean;
   /** Deletes a todo. True when there was one to delete. */
   deleteTodo(args: { id: string }): boolean;
 }
@@ -203,6 +205,8 @@ export interface $Mutation {
   addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
   toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
+  /** Marks the todos done. True when any of them was open. */
+  markDone(args: { ids: readonly string[] }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<boolean>;
   /** Deletes a todo. True when there was one to delete. */
   deleteTodo(args: { id: string }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<boolean>;
 }

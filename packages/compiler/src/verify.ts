@@ -27,9 +27,10 @@ export interface VerifyInfo {
   fragments?: Record<string, Record<string, Bound>>;
   /**
    * Per fragment spread with different values: each spread's response path (response
-   * keys, without list indexes) and what it binds its arguments to there.
+   * keys, without list indexes) and what it binds its arguments to there; for a site with
+   * response keys of its own (see `KeyPlan` in link.ts), its key for each shared one and where the site is.
    */
-  spreads?: Record<string, { path: string[]; args: Record<string, Bound> }[]>;
+  spreads?: Record<string, { path: string[]; args: Record<string, Bound>; keys?: Record<string, string>; site?: string }[]>;
   defaults?: Record<string, unknown>;
   conditions?: Record<string, string[]>;
   /** Variables computed from a context where the query starts, with the contexts they read. */
@@ -76,7 +77,7 @@ function boundArgs(env: ReadonlyMap<string, ArgValue | undefined>): Record<strin
 export function verifyInfo(
   document: string,
   bindings: ReadonlyMap<string, ReadonlyMap<string, ArgValue | undefined>>,
-  specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined> }> = new Map(),
+  specialized: ReadonlyMap<string, { fragment: string; env: ReadonlyMap<string, ArgValue | undefined>; keys?: Readonly<Record<string, string>>; site?: string }> = new Map(),
   contexts: Readonly<Record<string, readonly string[]>> = {},
 ): VerifyInfo | undefined {
   const info: VerifyInfo = {};
@@ -86,8 +87,11 @@ export function verifyInfo(
   const definitions = new Map<string, FragmentDefinitionNode>();
   for (const definition of ast.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) definitions.set(definition.name.value, definition);
 
+  // A fragment with a site of keys of its own is told apart by place, even when every spread binds alike.
+  const keyedFragments = new Set([...specialized.values()].filter((each) => each.keys).map((each) => each.fragment));
   const fragments: NonNullable<VerifyInfo['fragments']> = {};
   for (const [fragment, env] of bindings) {
+    if (keyedFragments.has(fragment)) continue;
     const args = boundArgs(env);
     if (Object.keys(args).length) fragments[fragment] = args;
   }
@@ -102,12 +106,14 @@ export function verifyInfo(
         place(selection.selectionSet, path, seen);
       } else {
         const name = selection.name.value;
-        const specialization = specialized.get(name);
-        if (specialization && !bindings.has(specialization.fragment)) {
+        const specialization = specialized.get(name) ?? (keyedFragments.has(name) && bindings.has(name) ? { fragment: name, env: bindings.get(name)! } : undefined);
+        if (specialization && (!bindings.has(specialization.fragment) || keyedFragments.has(specialization.fragment))) {
           const list = (spreads[specialization.fragment] ??= []);
           const args = boundArgs(specialization.env);
-          const key = JSON.stringify([path, args]);
-          if (!list.some((entry) => JSON.stringify([entry.path, entry.args]) === key)) list.push({ path: [...path], args });
+          // A site with keys of its own: the keys its fields are under there, and where it is.
+          const own = specialization.keys ? { keys: { ...specialization.keys }, site: specialization.site! } : {};
+          const key = JSON.stringify([path, args, own]);
+          if (!list.some((entry) => JSON.stringify([entry.path, entry.args, entry.keys ? { keys: entry.keys, site: entry.site } : {}]) === key)) list.push({ path: [...path], args, ...own });
         }
         if (!seen.has(name)) place(definitions.get(name)?.selectionSet, path, new Set([...seen, name]));
       }
@@ -116,6 +122,7 @@ export function verifyInfo(
   for (const definition of ast.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) place(definition.selectionSet, [], new Set());
   for (const [fragment, list] of Object.entries(spreads)) {
     list.sort((a, b) => (JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1));
+    if (keyedFragments.has(fragment)) continue;
     // An argument every spread binds alike is checked wherever the data comes from.
     const agreed: Record<string, Bound> = {};
     for (const [name, value] of Object.entries(list[0]!.args)) {

@@ -68,10 +68,20 @@ export interface ServerReach {
 
 /** A finding of this module, before it becomes a diagnostic. */
 export interface ServerFinding {
-  code: 'hook' | 'connect';
+  /**
+   * `connect`: a client made at a server module's top level (NOGQL1186). `visitor`: a client
+   * whose options it says are the signed-in visitor's (`clientComponentsAsVisitor: true`) made
+   * where no visitor is known (NOGQL1270): at the top level, or in a function that neither
+   * reads `cookies()` or `headers()` nor takes a request.
+   */
+  code: 'hook' | 'connect' | 'visitor';
+  /** For `visitor`: made at the module's top level. */
+  top?: boolean;
   start: number;
   end: number;
   name: string;
+  /** For `connect`: it is given a signal of clients (`connect(signal)`), not a client or options. */
+  signal?: boolean | undefined;
   /** For a hook in a function: the function's name (none for one at the module's top level). */
   unit?: string | undefined;
   /** For a hook: what makes the server run it (none: the module is a route, or the function is exported by one). */
@@ -106,6 +116,8 @@ const RENDERS = new Set(['memo', 'forwardRef', 'createElement', 'lazy', 'dynamic
 
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
 type Unit = Ast.Node;
+/** A function's parameters and body, whichever kind of function. */
+type FnLike = { parameters?: readonly Ast.ParameterDeclaration[]; body?: Ast.Node };
 
 interface ModuleInfo {
   directive: 'use client' | 'use server' | undefined;
@@ -701,6 +713,54 @@ export class ServerGraph {
     return member.kind === k.PropertyAccessExpression ? { file, name: (member as Ast.PropertyAccessExpression).name.text } : undefined;
   }
 
+  /** The flags of a `connect({ ... })` written as an object literal: `true` or any value but `false`. */
+  private connectFlags(call: Ast.CallExpression): { visitor: boolean; shared: boolean } {
+    const k = this.kind;
+    const argument = call.arguments[0];
+    const flags = { visitor: false, shared: false };
+    if (!argument || argument.kind !== k.ObjectLiteralExpression) return flags;
+    for (const property of (argument as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) continue;
+      const name = this.propertyName((property as Ast.PropertyAssignment).name);
+      const set = property.kind === k.ShorthandPropertyAssignment ||
+        (property.kind === k.PropertyAssignment && (property as Ast.PropertyAssignment).initializer.kind !== k.FalseKeyword);
+      if (name === 'clientComponentsAsVisitor') flags.visitor = set;
+      else if (name === 'shared') flags.shared = set;
+    }
+    return flags;
+  }
+
+  /**
+   * Whether a call is in a function that knows the request's visitor: one that calls
+   * `cookies()` or `headers()` (Next.js's, or a framework's of the same name), or takes a
+   * request (a parameter named `request` or `req`, or typed `Request`, `NextRequest`, ...).
+   */
+  private knowsVisitor(call: Ast.Node): boolean {
+    const k = this.kind;
+    const reads = (node: Ast.Node): boolean => {
+      if (node.kind === k.CallExpression) {
+        const callee = (node as Ast.CallExpression).expression;
+        if (callee.kind === k.Identifier && /^(cookies|headers)$/.test((callee as Ast.Identifier).text)) return true;
+      }
+      return node.forEachChild(reads) === true;
+    };
+    for (let at = call.parent; at && at.kind !== k.SourceFile; at = at.parent) {
+      if (!this.isFunction(at)) continue;
+      const fn = at as FnLike;
+      for (const parameter of fn.parameters ?? []) {
+        if (parameter.name.kind === k.Identifier && /^(request|req)$/.test((parameter.name as Ast.Identifier).text)) return true;
+        const type = parameter.type;
+        if (type && type.kind === k.TypeReference && /Request$/.test(this.typeName((type as Ast.TypeReferenceNode).typeName))) return true;
+      }
+      if (fn.body && reads(fn.body)) return true;
+    }
+    return false;
+  }
+
+  private typeName(name: Ast.EntityName): string {
+    return name.kind === this.kind.Identifier ? (name as Ast.Identifier).text : (name as Ast.QualifiedName).right.text;
+  }
+
   /** `{ ssr: false }`, the option of `next/dynamic` that loads a component in the browser only. */
   private isBrowserOnly(argument: Ast.Node): boolean {
     const k = this.kind;
@@ -953,11 +1013,25 @@ export class ServerGraph {
           code: 'hook', start, end: candidate.call.end, name: symbol.name, unit: this.unitName(around.unit),
           reach: 'how' in how ? how : undefined, origin: 'how' in how ? undefined : how,
         });
-      } else if (symbol.name === CONNECT && candidate.top && reached !== undefined) {
-        findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name });
+      } else if (symbol.name === CONNECT && reached !== undefined) {
+        const options = this.connectFlags(candidate.call);
+        if (options.visitor && (candidate.top || !this.knowsVisitor(candidate.call))) {
+          findings.push({ code: 'visitor', start, end: candidate.call.end, name: symbol.name, top: candidate.top });
+        } else if (candidate.top && !options.shared) {
+          findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call) });
+        }
       }
     });
     return findings;
+  }
+
+  /** Whether a `connect()` call is given a signal (`connect(session)`): its argument's type has `value`, `peek` and `subscribe`. */
+  private givenSignal(call: Ast.CallExpression): boolean {
+    const arg = call.arguments[0];
+    if (!arg) return false;
+    const { checker } = this.host;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(arg));
+    return ['value', 'peek', 'subscribe'].every((name) => !!checker.getPropertyOfType(type, name));
   }
 
   private isFunction(node: Ast.Node): boolean {

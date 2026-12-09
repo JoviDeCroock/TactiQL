@@ -71,6 +71,7 @@ export const SUBSCRIPTION_STREAM = '$SubscriptionStream';
 /** What `defineQuery()` returns, and what `connect(client)` returns. */
 export const QUERY_DEFINITION = '$QueryDefinition';
 export const API = '$Api';
+export const SESSION_API = '$SessionApi';
 
 function doc(description: string | null | undefined, deprecation: string | null | undefined, indent: string): string {
   const lines: string[] = [];
@@ -484,9 +485,22 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
     out += '}\n';
     if (free('Api')) out += `export type Api = ${API};\n`;
-    out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
-    out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n */\n';
-    out += `export const ${CONNECT}: (client: $Client | (typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client> : never)) => ${API} = $${CONNECT} as never;\n`;
+    const options = `(typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client${signals ? ' | $ReadonlySignal<$Client | null>' : ''}> : never)`;
+    if (signals) {
+      out += '\n/**\n * What `connect(signal)` returns: the api of the client the signal holds now (`null`: signed out). Live\n';
+      out += ' * queries and `watch` follow it; the other calls use the client current when called, and reject without one.\n */\n';
+      out += `export interface ${SESSION_API} extends Omit<${API}, 'client'> {\n  readonly client: $Client | null;\n}\n`;
+      if (free('SessionApi')) out += `export type SessionApi = ${SESSION_API};\n`;
+      out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
+      out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n';
+      out += ' * Given a signal of the client (`computed(() => token.value ? makeClient(token.value) : null)`), it follows\n';
+      out += ' * it: sign-in, sign-out, another account. Pass the signal itself, not its value, at module level.\n */\n';
+      out += `export const ${CONNECT}: {\n  (client: $ReadonlySignal<$Client | null>): ${SESSION_API};\n  (client: $Client | ${options}): ${API};\n} = $${CONNECT} as never;\n`;
+    } else {
+      out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
+      out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n */\n';
+      out += `export const ${CONNECT}: (client: $Client | ${options}) => ${API} = $${CONNECT} as never;\n`;
+    }
   }
 
   if (mutationType || subscriptionType) {

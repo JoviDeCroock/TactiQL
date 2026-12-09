@@ -8,6 +8,8 @@ import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumente
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
+/** The optimistic values' own fixtures, in a project of their own (see lists.test.ts). */
+const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimistic');
 
 describe('diagnostics registry', () => {
   it('documents every code', () => {
@@ -45,14 +47,26 @@ describe('diagnostics', () => {
     const diagnostics = compiler.transform(file('argErrors.tsx'))!.diagnostics;
     const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL2005')!;
     expect(conflict.related).toEqual([
-      expect.objectContaining({ line: 18, column: 34, message: 'first spread of ArgItem_todo, with comments: 1' }),
+      expect.objectContaining({ line: 18, column: 34, message: 'first site of ArgItem, with comments: 1' }),
     ]);
     // The help is about this code, not the registry's generic example.
     expect(conflict.help).toMatchInlineSnapshot(`
-      "Pass ArgItem_todo the same "comments" in both places:
+      "Read comments where both are rendered, once for each, and pass the value as a prop instead of the object (the child can still take the object for its other fields):
+        argErrors.tsx:18:34  todo.comments({ first: 1 })
+        argErrors.tsx:18:67  todo.comments({ first: 2 })
+      Or pass ArgItem the same "comments" in both places:
         argErrors.tsx:18:34  comments: 1
-        argErrors.tsx:18:72  comments: 2
-      Or render one of them from a component that starts its own query."
+        argErrors.tsx:18:67  comments: 2
+      Or render one of them from a component that starts its own query.
+      Render the component by name in JSX, where the compiler can pass it keys of its own:
+        - export function Profile() {
+        -   const viewer = startQuery().viewer;
+        -   return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;
+        - }
+        + export function Profile() {
+        +   const viewer = startQuery().viewer;
+        +   return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;
+        + }"
     `);
     const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
     expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });
@@ -202,9 +216,11 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     expect(compiler.check([path]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual([code]);
   });
 
-  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', () => {
-    expect(compiler.check([file('calls/Calls.tsx')]).diagnostics).toEqual([]);
-    const { diagnostics } = compiler.check([file('calls/CallErrors.tsx')]);
+  it('reports a mutation call whose arguments and options are not where they go, one diagnostic each, with help for its cause', async () => {
+    const values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
+    expect(values.check([join(small, 'src', 'calls/Calls.tsx')]).diagnostics).toEqual([]);
+    const { diagnostics } = values.check([join(small, 'src', 'calls/CallErrors.tsx')]);
+    values.close();
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`)).toEqual([
       '7:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
       '8:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
@@ -215,7 +231,7 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
-  });
+  }, 240_000); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {
     const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;

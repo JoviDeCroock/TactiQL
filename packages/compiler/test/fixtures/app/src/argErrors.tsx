@@ -15,7 +15,7 @@ export function RowSize() {
 export function Conflict() {
   const query = startQuery();
   const todo = query.todo({ id: '1' });
-  return todo && [<ArgItem todo={todo} comments={1} />, <ArgItem todo={todo} comments={2} />];
+  return todo && [<ArgItem todo={todo} comments={1} />, ArgItem({ todo, comments: 2 })];
 }
 
 export function SpreadAfter(props: { extra: { comments?: number } }) {

@@ -9,7 +9,8 @@
     "check": "nogql check",
     "typecheck": "tsc --noEmit",
     "fetch-schema": "node scripts/fetch-schema.ts",
-    "record": "node scripts/record.ts"
+    "record": "node scripts/record.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@nogql/runtime": "workspace:*",
@@ -26,6 +27,7 @@
     "@preact/preset-vite": "^2.10.0",
     "happy-dom": "^20.14.6",
     "typescript": "7.1.1-rc",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

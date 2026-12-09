@@ -5,9 +5,10 @@
  * from the fixture schema, with the development guard on: a read the document does not
  * select throws, as it would in a dev session.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +16,7 @@ import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
+import { returnedCells } from './returned.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', 'soundness', name);
@@ -65,6 +67,26 @@ interface Artifact {
   feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
 
+/**
+ * The type errors of fixture modules as `tsc` reports them under the fixture app's
+ * tsconfig (strict): advised code has to compile as written.
+ */
+const typeErrors = (names: readonly string[]): string[] => {
+  const dir = join(root, `.typecheck-${process.pid}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: names.map((name) => `../src/soundness/${name}`) }));
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [join(root, '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return output.split('\n').filter((line) => names.some((name) => line.includes(name)));
+};
+
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
 const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
 /** What a provider gives `useContext` instead of the context's default; `provide` sets it, as a provider in between would. */
@@ -85,9 +107,42 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
     .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, inner: string) => inlineHelper(inner, seen));
 };
 
+/**
+ * Imports of helper modules a module reads as an object (`import * as settings`, a default
+ * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
+ * each helper run once as a module whose exports the imports name.
+ */
+const objectImports = (code: string): string => {
+  const helpers = new Set<string>();
+  for (const match of code.matchAll(/import\s+(?:\*\s+as\s+[\w$]+|[\w$]+\s*,[^;]*|[\w$]+|\{[^}]*\bas\b[^}]*\})\s+from\s*['"]\.\/(\w+)['"];?/g)) if (existsSync(file(`${match[1]!}.ts`))) helpers.add(match[1]!);
+  let out = code;
+  for (const helper of helpers) {
+    const exports: string[] = [];
+    const body = readFileSync(file(`${helper}.ts`), 'utf8')
+      .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+      .replace(/\bexport\s+default\s+/, () => (exports.push('default: $default'), 'const $default = '))
+      .replace(/\bexport\s+((?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/g, (_, kind: string, name: string) => (exports.push(name), `${kind} ${name}`));
+    const object = `$module_${helper}`;
+    let first = true;
+    out = out.replace(new RegExp(`import\\s+([^;]*?)\\s+from\\s*['"]\\.\\/${helper}['"];?`, 'g'), (_, clause: string) => {
+      const parts: string[] = [];
+      if (first) parts.push(`const ${object} = (() => { ${body}\nreturn { ${exports.join(', ')} }; })();`);
+      first = false;
+      const namespace = /^\*\s+as\s+([\w$]+)$/.exec(clause.trim());
+      if (namespace) return [...parts, `const ${namespace[1]} = ${object};`].join('\n');
+      const [, name, named] = /^([\w$]+)?\s*,?\s*(?:\{([^}]*)\})?$/.exec(clause.trim())!;
+      if (name) parts.push(`const ${name} = ${object}.default;`);
+      if (named?.trim()) parts.push(`const { ${named.split(',').filter((each) => each.trim()).map((each) => each.trim().replace(/\s+as\s+/, ': ')).join(', ')} } = ${object};`);
+      return parts.join('\n');
+    });
+  }
+  return out;
+};
+
 /** The hooks of `hooks.d.ts` while a component renders once: what they run then, they run. */
 const hooks = {
   useMemo: <T>(compute: () => T) => compute(),
+  useRef: <T>(initial: T) => ({ current: initial }),
   useState: <S>(initial: S | (() => S)) => [typeof initial === 'function' ? (initial as () => S)() : initial, () => {}],
   useReducer: <S, I>(_reducer: unknown, initial: I, init: (initial: I) => S) => [init(initial), () => {}],
   useSyncExternalStore: <T>(_subscribe: unknown, snapshot: () => T) => snapshot(),
@@ -164,6 +219,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(failures(diagnostics)).toEqual([]);
     return runCode(code!, fn, ...args);
   };
+  /**
+   * `run` with helper modules compiled too, each in place of its import: an action of another
+   * module (whose mutation the compiler rewrites) runs as compiled.
+   */
+  const runLinked = async (name: string, helpers: readonly string[], fn: string, ...args: unknown[]): Promise<Run> => {
+    const { code, diagnostics } = compile(name, true);
+    expect(failures(diagnostics)).toEqual([]);
+    let linked = code!;
+    for (const helper of helpers) {
+      const compiled = compile(helper, true);
+      expect(failures(compiled.diagnostics)).toEqual([]);
+      const module = helper.replace(/\.tsx?$/, '');
+      // One module runs: the helper's check is the module's (`runCode` passes it under the module's name), its receiver too.
+      const verify = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(linked)?.[1] ?? '$nogqlVerify';
+      const body = compiled.code!
+        .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/, (_, name: string) => (name === verify ? '' : `const ${name} = ${verify};`))
+        .replace(/let \$nogqlReceiver;/, () => (/let \$nogqlReceiver;/.test(linked) ? '' : 'let $nogqlReceiver;'));
+      linked = linked.replace(new RegExp(`import\\s*\\{[^}]*\\}\\s*from\\s*'\\./${module}';?`), () => body);
+    }
+    return runCode(linked, fn, ...args);
+  };
   /** `run` for a module already compiled. */
   const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
@@ -175,7 +251,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect(result.errors).toBeUndefined();
       return guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables);
     };
-    const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => execute(artifact, variables);
+    // A definition (`startQuery(defined, arg)`) runs as the runtime runs it: its variables from the argument, then its read.
+    type Definition = { artifact: Artifact; variables: (arg: unknown) => [Record<string, unknown>, unknown]; read: (data: unknown, captured: unknown) => unknown };
+    const startQuery = (artifact: Artifact | Definition, variables?: Record<string, unknown>) => {
+      if (!('artifact' in artifact)) return execute(artifact, variables);
+      const [values, captured] = artifact.variables(variables);
+      return artifact.read(execute(artifact.artifact, values), captured);
+    };
     const startMutation = () => async (artifact: Artifact, field: string, variables?: Record<string, unknown>) =>
       (execute(artifact, variables) as Record<string, unknown>)[field];
     const startSubscription = () => (artifact: Artifact, field: string, variables?: Record<string, unknown>) => {
@@ -210,14 +292,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
     const inlined = new Set<string>();
     const source = stripTypeScriptTypes(
-      code!
+      objectImports(code!)
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         // A helper module next to it is inlined, and the helpers it imports, once each: one module runs. A library's (`hooks.d.ts`) is a stand-in below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
+        .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
-        .replace(/\bexport\s+(?=(?:async\s+)?function|const|class|abstract\s+class)/g, ''),
+        .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
     const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
     const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
@@ -234,7 +318,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
     const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
-    const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function|class)/g, ''));
+    const source = stripTypeScriptTypes(objectImports(code!).replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=(?:async\s+)?function|class|const)/g, ''));
     const sent: Record<string, unknown>[] = [];
     const connect = () => ({
       async query(artifact: Artifact, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) {
@@ -301,6 +385,252 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     } finally {
       compiler.transform(path, original);
       native.close();
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('reads a list a hook or helper keeps in a const from a method that takes a function, and returns', async () => {
+    expect((await run('returnedConst.ts', 'Helper')).value).toEqual(['todo 1', 'todo 3']);
+    expect((await run('returnedConst.ts', 'HelperFind')).value).toBe('user 2');
+    expect((await run('returnedConst.ts', 'Hook')).value).toEqual([2, ['todo 1', 'todo 3']]);
+    expect((await run('returnedConst.ts', 'HookMemo')).value).toEqual(['todo 3', 'todo 2', 'todo 1']);
+    expect((await run('returnedConst.ts', 'FeedItems', 2)).value).toEqual(['todo 1', 'todo 2', 'todo 3']);
+  });
+
+  it('computes arguments written by several spreads of an arguments object as the object literal does, and what it says to write where it cannot compiles', async () => {
+    type Args = { limit?: number | null; offset?: number | null };
+    type P = { paging?: Args; more?: Args; big?: boolean };
+    // The oracle: the object literal as JavaScript builds it, and what the server returns for it.
+    const forms: Record<string, (p: P) => Args> = {
+      TwoSpreads: (p) => ({ ...p.paging, ...p.more }),
+      LiteralThenSpreads: (p) => ({ limit: 1, ...p.paging, ...p.more }),
+      AndMember: (p) => ({ limit: 3, ...(p.big && { offset: 1 }) }),
+      ConditionalMember: (p) => ({ limit: 3, ...(p.big ? { offset: 1 } : {}) }),
+      NullishSpread: (p) => ({ limit: 2, ...(p.paging ?? {}) }),
+      LaterWins: (p) => ({ ...p.paging, limit: 1, ...(p.big && { limit: 2 }) }),
+    };
+    const todos = ({ limit, offset }: Args) => ['1', '2', '3'].slice(offset ?? 0, limit == null ? undefined : (offset ?? 0) + limit);
+    const inputs: P[] = [
+      {}, { big: true }, { big: false }, { paging: { limit: 2 } }, { paging: { limit: 2, offset: 1 } }, { more: { limit: 1 } }, { more: { offset: 2 } },
+      { paging: { limit: 2 }, more: { limit: undefined } }, { paging: { offset: 1 }, more: { offset: null } }, { big: true, paging: { limit: null } },
+    ];
+    for (const [form, build] of Object.entries(forms)) {
+      for (const p of inputs) {
+        const args = build(p);
+        const { value, sent } = await run('spreadForms.ts', form, p);
+        expect([form, p, value]).toEqual([form, p, todos(args)]);
+        // Each variable sent is the object's value (as urql sends them: undefined left out, `null` sent); a literal is in the document.
+        const json = JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
+        for (const [name, sentValue] of Object.entries(sent[0]!.variables ?? {})) expect([form, p, name, sentValue]).toEqual([form, p, name, json[name]]);
+      }
+    }
+    // A fragment's arguments are what its callers pass: the message shows the expression, which compiles and computes the same.
+    expect(errors('spreadFormErrors.ts')).toEqual(['6:39 NOGQL1003']);
+    expect(compile('spreadFormErrors.ts').diagnostics[0]!.message).toContain(
+      'Compute "first" where comments is called and pass it as a parameter, as the object computes it: first = typeof p.more === "object" && p.more !== null && "first" in p.more ? p.more.first : 1.',
+    );
+    expect(compile('spreadFormAdvised.ts').diagnostics).toEqual([]);
+    expect(typeErrors(['spreadForms.ts', 'spreadFormAdvised.ts'])).toEqual([]);
+    for (const more of [undefined, {}, { first: 3 }, { first: undefined }, { first: null }]) {
+      const first = { first: 1, ...more }.first;
+      expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([more, [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)]]);
+    }
+  });
+
+  it('passes module values read through a namespace import, a static of a class or a default export as fragment arguments, and reads them in a fragment', async () => {
+    expect(errors('moduleValueArgs.ts')).toEqual([]);
+    for (const [fn, size] of [['Named', 32], ['Namespace', 32], ['Fixed', 24], ['Static', 48], ['DefaultExport', 99]] as const) {
+      expect([fn, (await run('moduleValueArgs.ts', fn)).value]).toEqual([fn, [`avatar-${size}`]]);
+    }
+    // Read in the fragment: the query computes them where it starts, from the module that holds them.
+    const read = await run('moduleValueArgs.ts', 'Read');
+    expect(read.value).toEqual([['avatar-32', 'avatar-48', 'avatar-99']]);
+    expect(read.sent[0]!.variables).toEqual({ size: 32, size_2: 48, size_3: 99 });
+    // As props a child's field argument takes: computed where the query starts.
+    const props = compile('moduleValueProps.tsx');
+    expect(failures(props.diagnostics)).toEqual([]);
+    expect(props.operations.map((operation) => operation.variables.map((variable) => variable.expr))).toEqual([
+      ['(settings.AVATAR.size === undefined ? 32 : settings.AVATAR.size)'],
+      ['(Config.size === undefined ? 32 : Config.size)'],
+      ['(defaults.size === undefined ? 32 : defaults.size)'],
+    ]);
+    // A query started in the module whose default export it reads imports that module itself, the export having no name there.
+    const self = compile('moduleSelf.ts', true);
+    expect(failures(self.diagnostics)).toEqual([]);
+    expect(self.code).toContain('import { default as $nogql_default } from "./moduleSelf";');
+    expect(self.code).toContain('{ size: $nogql_default.size }');
+  });
+
+  it('computes module values read through a namespace import, a static of a class or a default export inside a definition, api.query() and a page function', async () => {
+    expect(errors('moduleValuesDefined.ts')).toEqual([]);
+    // defineQuery(): in its body, and as an argument's default.
+    const defined = await run('moduleValuesDefined.ts', 'Defined');
+    expect(defined.value).toEqual([['avatar-32'], ['avatar-48'], ['avatar-99'], ['avatar-48']]);
+    expect(defined.sent.map((each) => each.variables)).toEqual([{ size: 32 }, { size: 48 }, { size: 99 }, { size: 48 }]);
+    const { call, sent } = adhoc('moduleValuesDefined.ts');
+    expect(await call('adhoc')).toEqual([['avatar-32', 'avatar-48', 'avatar-99']]);
+    expect(sent).toEqual([{ size: 32, size_2: 48, size_3: 99 }]);
+    // A feed: its page's argument and what is read of its pages.
+    const feed = await run('moduleValuesDefined.ts', 'Feed');
+    expect(feed.value).toEqual([['todo 1', 'avatar-32', 'avatar-99'], ['todo 2', 'avatar-32', 'avatar-99']]);
+    expect(feed.sent[0]!.variables).toEqual({ first: 2, after: null, size: 32, size_2: 99 });
+  });
+
+  it('says to export the class whose static a fragment reads where a query of another module cannot import it, and the exported class runs', async () => {
+    const hidden = failures(compile('moduleClassHiddenQuery.ts').diagnostics);
+    expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 NOGQL1135']);
+    expect(hidden[0]!.message).toContain('which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }');
+    const shown = await runLinked('moduleClassShownQuery.ts', ['moduleClassShown.ts'], 'Shown');
+    expect([shown.value, shown.sent[0]!.variables]).toEqual([['avatar-40'], { avatar: 40 }]);
+    expect(typeErrors(['moduleClassHidden.ts', 'moduleClassHiddenQuery.ts', 'moduleClassShown.ts', 'moduleClassShownQuery.ts'])).toEqual([]);
+  });
+
+  it('says to declare in the class a method put on its prototype that reads data, and the method declared there runs', async () => {
+    expect(errors('prototypeMethod.ts')).toEqual(['13:10 NOGQL1001']);
+    expect(compile('prototypeMethod.ts').diagnostics[0]!.message).toContain(
+      '"todo" is a parameter of the function assigned to Box.prototype.extra, and a call of Box\'s "extra" is followed to the methods the class declares, ' +
+        'not to a function put on its prototype. Declare it in the class instead: class Box { extra(todo: Todo) { ... } }.',
+    );
+    expect((await run('prototypeMethodAdvised.ts', 'Extra')).value).toEqual(['todo 1', false]);
+    expect(typeErrors(['prototypeMethod.ts', 'prototypeMethodAdvised.ts'])).toEqual([]);
+  });
+
+  it('selects what a function taking a whole parameter reads of a copy of schema data on the data copied, and says what to pass when the copy holds other data', async () => {
+    expect((await run('dataCopy.ts', 'Copy')).value).toEqual([true, 'todo 2']);
+    expect((await run('dataCopy.ts', 'Override')).value).toEqual([true, 'x']);
+    expect((await run('dataCopy.ts', 'Nested')).value).toBe('user 2');
+    const action = await run('dataCopy.ts', 'Action');
+    expect([action.value, action.sent.at(-1)]).toEqual([true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
+    // One error, at the copy: not one for each property it copies.
+    expect(errors('dataCopyErrors.ts')).toEqual(['9:21 NOGQL1007', '13:21 NOGQL1007']);
+    const messages = compile('dataCopyErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toBe(
+      '"authorName" takes "t" whole, so what it reads of a copy is selected on the data copied, "first!", and the copy also holds "author: second!.author", ' +
+        'which may hold other schema data that would not be selected. Pass the data itself, authorName(first!), and give "authorName" what you would write over it as a parameter of its own.',
+    );
+    expect(messages[1]).toContain('and the copy also spreads "second!"');
+    expect(compile('dataCopyAdvised.ts').diagnostics).toEqual([]);
+    expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
+    expect(typeErrors(['dataCopy.ts', 'dataCopyErrors.ts', 'dataCopyAdvised.ts'])).toEqual([]);
+  });
+
+  it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
+    expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
+      '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
+        'Give each function a name and call the one chosen where it is chosen: const pickB = (t: Todo) => t.done; then flag ? text(todo) : pickB(todo) in place of pick(todo).',
+    );
+    expect((await run('chosenFunctionAdvised.ts', 'Chosen', true)).value).toBe('todo 1');
+    expect((await run('chosenFunctionAdvised.ts', 'Chosen', false)).value).toBe(false);
+    // Both functions written in the ?:: one error, whose advice names both, with the other read as related.
+    const both = failures(compile('chosenFunction.ts').diagnostics).find((diagnostic) => diagnostic.line === 15)!;
+    expect(errors('chosenFunction.ts')).toEqual(['9:43 NOGQL1001', '15:38 NOGQL1001']);
+    expect(both.message).toContain('const chooseA = (t: Todo) => t.text; const chooseB = (t: Todo) => t.done; then flag ? chooseA(todo) : chooseB(todo) in place of choose(todo).');
+    expect(both.message).toContain('The other function chosen reads it too (listed as related): this fixes both.');
+    expect(both.related?.map((related) => `${related.line}:${related.column}`)).toEqual(['15:60']);
+    expect((await run('chosenFunctionAdvised.ts', 'Both', true)).value).toBe('todo 1');
+    expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
+    expect(typeErrors(['chosenFunction.ts', 'chosenFunctionAdvised.ts'])).toEqual([]);
+    // Through an action of another module: one error, in the module with the code to change, and none where the action is.
+    expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
+    expect(errors('chosenActionHook.ts')).toEqual([]);
+    // The fragment its mutation spreads for what chosenAction.ts passes is not made there: \`check\` of the hook's module alone
+    // still shows that module's error, the cause, and not NOGQL2004.
+    const alone = compiler.check([file('chosenActionHook.ts')]).diagnostics;
+    expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 NOGQL1001']);
+    expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
+  });
+
+  it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
+    // remove.bind(null): the same function.
+    expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
+    expect(errors('actionsBoundData.ts')).toEqual(['12:14 NOGQL1055']);
+    expect(compile('actionsBoundData.ts').diagnostics[0]!.message).toBe(
+      '"todo" is schema data bound to "remove" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ' +
+        'so what "remove" reads of it cannot be added to the query. Call "remove" with it in a function written here: const go = () => remove(todo).',
+    );
+    expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
+    // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
+    // property, held in a const, nested deeper, or returned by a hook; a hook of another module is an error whose advice runs.
+    for (const fn of ['Whole', 'Held', 'Deep', 'Called']) expect([fn, (await run('actionsObjectProp.ts', fn)).value]).toEqual([fn, true]);
+    expect(errors('actionsObjectPropCross.ts')).toEqual(['17:19 NOGQL1055', '22:19 NOGQL1055', '28:19 NOGQL1055', '13:10 NOGQL1055']);
+    expect(compile('actionsObjectPropCross.ts').diagnostics.map((diagnostic) => diagnostic.message)).toContain(
+      'Cannot see which function "useRemove()" puts in "remove": "menu" calls it with schema data, and what that function reads has to be added to the query. ' +
+        'Pass "remove" in an object literal written here, as a function written here or declared in this project, or a prop of this component.',
+    );
+    for (const fn of ['Whole', 'Held', 'Deep', 'Called']) {
+      expect([fn, (await runLinked('actionsObjectPropCrossAdvised.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
+    }
+    // A rest parameter: one error, in the function, naming the call to change (none at the call).
+    expect(errors('actionsRest.ts')).toEqual(['7:100 NOGQL1001', '12:54 NOGQL1001']);
+    const rest = compile('actionsRest.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(rest[0]).toContain(
+      '"list" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ' +
+        'Take the list as one parameter, (list: Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
+    );
+    expect(rest[1]).toContain('texts([todos[0]!, todos[1]!]) in place of texts(todos[0]!, todos[1]!).');
+    expect((await run('actionsRestAdvised.ts', 'Rest')).value).toBe(true);
+    expect((await run('actionsRestAdvised.ts', 'RestItems')).value).toEqual(['todo 1', 'todo 2']);
+    expect(typeErrors(['actionsBound.ts', 'actionsBoundData.ts', 'actionsObjectProp.ts', 'actionsObjectPropCross.ts', 'actionsObjectPropCrossAdvised.ts', 'actionsRest.ts', 'actionsRestAdvised.ts'])).toEqual([]);
+  });
+
+  it('selects what a function literal provided as a context value reads where its readers call it with data', () => {
+    // Every provider of the context, a named function or a literal (also two in one component), adds what it reads to the reader's fragment.
+    for (const [name, document] of Object.entries(documents('contextFunctions.tsx'))) {
+      const fragment = document.slice(document.indexOf('fragment contextFunctions_Row_todo'));
+      for (const field of ['done', 'text', 'author {\n    __typename\n    name\n  }', 'id', 'tags']) expect([name, fragment]).toEqual([name, expect.stringContaining(`  ${field}\n`)]);
+    }
+  });
+
+  it('follows lists filled through a copy of a Map that shares them, however the copy is held', async () => {
+    const texts = ['todo 1', 'todo 2', 'todo 3'];
+    expect((await run('mapCopy.ts', 'FillCopy')).value).toEqual(texts);
+    expect((await run('mapCopy.ts', 'FillOriginal')).value).toEqual([false, true, false]);
+    expect((await run('mapCopy.ts', 'SetOnCopy')).value).toEqual(['1', '2', '3']);
+    expect((await run('mapCopy.ts', 'FillTemporary')).value).toEqual(texts);
+    expect((await run('mapCopy.ts', 'FillLet')).value).toEqual([texts, 0]);
+    // A list set on the copy only: the original's reads are not selected on it.
+    expect((await run('mapCopy.ts', 'SetOnCopyOnly')).value).toEqual([texts, []]);
+    const document = documents('mapCopy.ts').mapCopy_SetOnCopyOnlyQuery!;
+    expect(document).toContain('viewer {\n    __typename\n    todos {\n      __typename\n      id\n    }\n  }');
+  });
+
+  it('follows records read by a key that is also a field name, objects filled by a computed key, lists of objects made inline, tuples a generic helper makes, and functions called where they are written', async () => {
+    expect((await run('flowsThird.ts', 'ByDone')).value).toEqual([['todo 2'], ['2'], ['todo 1', 'todo 3']]);
+    expect((await run('flowsThird.ts', 'ByTags')).value).toEqual(['todo 2']);
+    expect((await run('flowsThird.ts', 'GroupedDone')).value).toEqual(['todo 2']);
+    expect((await run('flowsThird.ts', 'Declared')).value).toEqual([['todo 2'], ['todo 1', 'todo 3']]);
+    expect((await run('flowsThird.ts', 'Filtered')).value).toEqual([[['todo 2'], ['todo 1', 'todo 3']]]);
+    const pairs = [['todo 1', 'user 1'], ['todo 2', 'user 2'], ['todo 3', 'user 3']];
+    expect((await run('flowsThird.ts', 'Zipped')).value).toEqual(pairs);
+    expect((await run('flowsThird.ts', 'ZippedFrom')).value).toEqual(pairs);
+    expect((await run('flowsThird.ts', 'Swapped')).value).toEqual(['user 1', 'todo 1']);
+    expect((await run('flowsThird.ts', 'Picked', true)).value).toBe('todo 1');
+    expect((await run('flowsThird.ts', 'Picked', false)).value).toBe('todo 2');
+    expect((await run('flowsThird.ts', 'PickedBy', false)).value).toBe('todo 2');
+    expect((await run('flowsThird.ts', 'PickedLater')).value).toBe('todo 3');
+  });
+
+  it('follows a list an array method makes from schema data to what a hook or helper returns, kept in a const, a let, an object or useMemo', async () => {
+    const path = file('returnedCell.ts');
+    const original = readFileSync(path, 'utf8');
+    const problems: string[] = [];
+    try {
+      for (const cell of returnedCells()) {
+        const result = compiler.transform(path, cell.code, { verify: true })!;
+        const errors = failures(result.diagnostics);
+        if (errors.length) {
+          problems.push(`${cell.id}: ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
+          continue;
+        }
+        try {
+          const { value } = await runCode(result.code!, 'Run');
+          if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+        } catch (error) {
+          problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
+        }
+      }
+    } finally {
+      compiler.transform(path, original);
     }
     expect(problems).toEqual([]);
   });
@@ -493,19 +823,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       ['Filtered', ['x'], ['todo 1', 'user 1']], ['Found', ['Author'], 'user 1'], ['Helper', [], ['todo 1', 'user 1']],
       ['Optional', [], ['todo 1', 'user 1']], ['DestructuredLoop', [], ['todo 1', 'user 1']], ['FirstOf', [], 'todo 1'],
       ['Conditional', [false], 'user 1'], ['Methods', [], ['todo 1', false]], ['SpreadInto', [], ['todo 1', 'user 1', false]],
-      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']],
+      ['Imported', ['author'], ['u1', 'todo 1', 'u1', false, 'user 1']], ['Returned', ['author'], 'user 1'],
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('registries.ts').sort());
     for (const [fn, args, value] of table) expect([fn, (await run('registries.ts', fn, ...args)).value]).toEqual([fn, value]);
     // A key computed from a prop selects what each function it may name reads.
     expect(documents('registries.ts').registries_ComputedKeyQuery).toMatch(/author \{[^}]*\bname\b[^]*\bdone\b[^]*\btext\b/);
-    // `.call`, `.apply`, `.bind`, a function a call returns, one a `Map` holds, a callback a function of the project calls.
-    expect(errors('registryErrors.ts')).toEqual(['30:34 NOGQL1055', '35:34 NOGQL1055', '40:62 NOGQL1007', '44:10 NOGQL1055', '49:10 NOGQL1055', '55:40 NOGQL1055']);
-    expect(exported('registryErrors.ts')).toHaveLength(6);
+    // `.call`, `.apply`, `.bind`, one a `Map` holds, a callback a function of the project calls.
+    expect(errors('registryErrors.ts')).toEqual(['26:34 NOGQL1055', '31:34 NOGQL1055', '36:62 NOGQL1007', '41:10 NOGQL1055', '47:40 NOGQL1055']);
+    expect(exported('registryErrors.ts')).toHaveLength(5);
     // Advice that applies to a list or object of functions: iterate it, or call by name (was: type the parameter, pass the id).
-    const [called, , , returned, , handed] = compile('registryErrors.ts').diagnostics;
+    const [called, , , , handed] = compile('registryErrors.ts').diagnostics;
     expect(called!.message).toContain('Call it directly: `column.cell(...)`');
-    expect(returned!.message).toContain('"pick(key)" is a function that call returns, which the compiler does not follow to every function it may return. Call each function by its name, or where the list or object of the project that holds them is iterated');
     expect(handed!.message).toContain('the function "({ cell }) => out.push(cell(todo))" gets it from the call it is handed to');
   });
 
@@ -525,6 +854,146 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(errors('overridesErrors.ts')).toEqual(['30:3 NOGQL1004', '9:24 NOGQL1007']);
   });
 
+  it('selects what every override reads wherever the receiver comes from, when the compiler does not follow it to where it is made', async () => {
+    // A factory or singleton of another module, a reassigned let, useMemo, useRef, useState, Map.get, a field, ??,
+    // a static factory, a getter, a module-level let, a class picked by a conditional, an identity function,
+    // an anonymous subclass, a subclass of a class implementing an interface; and what such a method returns.
+    const table: [string, unknown[], unknown][] = [
+      ['ImportedFactory', [], false], ['ImportedSingleton', [], false], ['Reassigned', [true], false], ['Memo', [true], false],
+      ['Ref', [], false], ['State', [], false], ['InMap', ['done'], false], ['Field', [], false], ['FieldInitializer', [], false],
+      ['Fallback', [true], false], ['StaticFactory', [], false], ['Getter', [], false], ['ModuleLet', [], false],
+      ['ConditionalClass', [true], false], ['Identity', [], false], ['Anonymous', [], false], ['InterfaceSubclass', [true], false],
+      ['Returned', [true], 'user 9'],
+    ];
+    expect(compile('receivers.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('receivers.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('receivers.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
+  it('widens a guard around a call of a function of the project that calls a method whose override runs a function out of sight', async () => {
+    // A template method (this.each(f)), a field, a constructor-set field, ?., a static field, a closure,
+    // an object's field, a helper on a module-level instance, on a parameter, in another module, on a
+    // factory's result, a host of another module, a method held in a const; and the call in the component.
+    const names = exported('guardOverrides.ts');
+    expect(names).toHaveLength(15);
+    expect(compile('guardOverrides.ts').diagnostics).toEqual([]);
+    const documents_ = documents('guardOverrides.ts');
+    for (const name of names) {
+      expect([name, documents_[`guardOverrides_${name}Query`]]).toEqual([name, expect.not.stringContaining('@include')]);
+      const flags = { on: false };
+      expect([name, (await run('guardOverrides.ts', name, { flags, toggle: () => { flags.on = true; } })).value]).toEqual([name, 'user 0']);
+    }
+  });
+
+  it('selects what overridden static methods, mixins and class expressions read', async () => {
+    const table: [string, unknown[], unknown][] = [
+      ['Static', [true], false], ['StaticThis', [], false],
+      ['Mixed', [], [['todo 1', false]]], ['MixedParameter', [], [['todo 1', false]]],
+      ['Expression', [], ['user 1']], ['NamedExpression', [], [false]],
+      ['MixinInterface', [true], [false]],
+    ];
+    expect(compile('classForms.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('classForms.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('classForms.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
+  it('selects what the type of the parameter of every function a call may run names (an implementation, an object literal, a generic subclass, a registry, a callback)', async () => {
+    const table: [string, unknown[], unknown][] = [
+      ['ThroughInterface', [], false], ['ObjectLiteral', [], 6], ['GenericImplementation', [], [false, true, false]],
+      ['Registry', [], [['todo 1', false]]], ['CallbackNamed', [], [false]], ['CallbackInline', [], [false]], ['Direct', [], false],
+    ];
+    expect(compile('structuralImplementations.ts').diagnostics).toEqual([]);
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('structuralImplementations.ts').sort());
+    for (const [fn, args, value] of table) expect([fn, (await run('structuralImplementations.ts', fn, ...args)).value]).toEqual([fn, value]);
+  });
+
+  it('selects what class members of every spelling read (arrow fields, static arrow fields, #private and symbol-named methods), and says what to write for a class that keeps functions or data in fields', async () => {
+    const table: [string, string, unknown][] = [
+      ['classMembers.ts', 'ArrowFields', ['todo 1', false]], ['classMembers.ts', 'StaticArrow', 'todo 1'],
+      ['classMembers.ts', 'PrivateMethod', 'todo 1'], ['classMembers.ts', 'SymbolMethod', false],
+      ['classMemberAdvice.ts', 'TableMethod', [['todo 1', false]]], ['classMemberAdvice.ts', 'TableFunction', [['todo 1', false]]],
+      ['classMemberAdvice.ts', 'ViewModelMethod', 'todo 1'],
+    ];
+    for (const file of ['classMembers.ts', 'classMemberAdvice.ts']) {
+      expect(compile(file).diagnostics).toEqual([]);
+      expect(table.filter(([at]) => at === file).map(([, fn]) => fn).sort()).toEqual(exported(file).sort());
+    }
+    for (const [file, fn, value] of table) expect([fn, (await run(file, fn)).value]).toEqual([fn, value]);
+    const messages = compile('classMemberErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
+    expect(messages.filter((message) => message.includes('"GenericTable" keeps the functions its constructor is given')).length).toBe(2);
+    expect(messages.some((message) => message.includes('renderTable(todos, columns)'))).toBe(true);
+    expect(messages.some((message) => /^28:28 NOGQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/.test(message))).toBe(true);
+    expect(messages.join('\n')).not.toContain('cannot see the code of');
+  });
+
+  it('follows Object.assign to the method it puts in, a provider an interface method places, and leaves out classes only test files make', async () => {
+    // `Object.assign({ n: 1 }, { renderAssigned })` handed where an interface is expected (was: nothing selected, no diagnostic).
+    expect(compile('objectAssigned.ts').diagnostics).toEqual([]);
+    expect((await run('objectAssigned.ts', 'Assigned')).value).toBe(false);
+    // A provider `layout().wrap(children)` places through an interface method (was: no NOGQL1137, the guard threw at the read).
+    expect(errors('providerByMethod.tsx')).toEqual(['13:40 NOGQL1137']);
+    // A subclass only a test file makes is no candidate for a class-typed parameter elsewhere.
+    expect(compile('testOnlyRenderers.ts').diagnostics).toEqual([]);
+    expect(Object.values(documents('testOnlyRenderers.ts')).join('\n')).not.toMatch(/\bauthor\b/);
+    expect((await run('testOnlyRenderers.ts', 'TestOnly', true)).value).toEqual([false]);
+    expect((await run('testOnlyRenderers.ts', 'TestOnly', false)).value).toEqual(['todo 1']);
+  });
+
+  it('makes a call that runs every implementation a type admits depend on modules it does not import', () => {
+    // A subclass in a module the caller does not reach can add an override (was: not a dependency, so watch mode kept the old query).
+    const caller = compile('dispatchCaller.ts');
+    expect(caller.diagnostics).toEqual([]);
+    expect(caller.dependencies).toContain(file('dispatchPlain.ts'));
+    // A second call of the same member on the same type takes the answer computed for the first: it depends on the same.
+    expect(compile('dispatchSharedQuery.ts').depends.anything).toBe(true);
+    const again = compile('dispatchSharedFragment.ts');
+    expect(again.diagnostics).toEqual([]);
+    expect(again.depends.anything).toBe(true);
+    expect(again.dependencies).toContain(file('dispatchPlain.ts'));
+  });
+
+  it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
+    // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was NOGQL1018 at each).
+    expect(compile('helpersPassedTwice.ts').diagnostics).toEqual([]);
+    expect((await run('helpersPassedTwice.ts', 'DecideTodos')).value).toEqual(['a', expect.any(String)]);
+  });
+
+  it('runs what a call passes for the parameter a function of another module returns, or names the call', async () => {
+    // `passOn(doneOnly)`, `passOnOr(undefined, doneOnly)` (was: NOGQL1007, the higher-order component it cannot see through).
+    expect(compile('returnedParameter.ts').diagnostics).toEqual([]);
+    expect((await run('returnedParameter.ts', 'PassedOn')).value).toBe(false);
+    expect((await run('returnedParameter.ts', 'PassedOnOr')).value).toBe(false);
+    // `<Widget>` of `passOn<typeof TextWidget>(DoneWidget)` (was: TextWidget's fragment, no diagnostic, the guard threw at `done`),
+    // and of a function that may return its other argument (was the same; now NOGQL1055 naming the call; a callback, NOGQL1007 as before).
+    const tags = compile('returnedParameterTags.tsx');
+    expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagPassedOnQuery')!.document).toMatch(/\bdone\b/);
+    // A wrapper declared without code, as `memo` is: what it is given (after the merge with main: was NOGQL1055 for `<Memo>` of `memo(Card)`).
+    expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagKeptAsIsQuery')!.document).toMatch(/\bdone\b/);
+    expect(tags.diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"passOnLast<typeof TextWidget>\(TextWidget, DoneWidget\)" is a component that call returns/),
+      expect.stringMatching(/^19:15 NOGQL1007 .*passOnLast/),
+    ]);
+  });
+
+  it('selects what every component a JSX tag picked at run time may render reads, or names the tag', () => {
+    // A map, a conditional, a function of another module, a let, a switch, a list, a local map, ||,
+    // useMemo, a spread of props, a component passed as a prop, memo() and forwardRef().
+    expect(compile('pickedComponents.tsx').diagnostics).toEqual([]);
+    const picked = documents('pickedComponents.tsx');
+    const names = exported('pickedComponents.tsx');
+    expect(names).toHaveLength(12);
+    for (const name of names) {
+      const document = picked[`pickedComponents_${name}Query`]!;
+      expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
+    }
+    // A computed pattern, and what lazy() makes: NOGQL1055 at the tag, naming the value.
+    const errors = compile('pickedComponentErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
+    expect(errors).toEqual([
+      expect.stringMatching(/^8:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"Widget" may be any component/),
+      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which component "<LazyDone>" renders: .*"lazy\(\(\) => import.*Import the component and render it by its name/),
+    ]);
+  });
+
   it('reports a call of a function of an object another module changes, naming where', () => {
     // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
     // and `import * as`, through `import()`: never what the function written there reads.
@@ -538,19 +1007,44 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(messages[4]).toContain('"loaded" is changed at changedRegistriesWriter.ts:11:6 (`import(\'./changedRegistries\')`)');
   });
 
+  it('reports a read of a list or object of functions changed through an item, a loop, a callback, a copy or what holds it, naming where', () => {
+    // Another module (registryItemPlugin.ts) changes each one, the module that declares one, the
+    // module that reads one, and a function its own local list: a read is only followed when
+    // every use of the list and of what is taken from it is a read.
+    const diagnostics = compile('registryItemWrites.ts').diagnostics;
+    const names = exported('registryItemWrites.ts').filter((name) => /^[A-Z]/.test(name));
+    expect(names).toHaveLength(27);
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(names.map(() => 'NOGQL1055'));
+    const message = (name: string) => diagnostics.find((diagnostic) => diagnostic.message.includes(`"${name}"`))?.message;
+    expect(message('inLoop')).toContain('"inLoop" is changed at registryItemPlugin.ts:');
+    expect(message('inLoop')).toContain('(`column.cell = doneCell`)');
+    expect(message('found')).toContain("(`found.find((column) => column.title === 'Text')!.cell");
+    expect(message('protoPushed')).toContain('"protoPushed" is changed at registryItemPlugin.ts:');
+    expect(message('helperPushed')).toContain('(`list.push(doneColumn)`)');
+    expect(message('returned')).toContain('"returned" is handed on at registryItemPlugin.ts:');
+    expect(message('mine')).toContain('(`column.cell = doneCell`)');
+  });
+
   it('selects what every function a call may return reads, or reports the call', async () => {
     // A function a call returns, called with data; a function whose result is read that may
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
     // result): an error naming where the function comes from, never what the first of them reads.
     expect(errors('returned.ts')).toEqual([
-      '29:58 NOGQL1001', '67:10 NOGQL1001', '71:10 NOGQL1001', '74:10 NOGQL1001', '77:10 NOGQL1001', '85:10 NOGQL1001', '35:10 NOGQL1055',
-      '38:10 NOGQL1055', '41:10 NOGQL1055', '44:10 NOGQL1055', '47:35 NOGQL1007', '47:21 NOGQL1018', '50:10 NOGQL1055', '54:10 NOGQL1055',
+      '13:58 NOGQL1001', '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
+      '19:35 NOGQL1007', '19:21 NOGQL1018', '22:10 NOGQL1055',
     ]);
     const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(messages).toContainEqual(expect.stringContaining('but "pickCond(kind)" is a function that call returns, which the compiler does not follow'));
-    expect(messages).toContainEqual(expect.stringContaining('"cell" may be: it is called with schema data, and what those functions read has to be added to the query, but "pickCond(kind)" is a function that call returns'));
+    expect(messages).toContainEqual(expect.stringContaining('but "curried(big)" is a function that call returns, which the compiler does not follow'));
     expect(messages).toContainEqual(expect.stringContaining('"new Holder()" keeps "author", and the compiler does not follow what the instance calls it with later'));
     expect(messages).toContainEqual(expect.stringContaining('"get" may run "first" (or any function of its type)'));
+    // A function a call returns that is named in the project (a conditional, a key, several returns, an overload, through a const): followed.
+    const followed: [string, unknown[], unknown][] = [
+      ['Conditional', ['text'], 'todo 1'], ['ByKey', ['author'], 'user 1'], ['Returns', ['author'], 'user 1'],
+      ['Overloaded', [], 'user 1'], ['ThroughConst', ['author'], 'user 1'],
+    ];
+    expect(compile('returnedFollowed.ts').diagnostics).toEqual([]);
+    expect(followed.map(([fn]) => fn).sort()).toEqual(exported('returnedFollowed.ts').sort());
+    for (const [fn, args, value] of followed) expect([fn, (await run('returnedFollowed.ts', fn, ...args)).value]).toEqual([fn, value]);
     // A `const` holding either of two: each one's query selects the read.
     expect((await run('returnedGetter.ts', 'ConditionalGetter', true)).value).toBe('todo 1');
     expect((await run('returnedGetter.ts', 'ConditionalGetter', false)).value).toBe('todo 2');
@@ -1454,6 +1948,52 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
   });
 
+  it('copies the private names of "this" an ad-hoc query reads at the call, under keys the read reads', async () => {
+    const { call, sent, code } = adhoc('adhocPrivate.ts');
+    expect(code).toContain('$nogqlThis: this == null ? this : { ["#offset"]: this.#offset }');
+    expect(code).toContain('offset: $nogqlThis["#offset"]');
+    expect(code).toContain('"#offset" in $nogqlThis');
+    expect(await call('argument')).toEqual(['todo 2', 'todo 3']);
+    expect(sent.at(-1)).toEqual({ offset: 1 });
+    expect(await call('body')).toEqual(['todo 1', 'todo 3']);
+    expect(await call('both')).toEqual([['todo 1', 1]]);
+    expect(await call('accessor')).toEqual(['todo 1', 'todo 2']);
+    expect(await call('brand')).toEqual([['todo 1', true]]);
+    expect(await call('method')).toEqual([['todo 1', 'limit 1']]);
+    // What the message below says to write: `this` is the live object in the read, the argument a const.
+    expect(await call('advised')).toEqual([['todo 1', 'limit 2']]);
+    expect(await call('load')).toEqual([['todo 1', 1]]);
+    // A private method called in the read: `this` is used whole there, so an argument read of it is not copied.
+    expect(errors('adhocPrivateErrors.ts')).toEqual(['11:59 NOGQL1004']);
+    expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("this.#describe()")');
+    expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('(const limit = this.#limit;)');
+  });
+
+  it('names the kind of query a message is about (api.query(), startPages(), startQuery(), a definition), and what it says to write compiles', async () => {
+    const diagnostics = compile('queryKindErrors.ts').diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '13:52 NOGQL1004', '16:32 NOGQL1101', '21:33 NOGQL1004', '25:43 NOGQL1003', '28:88 NOGQL1003', '33:10 NOGQL1101', '35:70 NOGQL1003', '36:64 NOGQL1101',
+    ]);
+    const [call, guard, throws, args, feed, start, defined, definedGuard] = diagnostics.map((diagnostic) => diagnostic.message);
+    expect(call).toContain('must be known when api.query() is called');
+    expect(call).toContain('Compute the value before api.query() (const limit = next();)');
+    expect(guard).toContain('Assign it to a const before api.query() (const ok = check();)');
+    expect(throws).toContain('before api.query()');
+    expect(args).toContain('Keep the result in a const before api.query() (const args = make(n);) and pass it: query.todos(args)');
+    expect(feed).toContain('Keep the result in a const before startPages() (const args = first(n);)');
+    expect(start).toContain('Assign it to a const before startQuery() (const ok = check();)');
+    expect(defined).toContain('Take them as the definition\'s argument, (query, args) => query.todos(args)');
+    expect(defined).toContain('startQuery(defined, make(n))');
+    expect(definedGuard).toContain('(query, { ok }) => (ok ? ... : ...)');
+    expect(diagnostics.map((diagnostic) => diagnostic.message).join('\n')).not.toMatch(/page is requested|startPages\(\)[^]*api\.query|before startQuery\(\)[^]*api\.query/);
+    expect(compile('queryKindAdvised.ts').diagnostics).toEqual([]);
+    const { call: run, sent } = adhoc('queryKindAdvised.ts');
+    expect(await run('call')).toEqual(['todo 1']);
+    expect(await run('guard')).toEqual(['todo 1']);
+    expect(await run('argsCall', 2)).toEqual(['todo 1', 'todo 2']);
+    expect(sent.at(-1)).toEqual({ limit: 2 });
+  });
+
   it('follows what a generic function returns of a callback it is given, wherever the callback sits', async () => {
     for (const name of ['Direct', 'Property', 'PropertySync', 'Destructured', 'Bracket', 'Method', 'Shorthand', 'Declared', 'Nested', 'Element', 'Either']) {
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
@@ -1530,16 +2070,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
     expect(await ids('AssignedLet', false)).toEqual(['1']);
     // What cannot be computed where the query starts names the part, and what the message says to write compiles.
-    expect(errors('argumentFormErrors.ts')).toEqual(['11:31 NOGQL1003', '17:23 NOGQL1003', '23:23 NOGQL1003', '29:24 NOGQL1003', '37:18 NOGQL1004']);
-    const [over, call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
-    expect(over).toContain('"...base" may or may not hold "offset", which is written before it');
-    expect(over).toContain('{ ...base, offset: base.offset ?? 1 }');
+    expect(errors('argumentFormErrors.ts')).toEqual(['11:23 NOGQL1003', '17:23 NOGQL1003', '23:24 NOGQL1003', '31:18 NOGQL1004']);
+    const [call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
     expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
     expect(either).toContain('(in "big ? make(paging) : SMALL")');
     expect(either).toContain('pass it: q.todos(big ? args : SMALL)');
     expect(after).toContain('compute the final value before startQuery()');
     const fine = async (fn: string, ...args: unknown[]) => (await run('argumentFormFine.ts', fn, ...args)).value;
+    // `{ offset: 1, ...base }`: the spread's offset where it has one, else 1.
+    expect(await fine('SpreadUnder', { limit: 1 })).toEqual(['2']);
+    expect(await fine('SpreadUnder', { limit: 2, offset: 0 })).toEqual(['1', '2']);
+    expect(await fine('SpreadUnder', { limit: 2, offset: undefined })).toEqual(['1', '2']);
     expect(await fine('SpreadOver', { limit: 1 })).toEqual(['2']);
     expect(await fine('SpreadOver', { limit: 2, offset: 0 })).toEqual(['1', '2']);
     expect(await fine('SpreadCall', { limit: 1 })).toEqual(['2', '3']);
@@ -1555,6 +2097,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(await call('either', true)).toEqual(['2', '3']);
     expect(await call('either', false)).toEqual(['1']);
     expect(await call('whole')).toEqual(['1']);
+    // A nested input object changed in flight: sent as of the call, and read as sent.
+    const { call: nested, sent } = adhoc('argumentFormsAdhoc.ts');
+    expect(await nested('nested')).toEqual(['1', '2']);
+    expect(sent).toEqual([{ limit: 2, filter: { done: true, authorIds: ['u1'] } }]);
+    // A recursive input type, nested 11 deep and changed at its deepest while in flight: sent and read as of the call.
+    const { call: recursive, sent: sentRecursive } = adhoc('argumentFormsAdhoc.ts');
+    expect(await recursive('recursive')).toEqual(['1', '2', '3']);
+    let filter: Record<string, unknown> = { done: true };
+    for (let depth = 0; depth < 10; depth++) filter = { and: [filter] };
+    expect(JSON.parse(JSON.stringify(sentRecursive))).toEqual([{ limit: 3, filter }]);
   });
 
   it('runs each form of the actions, captures and grouping rounds with a feature of the rounds merged since', async () => {
@@ -1825,7 +2377,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       '33:10 NOGQL1001',
       '38:26 NOGQL1085',
       '42:10 NOGQL1085',
+      '51:10 NOGQL1085',
     ]);
+    // Each names what gives the data the type it cannot be.
+    const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1085').map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('a check that narrows "todo" gives it a type it cannot be');
+    expect(messages[4]).toContain('the declared type of "props.todo" (Todo & { name: string; })');
+    expect(messages[5]).toContain('the declared return type of "lie" (User)');
   });
 
   it('follows a binding declared again with var', async () => {

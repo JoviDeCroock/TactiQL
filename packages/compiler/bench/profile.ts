@@ -1,80 +1,139 @@
 /**
- * Where the checker requests of a session edit go: the bench's app, a build session that
- * handed out every module, then one edit; prints the requests by method and by phase
- * (updating the program, finding the modules whose output may change, compiling them),
- * the modules compiled again and why each was a candidate, and the analyses re-run.
+ * Where the time of a whole-project analysis goes: creating the program and the checker,
+ * analysing each module (the dearest ones named, with their checker requests), linking the
+ * operations, and the rest of `check()`. CPU time is the number to compare on a busy
+ * machine: this process's, and the checker process's (its children's time once it exits).
  *
- *   node packages/compiler/bench/profile.ts [--features 40] [--backend typescript|tsrs] [--edit utility|leaf|sharedField|hook|widely|global] [--own]
+ *   node packages/compiler/bench/profile.ts <root> [--schema schema.graphql] [--backend typescript|tsrs] [--top 10] [--json]
+ *
+ * <root> is a project directory with a tsconfig.json and the schema (the fixture app, or one
+ * written by `bench/scaled.ts`).
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BuildSession, type BackendName } from '../src/index.ts';
-import { applyEdit, countRequests, EDITS, generate } from './app.ts';
+import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 
-const { values } = parseArgs({
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
   options: {
-    features: { type: 'string', default: '40' },
+    schema: { type: 'string', default: 'schema.graphql' },
+    output: { type: 'string' },
     backend: { type: 'string', default: 'typescript' },
-    edit: { type: 'string', default: 'utility' },
-    own: { type: 'boolean', default: false },
+    top: { type: 'string', default: '10' },
+    json: { type: 'boolean', default: false },
   },
 });
-const features = Number(values.features);
+const root = resolve(positionals[0] ?? '.');
 const backend = values.backend as BackendName;
 
-const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum, count) => sum + count, 0);
+const cpu = () => {
+  const usage = process.cpuUsage();
+  return (usage.user + usage.system) / 1000;
+};
 
-const root = mkdtempSync(join(tmpdir(), 'nogql-profile-'));
-try {
-  generate(root, features);
-  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, ...(values.own ? { mutationResults: 'own' as const } : {}) } });
-  await session.start(root, { serve: true, production: false });
-  const compiler = session.compiler!;
-  const sources = compiler.sourceFiles();
-  for (const file of sources) session.transform(file, readFileSync(file, 'utf8'));
-  const counts = countRequests(compiler);
-
-  // Why each handed module is a candidate, before the edit (what `affected` will find).
-  const handed = (session as unknown as { handed: Map<string, { depends: { files: readonly string[]; importersOf: readonly string[]; anything: boolean } }> }).handed;
-  const edit = EDITS[values.edit as keyof typeof EDITS];
-  if (!edit) throw new Error(`--edit is one of ${Object.keys(EDITS).join(', ')}`);
-  const path = join(root, 'src', edit.file);
-  const reasons = { files: 0, anything: 0, importers: 0 };
-  const reached = compiler.reachedFrom([path]);
-  for (const [, last] of handed) {
-    if (last.depends.files.includes(path)) reasons.files++;
-    else if (last.depends.anything) reasons.anything++;
-    else if (last.depends.importersOf.some((file) => reached.has(file))) reasons.importers++;
+/** Counts checker requests through the transport every request goes through (see compile.ts). */
+function countRequests(compiler: Compiler): { total: number } {
+  const counter = { total: 0 };
+  const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
+  if (!transport) return counter;
+  for (const name of ['requestSync', 'requestBinarySync']) {
+    const send = transport[name]!.bind(transport);
+    transport[name] = (method: unknown, payload: unknown) => {
+      counter.total++;
+      return send(method, payload);
+    };
   }
-  counts.clear();
+  return counter;
+}
 
-  const undo = applyEdit(root, edit);
-  // Phase 1: the program is updated.
-  const update = compiler.update.bind(compiler);
-  let updateRequests = 0;
-  compiler.update = (options) => {
-    const before = total(counts);
-    update(options);
-    updateRequests += total(counts) - before;
-  };
-  const affected = session.changed([{ file: path, event: 'update' }]);
-  const afterChanged = total(counts);
-  const analysed = (compiler as unknown as { analyses: Map<string, unknown> }).analyses;
-  const analysedByChanged = new Set([...analysed].filter(([, analysis]) => analysis).map(([file]) => file)).size;
-  for (const file of [path, ...affected]) if (sources.includes(file)) session.transform(file, readFileSync(file, 'utf8'));
-  const all = total(counts);
+const phases: Record<string, { wallMs: number; cpuMs: number; requests?: number }> = {};
+let wall = performance.now();
+let used = cpu();
+const lap = (name: string, requests?: number) => {
+  const now = performance.now();
+  const nowCpu = cpu();
+  phases[name] = { wallMs: Math.round(now - wall), cpuMs: Math.round(nowCpu - used), ...(requests !== undefined ? { requests } : {}) };
+  wall = now;
+  used = nowCpu;
+};
 
-  console.log(`${features * 5} modules, ${backend}, edit of a ${values.edit}: ${all} checker requests`);
-  console.log(`  updating the program:            ${updateRequests}`);
-  console.log(`  finding what changes (changed):  ${afterChanged - updateRequests}  (${analysedByChanged} modules analysed)`);
-  console.log(`  compiling the edited module:     ${all - afterChanged}`);
-  console.log(`  candidates: ${reasons.files} list the file, ${reasons.anything} computed from the whole project, ${reasons.importers} searched importers it reaches; ${handed.size} handed out`);
-  console.log(`  reported changed: ${affected.length}`);
-  for (const [method, count] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`    ${method.padEnd(32)} ${count}`);
-  undo();
-  session.close();
-} finally {
-  rmSync(root, { recursive: true, force: true });
+const config = resolveConfig({ root, schema: values.schema, backend, ...(values.output ? { output: values.output } : {}) });
+lap('config');
+const compiler = await Compiler.create(config);
+lap('create (schema, checker process, program)');
+const counter = countRequests(compiler);
+const files = compiler.sourceFiles();
+lap('list source files');
+
+const perFile: { file: string; wallMs: number; cpuMs: number; requests: number; operations: number; fragments: number; lines: number }[] = [];
+for (const file of files) {
+  const start = performance.now();
+  const startCpu = cpu();
+  const before = counter.total;
+  const analysis = compiler.analyze(file);
+  perFile.push({
+    file: file.slice(root.length + 1),
+    wallMs: performance.now() - start,
+    cpuMs: cpu() - startCpu,
+    requests: counter.total - before,
+    operations: analysis?.operations.length ?? 0,
+    fragments: analysis?.fragments.size ?? 0,
+    lines: analysis ? analysis.sourceText.split('\n').length : 0,
+  });
+}
+const analysed = counter.total;
+lap('analyse every module', analysed);
+
+let operations = 0;
+for (const file of files) {
+  for (const operation of compiler.analyze(file)?.operations ?? []) {
+    compiler.link(operation);
+    operations++;
+  }
+}
+lap('link every operation', counter.total - analysed);
+const linked = counter.total;
+
+// What check() adds on top of analysis and linking (fixture and server diagnostics, duplicates).
+const result = compiler.check();
+lap('rest of check()', counter.total - linked);
+
+compiler.close();
+lap('close');
+
+perFile.sort((a, b) => b.cpuMs - a.cpuMs);
+const top = perFile.slice(0, Number(values.top)).map((entry) => ({ ...entry, wallMs: Math.round(entry.wallMs), cpuMs: Math.round(entry.cpuMs) }));
+const childCpu = (() => {
+  const usage = process.resourceUsage();
+  return usage;
+})();
+const report = {
+  root,
+  backend,
+  modules: files.length,
+  operations,
+  diagnostics: result.diagnostics.length,
+  phases,
+  nodeCpuMs: Math.round(cpu()),
+  checkerRequests: counter.total,
+  analysisCpuMs: {
+    total: Math.round(perFile.reduce((sum, entry) => sum + entry.cpuMs, 0)),
+    top10Share: Math.round((100 * perFile.slice(0, 10).reduce((sum, entry) => sum + entry.cpuMs, 0)) / Math.max(1, perFile.reduce((sum, entry) => sum + entry.cpuMs, 0))),
+    median: Math.round(perFile.map((entry) => entry.cpuMs).sort((a, b) => a - b)[perFile.length >> 1] ?? 0),
+  },
+  dearest: top,
+  maxRssMb: Math.round(childCpu.maxRSS / 1024),
+};
+if (values.json) {
+  process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+} else {
+  console.log(`${report.modules} modules, ${operations} operations, ${report.diagnostics} diagnostics, ${backend}`);
+  for (const [name, phase] of Object.entries(phases)) {
+    console.log(`  ${name.padEnd(44)} wall ${String(phase.wallMs).padStart(6)}ms  cpu ${String(phase.cpuMs).padStart(6)}ms${phase.requests !== undefined ? `  requests ${phase.requests}` : ''}`);
+  }
+  console.log(`  checker requests: ${counter.total}; node cpu ${report.nodeCpuMs}ms (the checker process's is not in it)`);
+  console.log(`  analysis cpu: total ${report.analysisCpuMs.total}ms, median ${report.analysisCpuMs.median}ms per module, top 10 ${report.analysisCpuMs.top10Share}%`);
+  for (const entry of top) {
+    console.log(`  ${String(entry.cpuMs).padStart(6)}ms cpu ${String(entry.requests).padStart(6)} req  ${entry.lines} lines ${entry.operations} op ${entry.fragments} frag  ${entry.file}`);
+  }
 }

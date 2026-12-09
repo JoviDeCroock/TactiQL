@@ -31,5 +31,10 @@ describe('linker', () => {
     expect(inside[0]!.message).toContain('that module is part of the project, and its analysis made no fragment of that name');
     expect(inside[0]!.help).toContain('This is a compiler bug, not a problem with your setup');
     expect(inside[0]!.help).not.toContain('tsconfig');
+    // A module whose analysis reported an error: that error is the cause, reported in that module.
+    const failed = new Linker({ schema, fragmentOf: () => undefined, inProject: () => true, failed: () => true, position: () => '' }).link(operation(), 'inline');
+    expect(failed.problems).toEqual([]);
+    // And named, so the operation depends on it: `check` of the spreading module alone reaches that error.
+    expect(failed.failedModules).toEqual(['/app/src/Row.tsx']);
   });
 });

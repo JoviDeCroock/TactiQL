@@ -238,6 +238,13 @@ export interface RequestEntry {
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
+  /**
+   * A mutation's entry: the mounted queries urql's document cache would have asked again
+   * because of its result, left alone because the result patched them (`rule`: `patched`,
+   * or `holds none of its objects` for a query on another object). See `cause.rule` for
+   * those it asked again.
+   */
+  skipped?: { readonly operation: string; readonly variables: Readonly<Record<string, unknown>>; readonly rule: string }[];
 }
 
 /** What `requestLog()` returns: the entries so far, in the order the operations were sent to the exchanges. */
@@ -299,6 +306,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
   const stopListening = listen(client, {
+    skipped(mutation, operation, variables, rule) {
+      const entry = mutation === undefined ? undefined : byId.get(mutation);
+      if (entry) (entry.skipped ??= []).push({ operation, variables, rule });
+    },
     result(result) {
       const tag = tagOf(result.operation);
       if (!tag || result.stale || cleared.has(tag.id)) return;
@@ -309,6 +320,16 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (!entry) {
         if (!early.has(tag.id)) early.set(tag.id, outcome);
       } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = outcome;
+    },
+    // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
+    attributed(tag) {
+      const entry = byId.get(tag.id) as { -readonly [K in keyof RequestEntry]: RequestEntry[K] } | undefined;
+      if (!entry) return;
+      entry.reason = tag.reason;
+      entry.cause = tag.cause;
+      if (tag.detail) entry.detail = tag.detail;
+      const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+      if (after !== undefined) entry.after = after;
     },
   });
   const subscription = subscribe((operation: Operation) => {

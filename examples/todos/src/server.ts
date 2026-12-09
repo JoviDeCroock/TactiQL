@@ -116,6 +116,11 @@ const rootValue = {
     todo.status = todo.status === 'DONE' ? 'OPEN' : 'DONE';
     return todo;
   },
+  markDone: ({ ids }: { ids: string[] }) => {
+    const open = todos.filter((todo) => ids.includes(todo.id) && todo.status === 'OPEN');
+    for (const todo of open) todo.status = 'DONE';
+    return open.length > 0;
+  },
   deleteTodo: ({ id }: { id: string }) => {
     const index = todos.findIndex((todo) => todo.id === id);
     if (index >= 0) todos.splice(index, 1);

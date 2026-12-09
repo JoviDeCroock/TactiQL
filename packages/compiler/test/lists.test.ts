@@ -6,6 +6,8 @@ import { Compiler, resolveConfig } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
+/** The optimistic values' own fixtures, in a project of their own: each is read by one test, and the whole app by every CLI run. */
+const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimistic');
 
 /**
  * A compiler's cold start: the backend's process, the project, and the analysis of every
@@ -20,8 +22,10 @@ const COLD_START = 240_000;
 describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backend) => {
   let compiler: Compiler;
   let own: Compiler;
+  let values: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    values = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend }));
     own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, mutationResults: 'own' }));
     compiler.transform(file('executors/lists.tsx'));
     own.transform(file('executors/lists.tsx'));
@@ -29,9 +33,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   afterAll(() => {
     compiler.close();
     own.close();
+    values.close();
   });
 
-  const transform = (name: string, by = compiler) => by.transform(file(name))!;
+  const transform = (name: string, by = compiler) => by.transform(by === values ? join(small, 'src', name) : file(name))!;
   const operation = (name: string, operationName: string, by = compiler) =>
     transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
   const artifact = (code: string, name: string) => {
@@ -233,7 +238,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   it('takes lists in an inserted value: [], literals and map, each item checked and typed like the value', () => {
-    const { code, diagnostics } = transform('inserts/Thread.tsx');
+    const { code, diagnostics } = transform('inserts/Thread.tsx', values);
     expect(diagnostics).toEqual([]);
     // Items of a list get their type written in, in a map's callback too.
     expect(code).toContain('comments: bodies.map((body) => ({ __typename: "Comment", id: temporaryId(), body, author: viewer }))');
@@ -245,7 +250,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   it('reports an inserted value that lacks a field the items of its list read, naming the reader', () => {
-    const diagnostics = transform('executors/insertListErrors.tsx').diagnostics;
+    const diagnostics = transform('executors/insertListErrors.tsx', values).diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
         "23:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
@@ -262,7 +267,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {
-    const { code, diagnostics } = transform('patches/Bulk.tsx');
+    const { code, diagnostics } = transform('patches/Bulk.tsx', values);
     expect(diagnostics).toEqual([]);
     // Each callback's literal is the shape of every object its list has; an empty list patches nothing.
     const typed = ['', '2', '3', '4', '5'].map((at) => artifact(code!, `Bulk_clearCompletedMutation${at}`).optimistic);
@@ -271,7 +276,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       '{"keys":{},"typed":{}}',
       '{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}',
     ]);
-    const errors = transform('patches/BulkErrors.tsx').diagnostics;
+    const errors = transform('patches/BulkErrors.tsx', values).diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
         "8:49 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
@@ -287,15 +292,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
-    const { code, diagnostics } = transform('choices/Choices.tsx');
+    const { code, diagnostics } = transform('choices/Choices.tsx', values);
     expect(diagnostics).toEqual([]);
     // Both arms are selected: done from one, text from the other; a nested arm's object has its keys.
-    expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation').document).toContain('text');
+    expect(operation('choices/Choices.tsx', 'Choices_updateTodoMutation', values).document).toContain('text');
     expect(artifact(code!, 'Choices_updateTodoMutation4').optimistic).toEqual({ keys: { Todo: ['id'] }, fields: { author: { keys: { User: ['id'] } } } });
     expect(artifact(code!, 'Choices_clearCompletedMutation2').optimistic).toEqual({ keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } });
     // A nested object in an arm of an inserted value gets its type written in.
     expect(code).toContain(`author: quick ? { __typename: "User", id: 'u9', name: 'Ann' } : viewer`);
-    const errors = transform('choices/ChoiceErrors.tsx').diagnostics;
+    const errors = transform('choices/ChoiceErrors.tsx', values).diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
         "14:94 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",

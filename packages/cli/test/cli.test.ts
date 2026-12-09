@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { format } from 'node:util';
+import { Compiler } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
+import { main, useCompilerPool } from '../dist/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
@@ -12,28 +15,102 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-cli-')));
 const config = join(scratch, 'nogql.config.json');
 writeFileSync(config, JSON.stringify({ root: fixture, schema: 'schema.graphql', backend: 'typescript' }));
 
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+/**
+ * Commands on the fixtures run in this process, on the built CLI's entry (`main`), with one
+ * compiler per config kept between them: the projects they run in do not change while
+ * these tests run. A test that writes files runs the CLI in a process of its own on a copy
+ * (`nogqlIn`), and so do the tests of what crosses the process boundary (`nogqlProcess`:
+ * the exit code, stdout as one JSON document, stderr). NOGQL_CLI_TEST_PROCESS=1 runs every
+ * command in a process of its own, as before; NOGQL_CLI_TEST_LOG=<file> appends what each
+ * printed there, to compare the two.
+ */
+const inProcess = process.env.NOGQL_CLI_TEST_PROCESS !== '1';
+const compilers = new Map<string, Compiler>();
+useCompilerPool({
+  take: async (resolved) => {
+    const key = JSON.stringify(resolved);
+    let compiler = compilers.get(key);
+    if (!compiler) compilers.set(key, (compiler = await Compiler.create(resolved)));
+    return compiler;
+  },
+  give: () => {},
+});
 
-/** Runs the built CLI in the fixture; with --json, stdout must be exactly one JSON document. */
-function nogql(...args: string[]) {
-  const result = spawnSync(process.execPath, [bin, ...args, '--config', config], {
-    cwd: fixture,
+afterAll(() => {
+  for (const compiler of compilers.values()) compiler.close();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+interface Run {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs the CLI's entry here, in a directory, as `node bin/nogql.js ...args` would there, capturing what it prints and its exit code. */
+async function runHere(cwd: string, args: string[]): Promise<Run> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const saved = { log: console.log, error: console.error, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
+  console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
+  console.error = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
+  process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
+  process.env.NO_COLOR = '1';
+  process.exitCode = undefined;
+  try {
+    await main([...args, '--cwd', cwd]);
+    return { status: typeof process.exitCode === 'number' ? process.exitCode : Number(process.exitCode ?? 0), stdout: out.join(''), stderr: err.join('') };
+  } finally {
+    console.log = saved.log;
+    console.error = saved.error;
+    process.stdout.write = saved.write;
+    process.exitCode = saved.exitCode;
+    if (saved.color === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = saved.color;
+  }
+}
+
+/** Runs the built CLI in a process of its own, in a directory. */
+function runProcess(cwd: string, args: string[]): Run {
+  const result = spawnSync(process.execPath, [bin, ...args], {
+    cwd,
     encoding: 'utf8',
     env: { ...process.env, NO_COLOR: '1' },
     // The diagnostics of the whole fixture app as JSON are over Node's default of 1 MB, at which the child is stopped.
     maxBuffer: 64 * 1024 * 1024,
   });
-  const json = args.includes('--json') ? JSON.parse(result.stdout) : undefined;
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, json };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** With --json, stdout must be exactly one JSON document. */
+function answer(args: string[], result: Run) {
+  if (process.env.NOGQL_CLI_TEST_LOG) {
+    // Durations differ from run to run.
+    const steady = (text: string) => text.replace(/"durationMs": \d+/g, '"durationMs": 0').replace(/ in \d+ms/g, ' in 0ms');
+    appendFileSync(process.env.NOGQL_CLI_TEST_LOG, `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`);
+  }
+  return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+}
+
+/** Runs the CLI in the fixture, with its config. */
+async function nogql(...args: string[]) {
+  const full = [...args, '--config', config];
+  return answer(full, inProcess ? await runHere(fixture, full) : runProcess(fixture, full));
+}
+
+/** Runs the built CLI in the fixture, with its config, in a process of its own: for what crosses the process boundary. */
+function nogqlProcess(...args: string[]) {
+  const full = [...args, '--config', config];
+  return answer(full, runProcess(fixture, full));
 }
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// Every test starts the CLI two to six times, and each run analyses the whole fixture app
-// (about 12 s of CPU); on a machine shared with other test runs that is several minutes.
-describe('nogql CLI', { timeout: 600_000 }, () => {
-  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', () => {
-    const { status, json } = nogql('check', '--json');
+// The first test analyses the whole fixture app (about 20 s on a busy machine); the others
+// answer from the compiler it left, in about a second each: four times the first.
+describe('nogql CLI', { timeout: 90_000 }, () => {
+  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', async () => {
+    const { status, json } = await nogql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
     const untraceable = json.diagnostics.find((diagnostic: { file: string }) => diagnostic.file === 'src/errors.ts');
@@ -60,21 +137,25 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       { file: 'src/argErrors.tsx', range: { start: { ...position, line: 18, column: 34 }, end: position }, message: expect.any(String) },
     ]);
     expect(json.operations).toContainEqual({ name: 'TodoListQuery', kind: 'query', id: expect.stringMatching(/^[0-9a-f]{64}$/), file: 'src/TodoList.tsx' });
+    // The same from a process of its own: its exit code, and stdout as one JSON document.
+    const errors = nogqlProcess('check', 'src/errors.ts', '--json');
+    expect(errors.status).toBe(1);
+    expect(errors.json).toMatchObject({ version: 1, ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'NOGQL1001', file: 'src/errors.ts' })]) });
   });
 
-  it('check <files>: only those modules and what their queries spread, exit code 0 without errors', () => {
-    const { status, json, stderr } = nogql('check', 'src/TodoList.tsx', '--json');
+  it('check <files>: only those modules and what their queries spread, exit code 0 without errors', async () => {
+    const { status, json, stderr } = nogqlProcess('check', 'src/TodoList.tsx', '--json');
     expect(status).toBe(0);
     // Callers that merge the streams get one JSON document.
     expect(stderr).toBe('');
-    expect(nogql('check', 'src/TodoList.tsx').stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
+    expect((await nogql('check', 'src/TodoList.tsx')).stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['TodoListQuery']);
     expect(json.feeds).toEqual([]);
   });
 
-  it('check <file>: also lists the operations elsewhere its reads are part of, a hook\'s query', () => {
-    const { status, json } = nogql('check', 'src/hooks/callers.tsx', '--json');
+  it('check <file>: also lists the operations elsewhere its reads are part of, a hook\'s query', async () => {
+    const { status, json } = await nogql('check', 'src/hooks/callers.tsx', '--json');
     expect(status).toBe(0);
     expect(json.operations).toEqual([]);
     expect(json.feeds.map((operation: { name: string; file: string }) => `${operation.name} ${operation.file}`)).toEqual([
@@ -82,15 +163,15 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       'useTodos_useViewerQuery src/hooks/useTodos.ts',
       'useTodos_useDashboardQuery src/hooks/useTodos.ts',
     ]);
-    expect(nogql('check', 'src/hooks/callers.tsx').stdout).toBe(
+    expect((await nogql('check', 'src/hooks/callers.tsx')).stdout).toBe(
       '0 operation(s) OK\nReads here are fetched by query useTodosQuery in src/hooks/useTodos.ts\n' +
         'Reads here are fetched by query useTodos_useViewerQuery in src/hooks/useTodos.ts\n' +
         'Reads here are fetched by query useTodos_useDashboardQuery in src/hooks/useTodos.ts\n',
     );
   });
 
-  it('print --json: documents, variables with their source expressions, and included fragments', () => {
-    const { status, json } = nogql('print', 'src/variables.ts', 'src/TodoList.tsx', '--json');
+  it('print --json: documents, variables with their source expressions, and included fragments', async () => {
+    const { status, json } = await nogql('print', 'src/variables.ts', 'src/TodoList.tsx', '--json');
     expect(status).toBe(0);
     const list = json.operations.find((operation: { name: string }) => operation.name === 'TodoListQuery');
     expect(list.fragments).toEqual([
@@ -104,9 +185,9 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(json.fragments.map((fragment: { name: string }) => fragment.name)).toContain('TodoList_countDone_todos');
   });
 
-  it('why: a traced read, the fragment it lands in, and every operation that includes it', () => {
+  it('why: a traced read, the fragment it lands in, and every operation that includes it', async () => {
     // `user.name` in TodoItem.tsx's Author component.
-    const { status, json } = nogql('why', 'src/TodoItem.tsx:4:22', '--json');
+    const { status, json } = await nogql('why', 'src/TodoItem.tsx:4:22', '--json');
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'name', text: 'user.name' });
     expect(json.kind).toBe('read');
@@ -121,13 +202,13 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     });
     // TodoItem renders in a mutation result too.
     expect(json.operations).toContainEqual(expect.objectContaining({ path: ['addTodo', 'author', 'name'] }));
-    const human = nogql('why', 'src/TodoItem.tsx:4:22');
+    const human = await nogql('why', 'src/TodoItem.tsx:4:22');
     expect(human.stdout).toContain('in query TodoListQuery via TodoItem_todo → TodoItem_Author_user: data.todos_');
   });
 
-  it('why: the conditions an operation fetches a read under, with the guards they come from', () => {
+  it('why: the conditions an operation fetches a read under, with the guards they come from', async () => {
     const range = { start: position, end: position };
-    const { json } = nogql('why', 'src/conditions.tsx:10:41', '--json');
+    const { json } = await nogql('why', 'src/conditions.tsx:10:41', '--json');
     expect(json.operations).toEqual([
       expect.objectContaining({
         path: [expect.stringMatching(/^todos_/), 'author', 'name'],
@@ -139,16 +220,16 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       }),
     ]);
     expect(json.operations[0].conditions[0][0].sources[0].range.start).toMatchObject({ line: 10, column: 8 });
-    expect(nogql('why', 'src/conditions.tsx:10:41').stdout).toContain(
+    expect((await nogql('why', 'src/conditions.tsx:10:41')).stdout).toContain(
       '    fetched only when ($showAuthor) or ($details)\n' +
         '      $showAuthor = !!(props.showAuthor), from "props.showAuthor" (src/conditions.tsx:10:8)\n' +
         '      $details = !!(props.details), from "props.details" (src/conditions.tsx:11:8)',
     );
-    expect(nogql('why', 'src/conditions.tsx:10', '--brief').stdout).toContain('author.name  when ($showAuthor) or ($details)');
+    expect((await nogql('why', 'src/conditions.tsx:10', '--brief')).stdout).toContain('author.name  when ($showAuthor) or ($details)');
   });
 
-  it('why: a guard inside a fragment is named where the fragment tests it', () => {
-    const { json } = nogql('why', 'src/ArgItem.tsx:19:37', '--json');
+  it('why: a guard inside a fragment is named where the fragment tests it', async () => {
+    const { json } = await nogql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
     expect(query.conditions).toEqual([
       [{ variable: 'detailed', include: true, expr: '!!(props.detailed)', sources: [{ file: 'src/ArgItem.tsx', text: 'showAuthor', range: { start: position, end: position } }] }],
@@ -159,9 +240,9 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(rows.conditions).toEqual([]);
   });
 
-  it('why and print: what a callback reads lands where the component it is passed to calls it', () => {
+  it('why and print: what a callback reads lands where the component it is passed to calls it', async () => {
     // `t.done` in the callback List passes to Row as onSelect.
-    const { status, json } = nogql('why', 'src/callbacks/List.tsx:10:82', '--json');
+    const { status, json } = await nogql('why', 'src/callbacks/List.tsx:10:82', '--json');
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'done', text: 't.done' });
     expect(json.landings).toEqual([
@@ -174,12 +255,12 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       conditions: [],
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
-    const { stdout } = nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
+    const { stdout } = await nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
     expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick) into PickerQuery');
     expect(stdout).toContain(
       '# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick: its fields are in PickerQuery; not sent as a fragment)',
     );
-    const printed = nogql('print', 'src/callbacks/pickers.tsx', '--json').json;
+    const printed = (await nogql('print', 'src/callbacks/pickers.tsx', '--json')).json;
     expect(printed.fragments[0]).toMatchObject({
       name: 'pickers_PickDone_onPick_todo',
       calledBy: { function: 'Picker', as: 'onPick' },
@@ -188,55 +269,77 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     });
   });
 
-  it('print and why: what readers of a context read, merged into the query of every provider', () => {
-    const { stdout } = nogql('print', 'src/context/App.tsx');
+  it('print and why: what readers of a context read, merged into the query of every provider', async () => {
+    const { stdout } = await nogql('print', 'src/context/App.tsx');
     expect(stdout).toContain('# merges Header_ViewerContext_viewer from src/context/Header.tsx (Header, read through ViewerContext) into AppQuery\n');
     expect(stdout).toContain('# merges Menu_Badge_ViewerContext_viewer from src/context/Menu.tsx (Badge, read through ViewerContext) into AppQuery\n');
     // A reader's ambient argument, computed where the provider's query starts.
     expect(stdout).toContain("# $size: Int! = locale.value === 'en' ? 32 : 48 (ambient, read in src/context/Header.tsx)\n");
     // As the query computes it, by the names the modules export; the reader's own text too, when it differs.
-    expect(nogql('print', 'src/context/renamed/renamed.tsx').stdout)
+    expect((await nogql('print', 'src/context/renamed/renamed.tsx')).stdout)
       .toContain('# $locale: String = useContext(Locale) (ambient, read as `locale` in src/context/renamed/renamed.tsx)\n');
-    const reader = nogql('print', 'src/context/Header.tsx');
+    const reader = await nogql('print', 'src/context/Header.tsx');
     expect(reader.stdout).toContain('(read through ViewerContext, merged into the query of every provider: its fields are in AppQuery; not sent as a fragment)');
-    expect(nogql('print', 'src/context/Header.tsx', '--json').json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });
+    expect((await nogql('print', 'src/context/Header.tsx', '--json')).json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });
     // why names the provider's operation.
-    const why = nogql('why', 'src/context/Header.tsx:9:25', '--json').json;
+    const why = (await nogql('why', 'src/context/Header.tsx:9:25', '--json')).json;
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
-  it('print: what modules read from a live query, merged into its definition\'s query', () => {
+  it('print: what modules read from a live query, merged into its definition\'s query', async () => {
     const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
     const liveConfig = join(scratch, 'nogql.live.config.json');
     writeFileSync(liveConfig, JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }));
-    const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', liveConfig], { cwd: live, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-    const { stdout } = run('print', 'src/queries.ts');
+    const run = async (...args: string[]) => {
+      const full = [...args, '--config', liveConfig];
+      return answer(full, inProcess ? await runHere(live, full) : runProcess(live, full));
+    };
+    const { stdout } = await run('print', 'src/queries.ts');
     expect(stdout).toContain('# merges Detail_todo from src/Detail.tsx (Detail, what it reads from todo, a live query of the definition todoQuery) into queries_todoQueryQuery\n');
     expect(stdout).toContain('# merges Header_current from src/Header.tsx (Header, what it reads from todo, a live query of the definition todoQuery) into queries_todoQueryQuery\n');
-    const reader = run('print', 'src/Header.tsx', '--json');
-    expect(JSON.parse(reader.stdout).fragments[0]).toMatchObject({ name: 'Header_current', live: 'todo', definition: true, mergedInto: 'todoQuery' });
-    const why = JSON.parse(run('why', 'src/Header.tsx:5:77', '--json').stdout);
+    const reader = await run('print', 'src/Header.tsx', '--json');
+    expect(reader.json.fragments[0]).toMatchObject({ name: 'Header_current', live: 'todo', definition: true, mergedInto: 'todoQuery' });
+    const why = (await run('why', 'src/Header.tsx:5:77', '--json')).json;
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
     // A component that reads the live query itself: the fixture to put in it, for a test.
-    expect(run('print', '--fixture', 'Header').stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
+    expect((await run('print', '--fixture', 'Header')).stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
-  it('print: comments why each field no read selected is there, which is never sent', () => {
-    const { stdout } = nogql('print', 'src/executors/lists.tsx');
+  it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
+    const { stdout } = await nogql('print', 'src/mutations.tsx');
+    expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
+    expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
+    // One run for both files: each run analyses the whole fixture app.
+    const { json } = await nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
+    const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
+    const mutation = named('mutations_onSubmit_addTodoMutation');
+    expect(mutation.afterMutation).toMatchObject({ cache: 'document', others: expect.any(Number) });
+    expect(mutation.afterMutation.queries).toContainEqual({
+      query: 'TodoListQuery',
+      outcome: 'asked',
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+    });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User'] });
+  });
+
+  it('print: comments why each field no read selected is there, which is never sent', async () => {
+    const { stdout } = await nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
     expect(stdout).toContain('      tags  # for other queries\n');
     expect(stdout).toContain('}\n# why each field: nogql print lists_Plain_saveTodoMutation --json --fields\n');
-    const { json } = nogql('print', 'src/executors/lists.tsx', '--json');
+    const { json } = await nogql('print', 'src/executors/lists.tsx', '--json');
     expect(JSON.stringify(json)).not.toContain('# for other queries');
     expect(json.operations[0].fields).toBeUndefined();
   });
 
-  it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', () => {
-    // By name, the whole fixture app is checked: its deliberate errors are elsewhere, counted, and the answer holds.
-    const { status, json } = nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+  it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', async () => {
+    // By name, the modules that can make the name are analysed: errors elsewhere in the fixture app are not its business.
+    const { status, json } = await nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
     expect(status).toBe(0);
     expect(json.ok).toBe(true);
-    expect(json.errors).toBeGreaterThan(0);
+    expect(json.errors).toEqual(expect.any(Number));
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['conditions_ConditionalQuery']);
     const [operation] = json.operations;
     type Row = { path: string; on: string; field: string; when?: string; because: { kind: string; file?: string; line?: number; column?: number }[] };
@@ -248,7 +351,7 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     // Every `why --brief` row of the operation is a field row: same path and when, the read among its reasons.
     let joined = 0;
     for (const line of [9, 10, 11]) {
-      for (const read of nogql('why', `src/conditions.tsx:${line}`, '--brief', '--json').json.reads) {
+      for (const read of (await nogql('why', `src/conditions.tsx:${line}`, '--brief', '--json')).json.reads) {
         if (read.operation !== 'conditions_ConditionalQuery') continue;
         const row = rows.find((each) => each.path === read.path);
         expect(row, read.path).toBeDefined();
@@ -260,56 +363,57 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(joined).toBeGreaterThanOrEqual(3);
     expect(rows.find((row) => row.field === '__typename')!.because).toEqual([{ kind: 'typename' }]);
     // A guard the query could not keep: fetched whatever it says, and the text says how many.
-    const guarded = nogql('print', 'policy_UndecidedQuery', '--json', '--fields').json.operations[0].fields as Row[];
+    const guarded = (await nogql('print', 'policy_UndecidedQuery', '--json', '--fields')).json.operations[0].fields as Row[];
     expect(guarded.find((row) => row.path === 'viewer')!.because).toContainEqual(expect.objectContaining({
       kind: 'read',
       ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
     }));
-    expect(nogql('print', 'policy_UndecidedQuery').stdout).toContain('# 2 fields are fetched whatever their guard says\n');
+    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain('# 2 fields are fetched whatever their guard says\n');
   });
 
-  it('print --fields: exits 1 only when the operation asked for could not be built or is not there', () => {
+  it('print --fields: exits 1 only when the operation asked for could not be built or is not there', async () => {
     // An error in the operation's own module: the answer would be about a document that is not right.
-    const broken = nogql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
+    const broken = await nogql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
     expect(broken.status).toBe(1);
     expect(broken.json.ok).toBe(false);
     expect(broken.json.diagnostics.some((diagnostic: { file: string; severity: string }) => diagnostic.file === 'src/argBindingErrors.tsx' && diagnostic.severity === 'error')).toBe(true);
-    expect(nogql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
-    // Text, the same rule: the document and why, and a line saying the errors are elsewhere.
-    const text = nogql('print', 'conditions_ConditionalQuery', '--fields');
+    expect(await nogql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
+    // Text, the same rule: the document and why.
+    const text = await nogql('print', 'conditions_ConditionalQuery', '--fields');
     expect(text.status).toBe(0);
     expect(text.stdout).toContain('# why each field: nogql print conditions_ConditionalQuery --json --fields\n');
-    expect(text.stderr).toMatch(/\d+ error\(s\) in modules these operations are not built from: nogql check/);
-    // Without --fields, print is as it was: any error in the project fails it.
-    expect(nogql('print', 'conditions_ConditionalQuery', '--json').status).toBe(1);
+    // Without --fields the rule is the same since a name is answered from the modules that can make it:
+    // the fixture app's errors in other modules do not fail it, an error in its own module does.
+    expect((await nogql('print', 'conditions_ConditionalQuery', '--json')).status).toBe(0);
+    expect((await nogql('print', 'argBindingErrors_ReassignedQuery', '--json')).status).toBe(1);
   });
 
-  it('print: a fragment as its operations send it, and where each merged fragment landed', () => {
+  it('print: a fragment as its operations send it, and where each merged fragment landed', async () => {
     // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
-    const { stdout } = nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
+    const { stdout } = await nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
     expect(stdout).toContain('# merges List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into Row_todo\n');
     expect(stdout).toContain('# Row_todo in src/callbacks/Row.tsx, as ListQuery sends it\nfragment Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
     expect(stdout).not.toContain('...List_onSelect_t');
-    const { json } = nogql('print', 'src/callbacks/Row.tsx', '--json');
+    const { json } = await nogql('print', 'src/callbacks/Row.tsx', '--json');
     const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'Row_todo');
     expect(row.document).toContain('...List_onSelect_t');
     expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['ListQuery'] }]);
-    const list = nogql('print', 'src/callbacks/List.tsx', '--json').json.operations.find((operation: { name: string }) => operation.name === 'ListQuery');
+    const list = (await nogql('print', 'src/callbacks/List.tsx', '--json')).json.operations.find((operation: { name: string }) => operation.name === 'ListQuery');
     expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'List_onSelect_t', merged: true, into: ['Row_todo'] }));
   });
 
-  it('print: when a query is not sent, in the terms of the source', () => {
-    const { stdout } = nogql('print', 'src/policy.tsx');
+  it('print: when a query is not sent, in the terms of the source', async () => {
+    const { stdout } = await nogql('print', 'src/policy.tsx');
     expect(stdout).toContain('# not sent when !signedIn\nquery policy_SignedQuery($signedIn: Boolean!) {');
     expect(stdout).toContain('# not sent when !a && !b\nquery policy_EitherQuery(');
     expect(stdout).toContain('# not sent when !enabled\nquery policy_Feed_feedPagesQuery(');
-    const { json } = nogql('print', 'src/policy.tsx', '--json');
+    const { json } = await nogql('print', 'src/policy.tsx', '--json');
     const sent = Object.fromEntries(json.operations.map((operation: { name: string; notSentWhen?: string }) => [operation.name, operation.notSentWhen]));
     expect(sent).toMatchObject({ policy_SignedQuery: '!signedIn', policy_SpreadQuery: '!show', policy_AlwaysQuery: undefined, policy_UndecidedQuery: undefined });
   });
 
-  it('why: an untraceable read says which hop could not be followed', () => {
-    const { status, json } = nogql('why', 'src/errors.ts:7:15', '--json');
+  it('why: an untraceable read says which hop could not be followed', async () => {
+    const { status, json } = await nogql('why', 'src/errors.ts:7:15', '--json');
     expect(status).toBe(1);
     expect(json.kind).toBe('untraced');
     expect(json.read).toMatchObject({ field: 'text', text: 'todo.text' });
@@ -318,8 +422,8 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1001']);
   });
 
-  it('why --brief: one row per read and operation; an untraced read names where the data was lost', () => {
-    const { status, json } = nogql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
+  it('why --brief: one row per read and operation; an untraced read names where the data was lost', async () => {
+    const { status, json } = await nogql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
     expect(status).toBe(0);
     expect(json.reads).toContainEqual({
       line: 4,
@@ -332,7 +436,7 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     // `when`: in an operation that spreads TodoItem under a condition (conditions.tsx).
     for (const row of json.reads) expect(Object.keys(row).filter((key) => key !== 'when').sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
     expect(json.reads).toContainEqual(expect.objectContaining({ operation: 'conditions_ConditionalQuery', when: '($showAuthor) or ($details)' }));
-    const lost = nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
+    const lost = await nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
     expect(lost.status).toBe(1);
     expect(lost.json.reads).toEqual([{
       line: 26,
@@ -343,17 +447,17 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       path: null,
       lost: { file: 'src/soundness/lossSource.ts', text: 'rank(todos)', line: 8, column: 20 },
     }]);
-    const human = nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
+    const human = await nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
     expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
-    expect(nogql('why', 'src/soundness/lossErrors.ts:11').stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+    expect((await nogql('why', 'src/soundness/lossErrors.ts:11')).stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
     // Through several variables after the call that lost it: the call, not the last of them.
-    expect(nogql('why', 'src/cascade/hops.ts:12', '--brief').stdout).toBe(
+    expect((await nogql('why', 'src/cascade/hops.ts:12', '--brief')).stdout).toBe(
       "12:17  picked.text  untraced  lost at 8:18 bucket(todos, (todo) => (todo.done ? 'done' : 'open'))\n",
     );
   });
 
-  it('why: an argument expression says which variable of which operation it is, and what computes it', () => {
-    const { json } = nogql('why', 'src/variables.ts:29:58', '--json');
+  it('why: an argument expression says which variable of which operation it is, and what computes it', async () => {
+    const { json } = await nogql('why', 'src/variables.ts:29:58', '--json');
     expect(json.arguments).toEqual([{
       text: 'props.done ?? false',
       line: 29,
@@ -363,20 +467,20 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       variable: { name: 'filter_done', type: 'Boolean', expr: 'props.done ?? false' },
     }]);
     // On a line, every argument of each read; constants are folded into the document.
-    expect(nogql('why', 'src/variables.ts:29').stdout).toContain(
+    expect((await nogql('why', 'src/variables.ts:29')).stdout).toContain(
       '29:27 PAGE + 1 (argument offset): a constant, written into the document of operation variables_namedQuery as 6',
     );
-    expect(nogql('why', 'src/variables.ts:32', '--brief').stdout).toBe(
+    expect((await nogql('why', 'src/variables.ts:32', '--brief')).stdout).toBe(
       '32:11  query.search  read  variables_namedQuery data.search_1a8b33e9\n' +
         '32:26  `${PREFIX}-${props.size}`  argument  variables_namedQuery $text = `${PREFIX}-${props.size}`\n',
     );
   });
 
-  it('print --fixture: the object a component reads, with the fragments of its children, as a mock() call', () => {
-    expect(nogql('print', '--fixture', 'Shell').stdout).toBe(
+  it('print --fixture: the object a component reads, with the fragments of its children, as a mock() call', async () => {
+    expect((await nogql('print', '--fixture', 'Shell')).stdout).toBe(
       "// Card_Shell_todo in src/testing/Card.tsx\nmock<Todo>({ text: 'text', comments: [{ body: 'body' }] })\n",
     );
-    const { json } = nogql('print', '--fixture', 'TodoItem', '--json');
+    const { json } = await nogql('print', '--fixture', 'TodoItem', '--json');
     expect(json.fixtures).toEqual([{
       component: 'TodoItem',
       fragment: 'TodoItem_todo',
@@ -385,51 +489,51 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
       parameter: { index: 0, property: 'todo' },
     }]);
-    expect(nogql('print', '--fixture', 'Nothing').status).toBe(2);
+    expect((await nogql('print', '--fixture', 'Nothing')).status).toBe(2);
   });
 
-  it('print --fixture: a list prop as a list, with a callback written in the component folded into it', () => {
-    expect(nogql('print', '--fixture', 'Rows').stdout).toBe(
+  it('print --fixture: a list prop as a list, with a callback written in the component folded into it', async () => {
+    expect((await nogql('print', '--fixture', 'Rows')).stdout).toBe(
       "// printed_Rows_todos in src/testing/printed.tsx, todos is a list\n[mock<Todo>({ text: 'text', author: { name: 'name' } })]\n",
     );
-    expect(nogql('print', '--fixture', 'Rows', '--json').json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
+    expect((await nogql('print', '--fixture', 'Rows', '--json')).json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
   });
 
-  it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', () => {
-    const { stdout } = nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
+  it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', async () => {
+    const { stdout } = await nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
     expect(stdout).toMatchInlineSnapshot(`
       "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={mockClient(fixture)}><App /></Provider>, or connect(mockClient(fixture)) where it gets its api
       // import { mockClient, type ClientFixture } from '../../graphql.testing';
       const fixture = { query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } } satisfies ClientFixture;
       "
     `);
-    const { json } = nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
+    const { json } = await nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
     expect(json.fixtures).toEqual([]);
     expect(json.screen).toEqual(expect.objectContaining({ component: 'Abstract', file: 'src/context/narrowed/narrowed.tsx', import: "import { mockClient } from '../../graphql.testing';" }));
     expect(json.screen.code).toContain("__typename: '");
     // The same object as a const: satisfies keeps its literal types (the `__typename` above).
     expect(json.screen.const).toBe(`const fixture = ${json.screen.code.slice('mockClient('.length, -1)} satisfies ClientFixture;`);
     // Another module's function of the same name is another screen: the first is printed, the others named; files choose.
-    expect(nogql('print', '--fixture', 'App').stdout).toContain('// also a screen of this name in ');
-    expect(nogql('print', '--fixture', 'App', '--json').json.screen.others).toContain('src/context/consumers/Named.tsx');
-    expect(nogql('print', 'src/TodoItem.tsx', '--fixture', 'App').status).toBe(2);
+    expect((await nogql('print', '--fixture', 'App')).stdout).toContain('// also a screen of this name in ');
+    expect((await nogql('print', '--fixture', 'App', '--json')).json.screen.others).toContain('src/context/consumers/Named.tsx');
+    expect((await nogql('print', 'src/TodoItem.tsx', '--fixture', 'App')).status).toBe(2);
   });
 
-  it('print --fixture --type: a value of an interface or union printed as the object type asked for', () => {
-    expect(nogql('print', '--fixture', 'Union').stdout).toBe(
+  it('print --fixture --type: a value of an interface or union printed as the object type asked for', async () => {
+    expect((await nogql('print', '--fixture', 'Union')).stdout).toBe(
       "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })\n",
     );
-    expect(nogql('print', '--fixture', 'Union', '--type', 'User').stdout).toBe(
+    expect((await nogql('print', '--fixture', 'Union', '--type', 'User')).stdout).toBe(
       "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, name: 'name' })\n",
     );
-    expect(nogql('print', '--fixture', 'Union', '--json').json.fixtures[0].types).toEqual(['Todo', 'User']);
-    const wrong = nogql('print', '--fixture', 'Union', '--type', 'Comment');
+    expect((await nogql('print', '--fixture', 'Union', '--json')).json.fixtures[0].types).toEqual(['Todo', 'User']);
+    const wrong = await nogql('print', '--fixture', 'Union', '--type', 'Comment');
     expect([wrong.status, wrong.stderr]).toEqual([2, expect.stringContaining('no interface or union value Union reads can be a Comment. It can be: Todo, User.')]);
-    expect(nogql('print', '--fixture', 'Shell', '--type', 'User').status).toBe(2);
+    expect((await nogql('print', '--fixture', 'Shell', '--type', 'User')).status).toBe(2);
   });
 
-  it('why: a line without reads lists its calls and what each does with schema data', () => {
-    const { json } = nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
+  it('why: a line without reads lists its calls and what each does with schema data', async () => {
+    const { json } = await nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
     expect(json.reads).toEqual([]);
     expect(json.calls).toEqual([{
       line: 10,
@@ -441,7 +545,7 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       note: expect.stringContaining('returns schema data the compiler cannot follow: "sortBy" is code the compiler does not see into'),
     }]);
     // An array method on a hook's pages: followed, its elements' reads explained where they are read.
-    const { stdout } = nogql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
+    const { stdout } = await nogql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
     expect(stdout).toBe(
       'src/soundness/pagesHooksSource.ts:21: no read of schema data on this line. Its calls:\n' +
         '  21:21 .flatMap((page) => page.slice(0, 3)): .flatMap() returns schema data the compiler follows: ' +
@@ -450,9 +554,9 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
     );
   });
 
-  it('why inside a structurally typed function: selected at the call sites that pass schema data', () => {
+  it('why inside a structurally typed function: selected at the call sites that pass schema data', async () => {
     // `user.name` in `Avatar({ user }: { user: { name: string } })`, rendered with `todo.author`.
-    const { status, json } = nogql('why', 'src/sinks.tsx:6:19', '--json');
+    const { status, json } = await nogql('why', 'src/sinks.tsx:6:19', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ kind: 'structural', read: { field: 'name', text: 'user.name' }, landings: [] });
     expect(json.selectedAt).toEqual([
@@ -470,24 +574,24 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       },
     ]);
     expect(json.operations).toEqual([expect.objectContaining({ path: [expect.stringMatching(/^todo_/), 'author', 'name'] })]);
-    const human = nogql('why', 'src/sinks.tsx:6:19').stdout;
+    const human = (await nogql('why', 'src/sinks.tsx:6:19')).stdout;
     expect(human).toContain('not schema-typed here');
     expect(human).toContain('src/sinks.tsx:12:40 todo.author: selects User.name in operation sinks_StructuralQuery');
   });
 
-  it('why at the call site names each field the structural type selects', () => {
-    const { json } = nogql('why', 'src/sinks.tsx:12:45', '--json');
+  it('why at the call site names each field the structural type selects', async () => {
+    const { json } = await nogql('why', 'src/sinks.tsx:12:45', '--json');
     expect(json.kind).toBe('read');
     expect(json.landings.map((landing: { on: string; field: string; structural?: boolean }) => [landing.on, landing.field, landing.structural ?? false])).toEqual([
       ['Todo', 'author', false],
       ['User', 'name', true],
     ]);
-    expect(nogql('why', 'src/sinks.tsx:12:45').stdout).toContain('selects User.name (named by the type it is passed to)');
+    expect((await nogql('why', 'src/sinks.tsx:12:45')).stdout).toContain('selects User.name (named by the type it is passed to)');
   });
 
-  it('why file:line lists every read on the line with the column of its name', () => {
+  it('why file:line lists every read on the line with the column of its name', async () => {
     // `return todo?.author && <Avatar user={todo.author} />;`
-    const { status, json } = nogql('why', 'src/sinks.tsx:12', '--json');
+    const { status, json } = await nogql('why', 'src/sinks.tsx:12', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ file: 'src/sinks.tsx', line: 12 });
     expect(json.reads.map((read: { column: number; kind: string; read: { text: string } }) => [read.column, read.kind, read.read.text])).toEqual([
@@ -495,34 +599,34 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       [45, 'read', 'todo.author'],
     ]);
     // Each column leads back to the same answer.
-    expect(nogql('why', 'src/sinks.tsx:12:16', '--json').json.read.text).toBe('todo?.author');
-    expect(nogql('why', 'src/sinks.tsx:12').stdout).toContain('src/sinks.tsx:12:45: todo.author');
-    expect(nogql('why', 'src/sinks.tsx:1').stdout).toContain('no read of schema data on this line');
+    expect((await nogql('why', 'src/sinks.tsx:12:16', '--json')).json.read.text).toBe('todo?.author');
+    expect((await nogql('why', 'src/sinks.tsx:12')).stdout).toContain('src/sinks.tsx:12:45: todo.author');
+    expect((await nogql('why', 'src/sinks.tsx:1')).stdout).toContain('no read of schema data on this line');
   });
 
-  it('why in the argument list of a field means that field; nothing at the position names the nearest read', () => {
+  it('why in the argument list of a field means that field; nothing at the position names the nearest read', async () => {
     // `  return limit ? todo.comments({ first: limit }).length : 0;` in ArgBoth.tsx.
     const line = 5;
     const text = readFileSync(join(fixture, 'src', 'ArgBoth.tsx'), 'utf8').split('\n')[line - 1]!;
     expect(text).toContain('todo.comments({ first: limit })');
     const inArguments = text.indexOf('first') + 1;
-    const { json } = nogql('why', `src/ArgBoth.tsx:${line}:${inArguments}`, '--json');
+    const { json } = await nogql('why', `src/ArgBoth.tsx:${line}:${inArguments}`, '--json');
     expect(json).toMatchObject({ kind: 'read', read: { field: 'comments' } });
 
-    const none = nogql('why', `src/ArgBoth.tsx:${line}:1`, '--json').json;
+    const none = (await nogql('why', `src/ArgBoth.tsx:${line}:1`, '--json')).json;
     expect(none).toMatchObject({ kind: 'none', landings: [], selectedAt: [] });
     expect(none.read).toBeUndefined();
     expect(none.nearest).toEqual({ line, column: expect.any(Number), text: expect.stringMatching(/\./) });
-    expect(nogql('why', `src/ArgBoth.tsx:${line}:1`).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
+    expect((await nogql('why', `src/ArgBoth.tsx:${line}:1`)).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
   });
 
-  it('explain prints the registry; usage problems exit with 2', () => {
-    const explained = nogql('explain', 'nogql1003', '--json');
+  it('explain prints the registry; usage problems exit with 2', async () => {
+    const explained = await nogql('explain', 'nogql1003', '--json');
     expect(explained.status).toBe(0);
     expect(explained.json.codes[0]).toMatchObject({ code: 'NOGQL1003', title: 'Arguments are not an object literal' });
-    expect(nogql('explain').stdout).toContain('NOGQL2005  Same fragment spread with different arguments');
+    expect((await nogql('explain')).stdout).toContain('NOGQL2005  One field read with two sets of arguments on one object');
 
-    const usage = nogql('why', 'src/errors.ts', '--json');
+    const usage = nogqlProcess('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);
     // The envelope of every answer, with the problem as a diagnostic.
     expect(usage.json).toEqual({
@@ -542,12 +646,26 @@ describe('nogql CLI', { timeout: 600_000 }, () => {
       operations: [],
       durationMs: expect.any(Number),
     });
-    expect(nogql('check', 'src/nope.ts').status).toBe(2);
-    expect(nogql('frobnicate').status).toBe(2);
+    expect((await nogql('check', 'src/nope.ts')).status).toBe(2);
+    expect((await nogql('frobnicate')).status).toBe(2);
   });
 
-  it('has help with an example for each command', () => {
-    const { stdout, status } = nogql('why', '--help');
+  it('print and why say whether they needed the whole project: scope, and a note on stderr', async () => {
+    // Answered by the modules that can reach what is asked about.
+    expect((await nogql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
+    expect((await nogql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
+    expect((await nogql('print', '--fixture', 'Rows', '--json')).json.scope).toBe('callers');
+    // No module's text can make the name: looked for in the whole project.
+    const missing = await nogql('print', 'NoSuchOperationAnywhere');
+    expect(missing.stderr).toContain('No module\'s text makes an operation name containing "NoSuchOperationAnywhere": analysed the whole project to find one.');
+    expect(missing.stdout).toBe('');
+    expect((await nogql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ operations: [], scope: 'project' });
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete.
+    expect((await nogql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
+  });
+
+  it('has help with an example for each command', async () => {
+    const { stdout, status } = await nogql('why', '--help');
     expect(status).toBe(0);
     expect(stdout).toContain('Example:\n  nogql why src/TodoItem.tsx:5');
   });
@@ -568,8 +686,8 @@ function project(name: string, config: object = { schema: 'schema.graphql' }, br
 }
 
 describe('nogql print', () => {
-  it('lists the response key of each root field and the typenames; no fragment that nothing can include', () => {
-    const { status, json } = nogql('print', 'src/print/flatPages.ts', '--json');
+  it('lists the response key of each root field and the typenames; no fragment that nothing can include', async () => {
+    const { status, json } = await nogql('print', 'src/print/flatPages.ts', '--json');
     expect(status).toBe(0);
     const [operation] = json.operations;
     expect(operation).toMatchObject({
@@ -580,21 +698,22 @@ describe('nogql print', () => {
     });
     // `feed.pages.flatMap((page) => page.connection.edges)` reads in the page query: not a fragment of its own.
     expect(json.fragments).toEqual([]);
-    const text = nogql('print', 'src/print/flatPages.ts').stdout;
+    const text = (await nogql('print', 'src/print/flatPages.ts')).stdout;
     expect(text).toContain('# typenames: PageInfo, Todo, TodoConnection, TodoEdge, User\n');
     expect(text).not.toContain('no operation includes it');
   });
 });
 
 describe('nogql transform', () => {
-  it('writes the compiled project with source maps, which tsc compiles', () => {
+  it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');
     const { status, json } = nogqlIn(root, 'transform', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
-      { file: 'src/app.ts', compiled: true, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      // `connect(client).query()` asked the project for every member named `query` (the generated testing module writes one).
+      { file: 'src/app.ts', compiled: true, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
       { file: 'src/todo.ts', compiled: false, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
@@ -616,7 +735,7 @@ describe('nogql transform', () => {
     expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
   });
 
-  it('--json lists what each output depends on, and the modules whose output reads of a module are part of', () => {
+  it('--json lists what each output depends on, and the modules whose output reads of a module are part of', async () => {
     const root = join(scratch, 'transform-dependencies');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
     const { status, json } = nogqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
@@ -625,17 +744,19 @@ describe('nogql transform', () => {
       // The definition holds what its readers read; the parent, its child's fragment. Every
       // output depends on the config, the schema, the generated module, the tsconfig and what it imports.
       // Its readers' output depends on it too, and the specs that run it.
-      { file: 'src/queries.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
-      { file: 'src/card.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/badge.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
+      // The parent's `connect(client).query()` asked the project for every member named `query`
+      // (the generated testing module writes one): a change of any module can change it.
+      { file: 'src/queries.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/card.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/badge.ts', 'src/graphql.testing.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
       // A reader: when it changes, the definition is transformed again, also before it lists
       // it; and what used the definition's analysis (its other readers) depends on it too.
-      { file: 'src/contact.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/contact.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
       // A child: its parent.
       { file: 'src/badge.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
     ]);
   });
 
-  it('prints one module with --stdout; writes nothing when there are errors', () => {
+  it('prints one module with --stdout; writes nothing when there are errors', async () => {
     const root = project('transform-stdout', { schema: 'schema.graphql', persisted: { stripDocuments: true } }, true);
     const printed = nogqlIn(root, 'transform', 'src/app.ts', '--stdout');
     expect(printed.status).toBe(0);
@@ -652,7 +773,7 @@ describe('nogql transform', () => {
 });
 
 describe('config problems', () => {
-  it('say where nogql looked for a config and how to point at one, in the JSON envelope too', () => {
+  it('say where nogql looked for a config and how to point at one, in the JSON envelope too', async () => {
     const empty = mkdtempSync(join(scratch, 'empty-'));
     const { status, json, stderr } = nogqlIn(empty, 'check', '--json');
     expect(status).toBe(2);
@@ -664,7 +785,7 @@ describe('config problems', () => {
     expect(stderr).toContain('No nogql config in');
   });
 
-  it('name the directories below that have a config: a monorepo root, where the app package has it', () => {
+  it('name the directories below that have a config: a monorepo root, where the app package has it', async () => {
     const workspace = mkdtempSync(join(scratch, 'workspace-'));
     mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
     writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
@@ -679,7 +800,7 @@ describe('config problems', () => {
     );
   });
 
-  it('--config: paths in the config resolve against its directory', () => {
+  it('--config: paths in the config resolve against its directory', async () => {
     const root = project('alternate');
     mkdirSync(join(root, '.nogql'));
     writeFileSync(join(root, '.nogql', 'probe.json'), JSON.stringify({ schema: '../schema.graphql', output: '../src/graphql.ts', tsconfig: '../tsconfig.json' }));
@@ -688,7 +809,7 @@ describe('config problems', () => {
     expect(json.operations).toHaveLength(2);
   });
 
-  it('a runtime entry that does not exist is a config error that lists the entries', () => {
+  it('a runtime entry that does not exist is a config error that lists the entries', async () => {
     const root = project('runtime', { schema: 'schema.graphql', runtime: '@nogql/runtime/standalon' });
     const { status, json } = nogqlIn(root, 'codegen', '--json');
     expect(status).toBe(2);
@@ -699,7 +820,7 @@ describe('config problems', () => {
 });
 
 describe('nogql init', () => {
-  it('writes a config for the schema it finds and generates the schema module', () => {
+  it('writes a config for the schema it finds and generates the schema module', async () => {
     const dir = mkdtempSync(join(scratch, 'init-'));
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
@@ -715,7 +836,7 @@ describe('nogql init', () => {
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toBe('// mine\n');
   });
 
-  it('gives Preact hints in a Preact project, and names the custom scalars that need a type', () => {
+  it('gives Preact hints in a Preact project, and names the custom scalars that need a type', async () => {
     const dir = mkdtempSync(join(scratch, 'init-preact-'));
     writeFileSync(join(dir, 'schema.graphql'), 'scalar DateTime\nscalar JSON\ntype Query { now: DateTime }');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0' } }));
@@ -732,7 +853,7 @@ describe('nogql init', () => {
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).not.toContain('signals');
   });
 
-  it('turns on queries as signals when a signals package is installed', () => {
+  it('turns on queries as signals when a signals package is installed', async () => {
     const dir = mkdtempSync(join(scratch, 'init-signals-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0', '@preact/signals': '^2.0.0' } }));
@@ -752,7 +873,7 @@ describe('graphql.cache.ts', () => {
     return dir;
   };
 
-  it('init writes it, and a client module with the generated options spread in', () => {
+  it('init writes it, and a client module with the generated options spread in', async () => {
     const dir = graphcacheProject('9.0.3');
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
@@ -765,7 +886,7 @@ describe('graphql.cache.ts', () => {
     expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
   });
 
-  it('check warns about a Graphcache older than 8.1, at its dependency', () => {
+  it('check warns about a Graphcache older than 8.1, at its dependency', async () => {
     const root = project('graphcache-check', { schema: 'schema.graphql', graphcache: true });
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': '^8.0.0' } }, null, 2));
     mkdirSync(join(root, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
@@ -776,7 +897,7 @@ describe('graphql.cache.ts', () => {
     expect(existsSync(join(root, 'src', 'graphql.cache.ts'))).toBe(true);
   });
 
-  it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', () => {
+  it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', async () => {
     const dir = graphcacheProject('7.1.0');
     writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
     const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
@@ -798,25 +919,27 @@ describe('graphql.cache.ts', () => {
 });
 
 describe('nogql agents', () => {
-  it('prints the guide with a row for every documented code, and stays short', () => {
-    const { stdout, status } = nogql('agents');
+  it('prints the guide with a row for every documented code, and stays short', async () => {
+    const { stdout, status } = await nogql('agents');
     expect(status).toBe(0);
     expect(stdout).toMatch(/^# nogql: guide for coding agents/);
-    const explained = JSON.parse(nogql('explain', '--json').stdout).codes;
+    const explained = JSON.parse((await nogql('explain', '--json')).stdout).codes;
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
     expect(stdout).not.toContain('<!-- nogql:recipes -->');
     // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
     // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
     // filter, rows that run a mutation) with the Pages contract. Then queries outside
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
+    // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
+    // and sign-in with a signal of clients (connect(session), NOGQL1245).
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(378);
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(384);
   });
 
-  it('init --agents writes a marked section into AGENTS.md and replaces it the next time', () => {
+  it('init --agents writes a marked section into AGENTS.md and replaces it the next time', async () => {
     const dir = mkdtempSync(join(scratch, 'agents-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(dir, 'AGENTS.md'), '# Project rules\n\nUse tabs.\n');

@@ -21,6 +21,7 @@ import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
+import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
 import { because, becauseUnless, tagOf, tagRequests } from './reasons.ts';
 
@@ -312,7 +313,7 @@ const preloads = new WeakMap<Client, Map<number, number | 'failed'>>();
 export function preloaded(client: Client, key: number): 'ready' | 'failed' | undefined {
   const at = preloads.get(client)?.get(key);
   if (at === 'failed') return at;
-  return at !== undefined && Date.now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
+  return at !== undefined && now() - at < PRELOAD_WINDOW ? 'ready' : undefined;
 }
 
 /** A render that used a preload committed: the next one requests as its policy says. */
@@ -337,7 +338,7 @@ function rememberPreload(client: Client, artifact: OperationArtifact, key: numbe
   if (process.env.NODE_ENV === 'production') return;
   let byName = unusedPreloads.get(client);
   if (!byName) unusedPreloads.set(client, (byName = new Map()));
-  byName.set(artifact.name, { key, variables: sentVariables(variables), at: Date.now() });
+  byName.set(artifact.name, { key, variables: sentVariables(variables), at: now() });
 }
 
 /**
@@ -350,14 +351,55 @@ function rememberPreload(client: Client, artifact: OperationArtifact, key: numbe
 export function warnPreloadMismatch(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
   if (process.env.NODE_ENV === 'production') return;
   const preload = unusedPreloads.get(client)?.get(artifact.name);
-  if (!preload || preload.key === key || Date.now() - preload.at > MISMATCH_WINDOW) return;
+  if (!preload || preload.key === key || now() - preload.at > MISMATCH_WINDOW) return;
   const pair = `${artifact.name}:${preload.key}:${key}`;
   if (warnedMismatches.has(pair)) return;
   warnedMismatches.add(pair);
   console.warn(
-    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${Date.now() - preload.at} ms after a preload ` +
+    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${now() - preload.at} ms after a preload ` +
       `of it with ${JSON.stringify(preload.variables)} that nothing has used: this render sends a second request. Give api.preload() and ` +
       'startQuery() the same argument (in a router, compute it once, from the route, for both).',
+  );
+}
+
+/** The signals `connect(signal)` was given (signals entry): one of their values is the client components should run on. */
+const sessionSignals: { peek(): Client | null }[] = [];
+const checkedClients = new WeakSet<Client>();
+const clientNumbers = new WeakMap<Client, number>();
+let clientCount = 0;
+
+/** A `connect(signal)`'s signal: the development check compares components' clients with its value. */
+export function registerSession(signal: { peek(): Client | null }): void {
+  sessionSignals.push(signal);
+}
+
+const endpointOf = (client: Client): string => client.createRequestOperation('query', createRequest('{__typename}', {})).context.url;
+/** A client as a warning names it: a number (in the order the check met them) and its endpoint. */
+function nameOf(client: Client): string {
+  let number = clientNumbers.get(client);
+  if (number === undefined) clientNumbers.set(client, (number = ++clientCount));
+  return `client #${number} (${endpointOf(client)})`;
+}
+
+/**
+ * Warns, in development and once per client, when a component starts a query on a client
+ * that is not the value of a `connect(signal)`'s signal but has its endpoint: a second
+ * `new Client()` left in a Provider, while live queries follow the signal. Two
+ * `connect(signal)`s on purpose (two endpoints) do not warn: a client of another endpoint
+ * than every signal's is not one of theirs.
+ */
+export function checkSessionClient(client: Client, name: string): void {
+  if (process.env.NODE_ENV === 'production' || !sessionSignals.length || checkedClients.has(client)) return;
+  const current = sessionSignals.map((signal) => signal.peek()).filter((each): each is Client => !!each);
+  if (!current.length || current.includes(client)) return;
+  checkedClients.add(client);
+  const endpoint = endpointOf(client);
+  const theirs = current.find((each) => endpointOf(each) === endpoint);
+  if (!theirs) return;
+  console.warn(
+    `nogql: ${name} starts on ${nameOf(client)}, and the signal given to connect(signal) holds ${nameOf(theirs)} for the same ` +
+      'endpoint: live queries follow the signal, and this component does not. Render the Provider with the signal\'s value ' +
+      '(<Provider value={session.value}>, in a component that re-renders when it changes) instead of a client of its own.',
   );
 }
 
@@ -563,6 +605,14 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
   const withError = { ...result, error } as OperationResult;
   carriedFor.set(result, { error, result: withError });
   return withError as R;
+}
+
+/**
+ * The error of the latest answer from the network for a request of the client, until one
+ * without errors: one key is one result, and its error is that result's, whoever asked.
+ */
+export function failedWith(client: Client, key: number): CombinedError | undefined {
+  return networkErrors.get(client)?.get(key);
 }
 
 /**
@@ -828,13 +878,13 @@ export function connect(client: Client | ConnectOptions): Api {
     const sent = sentVariables(variables);
     const query = toDocument(artifact);
     const { key } = createRequest(query, variables);
-    const patchesBefore = optimism.patches(client);
     let result = carried(client, await firstResult(because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal));
     optimism.fetched(client, key, result);
-    // A mutation (or event) that changed one of its types settled while it was on its way:
-    // the answer may be older than that result, so the network is asked once more, as a view
-    // would. One that settled before the request went out is in its answer.
-    if (!result.error && optimism.patches(client) !== patchesBefore && optimism.outdated(client, key, artifact.typenames)) {
+    // Requested before a mutation (or event) that changed one of its types settled, or
+    // answered with an older request's response (a normalized cache hands it to the latest
+    // operation of the key): older than that result, so the network is asked once more, as a
+    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts).
+    if (!result.error && optimism.outdated(client, key, artifact.typenames)) {
       result = carried(client, await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal));
       optimism.fetched(client, key, result);
     }
@@ -871,7 +921,7 @@ export function connect(client: Client | ConnectOptions): Api {
       // What a cache has of the query in part is not in the cache (see `cachePartial`).
       if (cached && cached.data != null && !cached.error && !cachePartial(cached)) {
         // Found: the next render reads it, even one whose policy asks the network.
-        recordPreload(client, key, Date.now());
+        recordPreload(client, key, now());
         trackDefinition(client, key);
         return Promise.resolve();
       }
@@ -888,7 +938,7 @@ export function connect(client: Client | ConnectOptions): Api {
             optimism.fetched(client, key, result);
             // Not read again now: a render subscribed to this request would get the read's answer (see `readCache`).
             const kept = result.data != null || cached?.data != null || failedBefore;
-            if (!result.error) recordPreload(client, key, Date.now());
+            if (!result.error) recordPreload(client, key, now());
             else if (kept) recordPreload(client, key, 'failed');
             else consumePreload(client, key);
           },
@@ -985,7 +1035,8 @@ export function connect(client: Client | ConnectOptions): Api {
             return true;
           },
         });
-        const subscription = because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
+        // A watch of `connect(signal)` that follows a new client says so (`client`).
+        const subscription = becauseUnless({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)).subscribe((answer) => {
           if (missedElsewhere(answer, asked)) return;
           // What a cache has of the query in part is no answer: the rest is on its way (see `cachePartial`).
           if (cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;

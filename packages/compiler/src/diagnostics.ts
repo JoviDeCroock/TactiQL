@@ -101,6 +101,7 @@ export const codes = {
   insertTarget: 'NOGQL1127',
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
+  insertFeedUnchecked: 'NOGQL1276',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -113,6 +114,7 @@ export const codes = {
   liveOwnResult: 'NOGQL1149',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
+  visitorWithoutVisitor: 'NOGQL1270',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
   nestedNoRefetchPath: 'NOGQL1165',
@@ -125,6 +127,7 @@ export const codes = {
   nothingRead: 'NOGQL1175',
   castBack: 'NOGQL1215',
   pagesSourceNullable: 'NOGQL1235',
+  connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   importCasing: 'NOGQL1260',
   stripWithGraphcache: 'NOGQL1261',
@@ -883,10 +886,12 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
   NOGQL1074: {
     title: 'The optimistic value writes a list of objects',
     explanation:
-      'An optimistic value changes objects on screen, found by their key fields. Lists of objects cannot be patched that way: ' +
-      'adding and removing items is written with `insert: { into, value }` and `remove: object`, which name the list and ' +
-      'the object. Lists refresh when the mutation returns. Changing an object that is in a list works: write that object as the value of a mutation that returns it. A ' +
-      "list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
+      'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
+      'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
+      '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
+      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
+      "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
         cause: "result",
@@ -896,7 +901,19 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
       {
         cause: "field",
-        title: "Leave the list out; insert and remove change lists",
+        title: "Remove or reorder objects already in the list: write it from the list itself",
+        before: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.map((label) => ({ id: label.id, name: label.name })).filter((label) => label.id !== id) } })",
+        after: "mutation.removeLabel({ todoId: todo.id, labelId: id }, { optimistic: { id: todo.id, labels: todo.labels.filter((label) => label.id !== id) } })",
+      },
+      {
+        cause: "field",
+        title: "Add an object: insert it into the list",
+        before: "mutation.labelTodo({ id: todo.id, name: text }, { optimistic: { id: todo.id, labels: [...todo.labels, { id: temporaryId(), name: text }] } })",
+        after: "mutation.labelTodo({ id: todo.id, name: text }, { insert: { into: todo.labels, value: { id: temporaryId(), name: text } } })",
+      },
+      {
+        cause: "field",
+        title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
       },
@@ -1359,6 +1376,27 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1276: {
+    title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
+    explanation:
+      'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
+      'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
+      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
+      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
+      'inserted into unchecked, and this warning says so.',
+    recipes: [
+      {
+        title: 'Hand the feed down as a prop from the component that starts it',
+        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
+      },
+      {
+        title: 'Or start the feed in a hook the component calls',
+        before: 'const feed = useContext(FeedContext);',
+        after: 'const feed = useFeed(); // returns startPages(...)',
+      },
+    ],
+  },
   NOGQL1135: {
     title: 'A value every query computes for itself is not exported',
     explanation:
@@ -1577,6 +1615,32 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1270: {
+    title: "A client flagged as the visitor's made where no visitor is known",
+    explanation:
+      "connect({ ..., clientComponentsAsVisitor: true }) says the client's options (fetchOptions, fetch, exchanges) are the " +
+      "signed-in visitor's of this request: <Hydrate> lends them to the server's HTML pass, which sends client components' " +
+      'queries with them. A client made at a module\'s top level serves every request, and one made in a function that ' +
+      'neither reads cookies() or headers() nor takes a request rarely holds a visitor\'s credentials: often the server\'s ' +
+      'own token, which must never be lent to what a browser asked for. At run time <Hydrate> refuses such a client when it ' +
+      'sees it in two requests or in a prerender; this finds it before. Read the visitor where the client is made, or drop ' +
+      'the flag (an api with the server\'s own token never has it).',
+    recipes: [
+      {
+        title: 'Make it per request, from the request\'s cookies',
+        before: "export const api = connect({\n  url,\n  fetchOptions: { headers: { authorization: `Bearer ${token}` } },\n  clientComponentsAsVisitor: true,\n});",
+        after:
+          "import { cache } from 'react';\nimport { cookies } from 'next/headers';\n\nexport const getApi = cache(async () => {\n" +
+          "  const token = (await cookies()).get('session')?.value;\n  return connect({\n    url,\n" +
+          "    fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },\n    clientComponentsAsVisitor: true,\n  });\n});",
+      },
+      {
+        title: "An api with the server's own token: no flag",
+        before: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),\n);",
+        after: "export const getServiceApi = cache(() =>\n  connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),\n);",
+      },
+    ],
+  },
   NOGQL1160: {
     title: 'Schema data typed any',
     explanation:
@@ -1766,6 +1830,21 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
       },
     ],
   },
+  NOGQL1245: {
+    title: 'connect() is given the value of a signal of clients, once',
+    explanation:
+      'connect(signal) follows a signal of clients: when it holds another client (sign-in, sign-out, another account), its live ' +
+      'queries and watches ask the new one, and its other calls use the client current when called. Reading the signal ' +
+      '(session.value) when the module loads passes the client it holds then, and the api never follows it: after a sign-in it ' +
+      'still has no client, and after a sign-out it keeps the last user\'s.',
+    recipes: [
+      {
+        title: 'Pass the signal itself',
+        before: 'export const api = connect(session.value);',
+        after: 'export const api = connect(session);',
+      },
+    ],
+  },
   NOGQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
     explanation:
@@ -1872,20 +1951,72 @@ export const registry: Readonly<Record<string, CodeInfo>> = {
     ],
   },
   NOGQL2005: {
-    title: 'Same fragment spread with different arguments',
+    title: 'One field read with two sets of arguments on one object',
     explanation:
-      'Two renderings of one component in the same place read the same fields; with different argument values they ' +
-      'would need the same response key to hold two different results.',
+      'Two sites put the same field of the same object under one response key with different arguments, and a key holds one ' +
+      'value. A JSX site that renders its component by name gets keys of its own for such fields, passed in a hidden prop; this ' +
+      'site cannot (the message says why: a call, a rest parameter, props passed on whole, a read that is not in a component ' +
+      'the value is passed straight on to), or the read is in the component that starts the query itself.',
     recipes: [
       {
-        title: 'Pass the same values',
-        before: '<Item todo={todo} first={1} />\n<Item todo={todo} first={2} />',
-        after: '<Item todo={todo} first={2} />\n<Item todo={todo} first={2} />',
+        title: 'Read the field where both are rendered, and pass the value',
+        before: '<Avatar user={viewer} size={32} />\n<Avatar user={viewer} size={128} />',
+        after: '<Avatar user={viewer} src={viewer.avatar({ size: 32 })} />\n<Avatar user={viewer} src={viewer.avatar({ size: 128 })} />',
       },
       {
         title: 'Or render one of them from its own query',
         before: '<Item todo={todo} first={2} />',
         after: '<ItemById id={todo.id} first={2} />  // starts its own query',
+      },
+      // One cause per reason a site cannot have keys of its own (`KeyRefusalCause` in link.ts),
+      // written against one world (argumentRecipes.test.ts): Chip reads user.avatar({ size }).
+      {
+        cause: 'call',
+        title: 'Render the component by name in JSX, where the compiler can pass it keys of its own',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} />{Chip({ user: viewer, size: 96 })}</>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'whole',
+        title: 'Destructure the props the component uses instead of handing the object on',
+        before: 'function Big(props: { user: User; size: number }) {\n  return <img src={props.user.avatar({ size: props.size }) ?? \'\'} alt={Object.keys(props).join()} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} alt="user, size" />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'helper',
+        title: 'Read the field in the component, not in a function it passes the value to',
+        before: 'function avatarOf(user: User, size: number) {\n  return user.avatar({ size });\n}\nfunction Big({ user, size }: { user: User; size: number }) {\n  return <img src={avatarOf(user, size) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'feed',
+        title: 'Load the feeds of one object with one page size',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={5} /><Feed user={viewer} size={20} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Feed user={viewer} size={20} /><Feed user={viewer} size={20} /></>;\n}',
+      },
+      {
+        cause: 'insert',
+        title: 'Show a list that is inserted into with one set of arguments on one object',
+        before: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={3} /><Tasks user={viewer} limit={10} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Tasks user={viewer} limit={10} /><Tasks user={viewer} limit={10} /></>;\n}',
+      },
+      {
+        cause: 'shared',
+        title: 'Read the field on each prop on its own, not on a value that may be either',
+        before: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  const who = size > 50 ? user : other;\n  return <img src={who.avatar({ size }) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+        after: 'function Big({ user, other, size }: { user: User; other: User; size: number }) {\n  return <img src={(size > 50 ? user.avatar({ size }) : other.avatar({ size })) ?? \'\'} />;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Big user={viewer} other={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'readers',
+        title: 'Render both sites from one component that reads the definition',
+        before: 'export const profile = defineQuery((query) => query.viewer);\nexport function Small() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={24} />;\n}\nexport function Large() {\n  const viewer = startQuery(profile);\n  return viewer && <Chip user={viewer} size={96} />;\n}',
+        after: 'export const profile = defineQuery((query) => query.viewer);\nexport function Faces() {\n  const viewer = startQuery(profile);\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;\n}',
+      },
+      {
+        cause: 'element',
+        title: 'Give each object its own element',
+        before: 'function Pair({ a, b, size }: { a: User; b: User; size: number }) {\n  return <><Chip user={a} size={size} /><Chip user={b} size={size * 2} /></>;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Pair a={viewer} b={viewer} size={96} /></>;\n}',
+        after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /><Chip user={viewer} size={192} /></>;\n}',
       },
     ],
   },
