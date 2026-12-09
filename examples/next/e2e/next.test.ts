@@ -1438,7 +1438,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       expect(html).toContain('<p id="member-browser"></p>');
       expect(html).not.toContain(MARKER);
     }
-    expect(server.output()).toContain('while Next.js prerenders');
+    expect(server.output()).toContain('in a render whose output serves other visitors');
     // The browser asks for who is signed in, with its own cookie.
     browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'erin', originURL: new URL(server.url), path: '/' }]);
     try {
@@ -1450,13 +1450,13 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     }
   });
 
-  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page, generateStaticParams and unstable_cache are prerenders (refused); a route handler, generateMetadata and a server action are a request', async () => {
+  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page and generateStaticParams are prerenders and unstable_cache a shared cache (refused); a route handler, generateMetadata and a server action are a request', async () => {
     const html = async (path: string) => (await fetch(server.url + path)).text();
     expect(await html('/e2e/kinds/static')).toContain('<p id="kind">prerender</p>');
     const params = await fetch(`${server.url}/e2e/kinds/params/prerender`);
     expect(params.status).toBe(200);
     expect(await params.text()).toContain('<p id="kind">prerender</p>');
-    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">prerender</p>');
+    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">cache</p>');
     expect(await (await fetch(`${server.url}/e2e/kinds/route`)).json()).toBe('request');
     const meta = await html('/e2e/kinds/meta');
     expect(meta).toContain('<title>kind:request</title>');

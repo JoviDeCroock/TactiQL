@@ -11,15 +11,42 @@ import { after } from 'next/dist/server/after';
 import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
 
 export interface RenderScope {
-  kind: 'request' | 'prerender';
+  kind: 'request' | 'private' | 'prerender' | 'cache';
+  /** Next.js's name for the render (its store's type), for messages. */
+  name?: string;
 }
+
+/**
+ * Every render Next.js 16.5 names (the `type` of its work unit store), and what it is to
+ * nogql: whose its output is. A test reads the installed Next.js's types and fails, naming
+ * it, on one missing here; until then an unknown one is a prerender (refused, never a visitor's).
+ */
+export const STORE_KINDS: Record<string, RenderScope['kind']> = {
+  // A visitor's request: the RSC render and the HTML pass of the response.
+  request: 'request',
+  // For one visitor, with their cookies, but not the response: a runtime prefetch (a fresh
+  // render per prefetch, kept by that visitor's router only), and `'use cache: private'`
+  // (never stored in a server cache across production requests; in development kept in
+  // memory by the request's cookies and headers).
+  'prerender-runtime': 'private',
+  'private-cache': 'private',
+  // Shared: their output serves every visitor (a static shell, the build, revalidation),
+  // or they render the request's payload again to validate it (development).
+  prerender: 'prerender',
+  'prerender-client': 'prerender',
+  'prerender-legacy': 'prerender',
+  'validation-client': 'prerender',
+  'build-time-generator': 'prerender',
+  // Shared caches: `'use cache'` and `unstable_cache`, whose entries answer every visitor.
+  cache: 'cache',
+  'unstable-cache': 'cache',
+};
 
 export function currentRender(): RenderScope | undefined {
   const store = workUnitAsyncStorage.getStore() as { type?: string } | undefined;
   if (!store) return undefined;
-  // Anything but a request has no visitor: a prerender (at build time, for revalidation,
-  // the static shell of partial prerendering) or a cache scope.
-  return { kind: store.type === 'request' ? 'request' : 'prerender' };
+  const name = String(store.type);
+  return { kind: STORE_KINDS[name] ?? 'prerender', name };
 }
 
 export function afterResponse(release: () => void): boolean {

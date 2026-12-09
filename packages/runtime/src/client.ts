@@ -19,7 +19,7 @@ import {
 import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
-import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
+import { createClient, isClient, refuseInSharedCache, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
@@ -918,6 +918,7 @@ export function connect(client: Client | ConnectOptions): Api {
   tagRequests(client);
 
   const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined) => {
+    refuseInSharedCache(client, artifact.name);
     const signal = signalOf(options);
     if (signal?.aborted) throw abortReason(signal);
     // Every root field is excluded by its conditions: nothing is sent, the root holds nothing.
@@ -946,6 +947,7 @@ export function connect(client: Client | ConnectOptions): Api {
     preload(value, ...rest) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = definition(value, 'preload');
+      refuseInSharedCache(client, compiled.artifact.name);
       const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
       const signal = options?.signal;
       if (signal?.aborted) return Promise.reject(abortReason(signal));
