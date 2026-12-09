@@ -209,6 +209,8 @@ export interface AnalysisHost {
   entryFor(fn: FnNode): Entry | undefined;
   /** What a function declared anywhere in the project returns, computed in its own module. */
   summaryFor(fn: FnNode): readonly Returned[];
+  /** Whether the summary of a function is made already: asking for it costs nothing then. */
+  summaryMade(fn: FnNode): boolean;
   /** A second location for a diagnostic, with its line and column. */
   locate(file: string, start: number, end: number, message: string): RelatedLocation;
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
@@ -2772,7 +2774,8 @@ export class ModuleAnalysis {
   /** Properties of a plain props object type that hold schema data. */
   private recordSlots(type: Sync.Type): { name: string; carried: readonly string[] }[] {
     const { TypeFlags } = this.host.backend.sync;
-    const base = this.checker.getNonNullableType(type);
+    // (An object type is its own non-nullable type.)
+    const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
     if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base)) return [];
     // Props types come from the project; skip the long tail of library types.
@@ -15055,6 +15058,11 @@ export class ModuleAnalysis {
    * where the function's own parameters resolve to its fragments, and replayed by
    * callers on what they pass (see `callResult`).
    */
+  /** Whether `summaryOf` has made the summary of a function of this module. */
+  hasSummary(fn: FnNode): boolean {
+    return this.summaries.has(keyOf(fn));
+  }
+
   summaryOf(fn: FnNode): readonly Returned[] {
     const key = keyOf(fn);
     const known = this.summaries.get(key);
@@ -15586,11 +15594,14 @@ export class ModuleAnalysis {
         if (use.kind !== 'preload' && use.kind !== 'live' && use.fn) this.visitQueryReturns(this.host.summaryFor(use.fn), [], (path, on) => this.consumerFragment(call, use.fn!, path, on));
         continue;
       }
-      // A structural return type (`(): { text: string } => todo`) hides the data, not the consumer fragments.
-      // (Nor does the runtime's type of an action's `run`, which its callers' consumer fragments are named by.)
-      if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call)) &&
+      // The types only spare asking for a callee's summary: summaries made already (as a module's own are, when it is
+      // analyzed) answer without them. A structural return type (`(): { text: string } => todo`) hides the data, not
+      // the consumer fragments. (Nor does the runtime's type of an action's `run`, which its callers' consumer fragments are named by.)
+      const callees = this.calleesOf(call);
+      if ((!callees.length || !callees.every((fn) => this.host.summaryMade(fn))) &&
+        !this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call)) &&
         !this.actionsOf(call.expression)?.length) continue;
-      for (const fn of this.calleesOf(call)) {
+      for (const fn of callees) {
         const visit = (items: readonly Returned[], path: readonly string[]) => {
           for (const item of items) {
             if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
@@ -22253,7 +22264,8 @@ export class ModuleAnalysis {
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
     for (const fn of this.functions) this.spreadDefaults(fn);
-    // Callers may ask for these after this module is done; their reads belong here.
+    // Callers may ask for these after this module is done; their reads belong here. (What they return, asked together.)
+    this.prefetchTypes(this.functions.flatMap((fn) => fn.body && !this.summaries.has(keyOf(fn)) ? this.returnsOf(fn).filter((node) => !this.primitiveOnly(node)) : []));
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
     this.ensureConsumers(calls);
     this.ensureContextReaders(calls);

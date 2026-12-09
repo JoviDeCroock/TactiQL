@@ -1079,6 +1079,10 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.summaryOf(fn) ?? [];
   }
 
+  summaryMade(fn: FnNode): boolean {
+    return this.analyses.get(fn.getSourceFile().fileName)?.hasSummary(fn) ?? false;
+  }
+
   batch<T>(requests: readonly Generator<unknown, T, any>[]): T[] {
     if (!requests.length) return [];
     return this.api.batch(...(requests as unknown as Parameters<Sync.API['batch']>)) as T[];
