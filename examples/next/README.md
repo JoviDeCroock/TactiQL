@@ -25,8 +25,7 @@ streamed `Suspense` boundary, and a search over a union. Read it after [todos](.
    (`__typename`, `id`, `status`) for `api.accept`.
 
 The definition's query: the page, the server components and the client component all read
-from it (the compiler sees every file the tsconfig includes, so the test that reads it is listed
-too):
+from it (a test that reads it adds nothing: what the app fetches is what the app reads):
 
 <!-- $ nogql print queries_todoByIdQuery -->
 ```graphql
@@ -38,7 +37,6 @@ too):
 # includes Avatar_user from src/app/todos/[id]/Avatar.tsx (Avatar)
 # merges LiveStatus_todoById from src/app/todos/[id]/LiveStatus.tsx (LiveStatus, what it reads from the definition todoById) into queries_todoByIdQuery
 # includes TodoCard_todo from src/app/todos/[id]/TodoCard.tsx (TodoCard)
-# merges fixture_const_todoById from test/fixture-const.test.tsx ((anonymous), what it reads from the definition todoById) into queries_todoByIdQuery
 # merges todos_id_page_TodoPage_todoById from src/app/todos/[id]/page.tsx (TodoPage, what it reads from the definition todoById) into queries_todoByIdQuery
 query queries_todoByIdQuery($id: ID!) {
   todo_ddac779b: todo(id: $id) {

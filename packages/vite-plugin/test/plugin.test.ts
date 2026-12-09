@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,5 +173,38 @@ describe('the cache key of a module', () => {
     expect(keys[1]).toMatch(/^nogql:::/);
     expect(keys[2]).toMatch(/^nogql::strip:/);
     expect(new Set(keys).size).toBe(3);
+  });
+});
+
+describe('a test module', () => {
+  it('compiles the query only tests start, and leaves it out of the manifest', async () => {
+    const root = project('tests');
+    mkdirSync(join(root, 'src', '__tests__'));
+    const test = join(root, 'src', '__tests__', 'app.test.ts');
+    // Its own query, of a field the app does not read.
+    writeFileSync(test, [
+      "import { startQuery } from '../graphql';",
+      'export function doneOf() {',
+      '  return startQuery().todos({ limit: 1 }).map((todo) => todo.done);',
+      '}',
+      '',
+    ].join('\n'));
+    const session = new BuildSession({ config: { schema: 'schema.graphql', persisted: { manifest: 'operations.json' } } });
+    await session.start(root, { serve: true, production: false });
+    try {
+      const app = join(root, 'src', 'app.ts');
+      const appResult = session.transform(app, readFileSync(app, 'utf8'))!;
+      const testResult = session.transform(test, readFileSync(test, 'utf8'))!;
+      expect(testResult.errors).toEqual([]);
+      const own = testResult.operations.find((operation) => operation.test)!;
+      expect(own.document).toContain('done');
+      expect(appResult.operations.map((operation) => operation.document).join('\n')).not.toContain('done');
+      expect(testResult.code).toContain(own.id);
+      const manifest = JSON.parse(session.manifest());
+      expect(Object.keys(manifest)).not.toContain(own.id);
+      expect(Object.keys(manifest).sort()).toEqual(appResult.operations.map((operation) => operation.id).sort());
+    } finally {
+      session.close();
+    }
   });
 });

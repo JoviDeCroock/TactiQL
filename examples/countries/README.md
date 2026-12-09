@@ -52,8 +52,11 @@ src/CountryRow.tsx:7:47: country.code
   in query useCountriesQuery via App_Countries_useCountries → CountryRow_country: data.countries_65fe0597.code
 ```
 
-Then [`src/CountryDetails.tsx`](src/CountryDetails.tsx): a second query by `code`, started when
-a row is clicked, so the list does not fetch details for every row.
+Then [`src/CountryDetails.tsx`](src/CountryDetails.tsx): a second query by `code`, so the list
+does not fetch details for every row. The pane is on screen before a row is clicked, and its
+query is [not sent](src/CountryDetails.tsx#L9-L11) until then: its only root field is under
+`code ? ... : null` (`# not sent when !code` in `nogql print`), so nothing suspends and it says
+"Pick a country."; picking one is the query's first load ([`test/App.test.tsx`](test/App.test.tsx)).
 
 ## Run it, and its tests
 

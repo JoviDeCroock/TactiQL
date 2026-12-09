@@ -30,7 +30,7 @@ export function TodoScreen() {
 
 // src/TodoScreen.test.tsx
 import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { requestLog } from '@nogql/runtime/testing';
 import { prerender } from 'react-dom/static';
 import { expect, it } from 'vitest';
 import { connect, type Status } from './graphql';
@@ -62,14 +62,14 @@ it('renders the first page; the log says what each step sent', async () => {
   const { prelude } = await prerender(<Provider value={client}><TodoScreen /></Provider>);
   expect(await new Response(prelude).text()).toContain('Write OPEN');
   await connect(client).mutation.toggleTodo({ id: 't0' });
-  expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+  expect(log.sent).toEqual([
     'page TodoScreen_feedPagesQuery (mount)',
     'mutation toggleTodo',
   ]);
 });
 ```
 
-- A `const` fixture needs `satisfies ClientFixture` (a `const` alone widens `'OPEN'` to `string`).
+- A fixture in a variable is `defineFixture({ ... })` or `{ ... } satisfies ClientFixture` (a `const` alone widens `'OPEN'` to `string`).
 - The data is exactly what the documents select: a fixture field the operation does not select is not in
   the answer; a selected field the fixture lacks fails the request, naming the path.
 - Mutations run through the real cache and optimistic code: an `optimistic` value shows before the fixture's
@@ -79,7 +79,7 @@ it('renders the first page; the log says what each step sent', async () => {
 ## Why each request was sent: `requestLog(client)`
 
 Every entry is `{ id, kind, operation, reason, cause?, after?, outcome?, skipped? }`; `lineOf(entry)` is one
-line. Count requests with `outcome === 'network'`; `cache` and `cancelled` entries sent nothing.
+line. `log.sent`: the lines of what went to the network; `log.lines`: every entry, `[cache]`/`[cancelled]` marked.
 
 | Reason | What started it |
 | --- | --- |
@@ -171,8 +171,10 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
 ```
 
-Tests that are part of the TypeScript project are compiled like the app: data in them must be `mock()`
-fixtures or come from a `mockClient()` query, never plain objects cast to schema types.
+Tests are compiled like the app: data in them is a `mock()` fixture or comes from a `mockClient()` query, never
+a plain object cast to a schema type. A test adds nothing to what the app fetches: in a module of the config's
+`tests` (`*.test.*`, `test/`, `*.stories.*`, ...), reading a field the app's document lacks is NOGQL1320. Read
+it in the app, or start the test's own query (`api.query((query) => ...)`, left out of the manifest).
 
 ## What these tools cannot test
 

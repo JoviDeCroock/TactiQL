@@ -85,6 +85,12 @@ export interface LinkHost {
   inProject?(file: string): boolean;
   /** Whether the analysis of a module of the project reported an error, which says what it could not make. */
   failed?(file: string): boolean;
+  /**
+   * A fragment that stands in for one whose reads this operation leaves out (a test
+   * module's, see `Compiler.appLinker`): it selects nothing, so its name cannot clash with
+   * another fragment's (`Foo.test.tsx` and `Foo.tsx` make the same names).
+   */
+  leftOut?(fragment: FragmentIR): boolean;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
@@ -230,6 +236,8 @@ export interface LinkResult {
    * spread is left out (that error is the cause), and the operation depends on them as on the others.
    */
   failedModules: string[];
+  /** Fragments whose reads were left out (see `LinkHost.leftOut`), by name and module. */
+  leftOut: FragmentIR[];
   /** Names of the fragments whose selections are merged where they are spread, never printed. */
   merged: string[];
   /**
@@ -1200,6 +1208,8 @@ class OperationLink {
   private readonly fragments = new Map<string, FragmentIR>();
   /** Modules whose fragment a spread names but whose analysis reported an error and did not make it (see `failedModules` in `LinkResult`). */
   private readonly failedModules = new Set<string>();
+  /** See `leftOut` in `LinkResult`. */
+  private readonly leftOut = new Set<FragmentIR>();
   private readonly inlineFragments = new Map<string, FragmentIR>();
   private readonly specializations = new Map<string, Specialization>();
   /** The fragment each specialization was made from, by the specialization's name. */
@@ -1306,6 +1316,7 @@ class OperationLink {
       variables,
       fragments: byKey(this.fragments),
       failedModules: [...this.failedModules].sort(),
+      leftOut: [...this.leftOut].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.file < b.file ? -1 : 1)),
       merged: [...this.mergedNames].filter((name) => !this.printedNames.has(name)).sort(),
       mergedInto: this.landings(),
       bindings: new Map([...this.envs].flatMap(([name, known]) => (known ? [[name, known.env] as const] : []))),
@@ -1613,6 +1624,10 @@ class OperationLink {
           undefined, { recipe: 'include-module' });
       }
       return undefined;
+    }
+    if (this.host.leftOut?.(fragment)) {
+      this.leftOut.add(fragment);
+      return fragment;
     }
     const existing = this.fragments.get(spread.name);
     if (existing && existing !== fragment) {

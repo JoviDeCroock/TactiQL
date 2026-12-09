@@ -29,6 +29,11 @@ describe('the development guard', () => {
       'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev server, ' +
         'or clear the test cache (vitest --clearCache)',
     );
+    // Under a test runner, most likely a test's read: what NOGQL1320 says at compile time.
+    expect(() => data.todos[0].done).toThrow(
+      'If this read is in a test: a test cannot add to what the app fetches (its modules are the config\'s "tests"). ' +
+        "Read it in the app where TodoListQuery's data is shown, or start a query in the test, whose document is the test's own.",
+    );
     // Present but null or undefined is data, not a missing field.
     expect(data.todos[1].author).toBeNull();
     expect(data.viewer.nickname).toBeUndefined();

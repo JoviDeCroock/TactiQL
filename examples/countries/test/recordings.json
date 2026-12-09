@@ -550,7 +550,7 @@
    ]
   }
  },
- "CountryDetailsQuery {\"code\":\"BE\"}": {
+ "CountryDetailsQuery {\"code\":\"BE\",\"code_2\":true}": {
   "data": {
    "country_65e1b068": {
     "__typename": "Country",

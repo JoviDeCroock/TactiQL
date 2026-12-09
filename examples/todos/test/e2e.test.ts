@@ -136,15 +136,18 @@ describe('example app, compiled by the vite plugin', () => {
     // The first page of every todo, and the button for the next.
     expect(html).toMatch(/<h2>All todos<\/h2><!--\$--><section><ul>(<li>.*?<\/li>){2}<\/ul><button>Load more<\/button>/);
 
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
+      'mutation AllTodos_deleteTodoMutation',
+      'mutation AllTodos_onSubmit_addTodoMutation',
       'mutation TodoItem_toggleTodoMutation',
       'mutation TodoList_deleteTodoMutation',
       'mutation TodoList_markDoneMutation',
       'mutation TodoList_onSubmit_addTodoMutation',
+      'query AllTodosQuery',
       'query AllTodos_feedPagesQuery',
       'query SearchQuery',
       'query TodoDetails_AuthorTodos_feedPagesQuery',
@@ -237,7 +240,7 @@ describe('example app, compiled by the vite plugin', () => {
 
     expect(html).toContain('Write the compiler');
     expect(html).toContain('User: Ada');
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     for (const request of requests) {
       expect(request.query).toBeUndefined();
       expect(persisted.manifest[request.documentId!]).toMatch(/^query /);
