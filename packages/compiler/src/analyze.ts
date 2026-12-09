@@ -21240,7 +21240,7 @@ export class ModuleAnalysis {
    * field's selections (through lists and nullability). A list's targets are those
    * of its items, so arrays in the expected type are looked through.
    */
-  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number): void {
+  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0): void {
     const { TypeFlags } = this.host.backend.sync;
     if (depth > 8) {
       this.report('error', codes.structuralDepth, site,
@@ -21252,7 +21252,7 @@ export class ModuleAnalysis {
     const type = this.constraintOf(expected);
     if (this.isLoose(type)) return;
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth);
+      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth, listDepth);
       return;
     }
     const memo = `${targets.map((target) => this.setId(target.set)).join(',')}:${type.id}`;
@@ -21262,7 +21262,7 @@ export class ModuleAnalysis {
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
     if (this.facts.isList(type)) {
       for (const element of this.checker.getTypeArguments(type as Sync.TypeReference)) {
-        this.selectExpected(targets, element, site, unseen, depth + 1);
+        this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1);
       }
       return;
     }
@@ -21288,7 +21288,14 @@ export class ModuleAnalysis {
     const indexes = this.checker.getIndexInfosOfType(type);
     // A type that can consume any field. Direct indexed reads of a project helper were handled at its call.
     if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
-      this.serialized.push({ expression: site, targets, keyed: true });
+      // A record of rows (`Object.entries(byId)`) exposes its own keys. Only an
+      // actual schema object can lose field reads here, including each item when
+      // an array of schema objects is assigned to an array of unbounded records.
+      let source: Sync.Type | undefined = this.typeAt(site);
+      for (let level = 0; level < listDepth && source; level++) {
+        source = this.checker.getIndexTypeOfType(this.withoutNullish(source), this.host.backend.sync.IndexKind.Number);
+      }
+      if (source && this.facts.direct(source).length) this.serialized.push({ expression: site, targets, keyed: true });
       return;
     }
     for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
