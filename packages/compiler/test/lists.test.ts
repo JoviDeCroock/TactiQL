@@ -266,6 +266,53 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(first!.help).toContain('labels: []');
   });
 
+  it('checks a field of a union or interface in an inserted value against the member it is, and gives the list the shape of each member', () => {
+    const { code, diagnostics } = transform('inserts/Related.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // The shape of the list's items gives a field of an interface or union per member: the row is complete or
+    // not by what the query selects on its own member, also where the list is still empty.
+    const nullable = artifact(code!, 'RelatedQuery').nullable as Record<string, Record<string, unknown>>;
+    const [items] = Object.keys(nullable).filter((path) => !path.includes('.'));
+    expect(nullable[items!]).toEqual({
+      __typename: 0,
+      id: 0,
+      links: 0,
+      owner: { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+      related: { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
+    });
+    expect(Object.keys(nullable).filter((path) => path !== items)).toEqual([`${items}.links|Todo`, `${items}.links|User`]);
+  });
+
+  it('reports an inserted value whose field of a union or interface lacks what the list reads on its member, naming the member', () => {
+    const diagnostics = transform('executors/insertUnionErrors.tsx', values).diagnostics;
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "20:106 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "22:103 NOGQL1129: related: hit in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where hit comes from, hit.__typename === 'User' ? hit.name : null (so its query fetches it).",
+        "24:136 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 42 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "25:176 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 42 }) has no "related.related.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "27:168 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 43 }) has no "links.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:17) reads on the links of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "29:102 NOGQL1129: owner: me in the value addTodo() inserts into query.todos({ limit: 44 }) is query data without "email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where me comes from, me.__typename === 'User' ? me.email : null (so its query fetches it).",
+        "30:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write email in it, or email: null. (Other lists of the same type show it only where it has every field their items read.)",
+        "31:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a Team: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+      ]
+    `);
+    expect(diagnostics.map((diagnostic) => diagnostic.related?.[0]?.message)).toMatchInlineSnapshot(`
+      [
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "name is read here",
+        "email is read here",
+        "email is read here",
+        "name is read here",
+      ]
+    `);
+    // Each advice taken: the field read where the data comes from, or the object written as a literal.
+    expect(transform('inserts/RelatedAdvice.tsx', values).diagnostics).toEqual([]);
+  });
+
   it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {
     const { code, diagnostics } = transform('patches/Bulk.tsx', values);
     expect(diagnostics).toEqual([]);
