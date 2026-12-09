@@ -209,8 +209,6 @@ export interface AnalysisHost {
   entryFor(fn: FnNode): Entry | undefined;
   /** What a function declared anywhere in the project returns, computed in its own module. */
   summaryFor(fn: FnNode): readonly Returned[];
-  /** Whether the summary of a function is made already: asking for it costs nothing then. */
-  summaryMade(fn: FnNode): boolean;
   /** A second location for a diagnostic, with its line and column. */
   locate(file: string, start: number, end: number, message: string): RelatedLocation;
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
@@ -1440,6 +1438,8 @@ export class ModuleAnalysis {
   private writtenNames: Set<string> | undefined;
   private writes = new Map<string, readonly Write[]>();
   private summaries = new Map<string, readonly Returned[]>();
+  /** Whether `summaryOf` has asked for the types of what every function of the module returns. */
+  private returnsFetched = false;
   /** Data of this module's own queries that functions return, by function and member path. */
   private ownReturns = new Map<string, Map<string, { path: readonly string[]; targets: Target[]; site: Ast.Node }>>();
   /** Consumer fragments: reads of data a called function's query fetches, by the function's name. */
@@ -15058,11 +15058,6 @@ export class ModuleAnalysis {
    * where the function's own parameters resolve to its fragments, and replayed by
    * callers on what they pass (see `callResult`).
    */
-  /** Whether `summaryOf` has made the summary of a function of this module. */
-  hasSummary(fn: FnNode): boolean {
-    return this.summaries.has(keyOf(fn));
-  }
-
   summaryOf(fn: FnNode): readonly Returned[] {
     const key = keyOf(fn);
     const known = this.summaries.get(key);
@@ -15072,6 +15067,11 @@ export class ModuleAnalysis {
     // Operations get their names in source order, whichever module asks first.
     this.prepare();
     this.summarizing.add(key);
+    // What every function of the module returns, asked together the first time: callers ask for one summary after another.
+    if (!this.returnsFetched) {
+      this.returnsFetched = true;
+      this.prefetchTypes(this.functions.flatMap((other) => other.body && !this.summaries.has(keyOf(other)) ? this.returnsOf(other).filter((node) => !this.primitiveOnly(node)) : []));
+    }
     const returns = this.returnsOf(fn).filter((node) => !this.primitiveOnly(node));
     this.prefetchTypes(returns);
     const summary = this.withQueryTypes(fn, name, this.summarize(fn, name, returns, [], 0), []);
@@ -15594,11 +15594,13 @@ export class ModuleAnalysis {
         if (use.kind !== 'preload' && use.kind !== 'live' && use.fn) this.visitQueryReturns(this.host.summaryFor(use.fn), [], (path, on) => this.consumerFragment(call, use.fn!, path, on));
         continue;
       }
-      // The types only spare asking for a callee's summary: summaries made already (as a module's own are, when it is
-      // analyzed) answer without them. A structural return type (`(): { text: string } => todo`) hides the data, not
-      // the consumer fragments. (Nor does the runtime's type of an action's `run`, which its callers' consumer fragments are named by.)
+      // The types only spare asking for a callee's summary. Of an object (a function made by a factory, say), asking
+      // what a function of the project returns costs less than asking what the object's type may hold. A structural
+      // return type (`(): { text: string } => todo`) hides the data, not the consumer fragments. (Nor does the runtime's
+      // type of an action's `run`, which its callers' consumer fragments are named by.)
       const callees = this.calleesOf(call);
-      if ((!callees.length || !callees.every((fn) => this.host.summaryMade(fn))) &&
+      const { TypeFlags } = this.host.backend.sync;
+      if (!(this.typeAt(call).flags === TypeFlags.Object && callees.length && callees.every((fn) => fn.body && !isExternalPath(fn.getSourceFile().fileName))) &&
         !this.carriedAt(call).length && !this.typeHolds(this.typeAt(call)) && !this.isObjectish(this.typeAt(call)) &&
         !this.actionsOf(call.expression)?.length) continue;
       for (const fn of callees) {
@@ -22264,8 +22266,7 @@ export class ModuleAnalysis {
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
     for (const fn of this.functions) this.spreadDefaults(fn);
-    // Callers may ask for these after this module is done; their reads belong here. (What they return, asked together.)
-    this.prefetchTypes(this.functions.flatMap((fn) => fn.body && !this.summaries.has(keyOf(fn)) ? this.returnsOf(fn).filter((node) => !this.primitiveOnly(node)) : []));
+    // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
     this.ensureConsumers(calls);
     this.ensureContextReaders(calls);

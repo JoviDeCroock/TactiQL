@@ -208,7 +208,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     };
     const plain = await requests(false);
     const made = await requests(true);
-    expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.1 + 20);
+    expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.05 + 10);
     const growing = await growth(files(true), 100, (compiler, root) => {
       compiler.transform(join(root, 'src', 'site.ts'));
     });
