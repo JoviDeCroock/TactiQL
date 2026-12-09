@@ -1606,6 +1606,58 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         });
       }
     }
+
+    // Graphcache hands a network answer to the newest operation of its key: here the read
+    // of the cache by a second reader of the feed that mounts while the request asked again
+    // is on its way. The log still gives that request the network's answer.
+    it("Graphcache: a reader of a feed that mounts while its request asked again is on its way: the log names that request's answer", async () => {
+      const server = createServer();
+      const answer = gate();
+      const next = gate();
+      const again = gate();
+      server.hold = ({ operation, variables, after }) =>
+        operation === 'AddTodoMutation' ? answer.promise : variables.first === 2 ? (after === 0 ? next.promise : again.promise) : undefined;
+      const client = server.client(graphcache());
+      const render = (count: number, readers = 1) =>
+        view.render(strict(app(client, [...Array.from({ length: readers }, (_, index) => h(Paged, { key: `view${index}`, first: count })), h(Mutator, { key: 'mutator' })])));
+      const log = requestLog(client);
+      let added: Promise<unknown> | undefined;
+      try {
+        render(1);
+        await until(() => expect(text()).toBe('t1:o'));
+        added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { refetch: false });
+        render(2);
+        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 0)).toBe(true));
+        answer.release();
+        await added;
+        next.release();
+        // The empty answer is asked again; while that request is held, a second reader mounts.
+        await until(() => expect(server.requests.some(({ variables, after }) => variables.first === 2 && after === 1)).toBe(true));
+        const asked = log.find((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty')!;
+        client.readQuery(toDocument(feedQuery), { first: 2, after: null }, { requestPolicy: 'cache-only' });
+        again.release();
+        await until(() => expect(text()).toBe('t6:o t1:o'));
+        const pageTwo = log.filter((entry) => entry.variables.first === 2);
+        expect(asked.outcome).toBe('network');
+        expect(pageTwo.filter((entry) => !entry.outcome).map(lineOf)).toEqual([]);
+        // The request that came back empty, and the one asked again.
+        expect(pageTwo.filter((entry) => entry.outcome === 'network' || entry.outcome === 'failed').length).toBe(2);
+        // What the cache asks again names the entry it repeats: an earlier one of the same request.
+        for (const entry of log) {
+          for (const [, id] of entry.detail?.matchAll(/asks #(\d+) again/g) ?? []) {
+            const repeated = log.find((each) => each.id === Number(id));
+            expect(repeated?.id).toBeLessThan(entry.id);
+            expect(repeated?.variables).toEqual(entry.variables);
+          }
+        }
+      } finally {
+        log.stop();
+        answer.release();
+        next.release();
+        again.release();
+        await added?.catch(() => {});
+      }
+    });
   });
 
   // Pages that overlap (the list moved between their requests) show each object once,
