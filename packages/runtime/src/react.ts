@@ -9,7 +9,8 @@ export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
 export { connect, defineQuery } from './client.ts';
 export { temporaryId } from './index.ts';
-export { QueryError } from './errors.ts';
+export { FeedError, QueryError } from './errors.ts';
+export type { FeedFailure } from './errors.ts';
 export { HydrateNow as Hydrate, type HydrateProps } from './hydrate.ts';
 export type {
   AcceptOptions,

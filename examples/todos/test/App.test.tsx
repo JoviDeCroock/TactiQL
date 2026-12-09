@@ -6,7 +6,7 @@
  * requestLog(client) says what each step sends and why.
  */
 import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { lineOf, networkError, requestLog } from '@nogql/runtime/testing';
 import { act, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -26,11 +26,14 @@ function setup() {
   /** Released by the test: a mutation in flight until then. */
   let release = () => {};
   const held = () => new Promise<void>((resolve) => (release = resolve));
+  /** Set by the test: the feed's requests fail. */
+  const offline = { now: false };
   const fixture = {
     query: {
       viewer,
       todos: ({ limit }) => todos.slice(0, limit ?? todos.length),
       todoPages: ({ first, after }) => {
+        if (offline.now) throw networkError('offline');
         const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
         const page = todos.slice(start, start + first);
         return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: start + first < todos.length } };
@@ -56,7 +59,7 @@ function setup() {
   const container = document.createElement('div');
   const root = createRoot(container);
   return {
-    todos, client, log, container,
+    todos, client, log, container, offline,
     release: () => act(async () => release()),
     // An entry is an operation started, a cache's answer included: the requests are `network`.
     sent: () => log.filter((entry) => entry.outcome === 'network').map(lineOf),
@@ -130,6 +133,36 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
     ['page AllTodos_feedPagesQuery (refetch: poll)', 't2'],
   ]);
   expect(screen.container.textContent).toContain('Write the compiler again');
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('a poll that fails shows one Retry, which refreshes at once; the poll goes on', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  const screen = setup();
+  await screen.render(<AllTodos />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const buttons = () => [...screen.container.querySelectorAll('button')].map((each) => each.textContent);
+  expect(buttons()).toEqual(['Load more']);
+  screen.offline.now = true;
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  // The list stays; the error says a refresh failed, and one button retries it.
+  expect(screen.checked()).toHaveLength(2);
+  expect(screen.container.querySelector('[role=alert]')!.textContent).toMatch(/^Could not refresh: .*offline/);
+  expect(buttons()).toEqual(['Retry']);
+  screen.offline.now = false;
+  screen.todos[0]!.text = 'Write the compiler again';
+  screen.log.clear();
+  const retry = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Retry')!;
+  await act(async () => retry.click());
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.container.textContent).toContain('Write the compiler again');
+  expect(screen.container.querySelector('[role=alert]')).toBeNull();
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page AllTodos_feedPagesQuery (refetch: retry)']);
+  // The next tick comes at its time, once.
+  screen.log.clear();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page AllTodos_feedPagesQuery (refetch: poll)']);
   screen.log.stop();
   await screen.unmount();
 });

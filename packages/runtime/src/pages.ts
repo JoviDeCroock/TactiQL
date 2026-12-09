@@ -10,7 +10,7 @@
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
 import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
-import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
+import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
@@ -177,7 +177,8 @@ interface Feed {
   shown: Shown | undefined;
   /** `loadMore()` was called and the page after the last one is not requested yet. */
   wanted: Deferred | undefined;
-  error: CombinedError | undefined;
+  /** What failed last, and during what (see `FeedError`): `feed.error`, and what `feed.retry()` does again. */
+  error: FeedError | undefined;
   refresh: Refresh | undefined;
   /** Requests whose last result had an error: urql caches one with partial data, so they are asked of the network next. */
   failedKeys: Set<number>;
@@ -238,9 +239,10 @@ interface Site {
   draft: Feed | undefined;
   update(): void;
   loadMore(): Promise<void>;
+  retry(): Promise<void>;
   last: Pages<unknown> | undefined;
   /** `keepPrevious`: the list on screen before the arguments changed, shown until the new first page is in. */
-  previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
+  previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: FeedError | undefined } | undefined;
 }
 
 /** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
@@ -940,7 +942,7 @@ export function createPages(host: PagesHost) {
    * refetch asks for it, so the refetch could not complete otherwise. A page `loadMore()`
    * asked for again settles that call too (`deliver`), and the error shows in `feed.error`.
    */
-  const fail = (feed: Feed, page: Page, failure: CombinedError) => {
+  const fail = (feed: Feed, page: Page, failure: CombinedError, result: OperationResult) => {
     const error = queryError(feed.artifact, feed.query, failure);
     feed.failedKeys.add(page.key);
     const index = feed.pages.indexOf(page);
@@ -952,7 +954,15 @@ export function createPages(host: PagesHost) {
       page.failed = error;
     }
     if (feed.refresh) feed.refresh.error ??= error;
-    if (!feed.refresh?.asked || page.more) feed.error = error;
+    // A `refetch(feed)` waiting on it rejects with it instead; `feed.retry()` does again what failed.
+    if (!feed.refresh?.asked || page.more) feed.error = feedError(feed.artifact, feed.query, error, duringOf(result, page));
+  };
+
+  /** What the feed was doing when a page's request failed: the reason the request carries (see `FeedFailure`). */
+  const duringOf = (result: OperationResult, page: Page): FeedFailure => {
+    const tag = tagOf(result.operation);
+    if (!tag) return page.more ? 'page' : 'refetch';
+    return tag.reason === 'refetch' && tag.cause?.name === 'poll' ? 'poll' : tag.reason;
   };
 
   const receive = (feed: Feed, page: Page, received: OperationResult) => {
@@ -990,7 +1000,7 @@ export function createPages(host: PagesHost) {
     if (astray) {
       // The pages stay; the error says why until a refetch of the feed or of the parent.
       feed.strayed = true;
-      fail(feed, page, astray);
+      fail(feed, page, astray, result);
     } else if (result.error && feed.partial && result.data != null) {
       // `partial`: data that came with errors is what the page shows.
       if (page.good?.data !== result.data) {
@@ -1002,7 +1012,7 @@ export function createPages(host: PagesHost) {
     } else if (result.error && (answers || !page.good || result.data !== page.good.data)) {
       // A result with an error never replaces what a page has, and never adds a page,
       // whatever data comes with it: an exchange may hand the page's own data back.
-      fail(feed, page, result.error);
+      fail(feed, page, result.error, result);
     } else if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
@@ -1485,8 +1495,9 @@ export function createPages(host: PagesHost) {
     if (!feed) return Promise.resolve();
     if (feed.lost) {
       // No route to read later pages by (see `routeOf`): the feed says so, and sends nothing.
-      if (feed.shown?.hasMore && feed.error !== feed.lost) {
-        feed.error = feed.lost;
+      const lost = feedError(feed.artifact, feed.query, feed.lost, 'page');
+      if (feed.shown?.hasMore && feed.error !== lost) {
+        feed.error = lost;
         site.update();
       }
       return Promise.resolve();
@@ -1494,19 +1505,57 @@ export function createPages(host: PagesHost) {
     const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
     if (pending) return pending.promise;
     const wanted = deferred();
-    const failed = feed.pages.filter((page) => page.failed);
-    if (failed.length) {
+    if (askFailed(feed, wanted, (page) => ({ reason: 'page', cause: { name: feed.artifact.name, param: page.param } }))) {
       // Pages that failed to refresh are asked again first; the list stays until they are in.
-      feed.error = NO_ERROR;
-      for (const page of failed) {
-        page.failed = undefined;
-        if (feed.active) request(feed, page, 'network-only', { reason: 'page', cause: { name: feed.artifact.name, param: page.param } });
-      }
-      failed[0]!.more = wanted;
     } else {
       if (!feed.shown?.hasMore) return Promise.resolve();
       feed.error = NO_ERROR;
       feed.wanted = wanted;
+    }
+    settleOutside(feed);
+    site.update();
+    return wanted.promise;
+  };
+
+  /** Asks the pages that failed again, the first of them settling `wanted`; false when none failed. */
+  const askFailed = (feed: Feed, wanted: Deferred, why: (page: Page) => Why): boolean => {
+    const failed = feed.pages.filter((page) => page.failed);
+    if (!failed.length) return false;
+    feed.error = NO_ERROR;
+    for (const page of failed) {
+      page.failed = undefined;
+      if (feed.active) request(feed, page, 'network-only', why(page));
+    }
+    failed[0]!.more = wanted;
+    return true;
+  };
+
+  /**
+   * `feed.retry()`: does again what failed (`feed.error.during`), and nothing when nothing
+   * did. A page `loadMore()` asked for is asked again as `loadMore()` asks; a refresh
+   * (`refetch(feed)`, `pollInterval`) runs again from page one, once: under a poll it is no
+   * second timer, the poll's ticks go on as before; a page the feed or the cache asked again
+   * (`consistency`, `mutation`, `cache`, `stale`) is asked again. Never rejects: a failure
+   * shows in `feed.error` again.
+   */
+  const retry = (site: Site): Promise<void> => {
+    const feed = site.feed;
+    const during = feed?.error?.during;
+    if (!feed || !during) return Promise.resolve();
+    if (during === 'page') return loadMore(site);
+    const again: Why = { reason: 'refetch', cause: { name: 'retry' } };
+    if (during === 'refetch' || during === 'poll') {
+      const done = because(again, () => refetchPages(site, 'network-only'));
+      site.update();
+      return done.catch(() => {});
+    }
+    const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
+    if (pending) return pending.promise;
+    const wanted = deferred();
+    if (!askFailed(feed, wanted, () => again)) {
+      // The page that failed was never on screen and was dropped: the feed ends before it.
+      feed.error = NO_ERROR;
+      wanted.resolve();
     }
     settleOutside(feed);
     site.update();
@@ -1524,7 +1573,7 @@ export function createPages(host: PagesHost) {
     // A skipped feed sent nothing, and has nothing to refresh.
     if (!feed || feed.skipped) return Promise.resolve();
     if (feed.lost) {
-      feed.error = feed.lost;
+      feed.error = feedError(feed.artifact, feed.query, feed.lost, 'refetch');
       site.update();
       return Promise.reject(feed.lost);
     }
@@ -1655,6 +1704,7 @@ export function createPages(host: PagesHost) {
           if (created.mounted) setVersion((version) => version + 1);
         },
         loadMore: () => loadMore(created),
+        retry: () => retry(created),
         last: undefined,
         previous: undefined,
       };
@@ -1822,7 +1872,7 @@ export function createPages(host: PagesHost) {
   };
 
   /** The `Pages` object for a list: the one handed out last when nothing changed. */
-  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: CombinedError | undefined, previous: boolean, partial: boolean, checking = false): Pages<unknown> => {
+  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: FeedError | undefined, previous: boolean, partial: boolean, checking = false): Pages<unknown> => {
     const last = site.last;
     // Data of earlier arguments: the development check does not check the arguments of reads on it.
     for (const value of shown.values) markStale(value, previous);
@@ -1831,7 +1881,7 @@ export function createPages(host: PagesHost) {
       handed.get(last)?.stale === stale) {
       return last;
     }
-    const pages: Pages<unknown> = { pages: shown.values, hasMore: !previous && shown.hasMore, loading, error, loadMore: site.loadMore };
+    const pages: Pages<unknown> = { pages: shown.values, hasMore: !previous && shown.hasMore, loading, error, loadMore: site.loadMore, retry: site.retry };
     const feed = site.feed ?? site.draft;
     // Page one handed over by the parent: its errors as the parent's query has them.
     const errors = partial && feed

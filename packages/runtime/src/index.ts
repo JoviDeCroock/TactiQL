@@ -1,5 +1,6 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
+import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';
 
 /**
@@ -313,10 +314,16 @@ export interface Pages<T> {
   readonly hasMore: boolean;
   /** Whether a later page is being loaded. */
   readonly loading: boolean;
-  /** Why the last `loadMore()` failed; calling `loadMore()` again retries. */
-  readonly error: CombinedError | undefined;
+  /**
+   * What failed last: the request's error, and `during`, what the feed was doing (`page` for
+   * `loadMore()`, `refetch`, `poll`, or the reason a page was asked again, as the request log
+   * names it). Cleared when what failed is asked again.
+   */
+  readonly error: FeedError | undefined;
   /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
   loadMore(): Promise<void>;
+  /** Does again what failed (`error.during`); nothing when nothing failed. Never rejects: a failure shows in `error` again. */
+  retry(): Promise<void>;
 }
 
 /**

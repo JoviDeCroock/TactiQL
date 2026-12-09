@@ -6,7 +6,8 @@
 export { connect, defineQuery } from './client.ts';
 export { verifyArguments } from './guard.ts';
 export { temporaryId } from './index.ts';
-export { QueryError } from './errors.ts';
+export { FeedError, QueryError } from './errors.ts';
+export type { FeedFailure } from './errors.ts';
 export { Hydrate } from './hydrate.ts';
 export { QueryBoundary, Provider } from './boundary-client.ts';
 

@@ -10,7 +10,8 @@ export { Provider } from '@urql/preact';
 export { verifyArguments } from './guard.ts';
 export { connect, defineQuery } from './client.ts';
 export { temporaryId } from './index.ts';
-export { QueryError } from './errors.ts';
+export { FeedError, QueryError } from './errors.ts';
+export type { FeedFailure } from './errors.ts';
 export type {
   AcceptOptions,
   Api,

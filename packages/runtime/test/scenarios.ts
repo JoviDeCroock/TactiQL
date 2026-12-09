@@ -1455,7 +1455,131 @@ export function scenarios(view: View, bindings: Bindings): void {
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
       }
     });
+
+    // `feed.error.during` names the poll; `feed.retry()` refreshes once now, and the poll's
+    // own ticks go on at their pace (no second timer).
+    it(`${cacheName}: a failed poll says so in feed.error.during, and feed.retry() refreshes once now without a second timer`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      view.render(app(client, h(Polled, { interval: 120 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      let failing = true;
+      server.failIf = (variables) => failing && variables.offset === 0;
+      const log = requestLog(client);
+      await until(() => expect(view.text()).toBe('t1,t2 !'), 400);
+      expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'poll' });
+      // The failed request, as the log names it: the poll's.
+      expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]);
+      failing = false;
+      server.revise('!');
+      log.clear();
+      const asked = Date.now();
+      await seen.feed!.retry();
+      // In before the next tick: the retry asked, as a retry.
+      expect(Date.now() - asked).toBeLessThan(100);
+      await until(() => expect(view.text()).toBe('t1!,t2!'));
+      expect(seen.feed!.error).toBeUndefined();
+      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'retry']]);
+      // One poll tick per interval from here, as before the retry.
+      await sleep(300);
+      const polls = log.filter((entry) => entry.cause?.name === 'poll' && entry.outcome === 'network').length;
+      expect(polls).toBeGreaterThanOrEqual(1);
+      expect(polls).toBeLessThanOrEqual(3);
+      log.stop();
+      // Nothing failed: retry() does nothing.
+      const requests = server.requests.length;
+      await seen.feed!.retry();
+      await sleep(20);
+      expect(server.requests.length - requests).toBeLessThanOrEqual(1);
+      view.unmount();
+    });
+
+    // A poll runs and `loadMore()` is called: the poll's page fails. The error names the
+    // poll (the request that failed); `loadMore()` resolves with the list as it was; and
+    // `retry()` does the refresh again, not the `loadMore()`.
+    it(`${cacheName}: a poll that fails while loadMore() waits on it: feed.error names the poll, and retry() refreshes`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      view.render(app(client, h(Polled, { interval: 60 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      let failing = true;
+      server.delay = (_number, variables) => (variables.offset === 0 ? 40 : 5);
+      server.failIf = (variables) => failing && variables.offset === 0;
+      const before = server.requests.length;
+      // The poll's request is on its way.
+      await until(() => expect(server.requests.length).toBeGreaterThan(before), 400);
+      const log = requestLog(client);
+      expect(await seen.feed!.loadMore().then(() => 'resolved')).toBe('resolved');
+      await until(() => expect(view.text()).toBe('t1,t2 !'));
+      expect(seen.feed!.error?.during).toBe('poll');
+      expect(view.text()).toBe('t1,t2 !');
+      failing = false;
+      server.delay = () => 5;
+      log.clear();
+      await seen.feed!.retry();
+      // The refresh again, from page one, of the pages the feed has: page two too when its
+      // request went out before the poll failed (Preact sends it at once), never as a `page`.
+      await until(() => expect(view.text(), log.lines().join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
+      expect(seen.feed!.error).toBeUndefined();
+      const retried = log.filter((entry) => entry.cause?.name === 'retry');
+      expect(retried.map((entry) => entry.variables.offset)).toEqual([0]);
+      expect(log.filter((entry) => entry.reason === 'page')).toEqual([]);
+      log.stop();
+      view.unmount();
+    });
   }
+
+  // `feed.error.during` and `feed.retry()` for a page `loadMore()` asked for, and for a page the cache asked again.
+  it('a failed loadMore() says so in feed.error.during, and feed.retry() asks for that page again', async () => {
+    const server = createServer();
+    const client = start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    const log = requestLog(client);
+    server.fail = 1;
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 + !'));
+    expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'page' });
+    expect(seen.feed!.error?.message).toContain('The server is down');
+    expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => entry.reason)).toEqual(['page']);
+    log.clear();
+    await seen.feed!.retry();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    expect(seen.feed!.error).toBeUndefined();
+    expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.variables.after])).toEqual([['page', 't2']]);
+    log.stop();
+    view.unmount();
+  });
+
+  it('a later page the cache asked again after a mutation fails: feed.error.during names why it was asked, and retry() asks it again', async () => {
+    const server = createServer();
+    let remove!: (id: string) => Promise<unknown>;
+    function Remover() {
+      const mutation = startMutation();
+      remove = (id) => mutation(removeMutation, 'removeTodo', { id });
+      return null;
+    }
+    const client = start(server, [h(List, { key: 'list' }), h(Remover, { key: 'remover' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.delay = (_number, variables) => (variables.offset === 0 ? 5 : 30);
+    server.failIf = (variables) => variables.offset === 2;
+    const log = requestLog(client);
+    await remove('t1');
+    await until(() => expect(seen.feed!.error?.message).toContain('The server is down'));
+    // The reason the failed request was asked for, as the log has it.
+    const failed = log.filter((entry) => entry.outcome === 'failed');
+    expect(failed.map((entry) => entry.variables.offset)).toEqual([2]);
+    expect(seen.feed!.error?.during).toBe(failed[0]!.reason);
+    expect(['mutation', 'consistency', 'cache']).toContain(seen.feed!.error?.during);
+    server.failIf = () => false;
+    log.clear();
+    await seen.feed!.retry();
+    await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
+    expect(seen.feed!.error).toBeUndefined();
+    expect(log.filter((entry) => entry.cause?.name === 'retry' && entry.outcome === 'network').map((entry) => entry.variables.offset)).toEqual([2]);
+    log.stop();
+  });
 
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
