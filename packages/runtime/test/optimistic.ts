@@ -593,13 +593,17 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     const done = toggle('t1', true);
+    // Handled from the start: a failing step below reports itself, not this rejection.
+    const settled = done.then(() => undefined, (reason: CombinedError) => reason);
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
-    // Data that arrives meanwhile is patched too, and refetch knows the patched root.
+    // Data that arrives meanwhile is patched too, and refetch knows the patched root: the
+    // screen renders the refetch's answer (Preact after paint), patched.
+    const before = seen.query;
     await refetch(seen.query);
-    await sleep(50);
+    await until(() => expect(seen.query).not.toBe(before));
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     failure.release();
-    const error = await done.then(() => undefined, (reason: CombinedError) => reason);
+    const error = await settled;
     expect(error?.name).toBe('CombinedError');
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     await until(() => expect(plain(client)).toBe(true));
