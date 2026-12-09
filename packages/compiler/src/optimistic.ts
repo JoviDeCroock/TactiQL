@@ -696,7 +696,12 @@ export function nullableShapes(
     for (const set of sets) visit(set, new Set());
     return fields;
   };
-  /** `abstract`: an object of an interface or union is 0 (an edge's node, whose shapes are by type), not a shape that cannot be. */
+  /**
+   * What `nodes` select on an object of `type`. An object of an interface or union is a shape per
+   * member, by `|` and its typename (`{ '|User': { ... }, '|Team': { ... } }`): a new object is
+   * complete or not by what the query selects on its own member. `abstract`: an edge's node of an
+   * interface or union is 0, its shapes are by type (`edges.node|AgentReply`).
+   */
   const shapeOf = (type: GraphQLObjectType, nodes: readonly FieldNode[], abstract = false): NullableShape | undefined => {
     const shape: Record<string, 0 | NullableShape> = {};
     for (const [key, fields] of collect(type, nodes.map((node) => node.selectionSet))) {
@@ -704,8 +709,17 @@ export function nullableShapes(
       const named = definition && getNamedType(definition.type);
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
       else if (!isObjectType(named) && abstract) shape[key] = 0;
-      else if (!isObjectType(named)) return undefined;
-      else {
+      else if (!isObjectType(named)) {
+        const members: Record<string, NullableShape> = {};
+        for (const possible of schema.possibleTypes(named.name)) {
+          const object = schema.schema.getType(possible);
+          const member = isObjectType(object) ? shapeOf(object, fields) : undefined;
+          if (!member) return undefined;
+          members[`|${possible}`] = member;
+        }
+        if (!Object.keys(members).length) return undefined;
+        shape[key] = members;
+      } else {
         const nested = shapeOf(named, fields);
         if (!nested) return undefined;
         shape[key] = nested;
@@ -727,12 +741,14 @@ export function nullableShapes(
       const items = (list && key === 'nodes') || (!list && key === 'node' && /(^|\.)edges$/.test(path));
       if (!isObjectType(named)) {
         // A list of an interface or union insert can add to: what its items select per type they
-        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those paths.
-        if ((list && (keyed || !path)) || items) {
+        // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those
+        // paths; an object of one under an item, the lists below it (`todos.related|User.todos`).
+        if ((list && (keyed || !path)) || items || (!list && keyed && path)) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;
-            const shape = shapeOf(object, fields);
+            // A single object's shape is in its item's (by member): only the lists below it here.
+            const shape = list || items ? shapeOf(object, fields) : undefined;
             if (shape) shapes[`${at}|${possible}`] = shape;
             walk(object, fields.map((field) => field.selectionSet), `${at}|${possible}`);
           }
