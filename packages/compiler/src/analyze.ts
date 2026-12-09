@@ -21,6 +21,7 @@ import {
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
+import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
@@ -20448,7 +20449,7 @@ export class ModuleAnalysis {
    * out), a props parameter used only for its properties is read as `props.$nogql`. Anything
    * else would lose the prop or hand it on to what does not expect it: why, then.
    */
-  keyParameter(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string } {
+  keyParameter(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause } {
     const known = this.keyParameters.get(fragment);
     if (known) return known;
     const result = this.keyParameterUncached(fragment);
@@ -20456,7 +20457,7 @@ export class ModuleAnalysis {
     return result;
   }
 
-  private keyParameters = new Map<FragmentIR, { read: string; edits: Edit[] } | { reason: string }>();
+  private keyParameters = new Map<FragmentIR, { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause }>();
 
   /**
    * Why the reads of a fragment's fields under `keys` (those whose arguments come from the
@@ -20465,7 +20466,7 @@ export class ModuleAnalysis {
    * root's data would look that up too, and `insert.into` and a feed's source take the key
    * the compiler writes, not the one a site passes.
    */
-  keyReadsProblem(fragment: FragmentIR, keys: ReadonlySet<string>): string | undefined {
+  keyReadsProblem(fragment: FragmentIR, keys: ReadonlySet<string>): KeyRefusal | undefined {
     const fn = this.fragmentFns.get(fragment);
     if (!fn || !keys.size) return undefined;
     const name = this.functionName(fn) ?? fragment.name;
@@ -20475,17 +20476,17 @@ export class ModuleAnalysis {
       const text = `"${this.text(read.call)}"`;
       const start = read.access.getStart(this.sourceFile);
       if (start < fn.getStart(this.sourceFile) || read.access.end > fn.end) {
-        return `${text} is read outside ${name}, where the keys a site passes ${name} do not reach`;
+        return { cause: 'helper', why: `${text} is read outside ${name}, where the keys a site passes ${name} do not reach` };
       }
       for (let node = read.access.parent; node && node !== fn; node = node.parent) {
         if (node.kind !== this.kind.CallExpression) continue;
         const operation = this.operationsByCall.get(keyOf(node));
         if (operation && this.operationMeta.get(operation)?.pages) {
-          return `${text} in ${name} is the page of a feed of ${name}'s data, whose first page is read by the key the compiler writes`;
+          return { cause: 'feed', why: `${text} in ${name} is the page of a feed of ${name}'s data, whose first page is read by the key the compiler writes` };
         }
       }
-      if (into.has(keyOf(read.access))) return `${name} names ${text} in insert.into, which finds its list by the key the compiler writes`;
-      if (read.roots.size > 1) return `${text} in ${name} reads data that is not only ${name}'s, which keys of its site would rename too`;
+      if (into.has(keyOf(read.access))) return { cause: 'insert', why: `${name} names ${text} in insert.into, which finds its list by the key the compiler writes` };
+      if (read.roots.size > 1) return { cause: 'shared', why: `${text} in ${name} reads data that is not only ${name}'s, which keys of its site would rename too` };
     }
     return undefined;
   }
@@ -20495,14 +20496,15 @@ export class ModuleAnalysis {
     return this.fragmentFns.get(fragment);
   }
 
-  private keyParameterUncached(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string } {
+  private keyParameterUncached(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause } {
     const k = this.kind;
     const fn = this.fragmentFns.get(fragment);
     const name = fn ? this.functionName(fn) ?? 'the component' : fragment.name;
     const slot = fn && this.entryOf(fn)?.slots.find((candidate) => candidate.fragment === fragment.name);
-    if (!fn || !slot || slot.index !== 0 || !fn.body) return { reason: `${name} does not take the data as a prop of its props object` };
+    // The data itself as the parameter (`function Row({ text }: Todo)`) has no props object to hold the keys.
+    if (!fn || !slot || slot.index !== 0 || !slot.path.length || !fn.body) return { reason: `${name} does not take the data as a prop of its props object`, cause: 'whole' };
     const parameter = fn.parameters[0]!;
-    if (parameter.dotDotDotToken) return { reason: `${name} takes its props as a rest parameter, which has no place for the keys` };
+    if (parameter.dotDotDotToken) return { reason: `${name} takes its props as a rest parameter, which has no place for the keys`, cause: 'whole' };
     const pattern = parameter.name;
     if (pattern.kind === k.ObjectBindingPattern) {
       const binding = this.binding(KEYS_BINDING);
@@ -20517,9 +20519,9 @@ export class ModuleAnalysis {
           : { start: pattern.getStart(this.sourceFile) + 1, end: pattern.getStart(this.sourceFile) + 1, text: ` ${text} ` };
       return { read: binding, edits: [edit] };
     }
-    if (pattern.kind !== k.Identifier) return { reason: `${name} takes its props apart as a list` };
+    if (pattern.kind !== k.Identifier) return { reason: `${name} takes its props apart as a list`, cause: 'whole' };
     const symbol = this.symbolAt(pattern);
-    if (!symbol) return { reason: `the compiler cannot follow the props of ${name}` };
+    if (!symbol) return { reason: `the compiler cannot follow the props of ${name}`, cause: 'whole' };
     for (const handle of this.checker.getReferencesToSymbolInFile(this.file, symbol)) {
       const reference = handle.resolve();
       if (!reference || same(reference, pattern)) continue;
@@ -20527,7 +20529,7 @@ export class ModuleAnalysis {
       const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
         same((parent as Ast.PropertyAccessExpression).expression, reference) && !(this.isAssignment(parent.parent!) && same(parent.parent.left, parent));
       if (!read) {
-        return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead` };
+        return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead`, cause: 'whole' };
       }
     }
     return { read: `${(pattern as Ast.Identifier).text}.${KEYS_PROP}`, edits: [] };

@@ -38,7 +38,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
-import { codes } from './diagnostics.ts';
+import { codes, helpFor } from './diagnostics.ts';
 import {
   atomicText,
   computedKey,
@@ -103,9 +103,11 @@ export interface LinkHost {
    * response keys (a rest parameter, a props object passed on whole); undefined when it can.
    * Without this, no site gets keys of its own.
    */
-  keyParameter?(fragment: FragmentIR, keys: ReadonlySet<string>): string | undefined;
+  keyParameter?(fragment: FragmentIR, keys: ReadonlySet<string>): KeyRefusal | undefined;
   /** The source text of a range of a module, for help that shows code. */
   textOf?(file: string, start: number, end: number): string;
+  /** The function a fragment is the data of (`Chip` for `Keys_Chip_user`), for messages. */
+  functionOf?(fragment: FragmentIR): string | undefined;
 }
 
 /**
@@ -122,17 +124,36 @@ export interface LinkHost {
  *
  * Decided per module, from what each root (operation or fragment) passes in its own
  * terms, so the constant is the same in every operation the root is part of. The alias
- * is a hash of the key, the root and the arguments in the root's terms: equal values
- * share it. A site is keyed only when compiled code can pass the prop and the child can
- * take it (`refused` says why not); otherwise the collision stays an error.
+ * is a hash of the key and the arguments in the root's terms (and of a fragment root's
+ * name when they hold its variables): equal values share it, also across the operations
+ * of one element (a feed's page one and its later pages). A site is keyed only when
+ * compiled code can pass the prop and the child can take it (`refused` says why not);
+ * otherwise the collision stays an error.
  */
+/**
+ * Why a site cannot read under keys of its own, by cause: each cause has its recipes in the
+ * registry's NOGQL2005 (see `helpFor`). `call`: rendered by a call, not by name in JSX;
+ * `whole`: the component hands its props on as a whole, or does not take them as one
+ * destructured or read object (a rest parameter); `helper`: the read is in a function the value
+ * is passed to; `feed`: the field is a feed's page; `insert`: the field is named in
+ * `insert.into`; `shared`: the read is of data not only the component's; `readers`: two
+ * components read one query's data; `element`: one element passes data whose fields
+ * would need two keys.
+ */
+export type KeyRefusalCause = 'call' | 'whole' | 'helper' | 'feed' | 'insert' | 'shared' | 'readers' | 'element';
+
+export interface KeyRefusal {
+  cause: KeyRefusalCause;
+  why: string;
+}
+
 export interface KeyPlan {
   /** Spreads linked under keys of their own: each key their fields have, and the alias it becomes. */
   readonly keyed: ReadonlyMap<SpreadNode, ReadonlyMap<string, string>>;
   /** The constant each JSX element passes as `$nogql`, by its offset (see `SpreadNode.elements`). */
   readonly elements: ReadonlyMap<number, ReadonlyMap<string, string>>;
   /** Spreads that would need keys of their own and cannot have them: why. */
-  readonly refused: ReadonlyMap<SpreadNode, string>;
+  readonly refused: ReadonlyMap<SpreadNode, KeyRefusal>;
   /** For each keyed spread, the site whose value it would have collided with, for notes. */
   readonly against: ReadonlyMap<SpreadNode, { start: number; field: string }>;
 }
@@ -517,14 +538,15 @@ function sameArgument(arg: FragmentArgument, use: FragmentArgument['use'], type:
 function lookup(spread: SpreadNode, arg: FragmentArgument): PassedValue | undefined {
   const { passed } = spread;
   const { slot } = arg;
-  const unknown = (reason: 'spread' | 'opaque'): PassedValue =>
+  const unknown = (reason: 'whole' | 'opaque'): PassedValue =>
     ({ kind: 'unknown', reason, text: '', start: spread.start, end: spread.end });
   if (passed.restFrom !== undefined && slot.index >= passed.restFrom) return unknown('opaque');
   const [first] = slot.path;
   if (first !== undefined && passed.literal.has(slot.index)) {
     const property = passed.values.get(passedValueKey(slot.index, first));
     if (property) return follow(spread, arg, 1, property);
-    return passed.open.has(slot.index) ? unknown('spread') : fromLevel(spread, arg, 1, undefined);
+    // Not passed by name: only a spread attribute could hold it.
+    return passed.open.has(slot.index) ? unknown('whole') : fromLevel(spread, arg, 1, undefined);
   }
   const whole = passed.values.get(passedValueKey(slot.index));
   // JSX props as a whole are an object the compiler never sees as one value.
@@ -945,6 +967,11 @@ export class Linker {
     return out;
   }
 
+  /** The function a fragment is the data of (`Chip`), for messages; the fragment's name without one. */
+  nameOf(fragment: FragmentIR): string {
+    return this.host.functionOf?.(fragment) ?? fragment.name;
+  }
+
   /** The keys of a module's JSX sites (see `KeyPlan`); none without the host's help. */
   plan(file: string): KeyPlan {
     const known = this.plans.get(file);
@@ -964,10 +991,10 @@ export class Linker {
   private makePlan(file: string): KeyPlan {
     const roots = this.host.rootsOf!(file);
     const keyed = new Map<SpreadNode, ReadonlyMap<string, string>>();
-    const refused = new Map<SpreadNode, string>();
+    const refused = new Map<SpreadNode, KeyRefusal>();
     const against = new Map<SpreadNode, { start: number; field: string }>();
     /** Each spread's renames, and what keeps it from taking them (asked only when needed). */
-    const sites = new Map<SpreadNode, { renames: Map<string, string>; refusal: () => string | undefined }>();
+    const sites = new Map<SpreadNode, { renames: Map<string, string>; refusal: () => KeyRefusal | undefined }>();
     for (const root of roots) this.planRoot(root, sites, keyed, refused, against);
 
     // One element passes one constant, which every spread it makes is linked with: all
@@ -984,15 +1011,15 @@ export class Linker {
         }
       });
     }
-    const union = (spreads: readonly SpreadNode[]): Map<string, string> | string => {
+    const union = (spreads: readonly SpreadNode[]): Map<string, string> | KeyRefusal => {
       const out = new Map<string, string>();
       for (const spread of spreads) {
         const site = sites.get(spread);
-        if (!site) return 'the element hands data to a part of the component the compiler cannot give keys of its own';
+        if (!site) return { cause: 'element', why: 'the element hands data to a part of the component the compiler cannot give keys of its own' };
         const refusal = site.refusal();
         if (refusal) return refusal;
         for (const [key, alias] of site.renames) {
-          if (out.has(key) && out.get(key) !== alias) return `the element reads ${key.replace(/_[0-9a-f]{8}$/, '')} on two objects with different arguments`;
+          if (out.has(key) && out.get(key) !== alias) return { cause: 'element', why: `the element reads ${key.replace(/_[0-9a-f]{8}$/, '')} on two objects with different arguments` };
           out.set(key, alias);
         }
       }
@@ -1004,7 +1031,7 @@ export class Linker {
         if (!spreads.some((spread) => keyed.has(spread))) continue;
         const renames = union(spreads);
         for (const spread of spreads) {
-          if (typeof renames === 'string') {
+          if (!(renames instanceof Map)) {
             if (keyed.delete(spread)) changed = true;
             if (!refused.has(spread)) refused.set(spread, renames);
           } else if (!keyed.has(spread)) {
@@ -1018,7 +1045,7 @@ export class Linker {
     for (const [element, spreads] of byElement) {
       if (!spreads.every((spread) => keyed.has(spread))) continue;
       const renames = union(spreads);
-      if (typeof renames !== 'string' && renames.size) elements.set(element, renames);
+      if (renames instanceof Map && renames.size) elements.set(element, renames);
     }
     // A keyed spread whose element passes nothing (it reads nothing under a key of its own) is linked as it is.
     for (const spread of [...keyed.keys()]) if (!keyed.get(spread)!.size) keyed.delete(spread);
@@ -1032,9 +1059,9 @@ export class Linker {
    */
   private planRoot(
     root: RootIR,
-    sites: Map<SpreadNode, { renames: Map<string, string>; refusal: () => string | undefined }>,
+    sites: Map<SpreadNode, { renames: Map<string, string>; refusal: () => KeyRefusal | undefined }>,
     keyed: Map<SpreadNode, ReadonlyMap<string, string>>,
-    refused: Map<SpreadNode, string>,
+    refused: Map<SpreadNode, KeyRefusal>,
     against: Map<SpreadNode, { start: number; field: string }>,
   ): void {
     const held = new Map<string, { text: string; start: number; field: string }>();
@@ -1056,26 +1083,29 @@ export class Linker {
       const child = this.host.fragmentOf(spread);
       if (!child || child.consumer || spread.merge) continue;
       const entries: { at: string; key: string; name: string; text: string }[] = [];
-      const problems: (() => string | undefined)[] = [];
+      const problems: (() => KeyRefusal | undefined)[] = [];
       this.entriesOf(child, this.termsOf(spread, child, root), path, entries, problems, [child.name]);
       if (!entries.length && !spread.elements?.length) continue;
       const renames = new Map<string, string>();
       for (const entry of entries) {
-        const alias = `${entry.name}_${hash(`${entry.key}|${root.name}|${entry.text}`).slice(0, 8)}`;
+        // A fragment's values are its own variables, which mean another thing in another fragment;
+        // an operation is never part of another, so a feed's page one and later pages agree.
+        const scope = root.kind === 'fragment' && entry.text.includes('$') ? `|${root.name}` : '';
+        const alias = `${entry.name}_${hash(`${entry.key}${scope}|${entry.text}`).slice(0, 8)}`;
         const known = renames.get(entry.key);
         if (known !== undefined && known !== alias) {
-          problems.push(() => `it reads ${entry.name} with two different sets of arguments under one key`);
+          problems.push(() => ({ cause: 'element', why: `it reads ${entry.name} with two different sets of arguments under one key` }));
           continue;
         }
         renames.set(entry.key, alias);
       }
-      let refusal: string | undefined | null = null;
+      let refusal: KeyRefusal | undefined | null = null;
       const site = {
         renames,
         refusal: () => {
           if (refusal !== null) return refusal;
           refusal = undefined;
-          if (!spread.elements?.length) refusal = `${child.name} is not rendered by name in JSX here, so the compiler cannot pass it keys of its own`;
+          if (!spread.elements?.length) refusal = { cause: 'call', why: `${this.nameOf(child)} is not rendered by name in JSX here, so the compiler cannot pass it keys of its own` };
           refusal ??= this.host.keyParameter!(child, this.dependentKeys(child));
           for (const problem of problems) refusal ??= problem();
           return refusal;
@@ -1110,7 +1140,7 @@ export class Linker {
     env: Env,
     path: readonly string[],
     out: { at: string; key: string; name: string; text: string }[],
-    problems: (() => string | undefined)[],
+    problems: (() => KeyRefusal | undefined)[],
     stack: readonly string[],
   ): void {
     const walk = (set: SelectionSet, at: readonly string[]) => {
@@ -1125,7 +1155,7 @@ export class Linker {
         const child = this.host.fragmentOf(spread);
         if (!child || stack.includes(child.name) || !this.forwards(spread, child, fragment)) continue;
         if (!spread.elements?.length) {
-          problems.push(() => `${fragment.name} passes the value on to ${child.name} in a call, not a JSX element, so the compiler cannot pass the keys on`);
+          problems.push(() => ({ cause: 'helper', why: `${this.nameOf(fragment)} passes the value on to ${this.nameOf(child)} in a call, not a JSX element, so the compiler cannot pass the keys on` }));
         } else {
           problems.push(() => this.host.keyParameter!(child, this.dependentKeys(child)));
         }
@@ -1160,6 +1190,12 @@ class OperationLink {
   /** Each spread of the native document, with the spread it was made from and its fragment. */
   private readonly nativeOrigins = new Map<SpreadNode, { spread: SpreadNode; child: FragmentIR }>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
+  /** Arguments a spread passes a value for that is not known as the query starts (reported as NOGQL1012). */
+  private readonly unknownBound = new Map<SpreadNode, Set<string>>();
+  /** Those arguments, by the env of the specialization they are missing from. */
+  private readonly unknownEnvs = new WeakMap<Env, ReadonlySet<string>>();
+  /** Fields read without an argument whose value was not known: a conflict of theirs is that NOGQL1012, not another code. */
+  private readonly unknownFields = new WeakSet<FieldNode>();
   /** Each fragment's argument values; null when two spreads pass different ones. */
   private readonly envs = new Map<string, { signature: string; env: Env } | null>();
   /** Fragments merged into a set at some spread, and those printed at another. */
@@ -1880,6 +1916,9 @@ class OperationLink {
       out.set(arg.name, arg.use === 'value'
         ? this.valueBinding(arg, passed, rootArgs, spread, child, root)
         : this.guardBinding(arg, passed, rootArgs, root));
+      if (arg.use === 'value' && passed?.kind === 'unknown' && out.get(arg.name) === undefined) {
+        this.unknownBound.set(spread, (this.unknownBound.get(spread) ?? new Set()).add(arg.name));
+      }
     }
     return out;
   }
@@ -2181,6 +2220,9 @@ class OperationLink {
             `and nothing else, not with this component's props or state. Make "${prop}" part of the argument ((query, { ..., ${prop} }) => ...), read the ` +
             `field with it in the definition, and pass it where the definition runs: startQuery(${passed.definition}, { ..., ${prop}: ${passed.text} }).`,
           spread: `${what}, but a spread attribute after it may override it. Pass "${prop}" after the spread.`,
+          whole: `${what}, but it is not passed by name here: only the spread attribute could hold it, and the compiler does not see ` +
+            `into a props object handed on as a whole. Destructure the props this component uses and pass "${prop}" by name ` +
+            `(<${this.host.functionOf?.(child) ?? 'Child'} ${prop}={${prop}} />).`,
           computed: `${what}, but the computed key in "${passed.text}" after it may override it. Use a plain property name, or pass "${prop}" after it.`,
           opaque: `${what}, but the compiler cannot see what is passed as "${prop}" here. Call it directly with "${prop}" as a literal or a prop.`,
           default: `${what}, but nothing is passed for it here and the default that applies (${passed.text}) is not a literal. Pass "${prop}", or use a literal default.`,
@@ -2220,7 +2262,7 @@ class OperationLink {
 
   /** Spreads of one fragment in one selection set must agree on its value arguments. */
   private checkConflict(
-    seen: Map<string, { values: string; spread: SpreadNode; env: Env }>,
+    seen: Map<string, { values: string; spread: SpreadNode; env: Env; root: RootIR }>,
     spread: SpreadNode,
     child: FragmentIR,
     env: Env,
@@ -2230,14 +2272,16 @@ class OperationLink {
     const values = valueArgs.map((arg) => `${propOf(arg)}: ${printed(env.get(arg.name)) || '(not passed)'}`).join(', ');
     const first = seen.get(child.name);
     if (!first) {
-      seen.set(child.name, { values, spread, env });
+      seen.set(child.name, { values, spread, env, root });
       return;
     }
     if (first.values === values) return;
+    // A value that is not known is reported as such (NOGQL1012): not a conflict too.
+    if (this.unknownBound.get(first.spread)?.size || this.unknownBound.get(spread)?.size) return;
     // The help names only the props that differ, as the source passes them.
     const differing = valueArgs.filter((arg) => printed(first.env.get(arg.name)) !== printed(env.get(arg.name)));
     const props = [...new Set(differing.map(propOf))].map((prop) => `"${prop}"`).join(', ');
-    const [here, there] = [this.host.position(root.file, first.spread.start), this.host.position(root.file, spread.start)];
+    const [here, there] = [this.host.position(first.root.file, first.spread.start), this.host.position(root.file, spread.start)];
     const width = Math.max(here.length, there.length);
     const passedAt = (position: string, bound: Env) =>
       `  ${position.padEnd(width)}  ` + differing.map((arg) => `${propOf(arg)}: ${this.sourceOf(bound.get(arg.name))}`).join(', ');
@@ -2248,30 +2292,60 @@ class OperationLink {
     });
     const recipe = read
       ? this.liftRecipe(read.name, [
-        { position: here, data: this.dataText(root, first.spread), args: substituteArguments(read.args, first.env) },
+        { position: here, data: this.dataText(first.root, first.spread), args: substituteArguments(read.args, first.env) },
         { position: there, data: this.dataText(root, spread), args: substituteArguments(read.args, env) },
       ])
       : [];
+    const name = this.linker.nameOf(child);
+    const refusal = this.refusalOf(root, spread, first.root);
     const help = [
       ...recipe,
-      `${recipe.length ? 'Or pass' : 'Pass'} ${child.name} the same ${props} in both places:`,
+      `${recipe.length ? 'Or pass' : 'Pass'} ${name} the same ${props} in both places:`,
       passedAt(here, first.env),
       passedAt(there, env),
       read ? 'Or render one of them from a component that starts its own query.' : 'Or give one of them its own query: render it from a component that starts one.',
+      ...(refusal ? [helpFor(codes.argumentConflict, refusal.cause)] : []),
     ].join('\n');
     this.problem(codes.argumentConflict,
-      `${child.name} is spread into the same selection at ${this.host.position(root.file, first.spread.start)} with ${first.values}, ` +
+      `${name} is given the same object at ${this.host.position(first.root.file, first.spread.start)} with ${first.values}, ` +
       `and here with ${values}. Both would read the same fields with different arguments` +
-      this.refusalText(root, spread) + '. Pass the same values, or move one of them to its own query.',
+      this.refusalText(refusal) + '. Pass the same values, or move one of them to its own query.',
       { file: root.file, start: spread.start, end: spread.end },
-      [{ file: root.file, start: first.spread.start, end: first.spread.end, message: `first spread of ${child.name}, with ${first.values}` }],
+      [{ file: first.root.file, start: first.spread.start, end: first.spread.end, message: `first site of ${name}, with ${first.values}` }],
       help);
   }
 
-  /** Why a site that collides did not get response keys of its own (see `KeyPlan`), for messages. */
-  private refusalText(root: RootIR, spread: SpreadNode | undefined): string {
-    const why = spread && this.linker.plan(root.file).refused.get(spread);
-    return why ? `, and this site cannot read under keys of its own: ${why}` : '';
+  /** Whether a field's arguments use one of the env's arguments that was not known (see `unknownEnvs`). */
+  private readsUnknown(field: FieldNode, env: Env | undefined): boolean {
+    const missing = env && this.unknownEnvs.get(env);
+    if (!missing) return false;
+    const used = new Set<string>();
+    for (const arg of field.args) collectVariables(arg.value, used);
+    return [...used].some((name) => missing.has(name));
+  }
+
+  /** Why a site that collides did not get response keys of its own (see `KeyPlan`). */
+  private refusalOf(root: RootIR, spread: SpreadNode | undefined, other?: RootIR): KeyRefusal | undefined {
+    return (spread && this.linker.plan(root.file).refused.get(spread)) ?? this.apart(root, other);
+  }
+
+  /** That reason, as messages say it. */
+  private refusalText(refusal: KeyRefusal | undefined): string {
+    return refusal ? `, and this site cannot read under keys of its own: ${refusal.why}` : '';
+  }
+
+  /**
+   * Two readers of one query's data (a definition's, a hook's), each a part of a component of
+   * its own: keys of its own are planned between the sites of one root.
+   */
+  private apart(root: RootIR, other: RootIR | undefined): KeyRefusal | undefined {
+    if (!other || other === root || root.kind !== 'fragment' || other.kind !== 'fragment' || !root.consumer) return undefined;
+    const name = (fragment: FragmentIR) => this.linker.nameOf(fragment);
+    return {
+      cause: 'readers',
+      why: `${name(root)} and ${name(other)} each read ${root.consumer}'s data, which one query fetches for both, ` +
+        'and the compiler gives keys of their own only to the sites of one component',
+    };
   }
 
   /** The expression a site passes the data as (`viewer`), for help that shows code. */
@@ -2306,7 +2380,7 @@ class OperationLink {
     env: Env | undefined,
     stack: readonly string[],
     out = createSelectionSet(set.type),
-    seen = new Map<string, { values: string; spread: SpreadNode; env: Env }>(),
+    seen = new Map<string, { values: string; spread: SpreadNode; env: Env; root: RootIR }>(),
     merged = false,
     keys?: Keys,
   ): SelectionSet {
@@ -2319,11 +2393,13 @@ class OperationLink {
       const key = alias ?? original;
       const existing = out.fields.get(key);
       if (existing) {
+        if (args.length < field.args.length && this.readsUnknown(field, env)) this.unknownFields.add(existing);
         this.mergeField(existing, { ...field, key, args, include }, root);
         if (field.set && existing.set) this.inline(field.set, root, env, stack, existing.set, undefined, merged, keys);
         continue;
       }
       const node = { ...field, key, args, include, set: field.set && this.inline(field.set, root, env, stack, undefined, undefined, merged, keys) };
+      if (args.length < field.args.length && this.readsUnknown(field, env)) this.unknownFields.add(node);
       if (alias) node.note = keys!.note;
       if (merged) this.consumerFields.add(node);
       out.fields.set(key, node);
@@ -2357,6 +2433,18 @@ class OperationLink {
       }
       // Ambient values are the operation's own variables, whoever spreads the fragment.
       for (const [name, value] of this.ambientEnv(child)) childEnv.set(name, value);
+      const unknown = new Set([...this.unknownBound.get(spread) ?? [], ...(env && this.unknownEnvs.get(env)) ?? []]);
+      if (unknown.size) {
+        // Missing here, or passed on from an argument missing around it.
+        for (const arg of args) {
+          const bound = bindings.get(arg.name);
+          const used = new Set<string>();
+          if (bound) collectVariables(bound, used);
+          if ([...used].some((name) => unknown.has(name))) this.unknownBound.set(spread, (this.unknownBound.get(spread) ?? new Set()).add(arg.name));
+        }
+        const missing = this.unknownBound.get(spread);
+        if (missing?.size) this.unknownEnvs.set(childEnv, missing);
+      }
       const childKeys = this.keysOf(spread, child, root, keys);
       // A site with keys of its own reads under them: it cannot conflict with the other sites.
       if (!childKeys) this.checkConflict(seen, spread, child, childEnv, root);
@@ -2532,17 +2620,24 @@ class OperationLink {
       for (let j = i + 1; j < list.length; j++) {
         const [a, b] = [list[i]!, list[j]!];
         if (a.via === b.via || printedArgs(a) === printedArgs(b) || this.exclusive(a.parent, b.parent)) continue;
+        if (this.unknownFields.has(a.field) || this.unknownFields.has(b.field)) continue;
         // Spreads of one fragment side by side are reported by `checkConflict` (which leaves out those with keys of their own).
         if (origin(a.via) !== undefined && origin(a.via) === origin(b.via) && !this.keyedNodes.has(a.via!) && !this.keyedNodes.has(b.via!)) continue;
         const [first, second] = (a.via?.start ?? -1) <= (b.via?.start ?? -1) ? [a, b] : [b, a];
+        // The component a spread is of, as the source names it.
+        const label = (via: SpreadNode) => {
+          const original = this.originals.get(via);
+          const fragment = original && this.host.fragmentOf(original);
+          return fragment ? this.linker.nameOf(fragment) : origin(via) ?? via.name;
+        };
         const describe = (reached: ReachedField) =>
           reached.via
-            ? `through ${origin(reached.via) ?? reached.via.name} (${this.host.position(root.file, reached.via.start)})`
+            ? `through ${label(reached.via)} (${this.host.position(root.file, reached.via.start)})`
             : `by ${root.name} itself`;
         const field = `${first.field.name}${printedArgs(first)}`;
         const other = `${second.field.name}${printedArgs(second)}`;
         const read = (reached: ReachedField, text: string) =>
-          `  ${text} ${reached.via ? `through ${origin(reached.via) ?? reached.via.name}, at ${this.host.position(root.file, reached.via.start)}` : `in ${root.name} itself`}`;
+          `  ${text} ${reached.via ? `through ${label(reached.via)}, at ${this.host.position(root.file, reached.via.start)}` : `in ${root.name} itself`}`;
         const where = this.variablesOf([...first.field.args, ...second.field.args]);
         // Read in the components spread here (not deeper): they can be handed the value instead.
         const direct = [first, second].every((reached) => !reached.via || this.readsDirectly(reached));
@@ -2560,14 +2655,15 @@ class OperationLink {
           read(second, other),
           ...(where.length ? [`  where ${where.join(', ')}`] : []),
           direct ? 'Or move one of them to a component that starts its own query.' : 'Or give one of them its own query: render it from a component that starts one.',
-        ].join('\n');
-        const refusal = second.via ? this.refusalText(this.spreadRoots.get(second.via) ?? root, this.originals.get(second.via)) : '';
+        ];
+        const refusal = second.via ? this.refusalOf(this.spreadRoots.get(second.via) ?? root, this.originals.get(second.via)) : undefined;
+        if (refusal) help.push(helpFor(codes.argumentConflict, refusal.cause));
         this.problem(codes.argumentConflict,
           `The same object gets ${field} ${describe(first)} and ${other} ${describe(second)}: one field cannot be read with ` +
-          `two sets of arguments${refusal}. Pass the same values, or move one of them to its own query.`,
+          `two sets of arguments${this.refusalText(refusal)}. Pass the same values, or move one of them to its own query.`,
           second.via && { file: root.file, start: second.via.start, end: second.via.end },
           first.via && [{ file: root.file, start: first.via.start, end: first.via.end, message: `the other read: ${field}` }],
-          help);
+          help.join('\n'));
         return;
       }
     }

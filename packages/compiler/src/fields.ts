@@ -36,7 +36,7 @@ export const BECAUSE_NOTES: readonly { note: RegExp; kind: BecauseKind }[] = [
   { note: /^first page of (\w+)$/, kind: 'feed' },
   { note: /^how (\w+) finds its entity$/, kind: 'entity' },
   { note: /^in an optimistic value$/, kind: 'optimistic' },
-  { note: /^own key of the site at /, kind: 'siteKey' },
+  { note: /^own key of the site at (\S+?)(?=:? |$)/, kind: 'siteKey' },
 ];
 
 export interface IgnoredGuard {
@@ -64,7 +64,9 @@ export type FieldBecause =
   | ReadBecause
   | { kind: 'feed'; feed: string }
   | { kind: 'entity'; feed: string }
-  | { kind: Exclude<BecauseKind, 'read' | 'structural' | 'feed' | 'entity'> };
+  /** The site's own key: a JSX site reading another value of a fragment argument on the same object. */
+  | { kind: 'siteKey'; site: string }
+  | { kind: Exclude<BecauseKind, 'read' | 'structural' | 'feed' | 'entity' | 'siteKey'> };
 
 export interface FieldRow {
   /** Response keys from the operation's data to the field. */
@@ -210,6 +212,7 @@ export function becauseOfNote(note: string): FieldBecause {
     const match = pattern.exec(note);
     if (!match) continue;
     if (kind === 'feed' || kind === 'entity') return { kind, feed: match[1]! };
+    if (kind === 'siteKey') return { kind, site: match[1]! };
     return { kind } as FieldBecause;
   }
   throw new Error(`nogql: no kind for the note "${note}": add it to BECAUSE_NOTES (fields.ts).`);
@@ -325,6 +328,8 @@ function labelOf(entry: FieldBecause): string | undefined {
       return `how ${entry.feed} finds its entity`;
     case 'optimistic':
       return 'in an optimistic value';
+    case 'siteKey':
+      return `own key of the site at ${entry.site}`;
     default:
       return undefined;
   }

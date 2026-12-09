@@ -276,8 +276,9 @@ export type PassedValue =
       /**
        * `default`: nothing is passed, and the default that applies is not a literal.
        * `definition`: passed by a reader of the definition `definition`, whose query has only its argument.
+       * `whole`: not passed by name, only a spread attribute could hold it (`<Inner {...props} />`).
        */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition';
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition' | 'whole';
       readonly definition?: string;
       readonly text: string;
       /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
