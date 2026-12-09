@@ -2447,7 +2447,10 @@ fragment Author_todo on Todo { author { id name } id }
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
   below reads and requests with the new one, and a payload the page rendered for the
-  old client is not restored into it (the next one, after a navigation, is).
+  old client is not restored into it (the next one, after a navigation, is), also when
+  the page mounts again with it (a sign-in after a sign-out, a `key` on the Provider, a
+  route the router shows again from what it kept); nor is what the server's HTML pass
+  streamed for the old client.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action

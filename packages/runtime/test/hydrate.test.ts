@@ -11,7 +11,7 @@ import { createRequest } from '@urql/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
-import { streamedScript, tabClient, type HydrationPayload, type SentResult } from '../src/hydration.ts';
+import { streamedScript, tabClient, tabId, type HydrationPayload, type SentResult } from '../src/hydration.ts';
 import { guardSnapshot } from '../src/snapshot.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
@@ -487,6 +487,75 @@ describe('the tab client (React)', () => {
       await settle();
       expect(container.textContent).toBe('Bob / Bob');
       expect(requests).toEqual(['Bob']);
+      act(() => root.unmount());
+    });
+
+    // The README's App: the page under the session's client, or nothing while signed out. The
+    // app keeps the page's element (and the payload the server sent with it) across renders.
+    const signedIn = (client: unknown, page: unknown) =>
+      createElement(React.StrictMode, null, client ? createElement(bindings.Provider, { value: client as never }, page) : createElement('p', null, 'Signed out'));
+    const pageOf = (results: HydrationPayload) =>
+      createElement(HydrateClient, { ...results, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) });
+
+    it.each(caches)('the page mounts again after a sign-out and another sign-in: what was sent for the first account is not restored into the next (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const page = pageOf(sentFor('Alice (server)'));
+      const { container, root } = await render(signedIn(alice, page));
+      expect(container.textContent).toBe('Alice (server)');
+      await act(async () => root.render(signedIn(null, page) as never));
+      expect(container.textContent).toBe('Signed out');
+      await act(async () => root.render(signedIn(bob, page) as never));
+      await settle();
+      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      // Alice again, the same page: her client has what was restored for her.
+      await act(async () => root.render(signedIn(alice, page) as never));
+      await settle();
+      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] });
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a Provider keyed by the account (everything below mounts again at a switch) (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      const page = pageOf(sentFor('Alice (server)'));
+      const keyed = (name: string, client: unknown) =>
+        createElement(React.StrictMode, null, createElement(bindings.Provider, { key: name, value: client as never }, page));
+      const { container, root } = await render(keyed('alice', alice));
+      expect(container.textContent).toBe('Alice (server)');
+      await act(async () => root.render(keyed('bob', bob) as never));
+      await settle();
+      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      act(() => root.unmount());
+    });
+
+    it.each(caches)('a reader that mounts after the switch does not take what the HTML pass streamed for the first account (%s)', async (_name, cache) => {
+      const requests: string[] = [];
+      const alice = await account('Alice', cache, requests);
+      const bob = await account('Bob', cache, requests);
+      // What the server's inserted script does in the browser (see `streamedScript`): the HTML pass fetched the viewer as Alice.
+      const now = Date.now();
+      const request = { id: `request-for-alice-${_name}`, startedAt: now - 5 };
+      ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('nogql.streamed')] ??= []).push({
+        tab: tabId(config), sentAt: now, request, arrived: now,
+        results: { [viewerKey]: { data: JSON.stringify({ viewer: { __typename: 'User', id: 'Alice', name: 'Alice (server)' } }), at: now - 1 } },
+      });
+      const empty: HydrationPayload = { results: {}, sentAt: now, request, config };
+      const tree = (client: unknown, open: boolean) => createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+        createElement(HydrateClient, { ...empty, children: open ? createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) : 'closed' })));
+      const { container, root } = await render(tree(alice, false));
+      expect(container.textContent).toBe('closed');
+      // Another account under the same mounted boundary; then the reader opens (a tab, a dialog).
+      await act(async () => root.render(tree(bob, false) as never));
+      await act(async () => root.render(tree(bob, true) as never));
+      await settle();
+      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob'] });
+      // Back to Alice: what was streamed is hers.
+      await act(async () => root.render(tree(alice, true) as never));
+      await settle();
+      expect({ shown: container.textContent, requests }).toEqual({ shown: 'Alice (server)', requests: ['Bob'] });
       act(() => root.unmount());
     });
 
