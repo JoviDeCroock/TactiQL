@@ -106,14 +106,21 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it.each([false, true])('a fresh null-bubbled response carries the list path (partial=%s)', async (allowPartial) => {
-      const { client, responses } = server();
-      responses.A = () => ({
+      const { client, responses, requests } = server();
+      // The answer waits for the test: the screen loads first, whatever the machine's load.
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      responses.A = async () => (await answered, {
         data: { user_12345678: null },
         errors: [{ message: 'bad label', path: ['user_12345678', 'pets', 0, 'label'] }]
       });
       view.render(bounded(client, h(Screen, { id: 'A', options: { partial: allowPartial } })));
+      await until(() => expect(requests).toEqual(['A']));
+      answer();
       const expected = allowPartial ? 'undefined:undefined:user.pets.0.label:false' : 'QueryError ReviewQuery failed at user.pets.0.label: bad label';
       await until(() => expect(view.text()).toBe(expected));
+      // Asked once: the null-bubbled answer is the query's result, not a reason to ask again.
+      expect(requests).toEqual(['A']);
     });
 
     it('a Graphcache null-bubbled error survives a second mount with partial enabled', async () => {

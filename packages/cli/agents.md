@@ -345,7 +345,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
    app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
    config is wrong (`--config`, `--cwd`).
-2. When a diagnostic has `fix`, apply its `edits` as they are. Else follow `help` (`nogql explain <code>`).
+2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
 4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
@@ -363,7 +363,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in)
+check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in); --fix: fixed
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
@@ -375,8 +375,8 @@ explain [code] | transform [files...] (--out-dir <dir> | --stdout; files: [{ fil
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
 that select it), `none` (`nearest` read), `argument` (the variable it becomes, or the literal). `conditions`: when the
 operation fetches the read, any of its lists of `{ variable, include, expr, sources: [{ file, text, range }] }`; [] is always. A diagnostic:
-`{ code, severity, title, message, help, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
+`{ code, severity, title, message, help, recipe?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
-## Fixes by code (`nogql explain <code>`: the explanation and every recipe)
+## Rules by code (`nogql explain <code>`: the explanation, and a recipe for each cause)
 
 <!-- nogql:recipes -->

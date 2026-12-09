@@ -14,7 +14,7 @@
  * returned a type the query can contain.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
-import { filter, onPush, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 
 /**
  * Why nogql started an operation, named for what happened in the app:
@@ -130,6 +130,18 @@ interface Tagging {
    * which asks the network again at once.
    */
   restored: Set<number>;
+  /** Readers subscribed now, by key: when none is left, urql lets go of the key's requests. */
+  reading: Map<number, number>;
+  /** The refresh of restored data on its way, by key, until its answer (see `Tagging.restored`). */
+  refreshing: Set<number>;
+  /**
+   * Keys whose refresh of restored data was let go of before its answer: the reader it was
+   * asked for left (a render that suspended and started over, React's StrictMode). The next
+   * reader that subscribes (not nogql's own `cache-only` read) asks once, for whoever reads it.
+   */
+  owed: Set<number>;
+  /** The client's own `reexecuteOperation`. */
+  reexecute: (operation: Operation) => void;
 }
 
 export interface Listener {
@@ -149,10 +161,13 @@ const tagging = new WeakMap<Client, Tagging>();
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
-  const state: Tagging = { next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set() };
-  tagging.set(client, state);
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
+  const state: Tagging = {
+    next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
+    reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
+  };
+  tagging.set(client, state);
   client.executeRequestOperation = ((operation: Operation) => {
     if (operation.kind === 'teardown') return execute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
@@ -164,7 +179,13 @@ export function tagRequests(client: Client): void {
   client.reexecuteOperation = (operation: Operation) => {
     if (operation.kind === 'teardown') return reexecute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
-    if (ambient) return reexecute.call(client, tag(state, operation, ambient));
+    if (ambient) {
+      const tagged = tag(state, operation, ambient);
+      // urql's `ssrExchange` asks again for restored data while a component subscribes (its
+      // reason is around): found a microtask later, as the cache's are (see `attribute`).
+      if (prior && operation.context.requestPolicy === 'network-only') queueAttribution(state, tagged, prior);
+      return reexecute.call(client, tagged);
+    }
     // `cache-and-network`: the cache answered and asks the network again.
     if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
@@ -174,14 +195,19 @@ export function tagRequests(client: Client): void {
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
     // that, queued with the first, attributes every refetch of this pass.
-    state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
-    if (state.unattributed.length === 1) {
-      queueMicrotask(() => {
-        for (const { own, operation, prior } of state.unattributed.splice(0)) attribute(state, own, operation, prior);
-      });
-    }
+    queueAttribution(state, tagged, prior);
     return reexecute.call(client, tagged);
   };
+}
+
+/** A refetch whose cause is known a microtask later (see `attribute`). */
+function queueAttribution(state: Tagging, tagged: Operation, prior: Tag | undefined): void {
+  state.unattributed.push({ own: tagOf(tagged) as Tag, operation: tagged, prior });
+  if (state.unattributed.length === 1) {
+    queueMicrotask(() => {
+      for (const { own, operation, prior } of state.unattributed.splice(0)) attribute(state, own, operation, prior);
+    });
+  }
 }
 
 /**
@@ -217,6 +243,10 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     own.cause = { name: 'restored' };
     own.detail = 'restored';
     if (prior) own.after = prior.id;
+    // Its reader left already (a render that suspended and started over): urql lets go of it,
+    // and the next reader asks (see `Tagging.owed`).
+    if (state.reading.get(operation.key)) state.refreshing.add(operation.key);
+    else state.owed.add(operation.key);
     for (const listener of state.listeners) listener.attributed?.(own as RequestTag);
     return;
   }
@@ -245,6 +275,11 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     // A `cache-only` read that missed fetched nothing.
     if (!result.stale) {
       if (result.operation.context.requestPolicy !== 'cache-only') state.fetched.add(key);
+      // The network answered the key: the refresh of restored data, or a request that does as well.
+      if (result.operation.context.requestPolicy === 'network-only' || result.operation.context.meta?.cacheOutcome !== 'hit') {
+        state.refreshing.delete(key);
+        state.owed.delete(key);
+      }
     }
     // Not Graphcache's partial data (`partial`), which other queries' answers made: a cache in front marks what it forwards `miss`.
     else if (result.operation.context.meta?.cacheOutcome !== 'partial' && !state.fetched.has(key) && !state.restored.has(key)) {
@@ -263,13 +298,42 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     }
     for (const listener of state.listeners) listener.result?.(result);
   };
-  const piped = pipe(source as unknown as Source<OperationResult>, onPush(report));
+  const piped = operation.kind === 'query'
+    ? pipe(source as unknown as Source<OperationResult>, onPush(report), onStart(() => reads(state, operation)), onEnd(() => leaves(state, operation.key)))
+    : pipe(source as unknown as Source<OperationResult>, onPush(report));
   // As urql's `withPromise` makes it: a source with `toPromise`, `then` and `subscribe`.
   const out = ((sink: Parameters<Source<OperationResult>>[0]) => piped(sink)) as unknown as Record<string, unknown>;
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
   out.subscribe = (onResult: (result: OperationResult) => void) => subscribe(onResult)(out as unknown as Source<OperationResult>);
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
+}
+
+/**
+ * A reader of a query subscribed. One that is not nogql's own `cache-only` read takes the
+ * refresh of restored data that was let go of (see `Tagging.owed`): a microtask later, while
+ * it still reads (urql drops what nothing reads), it asks the network once, `stale`, `restored`.
+ */
+function reads(state: Tagging, operation: Operation): void {
+  const { key } = operation;
+  state.reading.set(key, (state.reading.get(key) ?? 0) + 1);
+  if (!state.owed.has(key) || operation.context.requestPolicy === 'cache-only') return;
+  queueMicrotask(() => {
+    if (!state.owed.has(key) || !state.reading.get(key)) return;
+    state.owed.delete(key);
+    const reader = tagOf(operation);
+    const refresh = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
+    state.refreshing.add(key);
+    state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id } : {}) }));
+  });
+}
+
+/** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */
+function leaves(state: Tagging, key: number): void {
+  const left = (state.reading.get(key) ?? 1) - 1;
+  if (left > 0) return void state.reading.set(key, left);
+  state.reading.delete(key);
+  if (state.refreshing.delete(key)) state.owed.add(key);
 }
 
 /** A query the cache asked again after a mutation was not sent: the result patched it (`rule`). Told to `requestLog`. */

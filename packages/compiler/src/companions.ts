@@ -174,6 +174,7 @@ export function graphcacheVersionDiagnostic(root: string): Diagnostic | undefine
   return {
     severity: 'warning',
     code: codes.graphcacheVersion,
+    recipe: 'update-graphcache',
     message: `${GRAPHCACHE_PACKAGE} ${installed.version} is installed, which ignores the generated possibleTypes (they are read since 8.1.0): ` +
       'Graphcache keeps matching fragments on interfaces and unions by guessing, and warns "Heuristic Fragment Matching". ' +
       `Update it: ${GRAPHCACHE_PACKAGE}@^9.`,

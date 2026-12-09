@@ -101,11 +101,20 @@ describe('vite dev server', { timeout: 180_000 }, () => {
     // What a page holds: the reader module, and through it the live query, run in the dev server.
     const load = async () => {
       const reader = (await server.ssrLoadModule('/src/liveReader.ts')) as { read(): unknown };
-      const { current } = (await server.ssrLoadModule('/src/live.ts')) as { current: { data: { subscribe(fn: () => void): () => void }; loading: { value: boolean } } };
-      const stop = current.data.subscribe(() => {});
-      for (const started = Date.now(); current.loading.value && Date.now() - started < 30_000;) await new Promise((resolve) => setTimeout(resolve, 20));
+      const { current } = (await server.ssrLoadModule('/src/live.ts')) as {
+        current: { data: { peek(): unknown; subscribe(fn: () => void): () => void }; error: { value: Error | undefined; peek(): Error | undefined; subscribe(fn: () => void): () => void } };
+      };
+      // The state the test means: an answer, data or an error (which fails it with its message).
+      let answer: () => void = () => {};
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      const check = () => {
+        if (current.data.peek() !== undefined || current.error.peek() !== undefined) answer();
+      };
+      const stops = [current.data.subscribe(check), current.error.subscribe(check)];
+      await answered;
+      expect(current.error.value).toBeUndefined();
       const value = reader.read();
-      stop();
+      for (const stop of stops) stop();
       return value;
     };
     try {

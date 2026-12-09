@@ -112,3 +112,11 @@ export function Handler(p: { n: number }) {
   };
   return [q.todos({ limit: p.n }).length, onClick, () => bumpRest(settings)];
 }
+
+// Another member of a local object made with a prop: the argument is not stale.
+export function LocalOtherMember({ size }: { size: number }) {
+  const filter = { limit: size, seen: 0 };
+  const q = startQuery();
+  filter.seen++;
+  return q.todos({ limit: filter.limit }).length + filter.seen;
+}

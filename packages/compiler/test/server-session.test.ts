@@ -19,7 +19,7 @@ const scratch = join(here, '.scratch', `rsc-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a session with server components on %s', (backend) => {
-  it('compiles a module with a hook again when the modules importing it change what it is', { timeout: 120_000 }, async () => {
+  it('compiles a module with a hook again when the modules importing it change what it is', async () => {
     const root = join(scratch, backend);
     rmSync(root, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true });
