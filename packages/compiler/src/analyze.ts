@@ -21392,9 +21392,16 @@ export class ModuleAnalysis {
       const parent = reference.parent;
       const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
         same((parent as Ast.PropertyAccessExpression).expression, reference) && !(this.isAssignment(parent.parent!) && same(parent.parent.left, parent));
-      if (!read) {
-        return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead`, cause: 'whole' };
+      if (read) continue;
+      // `const { todo, count } = props` reads the props it names; with a rest element the rest would hold the keys.
+      const taken = parent?.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, reference) && (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern
+        ? ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements
+        : undefined;
+      if (taken && !taken.some((element) => !!element.dotDotDotToken)) continue;
+      if (taken) {
+        return { reason: `${name} takes the rest of its props in its body ("${this.text(parent!)}"), which would take the keys along: destructure the props in the parameter list instead`, cause: 'whole' };
       }
+      return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead`, cause: 'whole' };
     }
     return { read: `${(pattern as Ast.Identifier).text}.${KEYS_PROP}`, edits: [] };
   }

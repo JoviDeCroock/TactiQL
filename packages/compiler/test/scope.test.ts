@@ -30,6 +30,7 @@ import {
   type LinkedOperation,
   type ResolvedConfig,
 } from '../src/index.ts';
+import { computesNames } from '../src/scope.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -166,4 +167,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       }
     },
   );
+});
+
+describe('a module that may name a function by a key its text need not spell', () => {
+  it.each([
+    '{ [key]: fn }',
+    'class A { [KEY]() {} }',
+    'class A { static async [names.run]() {} }',
+    '{ get [key]() { return 1 } }',
+    // Parentheses, an element of a list, a call, a cast, a template, a sum.
+    'export const routes = {\n  [(routeName)]() {\n    return 1;\n  },\n};',
+    '{ [keys[0]]: fn }',
+    '{ [nameOf(route)]: fn }',
+    '{ [key as string]: fn }',
+    '{ [key!]: fn }',
+    '{ [`${prefix}Name`]: fn }',
+    "{ ['a' + suffix]: fn }",
+    '{ a: 1,\n  [\n    key\n  ]: fn }',
+    'class A { [key]<T>(value: T) {} }',
+    'class A { [key]? = fn }',
+  ])('counts %s', (text) => expect(computesNames(text)).toBe(true));
+
+  it.each([
+    "{ ['cb']: fn }",
+    '{ ["cb"]() {} }',
+    '{ 0x1: fn, [2]: fn }',
+    'interface A { [key: string]: Todo }',
+    'type A = { readonly [id: number]: Todo };',
+    'const a = { list: [first], other: second };',
+    'call(first, [second], third);',
+  ])('does not count %s', (text) => expect(computesNames(text)).toBe(false));
 });

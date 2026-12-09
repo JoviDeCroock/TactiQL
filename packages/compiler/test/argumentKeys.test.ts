@@ -94,6 +94,15 @@ export function Memoized() {
   const viewer = startQuery().viewer;
   return viewer && <><Chip user={viewer} size={24} /><Memo user={viewer} size={96} /></>;
 }
+/** Props taken apart in the body: the props it names, so the keys have their place on the object. */
+function Body(props: { user: User; size: number }) {
+  const { user, size } = props;
+  return <img src={user.avatar({ size }) ?? ''} />;
+}
+export function Destructured() {
+  const viewer = startQuery().viewer;
+  return viewer && <><Body user={viewer} size={7} /><Body user={viewer} size={70} /></>;
+}
 /** A guard on either site, and values the query computes. */
 export function Guarded({ big, n }: { big: boolean; n: number }) {
   const viewer = startQuery().viewer;
@@ -117,6 +126,14 @@ function Whole(props: { user: User; size: number }) {
 export function WholeProps() {
   const viewer = startQuery().viewer;
   return viewer && <><Chip user={viewer} size={24} /><Whole user={viewer} size={96} /></>;
+}
+function Rest(props: { user: User; size: number; title?: string }) {
+  const { user, size, ...rest } = props;
+  return <img src={user.avatar({ size }) ?? ''} {...rest} />;
+}
+export function RestInBody() {
+  const viewer = startQuery().viewer;
+  return viewer && <><Chip user={viewer} size={24} /><Rest user={viewer} size={96} /></>;
 }
 function avatarOf(user: User, size: number) {
   return user.avatar({ size });
@@ -259,6 +276,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
       'comment 0', ':', 'avatar-3', 'comment 1', ':', 'avatar-3', 'comment 2', ':', 'avatar-3',
     ]);
     expect(shown(module.Memoized!())).toEqual(['img:avatar-24', 'img:avatar-96', 'user 0']);
+    expect(shown(module.Destructured!())).toEqual(['img:avatar-7', 'img:avatar-70']);
     expect(shown(module.Guarded!({ big: false, n: 5 }))).toEqual(['img:avatar-5', 'img:avatar-6']);
     expect(shown(module.Guarded!({ big: true, n: 5 }))).toEqual(['img:avatar-20', 'user 0', 'img:avatar-6']);
   });
@@ -285,6 +303,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
         // Components by their names, not their fragments'.
         expect.stringMatching(new RegExp(`^${at('{Chip({ user')} NOGQL2005 Chip is given the same object at .*: Chip is not rendered by name in JSX here`)),
         expect.stringMatching(new RegExp(`^${at('<Whole user')} NOGQL2005 .* through Chip .* through Whole .*Whole hands its props object on as a whole \\("Object\\.keys\\(props\\)"\\)`)),
+        expect.stringMatching(new RegExp(`^${at('<Rest user')} NOGQL2005 .*Rest takes the rest of its props in its body \\("\\{ user, size, \\.\\.\\.rest \\} = props"\\).*destructure the props in the parameter list instead`)),
         expect.stringMatching(new RegExp(`^${at('<Helper user')} NOGQL2005 .*: Helper passes the value on to avatarOf in a call`)),
         expect.stringMatching(new RegExp(`^${at('<Tasks user={viewer} limit={2}')} NOGQL2005 .*Tasks names "user\\.tasks\\(\\{ limit \\}\\)" in insert\\.into`)),
         expect.stringMatching(new RegExp(`^${at('<Feed user={viewer} size={2}')} NOGQL2005 .*is the page of a feed of Feed's data`)),
@@ -295,6 +314,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
       const helps = failures(result.diagnostics).filter((diagnostic) => diagnostic.code === 'NOGQL2005').map((diagnostic) => diagnostic.help!.split('\n').filter((line) => /^\S.*:$/.test(line)).at(-1));
       expect(helps, mode).toEqual([
         'Render the component by name in JSX, where the compiler can pass it keys of its own:',
+        'Destructure the props the component uses instead of handing the object on:',
         'Destructure the props the component uses instead of handing the object on:',
         'Read the field in the component, not in a function it passes the value to:',
         'Show a list that is inserted into with one set of arguments on one object:',
