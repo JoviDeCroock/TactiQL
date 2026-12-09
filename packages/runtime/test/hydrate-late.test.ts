@@ -7,7 +7,7 @@
  * client's. React, with and without StrictMode; the document cache and Graphcache.
  */
 import { createRequest } from '@urql/core';
-import { signal } from '@preact/signals-core';
+import { computed, effect, signal } from '@preact/signals-core';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
@@ -273,5 +273,50 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         act(() => root.unmount());
       });
     });
+  });
+});
+
+describe("the README's session (Sign-in and sign-out) under <Hydrate>", () => {
+  const fetch = async () => Response.json({ data: { viewer: user('Alice') } });
+  const show = async (tree: unknown) => {
+    const container = document.createElement('div');
+    const errors: string[] = [];
+    const root = ReactDOM.createRoot(container as unknown as Element, { onUncaughtError: (error: unknown) => void errors.push(String((error as Error).message)) } as never);
+    roots.push(root);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await Promise.resolve(act(async () => root.render(tree as never))).catch((error: Error) => void errors.push(error.message));
+    } finally {
+      quiet.mockRestore();
+    }
+    return { container, errors };
+  };
+  const page = (client: unknown, sent: HydrationPayload) =>
+    createElement(React.StrictMode, null, createElement(bindings.Provider, { value: client as never },
+      createElement(HydrateClient, { ...sent, children: createElement(React.Suspense, { fallback: 'loading' }, createElement(Viewer)) })));
+
+  it('a client per token made by connect(options).client: the page shows what the server sent, the live query of the session reads it, nothing asked', async () => {
+    const requests: string[] = [];
+    const token = signal<string | null>('alice');
+    const session = computed(() => (token.value ? connect({ ...config, preferGetMethod: false, fetch: async () => (requests.push('Alice'), fetch()) }).client : null));
+    const api = connectSignals(session);
+    const me = api.live(viewer);
+    const { container, errors } = await show(page(session.value, viewerFor('Alice (server)')));
+    const seen: string[] = [];
+    const stop = effect(() => void seen.push(String(me.data.value ?? 'nothing')));
+    await settle();
+    stop();
+    expect({ shown: container.textContent, me: seen.at(-1), errors, requests }).toEqual({ shown: 'Alice (server)', me: 'Alice (server)', errors: [], requests: [] });
+    token.value = null;
+  });
+
+  it('a urql new Client per token cannot take it: the page throws, naming connect({ url, ... }).client', async () => {
+    const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
+    const token = signal<string | null>('alice');
+    const session = computed(() => (token.value ? new Client({ ...config, exchanges: [cacheExchange, fetchExchange], fetch, preferGetMethod: false }) : null));
+    connectSignals(session);
+    const { errors } = await show(page(session.value, viewerFor('Alice (server)')));
+    expect(errors).toEqual([expect.stringContaining('Make that client with connect({ url, ... }).client')]);
+    token.value = null;
   });
 });

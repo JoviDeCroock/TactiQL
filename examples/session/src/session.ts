@@ -1,21 +1,22 @@
 import { computed, signal } from '@preact/signals';
-import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { connect, defineQuery } from './graphql';
 import { localFetch } from './server';
 
 /** Who is signed in: their token, or `null`. */
 export const token = signal<string | null>(null);
 
-/** A client per token: a new account starts with an empty cache. */
+/**
+ * A client per token: a new account starts with an empty cache. Made by connect(options)
+ * (cacheExchange and fetchExchange by default), so that a <Hydrate> can restore into it.
+ */
 export const session = computed(() =>
   token.value
-    ? new Client({
+    ? connect({
         url: '/graphql',
-        exchanges: [cacheExchange, fetchExchange],
         fetch: localFetch,
         fetchOptions: { headers: { authorization: `Bearer ${token.value}` } },
         preferGetMethod: false,
-      })
+      }).client
     : null,
 );
 

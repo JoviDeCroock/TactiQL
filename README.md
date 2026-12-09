@@ -2293,13 +2293,15 @@ client a signal of the token and give `connect()` the signal itself; the api fol
 ```tsx
 // src/session.ts
 import { computed, signal } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange } from 'urql';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
-/** A client per token: a new account starts with an empty cache. */
+/**
+ * A client per token: a new account starts with an empty cache. Made by connect(options),
+ * so that <Hydrate> can restore what the server sent into it.
+ */
 export const session = computed(() =>
-  token.value ? new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }) : null,
+  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -2340,7 +2342,11 @@ export function App() {
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
 - A server does not use this: a module the server runs makes a client per request
-  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session.
+  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
+  why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
+  restores through to the client's exchanges, which a urql `new Client` fixes when it is
+  made (under `<Hydrate>` one throws, naming this fix). Give them `{ session }` to have
+  what the server renders after a switch restored too ([Server components](#server-components)).
 
 Feeds (`startPages()`) as signals come next.
 
@@ -2614,7 +2620,7 @@ export const getServiceApi = cache(() =>
   for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
   process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
-  `<Hydrate>` uses, in the HTML pass too, so the visitor's options reach the HTML pass
+  `<Hydrate>` uses (made by `connect(options)`: `connect({ url }).client`), in the HTML pass too, so the visitor's options reach the HTML pass
   only where no Provider is rendered there.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is

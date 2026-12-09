@@ -8,9 +8,10 @@ sign out.
 
 ## Read these first
 
-1. [`src/session.ts`](src/session.ts#L6-L28): the token, a client per token (a new account
-   starts with an empty cache), `connect(session)` given the signal itself, and `me`, a live
-   query that follows it.
+1. [`src/session.ts`](src/session.ts#L5-L29): the token, a client per token made by
+   `connect(options)` (a new account starts with an empty cache, and a `<Hydrate>` can
+   restore into it), `connect(session)` given the signal itself, and `me`, a live query
+   that follows it.
 2. [`src/App.tsx`](src/App.tsx#L18-L35): components run on the session's client (the
    Provider gets the signal's value), or nothing while signed out.
 3. [`test/rules.test.tsx`](test/rules.test.tsx): the README's rules for `connect(signal)`, one
