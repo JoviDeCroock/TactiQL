@@ -3604,6 +3604,7 @@ Where each feature of this README is shown, by file:
 | `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L42), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L49) |
 | `QueryBoundary` with Retry | [pokedex/src/Root.tsx](examples/pokedex/src/Root.tsx#L10-L25), [rick-and-morty/src/Root.tsx](examples/rick-and-morty/src/Root.tsx#L10-L24) |
 | `feed.error` with a retry | [pokedex/src/PokemonGrid.tsx](examples/pokedex/src/PokemonGrid.tsx#L32-L37), [next/src/app/Feed.tsx](examples/next/src/app/Feed.tsx) |
+| Not running a query: a detail pane with nothing picked | [countries/src/CountryDetails.tsx](examples/countries/src/CountryDetails.tsx#L9-L11), [countries/test/App.test.tsx](examples/countries/test/App.test.tsx) |
 | A polling feed | [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L16-L20) |
 | A polling query (`startQuery(definition, { pollInterval })`) | [session/src/Notes.tsx](examples/session/src/Notes.tsx#L12), [session/test/Notes.test.tsx](examples/session/test/Notes.test.tsx) |
 | `insert: { into: feed }` and `remove: { from: feed }`, in a polled feed | [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L28), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L39), [todos/test/App.test.tsx](examples/todos/test/App.test.tsx) |
@@ -3625,9 +3626,8 @@ Where each feature of this README is shown, by file:
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](examples/worker/test/run.test.ts) |
 
-No example shows yet: [partial data](#partial-data) (`partial: true`, `errorsOf`), [not running a
-query](#not-running-a-query), [values every query can compute](#values-every-query-can-compute)
-in a fragment component.
+No example shows yet: [partial data](#partial-data) (`partial: true`, `errorsOf`), and [values
+every query can compute](#values-every-query-can-compute) in a fragment component.
 
 ## Packages
 
