@@ -71,6 +71,12 @@ export interface RequestTag {
   readonly detail?: string | undefined;
   /** A feed's page (`startPages()`): its log entry's kind is `page`. */
   readonly page?: boolean | undefined;
+  /**
+   * The cache asked for it again by itself (Graphcache, after a write): while the key's
+   * request is on its way, the cache sends nothing more, and hands that request's answer to
+   * this, the newest operation of the key (see `requestLog`).
+   */
+  readonly reasked?: boolean | undefined;
 }
 
 type Why = Omit<RequestTag, 'id'>;
@@ -190,7 +196,7 @@ export function tagRequests(client: Client): void {
     if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
     }
-    const tagged = tag(state, operation, prior ? again(state, prior) : { reason: 'cache' });
+    const tagged = tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true });
     // The cache asks while a mutation's result passes its exchange; the mutation is known
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
