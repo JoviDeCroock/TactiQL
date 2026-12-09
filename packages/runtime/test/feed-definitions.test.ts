@@ -349,7 +349,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
       const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
       const client = new Function('mockClient', `return ${built.fixture};`)((fixture: object) => mockClientOf(table, fixture as never));
       const screen = await mount(client, (h) => h(Feed as never, { status: null, id: 'all' }));
-      await until(() => expect(screen.text()).toBe('text'));
+      // The printed first page says a next one exists (the next has none): "more" shows.
+      await until(() => expect(screen.text()).toBe('textmore'));
       await screen.unmount();
     });
 
