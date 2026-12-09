@@ -874,26 +874,20 @@ async function toggle(server: Server, id: string): Promise<void> {
   });
 }
 
-/** The first free port of 4400–4499 not handed out yet (one range for the test's servers), else any free port. */
-const handedPorts = new Set<number>();
+/**
+ * A port the system has free now (an ephemeral one, as \`listen(0)\` picks): not a fixed range,
+ * which the e2e runs of other checkouts on the same machine use too. Taken between the check
+ * and the server's start, \`serve\` starts again on another.
+ */
 async function freePort(): Promise<number> {
-  const tryPort = (port: number) =>
-    new Promise<number | undefined>((resolve) => {
-      const server = createServer();
-      server.once('error', () => resolve(undefined));
-      server.listen(port, () => {
-        const { port: bound } = server.address() as { port: number };
-        server.close(() => resolve(bound));
-      });
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
     });
-  for (let port = 4400; port < 4500; port++) {
-    if (handedPorts.has(port)) continue;
-    if ((await tryPort(port)) === port) {
-      handedPorts.add(port);
-      return port;
-    }
-  }
-  return (await tryPort(0))!;
+  });
 }
 
 function env(distDir: string): NodeJS.ProcessEnv {
@@ -934,7 +928,7 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
@@ -957,7 +951,14 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   };
   running.add(server);
   if (command === 'dev') runningDev.add(server);
-  await until(async () => (await fetch(`${server.url}/graphql`)).ok, 60_000, () => output);
+  // Ready when this child answers: a server of another process on the same port is not it.
+  await until(async () => child.exitCode === null && (await fetch(`${server.url}/graphql`)).ok || child.exitCode !== null, 60_000, () => output);
+  if (child.exitCode !== null) {
+    await server.stop();
+    // Another process took the port between the check and the start: once more, on another.
+    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, attempt + 1);
+    throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
+  }
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
 }
