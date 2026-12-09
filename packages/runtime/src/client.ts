@@ -1067,6 +1067,8 @@ export function connect(client: Client | ConnectOptions): Api {
         let loading = true;
         const unwatch = optimism.watch(client, {
           typenames: artifact.typenames,
+          // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
+          places: artifact,
           shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
           loading: (shownKey) => shownKey === key && loading,
           // What the listener gets next, in place of kept data or of nothing: sent before a

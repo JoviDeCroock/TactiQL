@@ -145,6 +145,40 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
   await screen.unmount();
 });
 
+it('toggles a todo in the feed: its pages are patched in place, not asked again (the feed says status does not move a todo)', async () => {
+  const screen = setup();
+  screen.todos.push(
+    { id: 't4', text: 'Ship it', status: 'OPEN', author: viewer, comments: [] },
+    { id: 't5', text: 'Write the docs', status: 'OPEN', author: viewer, comments: [] },
+  );
+  await screen.render(<AllTodos />);
+  await until(() => screen.checked().length === 2);
+  for (const loaded of [4, 5]) {
+    const more = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Load more')!;
+    await act(async () => more.click());
+    await until(() => screen.checked().length === loaded);
+  }
+  // Three pages: t1 t2, t3 t4, t5.
+  expect(screen.checked()).toEqual([false, true, false, false, false]);
+  screen.log.clear();
+  const boxes = () => [...screen.container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+  await act(async () => boxes()[2]!.click());
+  await screen.release();
+  await until(() => screen.log.some((entry) => entry.kind === 'mutation' && entry.outcome === 'network' && !!entry.skipped));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  // No page is asked. The form's viewer is a link from the root: asked, as the rule says of any such link.
+  expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query AllTodosQuery \(mutation: toggleTodo\)/)]);
+  expect(screen.log.find((entry) => entry.operation === 'AllTodosQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User (User only named by the result)');
+  expect(screen.log.find((entry) => entry.kind === 'mutation')!.skipped!.map((entry) => `${entry.operation} ${entry.variables.after} ${entry.rule}`)).toEqual([
+    'AllTodos_feedPagesQuery null holds none of its objects',
+    'AllTodos_feedPagesQuery t2 patched',
+    'AllTodos_feedPagesQuery t4 holds none of its objects',
+  ]);
+  expect(screen.checked()).toEqual([false, true, true, false, false]);
+  screen.log.stop();
+  await screen.unmount();
+});
+
 it('adds at the start of the feed and removes from it at once, while each mutation runs', async () => {
   const screen = setup();
   await screen.render(<AllTodos />);
