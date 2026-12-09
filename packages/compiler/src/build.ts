@@ -346,11 +346,19 @@ export class BuildSession {
     const candidates = new Set<string>();
     for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
     const reached = options.reached ?? compiler.reachedFrom(files.filter((file) => SOURCE.test(file)));
+    const writing = new Map<string, boolean>();
+    const writers = (names: readonly string[]) => names.some((name) => {
+      let known = writing.get(name);
+      if (known === undefined) writing.set(name, (known = files.some((file) => SOURCE.test(file) && compiler.writesMember(file, [name]))));
+      return known;
+    });
     for (const [id, last] of this.handed) {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
       // What it read of the fields the project's queries select: kept per module, so asking
       // again analyzes only the modules the change can change.
       else if (last.depends.shared.some((read) => compiler.sharedFields(read.type).join() !== read.fields.join())) candidates.add(id);
+      // A module that starts writing a member under a name it looked up across the project.
+      else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
     }
     // What the server runs can reach a module through values, which no import records.
     for (const id of compiler.serverChanges()) if (this.handed.has(id)) candidates.add(id);
@@ -493,7 +501,7 @@ export class BuildSession {
   private hand(id: string, code: string, result: SessionResult): void {
     this.forget(id);
     this.handed.set(id, { code, output: digestOf(result), depends: result.depends });
-    for (const dependency of result.dependencies) {
+    for (const dependency of result.depends.files) {
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));
       modules.add(id);

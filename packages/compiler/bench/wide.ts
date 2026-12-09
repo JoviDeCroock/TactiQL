@@ -1,8 +1,9 @@
 /**
  * How often a module's output is recorded as depending on the whole project (`anything`:
  * any change compiles it again), against the modules that read the shared fields of a
- * type instead (`shared`: compiled again only when that list changes), for a project on
- * disk or the bench's generated app.
+ * type instead (`shared`: compiled again only when that list changes) and those that
+ * looked up members by name (`names`: compiled again when a module starts writing one),
+ * for a project on disk or the bench's generated app.
  *
  *   node packages/compiler/bench/wide.ts [project directory] [--features 40] [--backend typescript|tsrs]
  */
@@ -30,14 +31,16 @@ try {
     let modules = 0;
     const anything: string[] = [];
     const shared: string[] = [];
+    let named = 0;
     for (const file of compiler.sourceFiles()) {
       const result = session.transform(file, readFileSync(file, 'utf8'));
       if (!result) continue;
       modules++;
       if (result.depends.anything) anything.push(relative(root, file));
       else if (result.depends.shared.length) shared.push(relative(root, file));
+      if (result.depends.names.length) named++;
     }
-    console.log(`${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type`);
+    console.log(`${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type, ${named} looked up members by name`);
     for (const file of anything) console.log(`  anything: ${file}`);
   } finally {
     session.close();

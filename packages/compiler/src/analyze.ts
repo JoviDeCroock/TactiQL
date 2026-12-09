@@ -247,7 +247,7 @@ export interface AnalysisHost {
   /** The functions a member of the index holds (see `ModuleAnalysis.memberFunctions`). */
   memberFunctions(member: Member): Passed;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
-  readonly implementationsByType: { has(key: string): boolean; get(key: string): Passed | undefined; set(key: string, value: Passed | undefined): void };
+  readonly implementationsByType: { has(key: string): boolean; get(key: string, name: string): Passed | undefined; set(key: string, value: Passed | undefined): void };
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
   testOnly(file: string): boolean;
   /** `file:line:column` of a node anywhere in the project, for messages. */
@@ -18981,7 +18981,7 @@ export class ModuleAnalysis {
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
     const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${this.host.testOnly(this.file)}`;
     if (this.host.implementationsByType.has(byType)) {
-      const known = this.host.implementationsByType.get(byType);
+      const known = this.host.implementationsByType.get(byType, member.name);
       this.implementations.set(key, known);
       return dispatched(known);
     }

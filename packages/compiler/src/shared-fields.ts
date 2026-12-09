@@ -87,9 +87,10 @@ export class SharedFieldsIndex {
    * computed from a changed file, from the importers of a file a changed module `reached`
    * through imports (before or after the change), or from the whole project.
    */
-  invalidate(changed: ReadonlySet<string>, reached: ReadonlySet<string>): void {
+  invalidate(changed: ReadonlySet<string>, reached: ReadonlySet<string>, writes: (names: readonly string[]) => boolean = () => true): void {
     for (const [file, { depends }] of this.contributions) {
-      if (changed.has(file) || depends.files.some((each) => changed.has(each)) || depends.importersOf.some((each) => reached.has(each))) {
+      if (changed.has(file) || depends.files.some((each) => changed.has(each)) || depends.importersOf.some((each) => reached.has(each)) ||
+        (depends.names.length && writes(depends.names))) {
         this.contributions.delete(file);
       } else if (depends.anything) {
         this.contributions.delete(file);

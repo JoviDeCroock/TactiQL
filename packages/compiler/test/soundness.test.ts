@@ -945,11 +945,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(caller.diagnostics).toEqual([]);
     expect(caller.dependencies).toContain(file('dispatchPlain.ts'));
     // A second call of the same member on the same type takes the answer computed for the first: it depends on the same.
-    expect(compile('dispatchSharedQuery.ts').depends.anything).toBe(true);
+    expect(compile('dispatchSharedQuery.ts').depends.names).toContain('paintOnce');
     const again = compile('dispatchSharedFragment.ts');
     expect(again.diagnostics).toEqual([]);
-    expect(again.depends.anything).toBe(true);
+    expect(again.depends.names).toContain('paintOnce');
     expect(again.dependencies).toContain(file('dispatchPlain.ts'));
+  });
+
+  it('compiles a call that runs every implementation again when a module it does not import starts writing one', () => {
+    const plain = file('dispatchPlain.ts');
+    const original = readFileSync(plain, 'utf8');
+    const before = compile('dispatchCaller.ts');
+    // What it looked up by name, rather than every module of the project: an edit elsewhere leaves it alone.
+    expect(before.depends.names).toContain('render');
+    expect(compiler.writesMember(plain, before.depends.names)).toBe(false);
+    expect(Object.values(documents('dispatchCaller.ts')).join('\n')).not.toMatch(/\btags\b/);
+    try {
+      compiler.update({
+        overlay: { [plain]: "import type { Todo } from '../graphql';\nimport { DispatchBase } from './dispatchBase';\n\n// Overrides render now.\nexport class DispatchPlain extends DispatchBase {\n  render(todo: Todo): unknown {\n    return todo.tags;\n  }\n}\n" },
+      });
+      // What a session asks of the changed module: it writes a member the caller looked up.
+      expect(compiler.writesMember(plain, before.depends.names)).toBe(true);
+      expect(Object.values(documents('dispatchCaller.ts')).join('\n')).toMatch(/\btags\b/);
+    } finally {
+      compiler.update({ overlay: { [plain]: original } });
+    }
   });
 
   it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {

@@ -192,10 +192,12 @@ of field names. So the output of a module depends on:
 - with `mutationResults: 'shared'` (the default), what the project's queries select on
   the types a mutation returns: its document holds those fields, so it changes when that
   list does, whichever module the change is in;
-- every module of the project, for a module that calls a method on a value whose type
-  several modules may implement (`cell.render()`: any module can add or drop an
-  implementation, a subclass or an object of that shape), and for a mutation that inserts
-  its result into lists (what the lists' readers read is compared with what it writes);
+- for a call on a value whose type several modules may implement (`cell.render()`, and
+  `query.todo()` on the generated types), every module writing a member of that name, and
+  any module that starts writing one (a subclass, an object of that shape): a module that
+  never writes a member of that name cannot change what the call runs;
+- every module of the project, for a mutation that inserts its result into lists (what
+  the lists' readers read is compared with what it writes);
 - the schema, the generated module, the tsconfig with what it `extends` (packages in
   `node_modules` included) and the projects it `references` (which say what the
   project's files are and how imports resolve), and `nogql.config.*` with the project

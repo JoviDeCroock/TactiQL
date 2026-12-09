@@ -144,8 +144,20 @@ export interface ModuleDependencies {
    * writers): a change of any file that reaches one of them through imports can change it.
    */
   readonly importersOf: readonly string[];
-  /** It was computed from what the whole project does (members by name): any change can change it. */
+  /** It was computed from what the whole project does (inserts into lists): any change can change it. */
   readonly anything: boolean;
+  /**
+   * Member names it looked up across the project (`cell.render()` runs what each class or
+   * object of the receiver's type writes under `render`): the modules writing one are among
+   * `files`, and a module that starts writing one changes it too.
+   */
+  readonly names: readonly string[];
+  /**
+   * One of its calls runs every implementation the receiver's type admits: a tool that only
+   * knows files (a loader's dependencies) is given every file of the project, any of which
+   * may add one.
+   */
+  readonly dispatched: boolean;
   /**
    * What it read of the fields the project's queries select (`mutationResults: 'shared'`):
    * any change can change those lists, and it changes when one of them does.
@@ -163,10 +175,12 @@ interface Uses {
   anything: boolean;
   /** Types whose shared fields it read (see `Compiler.sharedFields`). */
   readonly shared: Set<string>;
+  /** Member names it looked up across the project (see `ModuleDependencies.names`). */
+  readonly names: Set<string>;
 }
 
 function newUses(): Uses {
-  return { analyses: new Set(), importers: new Set(), anything: false, shared: new Set() };
+  return { analyses: new Set(), importers: new Set(), anything: false, shared: new Set(), names: new Set() };
 }
 
 export interface TransformOptions {
@@ -1105,7 +1119,7 @@ export class Compiler implements AnalysisHost {
     if (options.created?.length || options.deleted?.length) this.shared.clear();
     else if (reached) {
       for (const file of this.reachedFrom(sources([...(options.changed ?? []), ...overlaid]))) reached.add(file);
-      this.shared.invalidate(changed, reached);
+      this.shared.invalidate(changed, reached, (names) => [...changed].some((file) => this.writesMember(file, names)));
     }
   }
 
@@ -1228,9 +1242,9 @@ export class Compiler implements AnalysisHost {
         for (const provider of compiler.contextProvidersOf(declaration)) analyses.add(provider);
         return passed(compiler.contextFunctionsOf(declaration, path));
       },
-      // Every module that mentions the name: any module can start or stop writing one.
+      // The modules writing a member of the name, and any that starts to (see `writesMember`).
       membersNamed: (name) => {
-        uses.anything = true;
+        uses.names.add(name);
         const found = compiler.membersNamed(name);
         for (const member of found) analyses.add(fileOf(member.member));
         return found;
@@ -1240,19 +1254,25 @@ export class Compiler implements AnalysisHost {
         return passed(compiler.memberFunctions(member));
       },
       // Another module's answer for the same member and type: what computing it used
-      // (`membersNamed`, `memberFunctions`), which a module taking it from here did not ask.
+      // (`membersNamed`, `memberFunctions`, `testOnly`), which a module taking it from here did not ask.
       implementationsByType: {
         has: (key) => compiler.implementationsByType.has(key),
-        get: (key) => {
-          uses.anything = true;
+        get: (key, name) => {
+          uses.names.add(name);
+          if (TEST_FILE.test(file)) importers.add(file);
+          for (const member of compiler.membersNamed(name)) {
+            analyses.add(fileOf(member.member));
+            if (TEST_FILE.test(fileOf(member.holder))) importers.add(fileOf(member.holder));
+          }
           const found = compiler.implementationsByType.get(key);
           return found && passed(found);
         },
         set: (key, value) => void compiler.implementationsByType.set(key, value),
       },
-      // Whether only test files import it: a module that starts importing it is one of its importers.
+      // Whether only test files import it (never, for a file not named as a test): a module
+      // that starts importing it is one of its importers.
       testOnly: (file) => {
-        importers.add(file);
+        if (TEST_FILE.test(file)) importers.add(file);
         return compiler.testOnly(file);
       },
     };
@@ -1925,6 +1945,7 @@ export class Compiler implements AnalysisHost {
     const queue = [self, ...(own?.analyses ?? [])];
     const importersOf = new Set<string>(own?.importers ?? []);
     let anything = own?.anything ?? false;
+    const names = new Set<string>(own?.names ?? []);
     while (queue.length) {
       const next = queue.pop()!;
       const module = this.analysisOf(next)?.file ?? next;
@@ -1933,6 +1954,7 @@ export class Compiler implements AnalysisHost {
       const uses = this.analysisUses.get(module);
       if (!uses) continue;
       if (uses.anything) anything = true;
+      for (const name of uses.names) names.add(name);
       for (const importer of uses.importers) importersOf.add(this.analysisOf(importer)?.file ?? importer);
       for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
     }
@@ -1947,14 +1969,26 @@ export class Compiler implements AnalysisHost {
     }
     for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
     // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
-    // another module, a class implementing an interface by its shape), whether or not this module reaches it.
-    if ([...reached].some((module) => this.analysisOf(module)?.typeDispatched)) for (const project of this.callerIndex().projectFiles()) files.add(project);
+    // another module, a class implementing an interface by its shape), whether or not this module reaches it. Those
+    // writing a member of the name are among the modules reached; one that starts to is found by `names`.
+    const dispatched = [...reached].some((module) => this.analysisOf(module)?.typeDispatched);
     for (const global of this.callerIndex().globalFiles()) files.add(global);
     for (const config of this.configFiles()) files.add(config);
     files.delete(self);
     files.delete(file);
     const shared = [...(own?.shared ?? [])].sort().map((type) => ({ type, fields: this.sharedFields(type) }));
-    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, shared };
+    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, names: [...names].sort(), dispatched, shared };
+  }
+
+  /**
+   * Whether a module writes a member under one of these names now (see `membersNamed`): one
+   * that starts to changes what a lookup of the name finds. Its text names it first.
+   */
+  writesMember(file: string, names: readonly string[]): boolean {
+    const analysis = this.analysisOf(file);
+    if (!analysis) return false;
+    const index = this.callerIndex();
+    return names.some((name) => new Set(index.filesWith(name)).has(analysis.file) && analysis.membersNamed(name).length > 0);
   }
 
   /**
@@ -2096,7 +2130,8 @@ export class Compiler implements AnalysisHost {
     for (const module of this.sourceFiles()) {
       if (changed.has(module) || !this.transform(module)) continue;
       const depends = this.dependencyOf(module);
-      if (depends.anything || depends.shared.length || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file))) out.push(module);
+      if (depends.anything || depends.shared.length || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
+        (depends.names.length && [...changed].some((file) => this.writesMember(file, depends.names)))) out.push(module);
     }
     for (const file of this.serverChanges()) if (!changed.has(file) && !out.includes(file)) out.push(file);
     return out.sort();
@@ -2496,7 +2531,9 @@ export class Compiler implements AnalysisHost {
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends object>(result: T) => {
       const depends = this.dependencyOf(file);
-      return { ...result, dependencies: depends.files, depends, ...watching };
+      // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
+      const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
+      return { ...result, dependencies, depends, ...watching };
     };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.

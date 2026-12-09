@@ -739,6 +739,21 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // A call that runs every implementation its receiver's type admits (see `ModuleDependencies.names`).
+    name: 'a subclass the caller does not import starts overriding the method it calls',
+    steps: [
+      ['a class, and a module calling its method on each todo of a query', (root) => {
+        write(root, 'src/render/Renderer.ts', "import type { Todo } from '../graphql';\n\nexport class Renderer {\n  line(todo: Todo): unknown {\n    return todo.text;\n  }\n}\n");
+        write(root, 'src/render/lines.ts', "import { startQuery } from '../graphql';\nimport type { Renderer } from './Renderer';\n\nexport function lines(renderer: Renderer) {\n  return startQuery().todos({ limit: 2 }).map((todo) => renderer.line(todo));\n}\n");
+        write(root, 'src/render/Plain.ts', "import { Renderer } from './Renderer';\n\nexport class Plain extends Renderer {}\n");
+        // What the dev server serves is what the entry reaches: lines.ts, not Plain.ts.
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './render/lines';");
+      }],
+      ['Plain overrides line, reading the note', (root) => write(root, 'src/render/Plain.ts', "import type { Todo } from '../graphql';\nimport { Renderer } from './Renderer';\n\nexport class Plain extends Renderer {\n  line(todo: Todo): unknown {\n    return todo.note;\n  }\n}\n")],
+      ['and no longer', (root) => write(root, 'src/render/Plain.ts', "import { Renderer } from './Renderer';\n\nexport class Plain extends Renderer {}\n")],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => write(root, 'src/todos/Plain.tsx', "import type { RowFields } from '../types';\nimport { startQuery } from '../graphql';\n\nfunction text(row: RowFields) {\n  return row.text;\n}\n\nexport function Plain() {\n  return <p>{startQuery().todos({ limit: 1 }).map((todo) => text(todo)).join()}</p>;\n}\n")],
