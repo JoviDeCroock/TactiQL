@@ -2789,7 +2789,8 @@ export const getServiceApi = cache(() =>
   promise that the api fetches the same for every visitor; in development nogql reports,
   as an error once per url, what it can see of a broken one: `fetchOptions` given as a
   function that returns other options from one request to the next, and the api made
-  again with other options. What else the options vary by (a `fetch` of your own reading
+  again with options it had before after others (per request, with each visitor's; a hot
+  reload makes it again with new options, which is not said). What else the options vary by (a `fetch` of your own reading
   the request) it cannot see.
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the

@@ -377,7 +377,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
  * (made per request from the visitor's session, so not one for every request). Anything
  * else the options vary by is out of sight: the promise is the app's.
  */
-const sharedOptions = new Map<string, string>();
+/** Per url, the options each shared api was made with, in order (the latest last). */
+const sharedOptions = new Map<string, string[]>();
 const saidShared = new Set<string>();
 
 function sayShared(url: string, why: string): void {
@@ -398,9 +399,15 @@ function fingerprint(value: unknown): string {
 function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' | 'shared'>): void {
   const { url } = options;
   const print = fingerprint(options);
-  const before = sharedOptions.get(url);
-  if (before === undefined) sharedOptions.set(url, print);
-  else if (before !== print) sayShared(url, 'was made again with other options');
+  // A hot reload makes it again with new options, once per edit; an api made per request with
+  // each visitor's options comes back to options it had before (Ada, Grace, Ada): that is said.
+  let seen = sharedOptions.get(url);
+  if (!seen) sharedOptions.set(url, (seen = []));
+  if (seen.at(-1) !== print) {
+    if (seen.includes(print)) sayShared(url, 'was made again with options it had before, after others (it is made per request, with each visitor\'s)');
+    seen.push(print);
+    if (seen.length > 32) seen.shift();
+  }
   const given = options.fetchOptions;
   if (typeof given === 'function') {
     let first: string | undefined;

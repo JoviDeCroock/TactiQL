@@ -438,18 +438,30 @@ describe('shared: true is the same for every visitor (development checks what it
     expect(said[0]).toContain('cache(async () => connect({ url, fetchOptions }))');
   });
 
-  it('made again with other options: said once; made again with the same options, or a function returning the same: nothing', () => {
+  it('made per request with each visitor\'s options (they come back: Ada, Grace, Ada): said once; made again with the same options: nothing', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const same = () => connect({ url: 'http://localhost/shared-same', shared: true, fetchOptions: { headers: { 'x-app': 'notes' } } });
     same();
     same();
     expect(error).not.toHaveBeenCalled();
-    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-ada' } } });
-    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-grace' } } });
-    connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
+    const as = (token: string) => connect({ url: 'http://localhost/shared-other', shared: true, fetchOptions: { headers: { authorization: `Bearer ${token}` } } });
+    as('tok-ada');
+    as('tok-grace');
+    expect(error).not.toHaveBeenCalled();
+    as('tok-ada');
+    as('tok-grace');
     const said = error.mock.calls.map((call) => String(call[0]));
     expect(said).toHaveLength(1);
-    expect(said[0]).toContain('was made again with other options');
+    expect(said[0]).toContain('was made again with options it had before');
+  });
+
+  it('a hot reload in development makes the shared api again with new options, edit after edit: nothing said', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Each edit of the module that makes it evaluates it again with the options as they now are.
+    for (const version of ['v1', 'v2', 'v3']) connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': version } } });
+    // The same module evaluated again without an edit (a reload of something it imports).
+    connect({ url: 'http://localhost/shared-reload', shared: true, fetchOptions: { headers: { 'x-app': 'v3' } } });
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('in production nothing is checked (the promise is the app\'s)', () => {
