@@ -1468,14 +1468,19 @@ updates them.
 
   ```text
   # after toggleTodo, with urql's document cache (mounted queries):
+  #   AllTodosQuery: asked again: link to User from Query
   #   AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
   #   useViewerQuery: asked again: link to User from Query
   #   SearchQuery: asked again: list of Todo, list of User
   #   details_todoDetailsQuery: asked again: list of Todo
   #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
   #   TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+  #   pageQueries_todoHeaderQuery: patched
+  #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
   #   report_allTexts_pageQuery: asked again: list of Todo
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
   # note, about a possible future rule where links in a result do not count as returned:
+  #   AllTodosQuery: User only named by the result
   #   useViewerQuery: User only named by the result
   ```
 

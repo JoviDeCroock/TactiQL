@@ -90,6 +90,11 @@ const rename = artifact('RenameMutation', 'mutation RenameMutation($id: ID!, $te
   typenames: ['Todo'],
   entities: { Todo: { keys: ['id'], fields: ['done', 'text'] } },
 });
+/** `mutation.setDone({ id, done })` selecting only the todo's id: it changes the todo and says nothing of how. */
+const setDoneKeyOnly = artifact('SetDoneKeyOnly', 'mutation SetDoneKeyOnly($id: ID!, $done: Boolean!) { setDone(id: $id, done: $done) { __typename id } }', {
+  typenames: ['Todo'],
+  entities: { Todo: { keys: ['id'], fields: [] } },
+});
 /** One todo by id, with the lists the compiler writes: what it reads of the todo. */
 const todoQuery: OperationArtifact = {
   ...query('TodoQuery', 'query TodoQuery($id: ID!) { todo(id: $id) { __typename id done } }'),
@@ -1383,7 +1388,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await sleep(120);
       return { server, client, log: requestLog(client) };
     };
-    const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'query');
+    const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');
     const skippedPages = (log: ReturnType<typeof requestLog>) =>
       (log.find((entry) => entry.kind === 'mutation')!.skipped ?? []).filter((entry) => entry.operation === 'Feed_feedPagesQuery').map((entry) => `${(entry.variables as { after: string | null }).after} ${entry.rule}`);
 
@@ -1422,6 +1427,15 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await seen.mutate(addTodo, 'addTodo', { text: 'new' });
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 2)).toHaveLength(3));
       expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t6 is not in the feed)'));
+      log.stop();
+    });
+
+    it('asks every page when the mutation returns an item it holds with only its key: it can have changed it', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      await seen.mutate(setDoneKeyOnly, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t3 is returned with only its key)'));
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
       log.stop();
     });
 

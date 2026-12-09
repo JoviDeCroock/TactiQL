@@ -257,6 +257,13 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     expect(named[0]!.feed).toEqual({ stableUnder: ['author', 'done'] });
     const carried = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: ['name'] } }, ['Todo', 'User'], [authors]);
     expect(carried[0]!.feed).toBeUndefined();
+    // A user the mutation returns itself with only its key can have changed: no stableUnder leaves the feed alone.
+    const direct = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } }, ['Todo', 'User'], [authors], ['Todo', 'User']);
+    expect(direct[0]!.feed).toBeUndefined();
+    // So can a todo returned with only its key: the feed is asked, as the run time does (`returned with only its key`).
+    const keyOnly = afterMutation({ Todo: { keys: ['id'], fields: [] } }, ['Todo'], [feed('AllPagesQuery', 'first: 2', ['after', 'first'])], ['Todo']);
+    expect(keyOnly[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
+    expect(keyOnly[0]!.feed).toBeUndefined();
   });
 });
 

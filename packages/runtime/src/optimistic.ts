@@ -670,7 +670,10 @@ function flush(store: Store): void {
     const why = only?.rule?.why;
     if (rule && why?.cause) {
       const cause = { ...why.cause, types: types.filter((type) => only.types.has(type)), rule };
-      because({ ...why, cause }, () => original.call(store.client, operation));
+      // A feed's page stays a page in the request log (`page Feed_feedPagesQuery (mutation: …)`):
+      // by its tag, or, for one urql holds untagged, by the feed that shows it (only feeds have `stableUnder`).
+      const page = tagOf(operation)?.page ?? ([...store.views].some((view) => view.stableUnder && [...view.shown()].some(([key]) => key === operation.key)) || undefined);
+      because({ ...why, cause, page }, () => original.call(store.client, operation));
     } else original.call(store.client, operation);
   }
   release(store);
