@@ -3423,6 +3423,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/todos`](examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
+| [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
 | [`examples/worker`](examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
