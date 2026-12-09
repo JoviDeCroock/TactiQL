@@ -1280,9 +1280,12 @@ function apply(
    * changes): what the query selects on the new type is not the former object's fields, so
    * the data keeps the former object until a request brings the new one.
    */
-  const build = (target: string, template: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
+  const build = (target: string, form: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
     const entity = merged.entities.get(target);
     if (!entity) return undefined;
+    // The query's shape of a link to an interface or union, where the data has null: the one of the entity's member.
+    const template = memberOf(form, entity.typename);
+    if (!template) return undefined;
     if (typeof template.__typename === 'string' && template.__typename !== entity.typename) return undefined;
     const fields = merged.fields.get(target);
     const out: Record<string, unknown> = {};

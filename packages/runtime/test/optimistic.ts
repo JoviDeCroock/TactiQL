@@ -39,6 +39,7 @@ const schema = buildSchema(`
     archive(id: ID!): Boolean!
     deleteTodo(id: ID!): Boolean!
     addTodo(text: String!): Todo!
+    relate(id: ID!, to: ID): Todo
     setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
@@ -143,6 +144,11 @@ export function createServer() {
     setAll: ({ done }: { done: boolean }) => {
       for (const todo of server.todos) todo.done = done;
       return server.todos;
+    },
+    relate: ({ id, to }: { id: string; to?: string | null }) => {
+      const todo = find(id);
+      if (todo) todo.related = to ? { __typename: 'User', id: to, name: 'confirmed' } : null;
+      return todo && note(todo);
     },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
@@ -1797,6 +1803,47 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         }
         // The server's row: it has no related object of its own.
         await until(() => expect(text()).toBe(`list: t6:-[]${before ? ` ${before}` : ''}`));
+      });
+    }
+
+    const relatedOne: OperationArtifact = {
+      ...query('RelatedOneQuery', 'query RelatedOneQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }'),
+      nullable: { 'todo.related': { '|User': { __typename: 0, id: 0, name: 0 }, '|Team': { __typename: 0, id: 0, size: 0 } } },
+    };
+    const relate: OperationArtifact = {
+      ...mutation(
+        'RelateMutation',
+        'mutation RelateMutation($id: ID!, $to: ID) { relate(id: $id, to: $to) { __typename id related { __typename ... on User { id name } ... on Team { id size } } } }',
+      ),
+      optimistic: { keys: { Todo: ['id'] }, fields: { related: { keys: { User: ['id'] } } } },
+    };
+    function RelatedOne() {
+      const related = (startQuery(relatedOne) as unknown as { todo: { related: Related } }).todo.related;
+      return h('p', null, `one:${named(related)}`);
+    }
+    const links = [
+      { name: 'over null, complete for its member', before: null, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:optimistic' },
+      { name: 'over null, without a field the query selects on its member', before: null, written: { __typename: 'User', id: 'u1' }, during: 'one:-' },
+      { name: 'over an object of another member', before: { __typename: 'Team', id: 'g1', size: 4 }, written: { __typename: 'User', id: 'u1', name: 'optimistic' }, during: 'one:team of 4' },
+    ];
+    for (const { name, before, written, during } of links) {
+      it(`shows an optimistic value's link of a union written ${name} as the query's shape for that member allows`, async () => {
+        const server = createServer();
+        server.todos[0]!.related = before;
+        const answer = gate();
+        server.hold = ({ operation }) => (operation === 'RelateMutation' ? answer.promise : undefined);
+        start(server.client(), h(RelatedOne, { key: 'one' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe(`one:${named(before as Related)}`));
+        const done = seen.mutate(relate, 'relate', { id: 't1', to: 'u1' }, { optimistic: { id: 't1', related: written } });
+        try {
+          await until(() => expect(text()).toBe(during));
+          await sleep(30);
+          expect(text()).toBe(during);
+        } finally {
+          answer.release();
+          await done;
+        }
+        await until(() => expect(text()).toBe('one:confirmed'));
       });
     }
 

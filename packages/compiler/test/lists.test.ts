@@ -280,7 +280,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       owner: { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
       related: { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
     });
-    expect(Object.keys(nullable).filter((path) => path !== items)).toEqual([`${items}.links|Todo`, `${items}.links|User`]);
+    // A list of a union under the row by path; a link of one per member too, for a patch that writes it where a row has null.
+    expect(Object.keys(nullable).filter((path) => path !== items).sort()).toEqual([`${items}.links|Todo`, `${items}.links|User`, `${items}.owner`, `${items}.related`]);
+    expect(nullable[`${items}.related`]).toEqual(nullable[items!]!.related);
   });
 
   it('reports an inserted value whose field of a union or interface lacks what the list reads on its member, naming the member', () => {
@@ -311,6 +313,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
     // Each advice taken: the field read where the data comes from, or the object written as a literal.
     expect(transform('inserts/RelatedAdvice.tsx', values).diagnostics).toEqual([]);
+  });
+
+  it('takes an optimistic value and a typed patch that write a link of a union or interface, with the query\'s shape there per member', async () => {
+    const { code, diagnostics } = transform('patches/RelatedPatch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    // Each object names its member; the runtime finds it by that member's key fields.
+    expect(artifact(code!, 'RelatedPatch_relate_updateTodoMutation').optimistic).toEqual({
+      keys: { Todo: ['id'] },
+      fields: { related: { keys: { User: ['id'] } }, owner: { keys: { Team: ['id'] } } },
+    });
+    expect(artifact(code!, 'RelatedPatch_typed_clearCompletedMutation').optimistic).toEqual({
+      keys: {},
+      typed: { Todo: { keys: { Todo: ['id'] }, fields: { related: { keys: { Todo: ['id'] } } } } },
+    });
+    // Where the todo holds null, the object written shows when it has what the query selects on its member.
+    const nullable = artifact(code!, 'RelatedPatchQuery').nullable as Record<string, unknown>;
+    expect(Object.fromEntries(Object.entries(nullable).map(([path, shape]) => [path.replace(/_\w+/, ''), shape]))).toEqual({
+      'todo.owner': { '|Team': { __typename: 0, id: 0, name: 0, size: 0 }, '|User': { __typename: 0, id: 0, name: 0, email: 0 } },
+      'todo.related': { '|Todo': { __typename: 0, id: 0, text: 0 }, '|User': { __typename: 0, id: 0, name: 0 } },
+    });
   });
 
   it('takes a typed patch made with map, filter(...).map or flatMap, and reports one it cannot see the objects of', () => {

@@ -710,14 +710,8 @@ export function nullableShapes(
       if (!named || !isCompositeType(named) || isListType(getNullableType(definition.type))) shape[key] = 0;
       else if (!isObjectType(named) && abstract) shape[key] = 0;
       else if (!isObjectType(named)) {
-        const members: Record<string, NullableShape> = {};
-        for (const possible of schema.possibleTypes(named.name)) {
-          const object = schema.schema.getType(possible);
-          const member = isObjectType(object) ? shapeOf(object, fields) : undefined;
-          if (!member) return undefined;
-          members[`|${possible}`] = member;
-        }
-        if (!Object.keys(members).length) return undefined;
+        const members = byMember(named.name, fields);
+        if (!members) return undefined;
         shape[key] = members;
       } else {
         const nested = shapeOf(named, fields);
@@ -726,6 +720,18 @@ export function nullableShapes(
       }
     }
     return shape;
+  };
+
+  /** What `fields` select on each member of an interface or union, by `|` and its typename. */
+  const byMember = (abstract: string, fields: readonly FieldNode[]): NullableShape | undefined => {
+    const members: Record<string, NullableShape> = {};
+    for (const possible of schema.possibleTypes(abstract)) {
+      const object = schema.schema.getType(possible);
+      const member = isObjectType(object) ? shapeOf(object, fields) : undefined;
+      if (!member) return undefined;
+      members[`|${possible}`] = member;
+    }
+    return Object.keys(members).length ? members : undefined;
   };
 
   const shapes: Record<string, NullableShape> = {};
@@ -743,6 +749,13 @@ export function nullableShapes(
         // A list of an interface or union insert can add to: what its items select per type they
         // can be (`timeline|AgentReply`, `activity.edges.node|AgentReply`), and the lists below, by those
         // paths; an object of one under an item, the lists below it (`todos.related|User.todos`).
+        // A nullable link of a keyed object to one, every member keyed: its shape per member, for an
+        // optimistic value that writes an object where the data has null (`todo.related`).
+        if (!list && !items && keyed && !definition.args.length && !isNonNullType(definition.type)) {
+          const members = schema.possibleTypes(named.name);
+          const shape = members.length && members.every((member) => keyFieldsOf(member).length) ? byMember(named.name, fields) : undefined;
+          if (shape) shapes[at] = shape;
+        }
         if ((list && (keyed || !path)) || items || (!list && keyed && path)) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
