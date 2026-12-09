@@ -205,7 +205,7 @@ it('adds at the start of the feed and removes from it at once, while each mutati
   expect(screen.sent()).toEqual([
     'mutation addTodo',
     'page feeds_allTodosPagesQuery (mutation: addTodo) after 8',
-    'query AllTodosQuery (mutation: addTodo) after 8',
+    'query useViewerQuery (mutation: addTodo) after 8',
     'mutation deleteTodo',
   ]);
   screen.log.stop();
