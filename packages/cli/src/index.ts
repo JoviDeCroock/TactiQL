@@ -328,6 +328,10 @@ class Context {
       kind: operation.kind,
       id: operation.id,
       file: this.display(operation.file),
+      // Only tests start it: not in the persisted manifest.
+      ...(operation.test ? { test: true } : {}),
+      // Test modules' reads of its data, checked against the document instead of added to it.
+      ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: operation.variables.map((variable) => ({
@@ -682,6 +686,8 @@ async function run(
               kind: operation.kind,
               id: operation.id,
               file: context.display(operation.file),
+              // Only tests start it: not in the persisted manifest.
+              ...(operation.test ? { test: true } : {}),
             })),
             // Operations elsewhere that the modules' reads are part of.
             ...(files ? {
@@ -694,7 +700,7 @@ async function run(
             } : {}),
           });
         } else {
-          if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          if (ok) console.log(`${result.operations.length} operation(s) OK${testOnlySummary(result.operations)}`);
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
@@ -726,15 +732,21 @@ async function run(
             ok,
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             manifest: ok ? context.display(file) : undefined,
-            operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
+            operations: result.operations.filter((operation) => !operation.test).map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
           });
         } else if (ok) {
-          console.log(`Wrote ${result.operations.length} operation(s) to ${context.display(file)}`);
+          console.log(`Wrote ${Object.keys(result.manifest).length} operation(s) to ${context.display(file)}${testOnlySummary(result.operations)}`);
         }
         return ok ? 0 : 1;
       });
   }
   throw new UsageError(`Unknown command "${command}".`);
+}
+
+/** `, 3 operations only tests use, not in the manifest`, or nothing. */
+function testOnlySummary(operations: readonly LinkedOperation[]): string {
+  const count = operations.filter((operation) => operation.test).length;
+  return count ? ` (${count} operation${count === 1 ? '' : 's'} only tests use, not in the manifest)` : '';
 }
 
 function explain(context: Context, code: string | undefined): number {
@@ -999,6 +1011,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
     }
+    if (operation.test) lines.push('# only tests start it: not in the persisted manifest');
+    for (const fragment of operation.leftOut ?? []) {
+      const owner = ownerOf(compiler, fragment);
+      lines.push(`# leaves out ${fragment.name} from ${context.display(fragment.file)}${owner.function ? ` (${owner.function})` : ''}: a test reads what the app fetches and adds nothing (the config's "tests")`);
+    }
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
     const ignored = fields.ignoredGuards
@@ -1244,6 +1261,9 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
     for (const inclusion of result.operations) {
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      if (inclusion.test) {
+        lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
+      }
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
