@@ -1,22 +1,25 @@
-import { Code, Guide, Source } from '../reading';
-import { metadata } from '../guides';
+import { Code, Guide } from '../reading';
+import { base, metadata } from '../guides';
+import { countryTest } from '../quickstart';
 
 export function head() {
-  return metadata('Testing and diagnostics', 'Print test fixtures and use the NoGQL CLI to explain fields and compiler diagnostics.');
+  return metadata('Testing and diagnostics', 'Render a screen against a fixture and trace an unexpected GraphQL field.');
 }
 
 export function Component() {
-  return <Guide path="testing" intro="Use the same field names in your tests as in your components. The compiler can print a fixture with the fields a particular screen needs.">
-    <h2>Make a screen fixture</h2>
-    <Code file="Terminal · examples/todos">{`pnpm exec nogql print --fixture TodoPage`}</Code>
-    <p>Use the printed fixture with <code>mockClient</code> from the generated <code>graphql.testing.ts</code>. Pass that client to the screen’s usual Provider. To test a single component that receives schema data as a prop, use <code>mock</code> from <code>@nogql/runtime/testing</code>. It accepts schema field names even when the compiled code reads an alias.</p>
-    <p>For a request assertion, attach <code>requestLog(client)</code> before rendering. Inspect its entries after the interaction settles. The <Source path="examples/todos/test/TodoPage.test.tsx">TodoPage test</Source> checks that the header and comments requests start together, then waits for the slower comments to arrive.</p>
-    <h2>Find where a field came from</h2>
-    <Code file="Terminal · examples/todos">{`pnpm exec nogql print useViewerQuery --json --fields
-pnpm exec nogql why src/Header.tsx:7 --json --brief`}</Code>
-    <p><code>print</code> starts with the operation and lists the readers behind its fields. <code>why</code> starts with a source line and shows where each read lands. Add a column to the location when several reads share a line.</p>
-    <h2>Resolve a diagnostic</h2>
-    <p>Run <code>pnpm exec nogql check --json</code> in the package that owns the config. Follow the diagnostic’s source range and help text. For example, <code>pnpm exec nogql explain NOGQL1010</code> explains why a mutation field must be called directly. Check the edited file again, then print its operation to confirm the selection.</p>
-    <p>The <Source path="README.md#the-cli">CLI reference</Source> covers more commands. For guidance matched to the installed CLI, run <code>pnpm exec nogql agents --topics</code>.</p>
+  return <Guide path="testing" intro="Test what the user sees with a client that answers by schema field name. Your tests can keep using country and name when the generated operation changes its response keys.">
+    <h2>Render a screen without a server</h2>
+    <p>In the <a href={base + 'get-started'}>Countries app</a>, install Vitest and print a fixture for the screen. The generated <code>graphql.testing.ts</code> provides a client typed against your schema. If you added a child that reads the capital, include its value in the fixture too.</p>
+    <Code file="Terminal">{`npm install -D vitest
+npx nogql print --fixture CountryCard`}</Code>
+    <Code file="src/CountryCard.test.tsx">{countryTest}</Code>
+    <p>Run <code>npx vitest run</code>. This React 19 test waits for the query before checking the rendered HTML. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>nogql()</code> there as well.</p>
+    <p>For a child that only receives a <code>Country</code> prop, pass <code>{'mock<Country>({ name: "Belgium", capital: "Brussels" })'}</code> from <code>@nogql/runtime/testing</code>. A screen that starts a query needs a client in its Provider.</p>
+    <h2>Explain an unexpected field</h2>
+    <p>If a request contains a field you didn’t expect, print the operation with <code>--fields --json</code> to find the reader that selected it. To trace in the other direction, give <code>why</code> the file and line of a read in your component.</p>
+    <Code file="Terminal · installation example">{`npx nogql print CountryCardQuery --fields --json
+npx nogql why src/CountryCard.tsx:6 --brief`}</Code>
+    <h2>Fix a failed check</h2>
+    <p>Run <code>npx nogql check</code> from the app directory. Follow the source location and suggested edit. For example, NOGQL1010 means a mutation field was stored before it was called. Keep the executor and call its field directly in the handler. Get the explanation for your error with <code>npx nogql explain</code> followed by its code.</p>
   </Guide>;
 }

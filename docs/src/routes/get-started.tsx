@@ -1,36 +1,39 @@
-import { Code, Guide, Source } from '../reading';
-import { metadata } from '../guides';
+import { Code, Guide } from '../reading';
+import { base, metadata } from '../guides';
+import { config, countryCard, main, schema, vite } from '../quickstart';
 
 export function head() {
-  return metadata('Get started', 'Run the React example, change an avatar read and inspect the operation the compiler generates.');
+  return metadata('Install NoGQL', 'Install NoGQL in a React app and render a country from a public GraphQL API.');
 }
 
 export function Component() {
-  return <Guide path="get-started" intro="The React example runs a GraphQL server inside the page. You can change a component and inspect its query without setting up a backend.">
-    <h2>Run the example</h2>
-    <p>Start with Git, Node.js 22.18 or newer, and pnpm. The repository pins the pnpm version in <code>package.json</code>. If you already have the checkout, start at <code>pnpm install</code> in its root.</p>
-    <Code file="Terminal">{`git clone https://github.com/JoviDeCroock/NoGQL
-cd NoGQL
-pnpm install
-pnpm build
-pnpm --filter nogql-example-todos dev`}</Code>
-    <p>Open the local address Vite prints. The greeting above the todo list reads the viewer’s name and avatar. Leave the app running and open a second terminal in the repository root.</p>
-    <h2>Print the greeting’s query</h2>
-    <Code file="Terminal">{`cd examples/todos
-pnpm exec nogql print useViewerQuery`}</Code>
-    <p>The <code>useViewer</code> hook starts the query. <code>Header</code> reads the fields, so both <code>name</code> and <code>avatar(size: 32)</code> appear under <code>viewer</code>. The CLI prints the source of each contribution above the document.</p>
-    <h2>Change the avatar size</h2>
-    <p>In <Source path="examples/todos/src/Header.tsx">src/Header.tsx</Source>, change the argument of <code>viewer.avatar</code> from <code>32</code> to <code>48</code>. Print the operation again from the same directory.</p>
-    <Code file="Terminal">{`pnpm exec nogql check src/Header.tsx
-pnpm exec nogql print useViewerQuery`}</Code>
-    <p>The response key to the left of the colon changes with the size. Both selections belong to <code>useViewerQuery</code> because the hook starts the query.</p>
-    <Code file="useViewerQuery · field before and after">{`# Before
-avatar_dc12a158: avatar(size: 32)
-
-# After
-avatar_36198bdf: avatar(size: 48)`}</Code>
-    <h2>How the app is wired</h2>
-    <p>The <Source path="examples/todos/nogql.config.ts">NoGQL config</Source> points to the schema and the generated TypeScript module. The <Source path="examples/todos/vite.config.ts">Vite config</Source> loads the NoGQL plugin before React. The app supplies an urql client through <code>Provider</code> and handles first loads and errors in <code>QueryBoundary</code>.</p>
-    <p>For another framework, open the <Source path="examples/preact/README.md">Preact example</Source> or the <Source path="examples/next/README.md">Next.js example</Source>.</p>
+  return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, and a Vite project with TypeScript.">
+    <p>Using Preact or Next.js? Start with its <a href={base + 'frameworks'}>framework setup</a>.</p>
+    <details class="recipe"><summary>Create a React project if you need one</summary>
+      <Code file="Terminal">{`npm create vite@latest country-app -- --template react-ts
+cd country-app`}</Code>
+    </details>
+    <h2>Install the packages</h2>
+    <p>Run these commands in the directory containing your app’s <code>package.json</code>. The runtime uses urql to send requests. The Vite plugin compiles the fields you read into GraphQL operations during development and production builds.</p>
+    <Code file="Terminal">{`npm install @nogql/runtime urql @urql/core graphql
+npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript@7.1.1-rc`}</Code>
+    <p>The compiler needs the TypeScript 7.1 checker.</p>
+    <h2>Give NoGQL the schema</h2>
+    <p>Place your API’s GraphQL schema next to <code>package.json</code>. To try the public Countries API without a server or API key, save the fields this example uses:</p>
+    <Code file="schema.graphql">{schema}</Code>
+    <Code file="Terminal">{'npx nogql init'}</Code>
+    <p>This creates <code>nogql.config.ts</code>, the schema types and helpers in <code>src/graphql.ts</code>, and a <code>QueryRoot</code> component for loading and retrying. In a Vite starter, point NoGQL at the TypeScript project that includes <code>src</code>. If that’s already <code>tsconfig.json</code>, keep the generated config.</p>
+    <Code file="nogql.config.ts · Vite starter">{config}</Code>
+    <p>Add <code>nogql()</code> before the React plugin, keeping the other plugins your app uses.</p>
+    <Code file="vite.config.ts">{vite}</Code>
+    <h2>Read a country</h2>
+    <p>Use <code>startQuery()</code> in a component and pass the country code as a field argument. The schema allows a missing country, so handle that case before reading its name.</p>
+    <Code file="src/CountryCard.tsx">{countryCard}</Code>
+    <h2>Connect to the API</h2>
+    <p>The schema tells NoGQL which fields exist. The client URL tells urql where to fetch them. If your app already has an urql Provider, keep that client and put <code>QueryRoot</code> around the screen that reads data.</p>
+    <Code file="src/main.tsx">{main}</Code>
+    <Code file="Terminal">{'npm run dev'}</Code>
+    <p>Open the address Vite prints. The page should show <strong>Belgium</strong>. Change <code>code="BE"</code> to <code>code="JP"</code> and the heading becomes <strong>Japan</strong>.</p>
+    <p>In a second terminal in your app directory, run <code>npx nogql print CountryCardQuery</code>. The operation takes a code variable and selects <code>name</code>. Add <code>country.capital</code> to the component to include it in the same request.</p>
   </Guide>;
 }

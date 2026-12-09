@@ -1,9 +1,13 @@
 export const repository = 'https://github.com/JoviDeCroock/NoGQL';
 export const guides = [
-  { path: 'get-started', title: 'Get started', summary: 'Run the example app and print your first operation.' },
-  { path: 'queries', title: 'Queries and fragments', summary: 'Follow a field through a hook, a prop, and a child component.' },
-  { path: 'mutations', title: 'Mutations and lists', summary: 'Change a todo and see which screens update.' },
-  { path: 'testing', title: 'Testing and diagnostics', summary: 'Build a fixture and trace a field back to its reader.' },
+  { path: 'why', title: 'Why NoGQL?', summary: 'Decide when your components should own their data requirements.' },
+  { path: 'get-started', title: 'Install NoGQL', summary: 'Connect a React app to the public Countries API.' },
+  { path: 'queries', title: 'Queries and fragments', summary: 'Pass data to a child and fetch its fields with the parent.' },
+  { path: 'mutations', title: 'Mutations', summary: 'Update a row and show pending, success, and error states.' },
+  { path: 'pagination', title: 'Pagination', summary: 'Load more rows and retry a failed page.' },
+  { path: 'testing', title: 'Testing and diagnostics', summary: 'Test a screen and find the read behind a field.' },
+  { path: 'frameworks', title: 'Preact and Next.js', summary: 'Choose a runtime and fetch server-rendered data.' },
+  { path: 'reference', title: 'API and CLI reference', summary: 'Look up runtime helpers, configuration, commands, and agent skills.' },
 ] as const;
 
 export const base = import.meta.env.BASE_URL;
