@@ -277,6 +277,9 @@ importers:
       '@nogql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@preact/signals-core':
+        specifier: ^1.14.5
+        version: 1.14.5
       '@urql/core':
         specifier: ^6.0.4
         version: 6.0.4(graphql@17.1.0)

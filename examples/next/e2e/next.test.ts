@@ -49,6 +49,8 @@ interface Logged {
   documentId?: string;
   /** Sent with the server's credentials: by a server component's api (not the HTML pass, not the browser). */
   credentials: boolean;
+  /** The member it was sent as, if any. */
+  member?: string;
 }
 
 /**
@@ -356,6 +358,85 @@ export default async function BuiltPage() {
 }
 `,
   // How many visitors' options the process holds for an HTML pass: none once responses ended.
+  // All three at once: the visitor's api per request with clientComponentsAsVisitor, client
+  // components under <Hydrate>, and a browser session that switches accounts with
+  // connect(signal) while the page is open (a Provider above <Hydrate>, in a client layout).
+  'combo/session.ts': `'use client';
+import { computed, signal } from '@preact/signals-core';
+import { connect } from '@nogql/runtime/signals';
+
+const fromCookie = () => (typeof document === 'undefined' ? null : /(?:^|;\\s*)member=(\\w+)/.exec(document.cookie)?.[1] ?? null);
+
+/** Who is signed in, in this tab. Set in the browser only: on a server a module's signal is every visitor's. */
+export const member = signal<string | null>(fromCookie());
+/** After a sign-out, until the next sign-in. */
+export const signedOut = signal(false);
+/** A client per member, made by connect(options) so that <Hydrate> can restore into it. */
+export const session = computed(() =>
+  member.value
+    ? connect({ url: '/graphql', preferGetMethod: false, fetchOptions: { headers: { authorization: \`Bearer user:\${member.value}\` } } }).client
+    : null,
+);
+export const api = connect(session);
+`,
+  'combo/SessionProvider.tsx': `'use client';
+import { useSyncExternalStore, type ReactNode } from 'react';
+import { Provider } from '@nogql/runtime/react';
+import { session, signedOut } from './session';
+import { SignIn } from './Switch';
+
+const subscribe = (changed: () => void) => {
+  const stops = [session.subscribe(changed), signedOut.subscribe(changed)];
+  return () => stops.forEach((stop) => stop());
+};
+const now = () => ({ client: session.value, out: signedOut.value });
+let last = now();
+const snapshot = () => {
+  const next = now();
+  if (next.client !== last.client || next.out !== last.out) last = next;
+  return last;
+};
+
+/** The session's client above <Hydrate>, from the browser's first render (a Provider has no DOM: hydration matches). */
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const { client, out } = useSyncExternalStore(subscribe, snapshot, snapshot);
+  if (out) return <><p id="signed-out">Signed out</p><SignIn /></>;
+  return client ? <Provider value={client}>{children}</Provider> : children;
+}
+`,
+  'combo/layout.tsx': `import type { ReactNode } from 'react';
+import { SessionProvider } from './SessionProvider';
+
+export default function ComboLayout({ children }: { children: ReactNode }) {
+  return <SessionProvider>{children}</SessionProvider>;
+}
+`,
+  'combo/Switch.tsx': `'use client';
+import { member, signedOut } from './session';
+
+export function Switch() {
+  return <button id="sign-out" onClick={() => { document.cookie = 'member=; path=/; max-age=0'; signedOut.value = true; member.value = null; }}>Sign out</button>;
+}
+
+export function SignIn() {
+  return <button id="sign-in" onClick={() => { document.cookie = 'member=bob; path=/'; member.value = 'bob'; signedOut.value = false; }}>Sign in as bob</button>;
+}
+`,
+  'combo/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { Switch } from './Switch';
+
+export default async function ComboPage() {
+  return (
+    <Hydrate api={await getMemberApi(true)} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+      <Switch />
+    </Hydrate>
+  );
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -1255,6 +1336,49 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     click(page, '#ask');
     await until(() => text(page, '#ask') === 'request', 10_000, () => page.virtualConsolePrinter.readAsString());
     await page.close();
+  });
+
+  it('signed-in apps, all at once: the visitor\'s api with clientComponentsAsVisitor, client components under <Hydrate>, and a browser session (connect(signal)) that switches accounts while the page is open', async () => {
+    const as = (member: string) => ({ cookie: `member=${member}` });
+    // Two visitors: each HTML and Flight payload holds its own name only, and no credentials.
+    for (const [member, other] of [['alice', 'bob'], ['bob', 'alice']] as const) {
+      const html = await (await fetch(`${server.url}/e2e/combo`, { headers: as(member) })).text();
+      const flight = await (await fetch(`${server.url}/e2e/combo?_rsc=e2e`, { headers: { ...as(member), RSC: '1' } })).text();
+      expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+      for (const body of [html, flight]) {
+        expect(body, member).not.toContain(other);
+        expect(body, member).not.toMatch(/user:\w+|authorization|fetchOptions/i);
+      }
+    }
+    browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'alice', originURL: new URL(server.url), path: '/' }]);
+    try {
+      // Hydrated into the session's client without a request: the HTML pass asked as alice.
+      const { page, requests } = await load(server, browser, '/e2e/combo', (page) => isHydrated($(page, '#member')));
+      expect(text(page, '#member')).toBe('alice');
+      expect(requests.browser).toEqual([]);
+      expect((await log(server)).map((entry) => [entry.operation, entry.member])).toEqual([['viewer_meQuery', 'alice']]);
+      // Signing out in the browser: nothing of alice on screen, nothing asked.
+      await clear(server);
+      browserRequests.length = 0;
+      click(page, '#sign-out');
+      await until(() => $(page, '#signed-out') !== null, 10_000, () => page.virtualConsolePrinter.readAsString());
+      expect(page.mainFrame.document.body.textContent).not.toContain('alice');
+      // Signing in as bob without a navigation: bob's client asks, once, as bob; nothing of alice comes back.
+      click(page, '#sign-in');
+      await until(() => text(page, '#member') === 'bob', 10_000, () => `${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(browserRequests).toEqual(['viewer_meQuery']);
+      expect((await log(server)).map((entry) => [entry.operation, entry.member])).toEqual([['viewer_meQuery', 'bob']]);
+      expect(page.mainFrame.document.body.textContent).not.toContain('alice');
+      await page.close();
+      // A navigation after that is rendered with the cookie the sign-in set: bob's, hydrated, nothing asked.
+      const next = await load(server, browser, '/e2e/combo', (page) => isHydrated($(page, '#member')));
+      expect(text(next.page, '#member')).toBe('bob');
+      expect(next.requests.browser).toEqual([]);
+      await next.page.close();
+    } finally {
+      browser.defaultContext.cookieContainer.clearCookies();
+    }
   });
 
   it('<Hydrate> waits for a preload that was not awaited: the client component reads it without a request', async () => {
