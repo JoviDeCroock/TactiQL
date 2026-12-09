@@ -272,6 +272,12 @@ describe('documented patterns compile and print the documents shown', () => {
     expectCompiles(readme, heading);
   });
 
+  it('the README shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
+    const topic = snippets(readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'), '## A header at once, a slow panel later');
+    expect(snippets(readme, '## A part that may come later').files).toEqual(topic.files);
+    expect(readme).toContain('The part that may come later is a component with its own query, both\npreloaded together; a list that arrives in pieces is a feed');
+  });
+
   it('the README shows the same patterns as the guide', () => {
     const patterns = snippets(guide, '## Patterns');
     const shown = snippets(readme, '## Patterns');
