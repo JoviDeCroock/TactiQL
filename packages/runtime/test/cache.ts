@@ -288,7 +288,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
   it('shows a typed patch of a mutation that returns a scalar at once, and refetches the queries it matched', async () => {
     const server = createServer();
     const held = gate();
-    server.hold = (request) => (request.operation === 'ArchiveMutation' ? held.promise : undefined);
+    // The refetch is held too: while it is on its way the patch stays, whatever the machine's load.
+    const refetched = gate();
+    server.hold = (request) => (request.operation === 'ArchiveMutation' ? held.promise : request.operation === 'TodosQuery' && request.after >= 1 ? refetched.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const done = seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } });
@@ -296,7 +298,10 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     held.release();
     expect(await done).toBe(true);
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
-    await until(() => expect(plain(client)).toBe(true), 1000);
+    expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o');
+    expect(plain(client)).toBe(false);
+    refetched.release();
+    await until(() => expect(plain(client)).toBe(true));
     expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o');
     expect(seen.texts.filter((shown) => shown.includes('t4:o')).length).toBe(1);
   });
@@ -406,14 +411,19 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
   it('takes an inserted object back when the mutation fails', async () => {
     const server = createServer();
     server.fail = (request) => request.operation === 'AddMutation';
+    // The failure waits until the insert was seen: a busy machine polls too late for a failure that comes at once.
+    const failure = gate();
+    server.hold = (request) => (request.operation === 'AddMutation' ? failure.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
     const id = temporaryId();
     const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
       insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false }, at: 'end' },
     });
+    const failed = expect(done).rejects.toThrow(/down/);
     await until(() => expect(text()).toBe(`${ALL} ${id}:o`));
-    await expect(done).rejects.toThrow(/down/);
+    failure.release();
+    await failed;
     await until(() => expect(text()).toBe(ALL));
     expect(plain(client)).toBe(true);
   });

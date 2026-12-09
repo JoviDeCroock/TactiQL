@@ -54,8 +54,6 @@ function streamFrom(insert: InsertHTML | undefined, client: Client, tab: string)
 interface Kept {
   /** The tab's client it made for its config (on a server, each boundary makes one: see `htmlPassClient`). */
   tab: { id: string; client: Client } | undefined;
-  /** The payload it renders, and the client it had when that payload arrived: the one it is restored into. */
-  payload: { results: object; client: Client } | undefined;
 }
 
 export function HydrateClient({ results, sentAt, request, config, visitor, withheld, children }: HydrateClientProps): ReactNode {
@@ -63,7 +61,7 @@ export function HydrateClient({ results, sentAt, request, config, visitor, withh
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
   const insert = useInsertHTML();
-  const [kept] = useState<Kept>(() => ({ tab: undefined, payload: undefined }));
+  const [kept] = useState<Kept>(() => ({ tab: undefined }));
   // The client of every render: the one a `<Hydrate>` above or the Provider gives now (it
   // changes when the app switches clients, signing out), else the tab's client for the config.
   const id = tabId(config);
@@ -78,13 +76,13 @@ export function HydrateClient({ results, sentAt, request, config, visitor, withh
   // What the server streams for this boundary is named for its tab, and read by its client here.
   streamFrom(insert, client, id);
   if (typeof window !== 'undefined') nameTab(client, id);
-  // A payload is the server's answer for the client the page had when it arrived: after a
-  // switch it is not restored into the new client (it may be another account's data); the
-  // next payload (a navigation, router.refresh()) is the new client's.
-  if (kept.payload?.results !== results) kept.payload = { results, client };
   // Before the children render: their first render reads it without a request. What is newer
-  // than what components on screen show reaches them once this render committed.
-  if (kept.payload.client === client) restore(client, { results, sentAt, request });
+  // than what components on screen show reaches them once this render committed. A payload
+  // is the server's answer for the client the page had when it first arrived: after a switch
+  // it is not restored into the new client (it may be another account's data), also when
+  // this boundary mounts again with it; the next payload (a navigation, router.refresh()) is
+  // the new client's. The same holds for what the HTML pass streamed (see `nameTab`).
+  restore(client, { results, sentAt, request });
   // (React runs no effects on a server.)
   useLayoutEffect(() => flush(client));
   if (outer) return children;

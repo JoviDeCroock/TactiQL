@@ -26,8 +26,8 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
-import { runtimeHelp, type ResolvedConfig } from './config.ts';
-import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation } from './diagnostics.ts';
+import { configFileOf, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
@@ -53,6 +53,7 @@ import { asSent, Linker, type LinkResult } from './link.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { contributionOf, SharedFieldsIndex, type SharedRead } from './shared-fields.ts';
+import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -797,7 +798,7 @@ export class Compiler implements AnalysisHost {
             `The value ${check.where} inserts into ${check.into} is ${feeds.pages.length ? 'checked only against the feeds the compiler can follow it to' : 'not checked against what the feed\'s items read'}: ` +
             `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
             'and the list would not show the new object until the server answers. Hand the feed down as a prop from the component that starts it, ' +
-            'or start it in a hook this component calls.');
+            'or start it in a hook this component calls.', { recipe: 'hand-down' });
           diagnostics.push(diagnostic);
         }
       } else if (check.key !== undefined) {
@@ -867,9 +868,8 @@ export class Compiler implements AnalysisHost {
                 `${reader.text} reads on the ${prefix}${field.name} of each item of that list: without it the list cannot show the new object until ` +
                 `the server answers. Read ${data.text}.${missing.call} where ${data.text} comes from${missing.when !== undefined ? ', where no condition is around the read' : ''} ` +
                 `(so its query fetches it), or write ${field.name} ` +
-                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.${missing.when === undefined ? own : ''}`);
+                `as an object literal: { id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }.${missing.when === undefined ? own : ''}`, { recipe: 'data' });
               diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
-              diagnostic.help = helpFor(codes.insertValue, 'data');
               diagnostics.push(diagnostic);
               readers.add(source.root.file);
               break;
@@ -892,9 +892,8 @@ export class Compiler implements AnalysisHost {
               (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
               (list ? `: ${field.name}: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... })))` : nullable ? `, or ${field.name}: null` : '') +
               '. (Other lists of the same type show it only where it has every field their items read.)';
-          const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end, message);
+          const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end, message, { recipe: 'fill' });
           diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
-          diagnostic.help = helpFor(codes.insertValue, 'fill');
           diagnostics.push(diagnostic);
         }
       };
@@ -1481,6 +1480,11 @@ export class Compiler implements AnalysisHost {
 
   get signals(): boolean {
     return this.config.signals;
+  }
+
+  signalsFix(): Fix | undefined {
+    const file = configFileOf(this.config);
+    return file ? signalsFix(file, readFileSync(file, 'utf8')) : undefined;
   }
 
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined {
@@ -2265,17 +2269,20 @@ export class Compiler implements AnalysisHost {
     const conflict = /conflict because they return conflicting types/.test(reason);
     const diagnostic = this.analysisOf(first.file)!.diagnostic(
       'error',
-      problem.code,
+      codes.invalidDocument,
       first.start,
       first.end,
       `${reason} It comes from "${first.text}" here${others.length ? ' (and the places listed as related)' : ''}, which the compiler builds this part of the query from.`,
+      {
+        recipe: 'read-in-own-query',
+        help: conflict
+          ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
+            'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
+            `that starts a query of its own. \`nogql print ${name}\` shows the document.`
+          : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`,
+      },
     );
     if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));
-    diagnostic.help = conflict
-      ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
-        'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
-        `that starts a query of its own. \`nogql print ${name}\` shows the document.`
-      : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`;
     return diagnostic;
   }
 
@@ -2439,12 +2446,12 @@ export class Compiler implements AnalysisHost {
       }
       const at = problem.at;
       const analysis = at ? this.analysisOf(at.file) : undefined;
+      // The site's own advice replaces the recipe's text; the recipe it names stays.
+      const extra = [{ help: problem.help, recipe: problem.recipe, fix: problem.fix }] as ExtraArgs<Code>;
       const diagnostic = analysis && at
-        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message)
-        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message);
+        ? analysis.diagnostic('error', problem.code, at.start, at.end, problem.message, ...extra)
+        : owner.diagnostic('error', problem.code, operation.start, operation.end, problem.message, ...extra);
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
-      // The site's own advice replaces the registry's generic recipes.
-      if (problem.help) diagnostic.help = problem.help;
       return diagnostic;
     });
     // What the inserts of a mutation write, against what their lists' items read.
@@ -2688,7 +2695,7 @@ export class Compiler implements AnalysisHost {
             : "This client says its options are the signed-in visitor's (clientComponentsAsVisitor: true), but the function that makes it neither reads cookies() or headers() nor takes a request: ") +
           "<Hydrate> would lend its options to the HTML pass of client components' queries. Make it per request where the visitor is read: " +
           "export const getApi = cache(async () => connect({ url, fetchOptions: { headers: { authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true })). " +
-          "An api with the server's own token never has the flag."));
+          "An api with the server's own token never has the flag.", { recipe: finding.top ? 'per-request' : 'drop-flag' }));
         continue;
       }
       if (finding.code === 'connect' && finding.signal) {
@@ -2704,7 +2711,7 @@ export class Compiler implements AnalysisHost {
         out.push(analysis.diagnostic('warning', codes.connectPerProcess, finding.start, finding.end,
           'This client is made once, when the server loads this module, and serves every request: its cache would hand one ' +
           "user's data to another, and <Hydrate> would send it to every browser. Make one per request with React's cache(): " +
-          "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'."));
+          "export const getApi = cache(() => connect({ ... })), with cache imported from 'react'.", finding.fix ? { fix: finding.fix } : undefined));
         continue;
       }
       const { reach } = finding;
@@ -2730,7 +2737,7 @@ export class Compiler implements AnalysisHost {
         : `Hooks run in client components only. In ${originNoun(origin!)}, await the data instead: await api.fetch(definition, arg), ` +
           "with an api of React's cache(() => connect({ url })).";
       const diagnostic = analysis.diagnostic('error', codes.hookInServerComponent, finding.start, finding.end,
-        `${finding.name}() is a hook, and ${subject}: ${via}. ${fix}`);
+        `${finding.name}() is a hook, and ${subject}: ${via}. ${fix}`, { recipe: 'await-in-server' });
       if (reach) {
         const label = reach.how === 'imported' ? 'imported here, from a server module' : `${reach.how} here, ${component ? 'in a server component' : 'on the server'}`;
         diagnostic.related = [this.locate(reach.file, reach.start, reach.end, label)];
@@ -2848,6 +2855,18 @@ export class Compiler implements AnalysisHost {
    * Analyzes and links the whole project, or only the given modules and the modules
    * their operations spread fragments from.
    */
+  /**
+   * The topics of the agents' guide the given modules use (all source files without them),
+   * from their syntax: what `nogql check` points at. No type is asked for.
+   */
+  topics(files?: readonly string[]): Topic[] {
+    return topicsIn({
+      kind: this.backend.ast.SyntaxKind,
+      serverComponents: this.config.serverComponents,
+      sourceFileOf: (file) => this.sourceFileOf(file),
+    }, files ?? this.sourceFiles());
+  }
+
   check(files?: readonly string[]): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];

@@ -20,7 +20,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { codes, enrich, helpFor, type Diagnostic, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
@@ -45,6 +45,7 @@ import {
   type JsLiteral,
   type FeedOrigin,
   type OperationIR,
+  type PassedFix,
   type PassedValue,
   type PassedValues,
   type RootIR,
@@ -220,6 +221,8 @@ export interface AnalysisHost {
   contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed;
   /** The `signals` config: `api.live()` is available. */
   readonly signals: boolean;
+  /** The edit of the config file that turns `signals` on (NOGQL1147), when there is a config file. */
+  signalsFix?(): Fix | undefined;
   /** The live query a module-level `const` of any module holds (see `ModuleAnalysis.liveOf`). */
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined;
   /** The function of a module-level `computed()` of any module that returns schema data (see `ModuleAnalysis.computedOf`). */
@@ -973,6 +976,8 @@ interface Input {
   expression: Ast.Node;
   /** `{...expression}`: passes whatever properties it has. */
   spread: boolean;
+  /** Inside a list or object written in an argument (`schedule([{ run: show }])`): the way to it from the argument or property (`*`: an element). */
+  nested?: readonly string[];
 }
 
 interface SinkContext {
@@ -1220,6 +1225,29 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
   value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
 };
 
+/** The recipe for each, under NOGQL1001. */
+const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'NOGQL1001'>> = {
+  library: 'use-followed-code',
+  array: 'use-followed-code',
+  function: 'return-what-it-is-given',
+  cast: 'drop-the-cast',
+  key: 'read-by-name',
+  value: 'pass-as-parameter',
+};
+
+/** The recipe for a reason NOGQL1001 gives (see `Value.why`): the phrases are this module's own. */
+const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
+  [/keeps its value across renders/, 'keep-the-id'],
+  [/passes through unknown|a cast hides/, 'drop-the-cast'],
+  [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
+  [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
+  [/cannot tell what it returns of what it is given/, 'use-followed-code'],
+  [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
+  [/the key does not name/, 'read-by-name'],
+];
+const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
+  WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
+
 /** Module name used to prefix operation and fragment names, Relay style. */
 /** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
 const ROUTE_FILE = /^(page|layout|template|default|loading|error|global-error|not-found|forbidden|unauthorized|route)$/;
@@ -1289,7 +1317,8 @@ export class ModuleAnalysis {
   /** The `this` an `api.query()` callback reads that is copied at the call: the name of the copy, and each `this` to rename. */
   private thisReads = new Map<string, { name: string; nodes: Ast.Node[] }>();
   /** Schema data handed whole to a place typed `any` or `unknown` (see `checkSerialized`). */
-  private serialized: { expression: Ast.Node; targets: readonly Target[] }[] = [];
+  /** Data handed whole to code that reads what it likes of it; `keyed` when that code reads it by any key (`Record<string, unknown>`). */
+  private serialized: { expression: Ast.Node; targets: readonly Target[]; keyed?: boolean }[] = [];
   private operationMeta = new Map<OperationIR, OperationMeta>();
   /** Variables of mutation/subscription arguments, evaluated where they are written. */
   private inPlace = new Map<VariableDef, Ast.Node>();
@@ -1389,6 +1418,8 @@ export class ModuleAnalysis {
   private consumers = new Map<FragmentIR, string>();
   /** Consumer fragments of what a definition returns. */
   private definitionConsumers = new Set<FragmentIR>();
+  /** Consumer fragments of what a function of the module that starts a query returns. */
+  private callConsumers = new Set<FragmentIR>();
   /**
    * Where a consumer fragment's data reaches the function reading it (see `readerWindow`):
    * the call of the hook whose query it reads, or the context read (`useContext(Ctx)`).
@@ -2071,6 +2102,9 @@ export class ModuleAnalysis {
           return this.nameOfProperty((parent as Ast.VariableDeclaration).name);
         case k.PropertyAssignment:
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
+        case k.BinaryExpression:
+          // `cells.done = (todo) => ...`: the property it is put in, as when it is written in the object.
+          return this.assignedProperty(parent as Ast.BinaryExpression, node);
         case k.PropertyDeclaration: {
           // `render = (todo: Todo) => ...` in a class: named after its class, as a method is.
           const own = this.nameOfProperty((parent as Ast.PropertyDeclaration).name) ?? this.memberSpelling((parent as Ast.PropertyDeclaration).name);
@@ -2112,6 +2146,16 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /** `done` of `cells.done = value` or `cells['done'] = value`, where `value` is the right side. */
+  private assignedProperty(binary: Ast.BinaryExpression, value: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (binary.operatorToken.kind !== k.EqualsToken || !same(binary.right, value)) return undefined;
+    const left = this.skipOuter(binary.left);
+    if (left.kind === k.PropertyAccessExpression) return this.nameOfProperty((left as Ast.PropertyAccessExpression).name);
+    if (left.kind === k.ElementAccessExpression) return this.stringKey((left as Ast.ElementAccessExpression).argumentExpression);
+    return undefined;
+  }
+
   /** A class member's name that is no property name, for its fragment: `#title` as `title`, `[renderRow]` (a symbol) as `renderRow`. */
   private memberSpelling(name: Ast.Node): string | undefined {
     const k = this.kind;
@@ -2148,24 +2192,23 @@ export class ModuleAnalysis {
     return !safe || safe === this.moduleName ? this.moduleName : `${this.moduleName}_${safe}`;
   }
 
-  /** Builds a diagnostic for a range of this module's source. */
-  diagnostic(severity: Severity, code: string, start: number, end: number, message: string): Diagnostic {
+  /**
+   * Builds a diagnostic for a range of this module's source. A code with several causes
+   * names the recipe for this one (`extra.recipe`); an empty code is a position only.
+   */
+  diagnostic<C extends Code | ''>(severity: Severity, code: C, start: number, end: number, message: string, ...[extra]: ExtraArgs<C>): Diagnostic {
     const position = this.sourceFile.getLineAndCharacterOfPosition(start);
-    return enrich({ severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 });
+    const diagnostic: Diagnostic = { severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 };
+    for (const [key, value] of Object.entries(extra ?? {})) if (value !== undefined) Object.assign(diagnostic, { [key]: value });
+    return enrich(diagnostic);
   }
 
-  private report(
-    severity: Severity,
-    code: string,
-    node: Ast.Node,
-    message: string,
-    extra?: Pick<Diagnostic, 'fix' | 'related' | 'help'>,
-  ): void {
+  private report<C extends Code>(severity: Severity, code: C, node: Ast.Node, message: string, ...extra: ExtraArgs<C>): void {
     const start = node.getStart(this.sourceFile);
     const id = `${code}:${start}:${node.end}`;
     if (this.reported.has(id)) return;
     this.reported.add(id);
-    this.diagnostics.push(Object.assign(this.diagnostic(severity, code, start, node.end, message), extra));
+    this.diagnostics.push(this.diagnostic(severity, code, start, node.end, message, ...extra));
   }
 
   get sourceText(): string {
@@ -2704,7 +2747,7 @@ export class ModuleAnalysis {
 
   /**
    * The name of a function literal or method written as a property (`{ cell: (todo) =>
-   * ... }`, `{ cell(todo) { ... } }`) when another one before it in this module goes by the
+   * ... }`, `{ cell(todo) { ... } }`, `cells.cell = (todo) => ...`) when another one before it in this module goes by the
    * same name: with an ordinal, `cell_2`, so the items of a list of them (`[{ cell: ... },
    * { cell: ... }]`) each own a fragment. Only syntax goes into it.
    */
@@ -2715,7 +2758,7 @@ export class ModuleAnalysis {
       if (!this.isFunctionLiteral(candidate) || !candidate.parameters.length) return undefined;
       let node: Ast.Node = candidate;
       while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
-      return node.parent?.kind === k.PropertyAssignment ? this.functionName(candidate) : undefined;
+      return node.parent?.kind === k.PropertyAssignment || node.parent?.kind === k.BinaryExpression ? this.functionName(candidate) : undefined;
     };
     const name = named(fn);
     if (name === undefined) return undefined;
@@ -3469,7 +3512,7 @@ export class ModuleAnalysis {
       `Later pages of this list are read from ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node ` +
       `with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { ${type}: '${name}' } ` +
       `(a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
-      `{ refetchFrom: (query) => query.${name}(${args}) }.`);
+      `{ refetchFrom: (query) => query.${name}(${args}) }.`, { recipe: 'config-refetch' });
     return undefined;
   }
 
@@ -3579,14 +3622,14 @@ export class ModuleAnalysis {
     if (call.arguments.length !== 1 || !callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.definitionPlacement, call,
         `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ...: the compiler builds the operation from its body ` +
-        'and computes the variables from its argument, so it has to see the function itself.');
+        'and computes the variables from its argument, so it has to see the function itself.', { recipe: 'write-inline' });
       return undefined;
     }
     if (!name || !this.isModuleLevel(declaration!)) {
       this.report('error', codes.definitionPlacement, call,
         `A definition is a module-level const: export const ${name ?? 'issue'} = ${DEFINE_QUERY}((query, arg) => ...). The binding names the ` +
         'operation, and every reader in the project finds it by that name; one made inside a function, a component or a factory ' +
-        'would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.');
+        'would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.', { recipe: 'define-top-level' });
     }
     const async = callback.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (callback as Ast.FunctionExpression).asteriskToken;
     const rest = callback.parameters.find((parameter) => parameter.dotDotDotToken);
@@ -3636,14 +3679,14 @@ export class ModuleAnalysis {
     if (!callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.adhocCallback, call,
         'api.query() takes a function written inline, (query) => query.field(...): the call is compiled into an operation ' +
-        'of its own, built from what the function reads.');
+        'of its own, built from what the function reads.', { recipe: 'write-inline' });
       return undefined;
     }
     const async = callback.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (callback as Ast.FunctionExpression).asteriskToken;
     if (async || callback.parameters.length > 1) {
       this.report('error', codes.adhocCallback, callback.parameters[1] ?? callback,
         'The function of api.query() takes the query root only and returns synchronously what it reads: (query) => query.todos({ limit }). ' +
-        'Values it needs are captured from around the call, where they are evaluated when the call runs.');
+        'Values it needs are captured from around the call, where they are evaluated when the call runs.', { recipe: 'query-root-only' });
     }
     let holder: Ast.Node = call;
     while (holder.parent && (this.isWrapper(holder.parent) || holder.parent.kind === k.AwaitExpression)) holder = holder.parent;
@@ -3843,7 +3886,7 @@ export class ModuleAnalysis {
         `Pass the arguments of ${field.name}() one by one instead of spreading "${this.text(spread)}": ` +
         `${field.name}(${field.args.length ? 'args, ' : ''}${kind === 'subscription' ? 'reducer, ' : ''}options), ` +
         'leaving out what you do not need, so the compiler can see the arguments object and the options.',
-        { help: helpFor(codes.executorSpread, 'spread') });
+        { recipe: 'spread' });
     }
 
     let args: readonly Argument[] = [];
@@ -3912,7 +3955,7 @@ export class ModuleAnalysis {
           : `${name} takes no arguments: its options are its only argument, ${field.name}({ optimistic: ... }), not ` +
               `${field.name}(${this.text(call.arguments[0]!)}, { ... })${first && !first.length ? ' (an empty arguments object first)' : ''}: ` +
               'the runtime would read the first value as the options, and the compiler reads the options where the runtime does.',
-        { help: helpFor(codes.executorSpread, takes ? 'arity' : 'none') });
+        { recipe: takes ? 'arity' : 'none' });
       return false;
     }
     const options = call.arguments[takes ? 1 : 0];
@@ -3925,7 +3968,7 @@ export class ModuleAnalysis {
           `${name} takes its arguments first and its options second, ${field.name}({ ${argumentList} }, { ${misplaced.join(', ')} }): ` +
             `${listed(misplaced.map((key) => `"${key}"`), 'and')} written in the arguments ${misplaced.length > 1 ? 'are not arguments' : 'is not an argument'} ` +
             `of ${field.name}, so ${misplaced.length > 1 ? 'they do' : 'it does'} nothing there.`,
-          { help: helpFor(codes.executorSpread, 'order') });
+          { recipe: 'order' });
         return false;
       }
     }
@@ -3944,7 +3987,7 @@ export class ModuleAnalysis {
           (meant.length ? ` (${listed(meant, 'and')}?)` : '') +
           `: its options are ${listed([...MUTATION_OPTIONS], 'and')}, and the runtime ignores anything else` +
           (asArguments ? `. ${field.name} takes no arguments, so "${this.text(options!)}" is read as its options.` : '.'),
-        { help: helpFor(codes.executorSpread, asArguments ? 'none' : 'option') });
+        { recipe: asArguments ? 'none' : 'option' });
       return false;
     }
     return true;
@@ -4031,7 +4074,7 @@ export class ModuleAnalysis {
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
       carriedAt: (node) => this.facts.carried(this.typeAt(node)),
-      report: (code, node, message, cause) => this.report('error', code, node, message, { help: helpFor(code, cause) }),
+      report: (code, node, message, recipe) => this.report('error', code, node, message, ...([{ recipe }] as unknown as ExtraArgs<typeof code>)),
     };
   }
 
@@ -5204,7 +5247,7 @@ export class ModuleAnalysis {
         this.report('error', codes.guardNotHoistable, expression,
           `"${text}" can throw when it is evaluated before the code around it has run, where the ${where}` +
           (unmodeled ? `, and whether it runs depends on "${this.text(unmodeled).split('\n')[0]!.replace(/\s*\{$/, '')}", which the query cannot evaluate there. ` : '. ') +
-          'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.');
+          'Compute the value with property reads only, guard the read with values known when the query starts (if, ?:, &&, ||, ??), or pass the value in from a parent.', { recipe: 'guard-known-values' });
       }
       return undefined;
     }
@@ -5214,7 +5257,7 @@ export class ModuleAnalysis {
       if (report) {
         this.report('error', codes.guardNotHoistable, expression,
           `"${text}" is only safe to evaluate when "${this.text(blocked)}" holds, but that is not known when the ` +
-          `${where}, where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.`);
+          `${where}, where the value is needed. Guard it with values declared before that point, or pass the value in from a parent.`, { recipe: 'guard-known-values' });
       }
       return undefined;
     }
@@ -5659,13 +5702,20 @@ export class ModuleAnalysis {
     // Most functions write nothing after the query starts: then where the value is does not matter.
     const sites = this.windowSites(this.readRoots(target), meta.boundary).filter((site) => !site.binding && !site.assumed);
     if (!sites.length) return undefined;
-    const read = this.readPlace(target);
-    if (!read) return undefined;
+    const deep = this.readPlace(target);
+    // Where the read starts, before members of a literal are followed (`filter.limit` of
+    // `const filter = { limit: size }` is the slot of the literal, which `filter.limit++`
+    // writes, as well as what `size` holds): a write's place is found the same way.
+    const shallow = this.slotPlace(target);
+    const places = [deep, shallow].filter((place, index, all): place is Place =>
+      !!place && all.findIndex((other) => other?.root === place.root && other.path.join('\0') === place.path.join('\0')) === index);
+    if (!places.length) return undefined;
     const once = this.readOnce(reference, meta);
     let inside: PropertyNames | undefined;
     for (const site of sites) {
       const written = this.sitePlace(site);
-      if (!written || written.root !== read.root) continue;
+      const read = written && places.find((place) => place.root === written.root);
+      if (!written || !read) continue;
       const name = this.pathWritten(written.path, site.names, read.path, () => (inside ??= this.namesInside(target)));
       if (name === undefined || !this.inWindow(site, reference, meta, once, 'argument')) continue;
       // Some elements only (`rows[index]`, a write under a condition in a callback of
@@ -5675,6 +5725,26 @@ export class ModuleAnalysis {
       return { reference, site, name, ...(same(target, reference) ? {} : { through: target }) };
     }
     return undefined;
+  }
+
+  /**
+   * The place of a property read (`filter.limit`, `filter['opts'].limit`) at the object its
+   * chain starts from, found as a write's receiver is (see `sitePlace`): the members of a
+   * literal on the way are not followed to what they were made with.
+   */
+  private slotPlace(reference: Ast.Node): Place | undefined {
+    const k = this.kind;
+    const path: string[] = [];
+    let node = this.skipOuter(reference);
+    while (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+      path.unshift(node.kind === k.PropertyAccessExpression
+        ? (node as Ast.PropertyAccessExpression).name.text
+        : this.literalKey((node as Ast.ElementAccessExpression).argumentExpression) ?? '*');
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    if (!path.length) return undefined;
+    const base = this.placeOf(node);
+    return base && { root: base.root, path: [...base.path, ...path] };
   }
 
   /** The place a reference reads; for `count.peek()`, the signal's `value`, which it returns. */
@@ -8650,7 +8720,7 @@ export class ModuleAnalysis {
     if (fallback.kind === 'dynamic') {
       this.report('error', codes.dynamicInFragment, expression,
         `"${label}" cannot be a fragment argument because its default value (${fallback.text}) is not a literal. ` +
-        'Use a literal default, or compute the value in the parent and pass it in.');
+        'Use a literal default, or compute the value in the parent and pass it in.', { recipe: 'literal-default' });
       return undefined;
     }
     let defaultValue: ArgValue | undefined;
@@ -8658,7 +8728,8 @@ export class ModuleAnalysis {
       defaultValue = literalToValue(fallback.value, type);
       if (!defaultValue) {
         this.report('error', codes.dynamicInFragment, expression,
-          `The default value of "${label}" is not a valid ${String(type)}, so it cannot be a fragment argument.`);
+          `The default value of "${label}" is not a valid ${String(type)}, so it cannot be a fragment argument. Give it a literal default of that type.`,
+          { recipe: 'literal-default' });
         return undefined;
       }
     }
@@ -8672,7 +8743,7 @@ export class ModuleAnalysis {
     if (existing) {
       if (defaultsKey(existing.defaults) !== defaultsKey(defaults)) {
         this.report('error', codes.dynamicInFragment, expression,
-          `"${label}" is read with different default values in ${fragment.name}. Give it one default.`);
+          `"${label}" is read with different default values in ${fragment.name}. Give it one literal default.`, { recipe: 'literal-default' });
         return undefined;
       }
       return { kind: 'variable', name: existing.name };
@@ -9016,6 +9087,24 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /**
+   * `<Avatar size={32} {...rest} />` → `<Avatar {...rest} size={32} />`: a prop (or an
+   * object's property) moved after the spread that may override it, so it is the one passed.
+   */
+  private moveAfterFix(name: string, at: Ast.Node, spread: Ast.Node, list: readonly Ast.Node[]): PassedFix | undefined {
+    const k = this.kind;
+    const next = list[list.findIndex((each) => same(each, at)) + 1];
+    if (!next) return undefined;
+    const jsx = at.kind === k.JsxAttribute;
+    return {
+      description: `Pass "${name}" after the spread`,
+      edits: [
+        { file: this.file, start: at.getStart(this.sourceFile), end: next.getStart(this.sourceFile), text: '' },
+        { file: this.file, start: spread.end, end: spread.end, text: `${jsx ? ' ' : ', '}${this.text(at)}` },
+      ],
+    };
+  }
+
   private unknownPassed(reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'definition', node: Ast.Node): Extract<PassedValue, { kind: 'unknown' }> {
     return { kind: 'unknown', reason, text: this.text(node), start: node.getStart(this.sourceFile), end: node.end };
   }
@@ -9322,8 +9411,9 @@ export class ModuleAnalysis {
       // Computed from this function's own props (`n={count + 1}`): computed again by whoever spreads it.
       const over = fn ? this.computedOver(fn, node) : undefined;
       if (over && 'computed' in over) return { kind: 'computed', computed: over.computed, timely };
-      const part = this.unknownPart(node);
-      return { ...this.unknownPassed('local', node), ...(part ? { part } : {}) };
+      const part = this.unknownPart(node, fn);
+      const startsIn = this.callConsumers.has(root as FragmentIR) ? this.consumers.get(root as FragmentIR) : undefined;
+      return { ...this.unknownPassed('local', node), ...(part ? { part } : {}), ...(startsIn ? { startsIn } : {}) };
     }
     const slot: ArgSlot = { index: param.index, path: param.path };
     return { kind: 'slot', slot, label: this.slotLabel(param), defaults: this.defaultsOf(node, param), timely };
@@ -9394,7 +9484,7 @@ export class ModuleAnalysis {
           for (const [name, at] of listed) {
             // Points at the property overridden; a computed key's message quotes the key.
             const unknown = this.unknownPassed(reason, at) as Extract<PassedValue, { kind: 'unknown' }>;
-            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : unknown);
+            values.set(passedValueKey(index, name), reason === 'computed' ? { ...unknown, text: this.text(node) } : { ...unknown, fix: this.moveAfterFix(name, at, node, list) });
           }
           return;
         }
@@ -9639,21 +9729,22 @@ export class ModuleAnalysis {
           `"${this.text(expression)}" is not a constant, and the fields read from ${context} are added to the query of every provider ` +
           'of it, which starts before this value is known. Read the field where the provided data comes from and put the result in ' +
           'the context\'s value, or use a value every query can compute for itself: a module-level const, a module-level signal\'s ' +
-          'value, useContext() of a module-level context.');
+          'value, useContext() of a module-level context.', { recipe: 'into-context-value' });
         return undefined;
       }
       if (hook !== undefined && this.definitionConsumers.has(root)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and the definition "${hook}" starts its query before it is known: reads of ` +
           'what a definition returns take constant arguments only. Make the value part of the definition\'s argument, ' +
-          `(query, arg) => ..., read the field with it there, and pass it where the definition runs: startQuery(${hook}, arg).`);
+          `(query, arg) => ..., read the field with it there, and pass it where the definition runs: startQuery(${hook}, arg).`, { recipe: 'definition-argument' });
         return undefined;
       }
       if (hook !== undefined) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is not a constant, and "${hook}" starts the query this data comes from before it is known. ` +
           `Move the argument into "${hook}" (read the field there, with the value passed to it as a parameter) and return the result. ` +
-          'A value every query can compute for itself is fine here: a module-level const, a module-level signal\'s value, useContext() of a module-level context.');
+          'A value every query can compute for itself is fine here: a module-level const, a module-level signal\'s value, useContext() of a module-level context.',
+          { recipe: 'move-into-hook' });
         return undefined;
       }
       const fn = this.fragmentFns.get(root);
@@ -9675,7 +9766,8 @@ export class ModuleAnalysis {
           same(this.resolve(reference).param?.fn, fn)) {
         this.report('error', codes.dynamicInFragment, expression,
           `"${this.text(expression)}" is a parameter of ${owner}, but ${owner} assigns to it or changes it through an alias, so it may not ` +
-          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.');
+          'hold what the caller passed when the query starts. Read the parameter without changing it, or compute the value in the parent and pass it in.',
+          { recipe: 'unchanged-parameter' });
         return undefined;
       }
       const values = 'A value every query can compute for itself needs no prop: a module-level const, a module-level signal ' +
@@ -9696,7 +9788,17 @@ export class ModuleAnalysis {
             'literals, constants, and the operators that run no code of the program (arithmetic, comparison, logical, ?:, ??, template ' +
             `literals), not calls, locals or other values. Compute the value in the parent and pass the result as a prop of ${owner}.`;
         this.report('error', codes.dynamicInFragment, computed.fail,
-          `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`);
+          `"${this.text(expression)}" computes a value from the prop "${computed.prop}" of ${owner} with ${why}`, { recipe: 'compute-in-parent' });
+        return undefined;
+      }
+      // A parameter assigned to (`first = first + 1`): not what the caller passed.
+      const assigned = fn && this.reassignedBinding(expression);
+      const declaration = assigned && this.declarationOf(assigned);
+      if (fn && assigned && declaration && within(declaration, fn) && fn.parameters.some((parameter) => within(declaration, parameter))) {
+        this.report('error', codes.dynamicInFragment, expression,
+          `"${this.text(expression)}" reads the parameter "${assigned.text}" of ${owner}, but ${owner} assigns to it, so it may not hold what the ` +
+          'caller passed when the query starts. Read the parameter without changing it, and write the change in the argument itself ' +
+          `(${assigned.text} + 1, say), or compute the value in the parent and pass it in.`, { recipe: 'unchanged-parameter' });
         return undefined;
       }
       // Which part is the problem: something other than a prop (a local, a call).
@@ -9704,7 +9806,7 @@ export class ModuleAnalysis {
       const part = leaf && !same(this.skipOuter(leaf.node), this.skipOuter(expression)) ? `"${this.text(leaf.node)}" in ` : '';
       this.report('error', codes.dynamicInFragment, leaf && part ? leaf.node : expression,
         `${part}"${this.text(expression)}" is neither a constant nor a parameter of ${owner}, so the query cannot know it when it starts. ` +
-        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`);
+        `Pass it in as a prop (a parameter of ${owner}), or compute it in the parent and pass the result. ${values}`, { recipe: 'take-as-prop' });
       return undefined;
     }
     // A context read of the component's own, after the query starts (`const settings = useContext(Ctx)`): read again where it starts.
@@ -9729,7 +9831,8 @@ export class ModuleAnalysis {
       const pages = this.operationMeta.get(root)!.pages;
       // A call is never moved to where the query starts, whatever it calls: that is the
       // reason to give, not what its callee is bound to.
-      const call = root.operation === 'query' ? this.firstCall(expression) : undefined;
+      // (Not a call that reads the query's own data, `q.todos(...).length`: that is known only once the query has run.)
+      const call = root.operation === 'query' && !(!change && this.queryDataIn(expression)) ? this.firstCall(expression) : undefined;
       if (root.operation !== 'query') this.notKnownWhenSent(expression, root, change, at, extra);
       else if (pages?.kind === 'definition') this.definitionReads(expression, pages);
       else if (call) this.callNotHoisted(expression, call, hint, pages?.kind);
@@ -9740,7 +9843,7 @@ export class ModuleAnalysis {
           `"${this.text(expression)}" must be known when api.query() is called, and it reads "${label}", which the function given to ` +
           `api.query() also uses whole ("${this.text(use).split('\n')[0]}"), so the properties it reads are not copied when the call is made: ` +
           `the read would see "${label}" as it is when the response is in. Read the value into a const before api.query() ` +
-          `(const ${hint} = ${this.text(expression)};) and pass that.`);
+          `(const ${hint} = ${this.text(expression)};) and pass that.`, { recipe: 'read-into-const' });
       } else if (pages?.kind === 'adhoc' && this.thisIn(expression)) {
         const member = this.skipOuter(expression);
         const name = member.kind === this.kind.PropertyAccessExpression ? (member as Ast.PropertyAccessExpression).name.text : hint;
@@ -9751,30 +9854,43 @@ export class ModuleAnalysis {
           const arrow = this.copiesThis(this.thisOwner(callback)) ? 'Write it as an arrow function, (query) => ..., whose "this" is the one around the call, or read' : 'Read';
           this.report('error', codes.notHoistable, expression,
             `"${this.text(expression)}" must be known when api.query() is called, and it reads the "this" of the function given to api.query(), ` +
-            `which is what api.query() calls it with, not the "this" around the call. ${arrow} it into a const before api.query(): ${local}`);
+            `which is what api.query() calls it with, not the "this" around the call. ${arrow} it into a const before api.query(): ${local}`, { recipe: 'read-into-const' });
         } else {
           this.report('error', codes.notHoistable, expression,
             `"${this.text(expression)}" must be known when api.query() is called, and it reads "this", which is copied at the call only in a ` +
             `method, an accessor or a field of a class or an object literal: here it is what the caller of the function around it makes it. ` +
-            `Read it into a const before api.query(): ${local}`);
+            `Read it into a const before api.query(): ${local}`, { recipe: 'read-into-const' });
         }
       } else if (pages?.kind === 'adhoc') {
         this.report('error', codes.notHoistable, expression,
           `"${this.text(expression)}" must be known when api.query() is called: use values from around the call, and property reads ` +
-          'of them, without calling functions or declaring variables in the function it is given.');
+          'of them, without calling functions or declaring variables in the function it is given.', { recipe: 'read-into-const' });
       } else if (pages) {
         const param = pages.param ? `the page parameter ("${this.text(pages.param.name)}"), ` : '';
         this.report('error', codes.notHoistable, at,
           `"${this.text(expression)}" must be known when a page is requested, before the page function runs: use ${param}values ` +
           `declared before ${START_PAGES}(), and property reads of them, without calling functions or declaring variables in the ` +
-          `page function.${change ?? ''}`, extra);
+          `page function.${change ?? ''}`, { ...extra, recipe: written ? 'compute-final-value' : 'declare-before-pages' });
       } else {
         const reassigned = this.reassignedBinding(expression);
-        this.report('error', codes.notHoistable, reassigned ? expression : at,
-          `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
-          (reassigned
-            ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
-            : change ? `.${change}` : '.'), reassigned ? undefined : extra);
+        const data = !reassigned && !change ? this.queryDataIn(expression) : undefined;
+        const late = !reassigned && !change && !data ? this.declaredAfter(expression, this.operationMeta.get(root)!) : undefined;
+        if (data) {
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs, but it is computed from data of the query ("${this.text(data)}"), ` +
+            'which is there only once the query has run. Pass the value to a child component that starts a query of its own and reads ' +
+            `the field there: <Child ${hint}={${this.text(expression)}} />.`, { recipe: 'second-query' });
+        } else if (late) {
+          this.report('error', codes.notHoistable, expression,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs, but "${this.text(late.name)}" is declared after the query starts ` +
+            `(line ${this.lineOf(late)}). Declare it before ${START_QUERY}(): move "${this.codeLine(late)}" above it.`, { recipe: 'declare-before' });
+        } else {
+          this.report('error', codes.notHoistable, reassigned ? expression : at,
+            `"${this.text(expression)}" must be known when ${START_QUERY}() runs: use values declared before the query starts, without calling functions` +
+            (reassigned
+              ? `, and bindings that are never assigned again ("${reassigned.text}" is; declare it with const, or compute the final value before ${START_QUERY}()).`
+              : change ? `.${change}` : '.'), reassigned ? { recipe: 'compute-final-value' } : { ...extra, recipe: written || imported ? 'compute-final-value' : 'declare-before' });
+        }
       }
       return undefined;
     }
@@ -9795,7 +9911,7 @@ export class ModuleAnalysis {
     if (placeholder === undefined) {
       this.report('error', codes.guardNotHoistable, expression,
         `"${this.text(expression)}" is only known when its guard holds, and ${String(type)} has no value to send otherwise. ` +
-        'Move the read into a child component that receives the value as a prop.');
+        'Move the read into a child component that receives the value as a prop.', { recipe: 'child-with-value' });
       return undefined;
     }
     // `null` would be sent as is (and rejected); `undefined` leaves the variable out.
@@ -10005,7 +10121,7 @@ export class ModuleAnalysis {
       : `${this.consumers.get(root)}() starts its query, before ${owner} reads what it returns`;
     this.report('error', codes.notHoistable, written.site.at,
       `"${this.text(expression)}" is computed where ${where}, but ${this.describeStale(written)}`,
-      { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)] });
+      { related: [this.host.locate(this.file, expression.getStart(this.sourceFile), expression.end, `the read of "${this.text(expression)}" it makes stale`)], recipe: 'compute-final-value' });
     return true;
   }
 
@@ -10045,11 +10161,12 @@ export class ModuleAnalysis {
    * local, a call, a prop the function does not pass on as a slot), when the value has
    * others; undefined when it is all of it or the compiler cannot tell.
    */
-  private unknownPart(expression: Ast.Node): string | undefined {
+  private unknownPart(expression: Ast.Node, fn: FnNode | undefined): string | undefined {
     const whole = this.skipOuter(expression);
     for (const reference of this.referencesIn(whole)) {
       if (same(this.skipOuter(reference), whole)) return undefined;
-      if (this.literalOf(reference) || this.ambientOf(reference)) continue;
+      // A prop of the function passes on (`n` of `n + base`): not the part no query knows.
+      if (this.literalOf(reference) || this.ambientOf(reference) || (fn && this.slotOf(reference, fn))) continue;
       return this.text(reference);
     }
     return undefined;
@@ -10482,7 +10599,8 @@ export class ModuleAnalysis {
       const modifiers = (member as Ast.PropertyDeclaration).modifiers ?? [];
       if (!modifiers.some((modifier) => modifier.kind === k.StaticKeyword) || modifiers.some((modifier) => modifier.kind === k.DeclareKeyword)) return undefined;
       const local = declared.name.text;
-      return [bind({ file: owner.getSourceFile().fileName, export: this.exportedAs(declared), local, declares: 'class' }), '.', name];
+      const exported = this.exportedAs(declared);
+      return [bind({ file: owner.getSourceFile().fileName, export: exported, local, declares: 'class', ...(exported === undefined ? { exportAt: this.exportAt(declared) } : {}) }), '.', name];
     }
     if (owner.kind === k.ExportAssignment) {
       const exported = owner as Ast.ExportAssignment;
@@ -10543,9 +10661,40 @@ export class ModuleAnalysis {
   private moduleBinding(name: Ast.Node, variable: Ast.VariableDeclaration): AmbientBinding | undefined {
     const file = variable.getSourceFile().fileName;
     const local = (variable.name as Ast.Identifier).text;
-    if (!isExternalPath(file)) return { file, export: this.exportedAs(variable), local };
+    if (!isExternalPath(file)) {
+      const exported = this.exportedAs(variable);
+      return { file, export: exported, local, ...(exported === undefined ? { exportAt: this.exportAt(variable) } : {}) };
+    }
     const imported = this.importOf(name);
     return imported && { module: imported.module, export: imported.name, local };
+  }
+
+  /**
+   * Where `export ` makes a top-level `const` exported under its own name: the start of its
+   * statement, when it declares that one name alone (`const a = 1, b = 2` would export b
+   * too) and nothing else in the module is exported under that name.
+   */
+  private exportAt(variable: Ast.VariableDeclaration | Ast.ClassDeclaration): number | undefined {
+    const k = this.kind;
+    const file = variable.getSourceFile();
+    let statement: Ast.Node | undefined;
+    if (variable.kind === k.ClassDeclaration) {
+      // `class Sizes { ... }` of the module's top level, with no modifiers (`export`, `declare`, `abstract`).
+      if (variable.parent?.kind !== k.SourceFile || (variable as Ast.ClassDeclaration).modifiers?.length || !(variable as Ast.ClassDeclaration).name) return undefined;
+      statement = variable;
+    } else {
+      const list = variable.parent as Ast.VariableDeclarationList;
+      statement = list?.parent as Ast.VariableStatement | undefined;
+      if (!statement || statement.kind !== k.VariableStatement || statement.parent?.kind !== k.SourceFile || list.declarations.length !== 1 || (statement as Ast.VariableStatement).modifiers?.length) return undefined;
+    }
+    const local = (variable.name as Ast.Identifier).text;
+    for (const other of file.statements) {
+      if (other.kind !== k.ExportDeclaration) continue;
+      const clause = (other as Ast.ExportDeclaration).exportClause;
+      if (!clause || clause.kind !== k.NamedExports) return undefined; // export * as ns: leave it to the author
+      if ((clause as Ast.NamedExports).elements.some((element) => this.nameOfProperty(element.name) === local)) return undefined;
+    }
+    return statement.getStart(file);
   }
 
   /** The name a module exports a top-level `const` or class under (`export const`, `export { x as y }`, `export default x`). */
@@ -11156,9 +11305,10 @@ export class ModuleAnalysis {
   private checkLive(call: Ast.CallExpression, use: DefinitionUse): void {
     const k = this.kind;
     if (!this.host.signals) {
+      const fix = this.host.signalsFix?.();
       this.report('error', codes.liveOption, call.expression,
         'api.live() needs signals: true in nogql.config.ts: the generated module then takes connect from @nogql/runtime/signals, whose ' +
-        'api has live(). It builds on @preact/signals-core, which @preact/signals and @preact/signals-react install.');
+        'api has live(). It builds on @preact/signals-core, which @preact/signals and @preact/signals-react install.', fix ? { fix } : undefined);
       return;
     }
     let node: Ast.Node = call;
@@ -11181,14 +11331,14 @@ export class ModuleAnalysis {
     if (signal) {
       this.report('error', codes.liveArgument, arg,
         `"${this.text(arg)}" reads the signal once, when the module loads, so the query would never follow it. Pass the signal itself, ` +
-        `api.live(${this.text(use.arg)}, ${this.text(signal)}), or one computed from it: computed(() => ...).`);
+        `api.live(${this.text(use.arg)}, ${this.text(signal)}), or one computed from it: computed(() => ...).`, { recipe: 'pass-signal' });
       return;
     }
     const type = this.typeAt(value);
     if (this.isFunctionLiteral(value) || (this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length && !this.isSignalType(type))) {
       this.report('error', codes.liveArgument, arg,
         `The argument of api.live() is a value or a signal, and "${this.text(arg)}" is a function. To derive it from signals, pass ` +
-        `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`);
+        `computed(() => ...) (import computed from @preact/signals): the query runs again when it changes.`, { recipe: 'computed-argument' });
       return;
     }
     // A signal read anywhere in the argument (`{ limit: n.value }`, `` `${sel.value}` ``): read once, too.
@@ -11201,7 +11351,7 @@ export class ModuleAnalysis {
         `"${this.text(arg)}" reads ${this.text(read)} once, when the module loads, so the query would never follow it. Compute the ` +
         `argument in a signal: api.live(${this.text(use.arg)}, ${fixed})${computed ? '' : ' (import computed from @preact/signals)'}, ` +
         'and the query runs again when it changes.',
-        computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : undefined);
+        { recipe: 'computed-argument', ...(computed ? { fix: { description: 'Compute the argument with computed()', edits: [{ file: this.file, start: value.getStart(this.sourceFile), end: value.end, text: fixed }] } } : {}) });
     }
   }
 
@@ -11278,7 +11428,7 @@ export class ModuleAnalysis {
       this.report('error', codes.liveHandoff, at.node,
         `${at.what} so the compiler cannot follow what is read from ${site.live.name}, and it would not be fetched. Read it where the ` +
         `compiler can follow it (${site.live.name}.data.value in a component, an effect or a computed), pass ${site.live.name}.data.value or ` +
-        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`);
+        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`, { recipe: 'read-where-followed' });
     }
   }
 
@@ -12080,7 +12230,7 @@ export class ModuleAnalysis {
         this.report('error', codes.contextData, unknown,
           `The child of <${consumer}> is "${this.text(unknown)}", which the compiler cannot follow to the code of a function, so what it ` +
           `reads from ${context.name} would be in no query. Write the function in place (<${consumer}>{(value) => ...}</${consumer}>), ` +
-          `name one declared in the project, or read the context with useContext(${context.name}) in a component.`);
+          `name one declared in the project, or read the context with useContext(${context.name}) in a component.`, { recipe: 'write-consumer-function' });
         continue;
       }
       for (const fn of fns) {
@@ -12102,7 +12252,7 @@ export class ModuleAnalysis {
     this.report('error', codes.contextData, node,
       `This provider of ${context.name} gives its readers schema data the compiler cannot follow${why ? `: ${why}` : ''}. What every reader ` +
       `of ${context.name} reads is added to the query its provider's value comes from, so provide query data (value={query.viewer}), ` +
-      'an object literal or useMemo(() => ({ ... }), deps) holding it, or a prop that is a fragment.');
+      'an object literal or useMemo(() => ({ ... }), deps) holding it, or a prop that is a fragment.', { recipe: 'provide-query-data' });
   }
 
   /**
@@ -12228,7 +12378,7 @@ export class ModuleAnalysis {
           this.report('error', codes.contextData, node,
             `"${name}" is used here as a value, so ${context.name} may be provided where the compiler cannot see it, with data no query ` +
             `selected for its readers. Provide it in JSX (<${name}.Provider value={...}> or <${name} value={...}>) and read it with ` +
-            `useContext(${name}), use(${name}) or <${name}.Consumer>.`);
+            `useContext(${name}), use(${name}) or <${name}.Consumer>.`, { recipe: 'provide-read-context' });
         }
       }
       node.forEachChild(visit);
@@ -12268,7 +12418,7 @@ export class ModuleAnalysis {
       this.report('error', codes.contextData, access,
         `"${this.text(access)}" reaches ${context.name} through a namespace import, where the compiler does not look for its providers and ` +
         `readers: what is provided this way holds data no query selected for the readers. Import the context by its name ` +
-        `(import { ${name} } from ...) and write <${name}.Provider value={...}>, <${name} value={...}>, useContext(${name}).`);
+        `(import { ${name} } from ...) and write <${name}.Provider value={...}>, <${name} value={...}>, useContext(${name}).`, { recipe: 'import-by-name' });
     }
   }
 
@@ -12337,16 +12487,22 @@ export class ModuleAnalysis {
     const where = found.path.length ? ` at "${found.path.join('.')}"` : '';
     this.report('error', codes.contextData, found.node,
       `The default value of ${context.name} holds schema data${where}, which no query selects anything for: a reader outside every ` +
-      'provider would read fields that were never fetched. Make it null or undefined there; readers outside a provider then read nothing.');
+      'provider would read fields that were never fetched. Make it null or undefined there; readers outside a provider then read nothing.', { recipe: 'give-context-default' });
   }
 
   /** An argument of a field read from a mutation/subscription result that is not known when it is sent. */
   private notKnownWhenSent(expression: Ast.Node, operation: OperationIR, change?: string, at: Ast.Node = expression, extra?: Pick<Diagnostic, 'related'>): void {
     const field = this.operationMeta.get(operation)!.executor!.field.name;
+    // A value read from the result itself (`todo.comments({ first: todo.text.length })`) is there only after the request.
+    const result = !change && this.queryDataIn(expression);
     this.report('error', codes.notKnownWhenSent, at,
       `"${this.text(expression)}" must be known when the ${operation.operation} is sent, because fields read from the result of ` +
-      `${field}() are part of the same request. Use values declared before the ${field}() call, without calling functions.` +
-      (change ?? ' If the value comes from the result itself, read the field in a follow-up query.'), extra);
+      `${field}() are part of the same request. ` +
+      (result
+        ? `It comes from that result (${this.text(result)}), so it is known only once the request is answered: read the field in a ` +
+          'follow-up query, in a component that receives the id of the object.'
+        : `Use values declared before the ${field}() call, without calling functions.` + (change ?? '')),
+      { ...extra, recipe: result ? 'follow-up-query' : 'values-before-call' });
   }
 
   /** Prints a JavaScript expression as a GraphQL value, hoisting whatever is not a literal. */
@@ -12440,7 +12596,7 @@ export class ModuleAnalysis {
       if (name === undefined || !value) {
         this.report('error', codes.argsNotLiteral, property,
           `Arguments of "${field.name}" must be "name: value" properties and spreads of objects (a method, an accessor or a computed name ` +
-          `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`);
+          `is not one): write "${this.text(property).split('\n')[0]}" as name: value.`, { recipe: 'name-value' });
         return undefined;
       }
       members.set(name, [{ value }]);
@@ -12492,7 +12648,7 @@ export class ModuleAnalysis {
       this.report('error', codes.argsNotLiteral, writers.at(-1)!.value,
         `Arguments of "${field.name}": "${name}" is written by several members of the object, the later ${writers.length > 2 ? 'ones spreads' : 'one a spread'} ` +
         `that may or may not hold it, and ${owner} reads its data with what its callers pass, which cannot choose between them. ` +
-        `Compute "${name}" where ${owner} is called and pass it as a parameter, as the object computes it: ${name} = ${source}.`);
+        `Compute "${name}" where ${owner} is called and pass it as a parameter, as the object computes it: ${name} = ${source}.`, { recipe: 'compute-in-caller' });
       return undefined;
     }
     // Each writer must be known where the query starts (reported as for a single argument when it is not).
@@ -12644,7 +12800,8 @@ export class ModuleAnalysis {
             `startQuery(${pages.name ?? DEFINE_QUERY}, ${text}).`
           : condition
           ? `Keep the result in a const before ${before} (const args = ${condition} ? ${text} : undefined;) and pass it where it is there: args ? ${passed} : ...`
-          : `Keep the result in a const before ${before} (const args = ${text};) and pass it: ${passed}`));
+          : `Keep the result in a const before ${before} (const args = ${text};) and pass it: ${passed}`),
+        { recipe: pages?.kind === 'definition' ? 'definition-argument' : 'keep-call-result' });
       return undefined;
     }
     const text = this.text(failed.node);
@@ -12669,7 +12826,7 @@ export class ModuleAnalysis {
     this.report('error', codes.argsNotLiteral, same(failed.node, node) || failed.held ? value : failed.node,
       `Arguments of "${field.name}" must be an object literal, or a value whose type has only the arguments of "${field.name}" as properties ` +
       `(${field.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ')}), the required ones not optional, so the compiler can see each argument. ` +
-      `"${text}"${part} is ${this.checker.typeToString(failed.type)}. Write them out: ${written}.`);
+      `"${text}"${part} is ${this.checker.typeToString(failed.type)}. Write them out: ${written}.`, { recipe: 'write-out' });
     return undefined;
   }
 
@@ -12749,12 +12906,14 @@ export class ModuleAnalysis {
         const definition = this.schema.field(set.type, fieldName)!;
         let args: readonly Argument[] = known?.args ?? [];
         if (definition.args.length && !known && !call && !readableWithout(definition)) {
+          const optional = definition.args.every(isOptionalArgument);
+          const required = definition.args.filter((arg) => !isOptionalArgument(arg)).map((arg) => `${arg.name}: <${String(arg.type)}>`);
           this.report('error', codes.argsNotCalled, access,
-            `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }).` +
-            (definition.args.every(isOptionalArgument)
-              ? ` Its arguments are optional, but it can be null, so reading it without a call would lose that: ${fieldName}() reads it with none.`
-              : ''),
-            this.callFix(definition, access));
+            optional
+              ? `"${fieldName}" takes arguments, so it has to be called: ${fieldName}({ ... }). Its arguments are optional, but it can be null, ` +
+                `so reading it without a call would lose that: ${fieldName}() reads it with none.`
+              : `"${fieldName}" takes arguments, so it has to be called with the ones it requires: ${this.text(access)}({ ${required.join(', ')} }).`,
+            { ...this.callFix(definition, access), recipe: optional ? 'call-with-none' : 'pass-arguments' });
           this.rejectedFields.add(keyOf(access));
           continue;
         }
@@ -12858,7 +13017,7 @@ export class ModuleAnalysis {
         const known = this.aliasEdits.get(`${id}:close`);
         if (known && known.text !== after.text) {
           this.report('error', codes.untraceable, access,
-            'This call feeds more than one query with different arguments. Read it from a single query.');
+            'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
           return;
         }
         this.aliasEdits.set(`${id}:close`, after);
@@ -12869,7 +13028,7 @@ export class ModuleAnalysis {
     const existing = this.aliasEdits.get(id);
     if (existing && existing.text !== edit.text) {
       this.report('error', codes.untraceable, access,
-        'This call feeds more than one query with different arguments. Read it from a single query.');
+        'This call feeds more than one query with different arguments. Read it from a single query.', { recipe: 'pass-as-parameter' });
       return;
     }
     this.aliasEdits.set(id, edit);
@@ -13350,6 +13509,15 @@ export class ModuleAnalysis {
               ...[...(base.lazy?.values() ?? []), ...(base.computed ?? []).map((member) => member.get)].map((member) => member()),
             ]);
           }
+          // Schema data typed so that any key may be read (`(todo as unknown as Record<string, User>)[key]`): what the
+          // access is typed to hold is no type of the data, so it is a field of it, but which one the key does not say.
+          // (A record of lists, `rec[key]` of `Record<string, Todo[]>`, holds the data's own types: its items.)
+          if (base.targets.length && !base.page && !base.feed && base !== CYCLE) {
+            const held = this.heldTypenames(this.typeAt(access));
+            if (held.length && !this.compatible(base.targets, held).length) {
+              return { targets: EMPTY.targets, why: `"${this.text(access)}" reads a property of schema data by "${this.text(access.argumentExpression)}": the key does not name the property the compiler should follow` };
+            }
+          }
         }
         // Indexing into a list keeps reading from the same selection.
         const list = this.resolve(access.expression);
@@ -13473,7 +13641,9 @@ export class ModuleAnalysis {
       else {
         if (report) this.report('error', codes.computedKey, at,
           `Cannot tell which field "${this.text(at)}" reads: the key "${this.text(expression)}" is not a string literal or a union of them. ` +
-          `Read the field by name (x.${'name'}), or type the key as the field names it can be ('id' | 'name').`);
+          `Read the field by name (x.${'name'}), or type the key as the field names it can be ('id' | 'name').`,
+          { recipe: this.skipOuter(expression).kind === this.kind.Identifier && this.declarationOf(this.skipOuter(expression) as Ast.Identifier)?.kind === this.kind.Parameter
+            ? 'type-key' : 'read-by-name' });
         return undefined;
       }
     }
@@ -13544,12 +13714,17 @@ export class ModuleAnalysis {
       this.report('error', codes.untraceable, access,
         `Cannot tell where "${this.text(receiver)}" comes from: the compiler followed it to schema data of type ${actual.join(' | ')}, which has no ` +
         `field "${name}"${typed}, and no cast, assertion or type predicate on the way says so. Pass the value on by itself where it is made ` +
-        '(an object with a property for each value, { todo, author }, rather than a list or tuple a function makes of several), or read the field there.');
+        '(an object with a property for each value, { todo, author }, rather than a list or tuple a function makes of several), or read the field there.',
+        { recipe: 'pass-by-itself' });
       return { targets: EMPTY.targets, why: REPORTED };
     }
     this.report('error', codes.impossibleType, access,
       `"${this.text(receiver)}" is schema data of type ${actual.join(' | ')}, which has no field "${name}"${typed}: ${cause} gives it a type it ` +
-      'cannot be, so the read would select nothing. Check __typename on a value that can be several types, or read the field where the schema has it.');
+      'cannot be, so the read would select nothing. ' +
+      (actual.length > 1
+        ? `Check ${this.text(receiver)}.__typename to tell which of ${actual.join(' | ')} it is, and read the fields that type has.`
+        : `Read "${name}" where the schema has it: on a field of ${actual[0]} that leads to the type that has it, or on data of that type.`),
+      { recipe: actual.length > 1 ? 'check-typename' : 'read-where-schema-has-it' });
     return { targets: EMPTY.targets, why: REPORTED };
   }
 
@@ -13895,15 +14070,17 @@ export class ModuleAnalysis {
       const origin = why ? this.originNodeOf(node) : undefined;
       const call = origin && (origin.kind === this.kind.CallExpression || origin.kind === this.kind.NewExpression) &&
         !(origin.getStart(this.sourceFile) >= node.getStart(this.sourceFile) && origin.end <= node.end) ? origin : undefined;
+      const recipe = why ? whyRecipe(why) : at ? LOSS_RECIPE[at.cause] : 'pass-as-parameter';
       this.report('error', codes.untraceable, node, message, call ? {
         related: [this.host.locate(this.file, call.getStart(this.sourceFile), call.end, `the data comes from here: "${this.shortText(call)}"`)],
-      } : undefined);
+        recipe,
+      } : { recipe });
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
     this.report('error', codes.untraceable, node,
       `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
-      { related: [where], help: LOSS_HELP[at.cause](at) });
+      { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
   }
 
   /**
@@ -14140,11 +14317,39 @@ export class ModuleAnalysis {
       const name = node.text;
       if (reported.has(name)) continue;
       reported.add(name);
+      const combined = this.withPageParameter(node, meta);
       this.report('error', codes.pagesForeignData, node,
         `The page function reads "${name}", data from outside its first parameter${first ? ` ("${this.text(first.name)}")` : ''}: page one is ` +
         `read where the function reads ${this.text(nested.source)}, and later pages from ${this.text(nested.source)} read again, so "${name}" is in ` +
-        'neither. Read what you need of it outside the page function and pass the value in as a prop.');
+        (combined
+          ? `neither. Here it is where the list starts (${this.text(combined)}), and page one is part of the parent's query, which cannot start ` +
+            'at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.'
+          : 'neither. Read what you need of it outside the page function and pass the value in as a prop.'),
+        { recipe: combined ? 'own-query' : 'pass-as-prop' });
     }
+  }
+
+  /**
+   * The argument value of the page function that reads `node` together with the page
+   * parameter (`after ?? viewer.name`): where page one starts is the outside value.
+   */
+  private withPageParameter(node: Ast.Node, meta: PagesMeta): Ast.Node | undefined {
+    const k = this.kind;
+    const param = meta.param;
+    if (!param || param.name.kind !== k.Identifier) return undefined;
+    const target = this.symbolAt(param.name);
+    // The value of the argument the read is in: a property of the arguments object, or an argument.
+    let value: Ast.Node = node;
+    while (value.parent && !same(value.parent, meta.page) && value.parent.kind !== k.PropertyAssignment && value.parent.kind !== k.CallExpression) value = value.parent;
+    if (!value.parent || same(value.parent, meta.page)) return undefined;
+    let reads = false;
+    const visit = (child: Ast.Node) => {
+      if (reads) return;
+      if (child.kind === k.Identifier && target && this.symbolAt(child)?.id === target.id) reads = true;
+      child.forEachChild(visit);
+    };
+    visit(value);
+    return reads ? value : undefined;
   }
 
   /** References under `node` to schema data declared outside a nested feed's page function. */
@@ -14411,7 +14616,11 @@ export class ModuleAnalysis {
             : passed
               ? `"${callee}" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. ` +
                 'Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead'
-              : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
+              : call.arguments.some((arg) => this.carriedAt(arg).length > 0)
+                ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
+                  'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
+                  `"${callee}" plain values read from it (todos.map((todo) => ({ id: todo.id, text: todo.text })))`
+                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
         };
       }
     }
@@ -14461,6 +14670,35 @@ export class ModuleAnalysis {
     if (!targets.length && !given.why && [receiver, ...passed].some((node) => node && this.resolve(node) === CYCLE)) return CYCLE;
     // Given data that cannot be traced (`new Set(getRows())`): what it hands back cannot either, for the same reason.
     return targets.length ? { targets } : given.why && !given.targets.length ? { targets, why: given.why } : EMPTY;
+  }
+
+  /** Whether a type is or holds (in type arguments, elements, properties and index signatures, 3 levels) a function. */
+  private holdsFunctions(type: Sync.Type | undefined, depth: number): boolean {
+    const { TypeFlags, ObjectFlags, SignatureKind } = this.host.backend.sync;
+    if (!type || depth > 3) return false;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsFunctions(member, depth));
+    if (!(type.flags & TypeFlags.Object)) return false;
+    if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return true;
+    if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsFunctions(argument, depth + 1));
+    }
+    if (this.checker.getIndexInfosOfType(type).some((info) => this.holdsFunctions(info.valueType, depth + 1))) return true;
+    const properties = this.checker.getPropertiesOfType(type);
+    return properties.length <= 64 && this.checker.getTypeOfSymbol(properties).some((property) => this.holdsFunctions(property, depth + 1));
+  }
+
+  /** Whether a type is or holds (in type arguments, elements, properties and index signatures, 4 levels) an object that is not a function. */
+  private holdsObjects(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags, ObjectFlags, SignatureKind } = this.host.backend.sync;
+    if (depth > 4) return false;
+    if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsObjects(member, depth));
+    if (!(type.flags & TypeFlags.Object) || this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return false;
+    if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsObjects(argument, depth + 1));
+    }
+    const indexes = this.checker.getIndexInfosOfType(type);
+    if (indexes.length) return indexes.some((info) => this.holdsObjects(info.valueType, depth + 1));
+    return this.checker.getPropertiesOfType(type).length > 0;
   }
 
   /**
@@ -14633,12 +14871,17 @@ export class ModuleAnalysis {
     return holds;
   }
 
-  /** `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature. */
+  /**
+   * `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature.
+   * Of a library's types, only a type literal that is nothing but index signatures (`{ [k: string]: T }`, what
+   * `Object.fromEntries` returns): its members are the data. (Not `Record<K, T>`, a mapped type.)
+   */
   private indexHolds(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
     if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
     const symbol = type.getSymbol();
-    if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return false;
+    const library = symbol?.declarations.filter((declaration) => declaration.path.includes('/node_modules/')) ?? [];
+    if (library.length && (this.checker.getPropertiesOfType(type).length || library.some((declaration) => declaration.kind !== this.kind.TypeLiteral))) return false;
     return this.checker.getIndexInfosOfType(type).some((info) => this.facts.carried(info.valueType).length > 0);
   }
 
@@ -15159,6 +15402,7 @@ export class ModuleAnalysis {
       };
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, fragment.consumer!);
+      this.callConsumers.add(fragment);
       this.readerStarts.set(fragment, { node: call, context: false });
       if (this.isDefinitionCallback(fn)) this.definitionConsumers.add(fragment);
       this.feeds.add(fn.getSourceFile().fileName);
@@ -15582,6 +15826,44 @@ export class ModuleAnalysis {
    * query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter
    * of the fragment's function. For NOGQL1005.
    */
+  /**
+   * Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`):
+   * the reads in the expression, and in the initializers of this module's consts it reads.
+   */
+  private queryDataIn(expression: Ast.Node, depth = 0): Ast.Node | undefined {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if ((node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression) &&
+          this.carriedAt(node).length && this.resolve(node).targets.length) {
+        found = node;
+        return;
+      }
+      if (node.kind === k.Identifier && depth < 3) {
+        const declaration = this.declarationOf(node as Ast.Identifier);
+        const initializer = declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file
+          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        if (initializer) found = this.queryDataIn(initializer, depth + 1);
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
+  }
+
+  /** A const of this module an argument reads that is declared after the query starts, in the same function. */
+  private declaredAfter(expression: Ast.Node, meta: OperationMeta): Ast.VariableDeclaration | undefined {
+    for (const reference of this.referencesIn(expression)) {
+      const root = this.rootOf(reference);
+      const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root as Ast.Identifier) : undefined;
+      if (declaration?.kind !== this.kind.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) continue;
+      if (declaration.getStart(this.sourceFile) > meta.callStart && meta.boundary && within(declaration, meta.boundary)) return declaration as Ast.VariableDeclaration;
+    }
+    return undefined;
+  }
+
   private unknownLeaf(expression: Ast.Node, fn: FnNode | undefined): { node: Ast.Node; prop: boolean } | undefined {
     const call = this.firstCall(expression);
     for (const reference of this.referencesIn(expression)) {
@@ -15653,6 +15935,7 @@ export class ModuleAnalysis {
           `  - ${start};\n  - ... { ${hint}: ${text} } ...\n` +
           `  + const ${name} = ${text};\n  + ${start};\n  + ... { ${hint}: ${name} } ...\n` +
           `When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.`,
+        recipe: 'compute-before-call',
       });
   }
 
@@ -16565,7 +16848,8 @@ export class ModuleAnalysis {
     const callback = this.callbackOf(fn);
     if (callback?.why) {
       // Reported once, at the callback, rather than at each read.
-      this.report('error', codes.callbackData, parameter, `Cannot tell which query the data in "${this.text(parameter.name)}" comes from: ${callback.why}.`);
+      this.report('error', codes.callbackData, parameter, `Cannot tell which query the data in "${this.text(parameter.name)}" comes from: ${callback.why}.`,
+        { recipe: 'type-callback-parameter' });
       return { targets: EMPTY.targets, why: REPORTED };
     }
     if (callback && !callback.bound) {
@@ -17132,8 +17416,10 @@ export class ModuleAnalysis {
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
         const variable = declaration as Ast.VariableDeclaration;
         if (variable.initializer && this.isConstName(variable.name)) {
-          // An object of this module another module may change (`registry.cell = ...` there): see `importedRegistry`.
-          if (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable)) return { ...none, unknown: node };
+          // An object this module writes into (`cells.done = ...`), or another module may (`registry.cell = ...` there):
+          // see `importedRegistry`. What it holds is not all written in its literal.
+          if (this.assignedWrite(variable) ||
+            (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable))) return { ...none, unknown: node };
           return this.propertyValues(variable.initializer, name, depth + 1);
         }
       }
@@ -17318,14 +17604,19 @@ export class ModuleAnalysis {
    * like one written in this module.
    */
   private importedRegistry(declaration: Ast.Node): Ast.Node | undefined {
+    const literal = this.importedLiteral(declaration);
+    return literal && !this.host.listWriter(declaration as Ast.VariableDeclaration) ? literal : undefined;
+  }
+
+  /** The list or object literal a `const` of another module of the project holds, whether or not code changes or hands it on. */
+  private importedLiteral(declaration: Ast.Node): Ast.Node | undefined {
     const k = this.kind;
     if (declaration.kind !== k.VariableDeclaration) return undefined;
     const variable = declaration as Ast.VariableDeclaration;
     const file = variable.getSourceFile().fileName;
     if (file === this.file || isExternalPath(file) || !variable.initializer || !this.isConstName(variable.name)) return undefined;
     const literal = this.skipOuter(variable.initializer);
-    if (literal.kind !== k.ArrayLiteralExpression && literal.kind !== k.ObjectLiteralExpression) return undefined;
-    return this.host.listWriter(variable) ? undefined : literal;
+    return literal.kind === k.ArrayLiteralExpression || literal.kind === k.ObjectLiteralExpression ? literal : undefined;
   }
 
   /**
@@ -17455,6 +17746,74 @@ export class ModuleAnalysis {
     const references = this.namesOf(variable);
     return references ? this.writeThrough(references, 0) : variable;
   }
+
+  /**
+   * Where code of this module writes into a `const` list or object, or into its items: an
+   * assignment, update or `delete` on a path from it (`cells.done = ...`), a method that adds
+   * to it, a built-in that changes its argument, or a second name for it that is assigned
+   * (followed through `const` names). Unlike `listWrite`, a use the compiler does not
+   * recognise as a read (handing it on in an object, returning it) is no write: for what a
+   * property of it holds (`propertyValues`), where what is handed on is checked where it lands.
+   */
+  private assignedWrite(variable: Ast.VariableDeclaration): Ast.Node | undefined {
+    const references = this.namesOf(variable);
+    return references ? this.assignedThrough(references, 0) : variable;
+  }
+
+  /** `assignedWrite` through the given names of a list or object. */
+  private assignedThrough(references: readonly Ast.Node[], depth: number): Ast.Node | undefined {
+    const k = this.kind;
+    for (const reference of references) {
+      // Up through the access chain that starts at the reference (`columns[0].cell`).
+      let node: Ast.Node = reference;
+      for (;;) {
+        while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+        const parent = node.parent;
+        if (!parent) break;
+        if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) && same((parent as Ast.PropertyAccessExpression).expression, node)) {
+          // `columns.push(...)`
+          if (parent.kind === k.PropertyAccessExpression && ARRAY_MUTATORS.has((parent as Ast.PropertyAccessExpression).name.text) &&
+              parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) return parent.parent;
+          node = parent;
+          continue;
+        }
+        break;
+      }
+      const parent = node.parent;
+      if (!parent) continue;
+      if (this.isAssignment(parent) && same(parent.left, node) && !same(node, reference)) return parent;
+      if ((parent.kind === k.PrefixUnaryExpression || parent.kind === k.PostfixUnaryExpression || parent.kind === k.DeleteExpression) && !same(node, reference)) {
+        const operator = (parent as Ast.PrefixUnaryExpression).operator;
+        if (parent.kind === k.DeleteExpression || operator === k.PlusPlusToken || operator === k.MinusMinusToken) return parent;
+      }
+      // `Object.assign(columns[0], ...)`, `Reflect.set(columns, ...)`
+      if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
+        const member = this.calleeMember((parent as Ast.CallExpression).expression);
+        const owner = member?.receiver && this.skipOuter(member.receiver);
+        const builtin = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
+        if (member?.name && ((builtin === 'Object' && OBJECT_MUTATORS.has(member.name)) || (builtin === 'Reflect' && REFLECT_MUTATORS.has(member.name)))) return parent;
+      }
+      // A second name for it, or for one of its items.
+      const whole = same(node, reference) || node.kind === k.ElementAccessExpression;
+      if (whole && parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
+        const names = depth < 4 && this.isConstName((parent as Ast.VariableDeclaration).name) ? this.namesBound((parent as Ast.VariableDeclaration).name) : undefined;
+        const aliases = names?.flatMap((name) => {
+          const symbol = this.symbolAt(name);
+          return symbol ? this.checker.getReferencesToSymbolInFile(this.file, symbol).flatMap((handle) => {
+            const found = handle.resolve();
+            return found && !same(found, name) ? [found] : [];
+          }) : [];
+        });
+        const write = aliases ? this.assignedThrough(aliases, depth + 1) : parent;
+        if (write) return write;
+        continue;
+      }
+      if (whole && this.isAssignment(parent) && same(parent.right, node)) return parent;
+    }
+    return undefined;
+  }
+
+  /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
 
   /** `listWrite` through the given names of a list or object. */
   private writeThrough(references: readonly Ast.Node[], depth: number): Ast.Node | undefined {
@@ -18044,7 +18403,8 @@ export class ModuleAnalysis {
     const args = bound.map((argument) => this.text(argument)).join(', ');
     this.report('error', codes.callbackUnbound, call,
       `"${this.text(data)}" is schema data bound to "${fn}" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ` +
-      `so what "${fn}" reads of it cannot be added to the query. Call "${fn}" with it in a function written here: const ${name} = () => ${fn}(${args}).`);
+      `so what "${fn}" reads of it cannot be added to the query. Call "${fn}" with it in a function written here: const ${name} = () => ${fn}(${args}).`,
+      { recipe: 'bind-in-function' });
     return true;
   }
 
@@ -18104,7 +18464,7 @@ export class ModuleAnalysis {
       `${entry}() finds what it asks about by the object ${START_QUERY}() returned, and "${this.text(target)}" may be a string, ` +
       `a number or null, which the runtime cannot tell apart from any other. Call ${entry}() on a const declared with the call, ` +
       `where ${START_QUERY}(definition, arg) runs (const name = ${START_QUERY}(definition, arg); ${entry}(name)), or ` +
-      'make the definition return an object: (query) => ({ name: query.viewer.name }).');
+      'make the definition return an object: (query) => ({ name: query.viewer.name }).', { recipe: 'call-on-const' });
   }
 
   /**
@@ -18165,8 +18525,39 @@ export class ModuleAnalysis {
         `errorsOf() returns the errors of data shown in spite of them, and ${root.name} is not started with { partial: true }: ` +
         'a result with errors throws to the error boundary, so there is never data with errors to ask about. ' +
         `Start it with ${call} to show partial data, or drop errorsOf() and handle the error in the boundary.`,
-        { related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)] });
+        { recipe: 'start-partial', related: [this.host.locate(this.file, meta.call.getStart(this.sourceFile), meta.call.end, `${root.name} starts here`)], ...this.partialFix(meta.call, options, meta.pages ? 2 : 0) });
     }
+  }
+
+  /**
+   * `{ partial: true }` written into the call that starts the query: as its options when it
+   * has none, as a property of an options object literal, or in place of `partial: false`.
+   * Options from elsewhere (a variable) get no fix: the object may be shared.
+   */
+  private partialFix(call: Ast.CallExpression, options: Ast.Node | undefined, position: number): Pick<Diagnostic, 'fix'> {
+    const k = this.kind;
+    const edit = (start: number, end: number, text: string): Pick<Diagnostic, 'fix'> =>
+      ({ fix: { description: 'Start the query with { partial: true }', edits: [{ file: this.file, start, end, text }] } });
+    if (!options) {
+      if (call.arguments.length !== position) return {};
+      if (position === 0) {
+        const open = this.sourceFile.text.indexOf('(', call.expression.end);
+        return open < 0 || open >= call.end ? {} : edit(open + 1, open + 1, '{ partial: true }');
+      }
+      const last = call.arguments[position - 1]!;
+      return edit(last.end, last.end, ', { partial: true }');
+    }
+    const node = this.skipOuter(options);
+    if (node.kind !== k.ObjectLiteralExpression) return {};
+    const properties = (node as Ast.ObjectLiteralExpression).properties;
+    const written = properties.find((property) => property.kind === k.PropertyAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === 'partial');
+    if (written) {
+      const value = (written as Ast.PropertyAssignment).initializer;
+      return this.skipOuter(value).kind === k.FalseKeyword ? edit(value.getStart(this.sourceFile), value.end, 'true') : {};
+    }
+    if (properties.some((property) => property.kind === k.SpreadAssignment || property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'partial')) return {};
+    const start = node.getStart(this.sourceFile) + 1;
+    return edit(start, start, properties.length ? ' partial: true,' : ' partial: true ');
   }
 
   /** Whether query options written in the source set `partial` to `true`. */
@@ -18187,6 +18578,60 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Function references inside lists and objects written in the arguments, below what
+   * `callInputs` lists (`schedule([{ run: show }])`, `{ tasks: [show] }`).
+   */
+  private nestedInputs(inputs: readonly Input[]): Input[] {
+    const k = this.kind;
+    const out: Input[] = [];
+    const visit = (input: Input, node: Ast.Node, path: readonly string[]) => {
+      const value = this.skipOuter(node);
+      if (path.length && (value.kind === k.Identifier || value.kind === k.PropertyAccessExpression)) {
+        out.push({ index: input.index, name: input.name, expression: node, spread: false, nested: path });
+        return;
+      }
+      if (path.length > 4) return;
+      if (value.kind === k.ArrayLiteralExpression) {
+        for (const element of (value as Ast.ArrayLiteralExpression).elements) {
+          if (element.kind !== k.SpreadElement && element.kind !== k.OmittedExpression) visit(input, element, [...path, '*']);
+        }
+      } else if (value.kind === k.ObjectLiteralExpression) {
+        for (const property of (value as Ast.ObjectLiteralExpression).properties) {
+          const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+            ? this.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
+          if (name === undefined) continue;
+          visit(input, property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name, [...path, name]);
+        }
+      }
+    };
+    for (const input of inputs) if (!input.spread) visit(input, input.expression, []);
+    return out;
+  }
+
+  /**
+   * The type the callee declares for a value inside a list or object written in its
+   * arguments (see `nestedInputs`), before it is instantiated: `(item: T) => void` of
+   * `tasks: { run: (item: T) => void }[]`, so a callee generic in the data is told apart.
+   */
+  private nestedExpected(node: CallLike, input: Input, path: readonly string[]): Sync.Type | undefined {
+    const signature = this.signatureOf(node);
+    if (this.checker.isUnknownSignature(signature)) return undefined;
+    const declaration = signature.declaration?.resolve();
+    let type: Sync.Type | undefined = declaration
+      ? this.checker.getParameterType(this.checker.getSignatureFromDeclaration(declaration), input.index)
+      : undefined;
+    if (type && input.name !== undefined) type = this.checker.getTypeOfPropertyOfType(this.withoutNullish(type), input.name);
+    for (const step of path) {
+      if (!type) return undefined;
+      const base = this.withoutNullish(type);
+      type = step === '*'
+        ? (this.facts.isList(base) ? this.checker.getTypeArguments(base as Sync.TypeReference)[0] : undefined)
+        : this.checker.getTypeOfPropertyOfType(base, step);
+    }
+    return type;
+  }
+
+  /**
    * A function with fragments passed by reference (`todos.map(renderTodo)`,
    * `renderItem={TodoRow}`) is called with data the callee chooses, so its fragments
    * are spread on the data passed alongside it. That is only sound when the callee
@@ -18199,10 +18644,11 @@ export class ModuleAnalysis {
     // Reducers of subscriptions are spread on events (see `spreadReducer`).
     if (node.kind === k.CallExpression && this.operationsByCall.get(keyOf(node))) return;
     let external: boolean | undefined;
-    for (const input of inputs) {
+    for (const input of [...inputs, ...this.nestedInputs(inputs)]) {
       const expression = this.skipOuter(input.expression);
       if (input.spread || (expression.kind !== k.Identifier && expression.kind !== k.PropertyAccessExpression)) continue;
       if (this.carriedAt(expression).length) continue;
+      if (!input.nested && this.registryHandedOut(node, input, expression)) continue;
       const fn = this.functionFromExpression(expression);
       const entry = fn && this.host.entryFor(fn);
       if (!entry) continue;
@@ -18212,13 +18658,13 @@ export class ModuleAnalysis {
       external ??= this.isExternalCallLike(node);
       if (external) {
         // Library callees: what they call it with is what they were given.
-        if (!this.isCallLike(node) || input.name !== undefined) continue;
+        if (!this.isCallLike(node) || input.name !== undefined || input.nested) continue;
         const targets = this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]).targets;
         for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
         continue;
       }
       const context: SinkContext = { node, fn: undefined, entry: undefined };
-      const declared = this.expectedAt(context, input.index, input.name, input.expression);
+      const declared = input.nested ? this.nestedExpected(node, input, input.nested) : this.expectedAt(context, input.index, input.name, input.expression);
       const callable = declared && this.constraintOf(this.withoutNullish(declared));
       // Typed loosely (`<F>(fn: F) => F`, `unknown`): the callee cannot call it with typed data.
       if (!callable || this.isLoose(callable)) continue;
@@ -18240,7 +18686,7 @@ export class ModuleAnalysis {
           // A class of the project keeps what it is given, and its methods call it later.
           this.report('error', codes.callbackData, expression,
             `"new ${callee}()" keeps "${label}", and the compiler does not follow what the instance calls it with later, so it cannot tell ` +
-            `which query to add the fields "${label}" reads to. Call "${label}" where the data is, or hand the data to the same call.`);
+            `which query to add the fields "${label}" reads to. Call "${label}" where the data is, or hand the data to the same call.`, { recipe: 'call-where-data' });
           return;
         }
         if (fixed) {
@@ -18248,7 +18694,7 @@ export class ModuleAnalysis {
             `"${callee}" may call "${label}" with ${slot.on} data from anywhere, and its code is out of sight, so the compiler cannot tell ` +
             `which query to add the fields "${label}" reads to. Call a function of this project whose code the compiler can see, make ` +
             `"${callee}" generic in that data (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here, ` +
-            `or render "${label}" where the data is.`);
+            `or render "${label}" where the data is.`, { recipe: 'make-callee-generic' });
           return;
         }
         const sources = [receiver, ...others].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
@@ -18256,12 +18702,45 @@ export class ModuleAnalysis {
           this.report('error', codes.callbackData, expression,
             `Nothing passed to "${callee}" alongside "${label}" carries the ${slot.on} data it reads, so the compiler cannot tell ` +
             `which query to add its fields to. Render "${label}" where the data is passed to it (<${label} ${slot.path[0] ?? 'data'}={...} />) ` +
-            'instead of wrapping it, or pass the data to the same call.');
+            'instead of wrapping it, or pass the data to the same call.', { recipe: 'render-wrapped' });
           return;
         }
         this.addSpread(this.compatible(this.union(sources).targets, this.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
       }
     }
+  }
+
+  /**
+   * A list or object of functions of another module (see `importedRegistry`) whose functions take schema data, handed
+   * to code out of sight (`renderTable(todos, columns)`): what they read where that code calls them is not followed from
+   * here, generic in the data or not. Reported as `sink` reports it, once; true when it is.
+   */
+  private registryHandedOut(node: CallLike, input: Input, expression: Ast.Node): boolean {
+    if (expression.kind !== this.kind.Identifier || !this.isCallLike(node) || (!this.isExternalCallLike(node) && this.calleeFunction(node))) return false;
+    // Only where the callee is declared to take functions (`columns: { cell: (row: T) => unknown }[]`): `Object.values(cells)` calls none.
+    const signature = this.signatureOf(node);
+    const calleeDeclaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    const declared = calleeDeclaration && this.checker.getParameterType(this.checker.getSignatureFromDeclaration(calleeDeclaration), input.index);
+    if (!declared || !this.holdsFunctions(input.name !== undefined ? this.checker.getTypeOfPropertyOfType(this.withoutNullish(declared), input.name) : declared, 0)) return false;
+    // (Handed to code out of sight, another module's list counts as changed (see \`listWriter\`): its literal is what matters here.)
+    const declaration = this.declarationOf(expression);
+    if (!declaration || !this.importedLiteral(declaration)) return false;
+    const type = this.withoutNullish(this.typeAt(expression));
+    const items = this.facts.isList(type) ? this.checker.getTypeArguments(type as Sync.TypeReference).slice(0, 1) : [type];
+    const takesData = items.some((item) => {
+      const members = [...this.checker.getTypeOfSymbol(this.checker.getPropertiesOfType(item)), ...this.checker.getIndexInfosOfType(item).map((info) => info.valueType)];
+      return members.some((member) => this.fixedDataParameters(member).length > 0);
+    });
+    if (!takesData) return false;
+    const start = expression.getStart(this.sourceFile);
+    if (!this.diagnostics.some((diagnostic) => diagnostic.code === codes.callbackUnbound && diagnostic.start === start)) {
+      const callee = this.calleeTextOf(expression);
+      this.report('error', codes.callbackUnbound, expression,
+        `"${this.text(expression)}" is a list of another module handed to "${callee}": what the functions in its items read where ` +
+        `"${callee}" calls them with schema data is not followed from here. Call the functions of its items here, where the data is ` +
+        `(${this.text(expression)}.map((item) => ...)), or write the list in this module.`, { recipe: 'call-items-here' });
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -18476,7 +18955,8 @@ export class ModuleAnalysis {
         `be added to the query, but ${why}. ` +
         (writer
           ? `Write every item where "${list}" is declared and have no module add to it or change its items (\`[...${list}, more]\` makes another list instead).`
-          : `Make "${list}" a const of this project that holds a list written out (nothing adds to it), with functions written in it or declared in this project.`));
+          : `Make "${list}" a const of this project that holds a list written out (nothing adds to it), with functions written in it or declared in this project.`),
+        { recipe: writer ? 'write-holder-out' : 'const-written-list' });
       return;
     }
     this.spreadFunctions(call, fns, registry.fixed);
@@ -18718,7 +19198,7 @@ export class ModuleAnalysis {
         const fn = this.text(member.receiver);
         this.report('error', codes.callbackUnbound, call.expression,
           `"${fn}" is called with schema data through .${member.name}(), which the compiler does not follow as a call of "${fn}", so what it reads ` +
-          `cannot be added to the query. Call it directly: \`${fn}(${member.name === 'call' ? '...' : '...args'})\`.`);
+          `cannot be added to the query. Call it directly: \`${fn}(${member.name === 'call' ? '...' : '...args'})\`.`, { recipe: 'call-directly' });
         return { fixed: call.arguments.map((_, index) => index) };
       }
     }
@@ -18754,9 +19234,29 @@ export class ModuleAnalysis {
     // type was made from. A function value it names none for: see `sink`.
     const declared = !fns.length && !found.params.length ? this.calleeFunction(node) : undefined;
     if (!fns.length && !found.params.length &&
-        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression))) return undefined;
+        !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown)) return undefined;
     this.reportUnresolved(call, unknown);
     return { fixed };
+  }
+
+  /**
+   * The `const` object or list of the project a callee is read from (`cells` of `cells[key]`)
+   * when some module changes what it holds (`cells.done = ...`, `Object.assign`, `import()`),
+   * with where it does.
+   */
+  private changedHolder(unknown: Ast.Node): { writer: Ast.Node; holder: Ast.Node } | undefined {
+    const k = this.kind;
+    let holder: Ast.Node | undefined = this.skipOuter(unknown);
+    for (let depth = 0; holder && depth < 8; depth++) {
+      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
+      const declared = name && this.declarationOf(name);
+      const writer = declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
+        this.isConstName((declared as Ast.VariableDeclaration).name) ? this.host.listWriter(declared as Ast.VariableDeclaration) : undefined;
+      if (writer) return { writer, holder };
+      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression || holder.kind === k.NonNullExpression
+        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
+    }
+    return undefined;
   }
 
   /**
@@ -18817,7 +19317,7 @@ export class ModuleAnalysis {
           `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
           `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" is made by a library function from a function that does not take ` +
           'the props (a loader, say), which the compiler does not follow to the component. Import the component and render it by its name, ' +
-          'or pass it the data from a component it renders by name.');
+          'or pass it the data from a component it renders by name.', { recipe: 'render-each-by-name' });
         return { fixed: [0], tagged: true };
       }
       const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"`;
@@ -18825,7 +19325,7 @@ export class ModuleAnalysis {
         `Cannot see which components "<${text}>" may render: it is given schema data, and what each component reads has to be added to the ` +
         `query, but ${made.kind === k.CallExpression ? `${what} is a component that call returns, which the compiler does not follow to every component it may return` : `${what} may be any component`}. Render each one by its name where it is ` +
         `picked (\`kind === 'done' ? <DoneWidget todo={todo} /> : <TextWidget todo={todo} />\`), or pick it from an object or list of the project written out ` +
-        `(\`const Widget = widgets[kind]\`).`);
+        `(\`const Widget = widgets[kind]\`).`, { recipe: 'render-each-by-name' });
       return { fixed: [0], tagged: true };
     }
     this.spreadEach(node, fns, [0]);
@@ -18917,25 +19417,13 @@ export class ModuleAnalysis {
     const local = unknown.getSourceFile().fileName === this.file;
     const what = `"${local ? this.codeLine(unknown) : this.foreignText(unknown)}"${local ? '' : ` (${this.host.position(unknown)})`}`;
     const returned = this.skipOuter(unknown);
-    // An object of the project some module changes (`cells.text = other` where it is imported, `Object.assign`, `import()`).
-    let writer: Ast.Node | undefined;
-    let holder: Ast.Node | undefined = returned;
-    for (let depth = 0; holder && !writer && depth < 8; depth++) {
-      const k = this.kind;
-      const name = holder.kind === k.Identifier ? holder : holder.kind === k.PropertyAccessExpression ? (holder as Ast.PropertyAccessExpression).name : undefined;
-      const declared = name && this.declarationOf(name);
-      if (declared?.kind === k.VariableDeclaration && (declared as Ast.VariableDeclaration).name.kind === k.Identifier &&
-          this.exportedAs(declared as Ast.VariableDeclaration) !== undefined) writer = this.host.listWriter(declared as Ast.VariableDeclaration);
-      if (writer) break;
-      holder = holder.kind === k.PropertyAccessExpression || holder.kind === k.ElementAccessExpression
-        ? this.skipOuter((holder as Ast.PropertyAccessExpression).expression) : undefined;
-    }
+    const { writer, holder } = this.changedHolder(unknown) ?? {};
     if (writer && holder) {
       const name = this.text(holder);
       this.report('error', codes.callbackUnbound, call.expression,
         `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
         `query, but ${this.changedAt(name, writer, false)}. Write every function where "${name}" is declared and have no module change it ` +
-        `(\`{ ...${name}, key: other }\` makes another object instead).`);
+        `(\`{ ...${name}, key: other }\` makes another object instead).`, { recipe: 'write-holder-out' });
       return;
     }
     const why = this.isFunctionLiteral(unknown)
@@ -18946,7 +19434,7 @@ export class ModuleAnalysis {
     this.report('error', codes.callbackUnbound, call.expression,
       `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
       `query, but ${why}. Call each function by its name, or where the list or object of the project that holds them is iterated: ` +
-      '`columns.map((column) => column.cell(todo))`, `Object.values(cells).map((cell) => cell(todo))`, `cells[key](todo)`.');
+      '`columns.map((column) => column.cell(todo))`, `Object.values(cells).map((cell) => cell(todo))`, `cells[key](todo)`.', { recipe: 'call-function-list' });
   }
 
   /**
@@ -19275,7 +19763,7 @@ export class ModuleAnalysis {
     if (binders.overflow) {
       this.report('error', codes.callbackUnbound, call.expression,
         `"${this.text(call.expression)}" is passed on through more than ${MAX_CALLBACK_HOPS} components or functions before it gets here, which the ` +
-        'compiler does not follow, so what the functions passed for it read cannot be added to the query. Pass the callback on fewer times.');
+        'compiler does not follow, so what the functions passed for it read cannot be added to the query. Pass the callback on fewer times.', { recipe: 'pass-fewer-times' });
     } else if (binders.unknown && this.mayBeProjectFunction(call.expression)) {
       this.reportUnresolved(call, binders.unknown);
       return;
@@ -19303,10 +19791,13 @@ export class ModuleAnalysis {
         if (returned.kind === 'opaque' || returned.kind === 'query') {
           if (returned.kind === 'opaque' && returned.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
           const at = this.host.position(fn);
+          // (A reason that says the same again is left out.)
+          const why = returned.kind === 'opaque' && !returned.why.includes('does not get through its parameters') ? ` (${returned.why})` : '';
           this.report('error', codes.callbackReturn, call,
             `"${this.text(call.expression)}" returns what the function passed for it returns, and the one at ${at} returns data it does not ` +
-            `get through its parameters${returned.kind === 'opaque' ? ` (${returned.why})` : ''}, so the fields read from the result here cannot ` +
-            `be added to its query. Return data from what "${this.text(call.expression)}" is called with, or read the fields in that function.`);
+            `get through its parameters${why}, so the fields read from the result here cannot ` +
+            `be added to its query. Return data from what "${this.text(call.expression)}" is called with, or read the fields in that function.`,
+            { recipe: 'return-from-parameters' });
           return { targets: EMPTY.targets, why: REPORTED };
         }
         values.push(this.fromReturned(returned, call, fn, []));
@@ -19355,7 +19846,7 @@ export class ModuleAnalysis {
       if (!sources.length) {
         this.report('error', codes.callbackData, input.expression,
           `"${callee}" may call "${label}" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight ` +
-          `or does not say which data it passes. Call "${label}" here with the data, or pass it to a function of this project that does.`);
+          `or does not say which data it passes. Call "${label}" here with the data, or pass it to a function of this project that does.`, { recipe: 'call-where-data' });
         continue;
       }
       const value = this.union(sources);
@@ -19430,12 +19921,15 @@ export class ModuleAnalysis {
         // A spread the compiler cannot follow must not hand over a callback of fixed data.
         const given = this.withoutNullish(this.typeAt(input.expression));
         if (!(given.flags & TypeFlags.Object)) continue;
+        // Properties written after the spread override what it passes.
+        const later = new Set(inputs.slice(inputs.indexOf(input) + 1).filter((other) => other.index === input.index).map((other) => other.name));
         for (const property of this.checker.getPropertiesOfType(given)) {
+          if (later.has(property.name)) continue;
           const declared = this.expectedAt({ node, fn: target, entry: undefined }, input.index, property.name, input.expression);
           if (!declared || !this.fixedDataParameters(declared).length) continue;
           this.report('error', codes.callbackUnbound, input.expression,
             `Cannot see which function "${this.text(input.expression)}" passes as "${property.name}": "${this.calleeText(node)}" calls it with ` +
-            `schema data, and what that function reads has to be added to the query. Pass "${property.name}" explicitly after the spread.`);
+            `schema data, and what that function reads has to be added to the query. Pass "${property.name}" explicitly after the spread.`, { recipe: 'pass-callback-explicitly' });
         }
         continue;
       }
@@ -19453,7 +19947,7 @@ export class ModuleAnalysis {
         const what = local ? `"${this.codeLine(passed.unknown)}"` : `"${this.foreignText(passed.unknown)}" (${this.host.position(passed.unknown)})`;
         this.report('error', codes.callbackUnbound, local ? passed.unknown : input.expression,
           `Cannot see which function ${what} is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
-          'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.');
+          'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.', { recipe: 'pass-function-written' });
       }
       if (!passed.fns.length) continue;
       const found = this.host.bindersOf(target, input.index, input.name === undefined ? [] : [input.name]);
@@ -19465,7 +19959,7 @@ export class ModuleAnalysis {
               'does not follow, so what this function reads cannot be added to the query. Pass the callback on fewer times.'
             : `"${callee}" calls what is passed as ${label} with schema data, but the compiler cannot connect this call of "${callee}" to its code ` +
               `(it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. ` +
-              `Call or render "${callee}" by its name.`);
+              `Call or render "${callee}" by its name.`, { recipe: found.overflow ? 'pass-fewer-times' : 'render-component-name' });
         break;
       }
     }
@@ -19501,7 +19995,7 @@ export class ModuleAnalysis {
         this.report('error', codes.callbackUnbound, unknown,
           `Cannot see which function "${this.text(unknown)}" puts in "${property.name}": "${callee}" calls it with schema data, and what ` +
           `that function reads has to be added to the query. Pass "${property.name}" in an object literal written here, as a function ` +
-          'written here or declared in this project, or a prop of this component.');
+          'written here or declared in this project, or a prop of this component.', { recipe: 'pass-function-written' });
       }
     };
     for (const { expression: arg, index, name } of holders) {
@@ -19552,7 +20046,7 @@ export class ModuleAnalysis {
       this.report('error', codes.callbackUnbound, unknown,
         `Cannot see which functions "${this.text(unknown)}" holds: "${this.calleeText(node)}" calls the "${name}" of its items with schema data, ` +
         'and what those functions read has to be added to the query. Pass a list written here (or a const holding one that nothing adds to), ' +
-        'with functions written in it or declared in this project.');
+        'with functions written in it or declared in this project.', { recipe: 'const-written-list' });
       return;
     }
   }
@@ -19573,7 +20067,7 @@ export class ModuleAnalysis {
     if (!sources.length) {
       this.report('error', codes.callbackData, input.expression,
         `"${this.calleeText(node)}" may call the functions of "${this.text(input.expression)}" with data from anywhere: nothing passed to it ` +
-        'alongside carries the data. Call those functions here with the data, or pass the data with them.');
+        'alongside carries the data. Call those functions here with the data, or pass the data with them.', { recipe: 'call-where-data' });
       return;
     }
     const value = this.union(sources);
@@ -20121,7 +20615,9 @@ export class ModuleAnalysis {
    */
   private spreadPassThrough(input: Input, overridden: ReadonlySet<string | undefined>, context: SinkContext): void {
     const { node, entry } = context;
-    const value = this.resolve(input.expression);
+    // Resolved only for a property that is passed on: one written after the spread is not read from it.
+    let resolved: Value | undefined;
+    const valueOf = () => resolved ??= this.resolve(input.expression);
     const given = this.withoutNullish(this.typeAt(input.expression));
     const expected = this.expectedAt(context, input.index, undefined, input.expression);
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
@@ -20135,6 +20631,7 @@ export class ModuleAnalysis {
       const type = this.checker.getTypeOfPropertyOfType(given, name);
       const carried = type ? this.facts.carried(type) : [];
       let member: Value;
+      const value = valueOf();
       if (value.param && !value.members?.has(name)) {
         // The caller's own props, passed on: their slots are the caller's fragments.
         const path: ParamPath = { ...value.param, path: [...value.param.path, name] };
@@ -20153,7 +20650,7 @@ export class ModuleAnalysis {
         if (held && !member.why && this.madeHere(held)) continue;
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
-          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`);
+          `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`, { recipe: 'pass-explicitly' });
         continue;
       }
       if (slot) {
@@ -20197,7 +20694,7 @@ export class ModuleAnalysis {
     this.report('error', codes.slotNotTraceable, literal,
       `"${callee}" takes ${name} whole, so what it reads of a copy is selected on the data copied, "${this.text(input.expression)}", and the copy ${what}, ` +
       `which may hold other schema data that would not be selected. Pass the data itself, ${callee}(${this.text(input.expression)}), and give "${callee}" ` +
-      'what you would write over it as a parameter of its own.');
+      'what you would write over it as a parameter of its own.', { recipe: 'pass-data-itself' });
     return REPORTED;
   }
 
@@ -20320,6 +20817,12 @@ export class ModuleAnalysis {
       return `"${callee}" is declared without a body the compiler can see`;
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
+      // `ref.current(todo)` of `useRef(onSelect)`: a callback kept from an earlier render.
+      const held = this.isCallLike(node) ? this.refHolding(node.expression) : undefined;
+      if (held) {
+        return `"${callee}" holds "${held}" as it was in an earlier render, so the compiler cannot see which function runs. ` +
+          `Call "${held}" where it is passed in instead (${held}(...)), which the compiler follows to every function passed for it.`;
+      }
       return `"${callee}" is a value of a function type, so the compiler cannot see which function runs`;
     }
     // `new TodoView(todo).title`: a class of the project that keeps what its constructor is given in a field.
@@ -20329,6 +20832,29 @@ export class ModuleAnalysis {
         `\`new ${callee}().title(todo)\`), or to a function`;
     }
     return `the compiler cannot see the code of "${callee}"`;
+  }
+
+  /** `onSelect` of `ref.current` where `const ref = useRef(onSelect)`. */
+  private refHolding(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const access = this.skipOuter(callee);
+    if (access.kind !== k.PropertyAccessExpression || (access as Ast.PropertyAccessExpression).name.text !== 'current') return undefined;
+    const receiver = this.skipOuter((access as Ast.PropertyAccessExpression).expression);
+    const declaration = receiver.kind === k.Identifier ? this.declarationOf(receiver as Ast.Identifier) : undefined;
+    const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    const call = initializer && this.skipOuter(initializer);
+    if (call?.kind !== k.CallExpression || !/(^|\.)useRef$/.test(this.text((call as Ast.CallExpression).expression))) return undefined;
+    const [held] = (call as Ast.CallExpression).arguments;
+    return held && this.skipOuter(held).kind === k.Identifier ? this.text(held) : undefined;
+  }
+
+  /** The recipe of NOGQL1007 for a reason `unseen` gives. */
+  private unseenRecipe(reason: string): RecipeId<'NOGQL1007'> {
+    if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
+    if (/higher-order component/.test(reason)) return 'render-wrapped';
+    if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
+    if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
+    return 'type-with-fields';
   }
 
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
@@ -20344,9 +20870,15 @@ export class ModuleAnalysis {
     const carried = this.carriedAt(input.expression);
     if (!expected) {
       if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
-        this.report('error', codes.slotNotTraceable, input.expression,
-          `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}` +
-          (this.unseen(context).endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or pass only the values it needs.'));
+        // A reason that says what to do (a higher-order component, a type guard) is the whole message.
+        if (this.unseen(context).endsWith('.')) {
+          this.report('error', codes.slotNotTraceable, input.expression,
+            `Cannot see what reads the ${carried.join(' | ')} data passed as "${this.text(input.expression)}": ${this.unseen(context)}`,
+            { recipe: this.unseenRecipe(this.unseen(context)) });
+        } else {
+          // No parameter takes it (a type error first): whatever reads it reads all of it, as an argument too many does.
+          this.serializedIn(input.expression, 0);
+        }
       }
       return;
     }
@@ -20386,7 +20918,7 @@ export class ModuleAnalysis {
           this.report('error', codes.callbackUnbound, expression,
             `"${this.text(expression)}" is a list of another module handed to "${callee}": what the functions in its items read where ` +
             `"${callee}" calls them with schema data is not followed from here. Call the functions of its items here, where the data is ` +
-            `(${this.text(expression)}.map((item) => ...)), or write the list in this module.`);
+            `(${this.text(expression)}.map((item) => ...)), or write the list in this module.`, { recipe: 'call-items-here' });
           return;
         }
         this.untraceable(expression, value.why);
@@ -20395,7 +20927,7 @@ export class ModuleAnalysis {
       this.selectExpected(value.targets, expected, expression, unseen, 0);
       return;
     }
-    if (!this.mayHoldSchema(expression)) return;
+    if (!this.mayHoldSchema(expression) && !this.libraryHolds(expression)) return;
     const value = this.resolve(expression);
     this.sinkValue(value, expected, expression, unseen);
   }
@@ -20415,7 +20947,7 @@ export class ModuleAnalysis {
    * `console.log(todo)` of data that is read elsewhere stays quiet.
    */
   private checkSerialized(): void {
-    for (const { expression, targets } of this.serialized) {
+    for (const { expression, targets, keyed } of this.serialized) {
       if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
       if (!empty) continue;
@@ -20436,16 +20968,18 @@ export class ModuleAnalysis {
       const field = fields.find((candidate) => !candidate.args.length && !this.host.identityOf(targets[0]!.set.type).includes(candidate.name) &&
         !isCompositeType(getNamedType(candidate.type)))?.name ?? 'name';
       const list = this.facts.isList(this.checker.getNonNullableType(this.typeAt(expression)));
-      const fix = list ? `${name}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${name}.${field} }`;
+      const operand = this.isPlainOperand(expression) ? name : `(${name})`;
+      const fix = list ? `${operand}.map((item) => ({ ${field}: item.${field} }))` : `{ ${field}: ${operand}.${field} }`;
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
       const what = shared
         ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
-        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
           'reads no field the compiler can see.';
-      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`);
+      this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
+        { recipe: 'send-fields' });
     }
   }
 
@@ -20458,10 +20992,22 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /** Whether `.x` can be written after an expression as it is: a name, a member, a call, an expression in parentheses. */
+  private isPlainOperand(expression: Ast.Node): boolean {
+    const k = this.kind;
+    return [k.Identifier, k.PropertyAccessExpression, k.ElementAccessExpression, k.CallExpression, k.ParenthesizedExpression,
+      k.NonNullExpression, k.ThisKeyword].includes(expression.kind);
+  }
+
   /** The callee of the call an argument is passed to, for messages. */
   private calleeTextOf(expression: Ast.Node): string {
     const call = this.callAround(expression);
-    return call ? this.text(call.expression) : 'a library';
+    if (call) return this.text(call.expression);
+    // A prop: the component it is passed to.
+    for (let node = expression.parent; node && !this.isFunctionBoundary(node); node = node.parent) {
+      if (node.kind === this.kind.JsxAttributes) return `<${this.text((node.parent as Ast.JsxOpeningElement).tagName)}>`;
+    }
+    return 'a library';
   }
 
   /** `sink` for an already resolved value: schema data, an object literal or a props object. */
@@ -20633,10 +21179,25 @@ export class ModuleAnalysis {
         `Cannot see what reads the ${direct.join(' | ')} data passed as "${this.text(site)}": ${unseen}` +
         // A reason that says what to do (a higher-order component) is the whole message.
         (unseen!.endsWith('.') ? '' : '. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, ' +
-          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`));
+          `like ${this.pickHint(direct[0])} (a callback prop: (value: ${this.pickHint(direct[0])}) => void), or pass the id.`),
+        { recipe: this.unseenRecipe(unseen!) });
       return;
     }
+    // A container made of the data (`new Map(todos.map(...))`, `Object.fromEntries(...)`; see `boxedTargets`) typed by
+    // where it is written (`Map<string, { text: string }>`, `Record<string, { text: string }>`): what it holds is read.
+    const { ObjectFlags } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+      for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) this.selectExpected(targets, argument, site, unseen, depth + 1);
+    }
     const properties = this.checker.getPropertiesOfType(type);
+    const indexes = this.checker.getIndexInfosOfType(type);
+    // The data itself read by any key (`row: Record<string, unknown>`, `row[column]`): which fields is not written
+    // anywhere, as with data handed to `JSON.stringify` (see `checkSerialized`).
+    if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
+      this.serialized.push({ expression: site, targets, keyed: true });
+      return;
+    }
+    for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
     if (!properties.length) return;
     const types = this.checker.getTypeOfSymbol(properties);
     properties.forEach((property, index) => {
@@ -20683,7 +21244,7 @@ export class ModuleAnalysis {
     const where = `"${this.text(target)}" is a property, and reads of a property cannot be followed back to what is assigned to it`;
     if (carried.length && this.facts.carried(expected).length) {
       this.report('error', codes.slotNotTraceable, store.right,
-        `Cannot see what reads the ${carried.join(' | ')} data assigned here: ${where}. ${this.storageHint()}`);
+        `Cannot see what reads the ${carried.join(' | ')} data assigned here: ${where}. ${this.storageHint()}`, { recipe: 'keep-the-id' });
       return;
     }
     this.sink(store.right, expected, where);
@@ -20818,13 +21379,31 @@ export class ModuleAnalysis {
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {
-      if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node)))) continue;
+      if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
+      // A spread into an element's props with attributes written after it: what it passes is checked property by
+      // property without those (`spreadPassThrough`), as what they override is not read from it.
+      if (node.parent?.kind === k.JsxSpreadAttribute) {
+        const attributes = (node.parent.parent as Ast.JsxAttributes).properties;
+        if (attributes.slice(attributes.indexOf(node.parent as Ast.JsxSpreadAttribute) + 1).some((other) => other.kind === k.JsxAttribute)) continue;
+      }
       const expected = this.checker.getContextualType(node as Ast.Expression);
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
+  }
+
+  /**
+   * A container a library makes of the data (`Object.groupBy(todos, ...)`, `new Map(...)`), written where a type of the
+   * project types it (`const byDone: Partial<Record<string, { text: string }[]>> = Object.groupBy(...)`): it holds schema
+   * types its own type names (`Partial<Record<string, Todo[]>>`), so what that place reads of them is selected.
+   */
+  private libraryHolds(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    if (inner.kind !== k.CallExpression && inner.kind !== k.NewExpression) return false;
+    return this.isExternalCallLike(inner as CallLike) && this.heldTypenames(this.typeAt(inner)).length > 0;
   }
 
   /** Whether an expression is the `value` of a provider of a data context: `<Ctx value={value}>`. */
@@ -20912,7 +21491,7 @@ export class ModuleAnalysis {
       this.report('error', codes.typedAny, cast,
         `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to any here, so the fields read from it cannot be ` +
           `followed back to the query and are not fetched. Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
-        { fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
+        { recipe: 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, start: operand.end, end: cast.end, text: '' }] } });
     }
     const visit = (node: Ast.Node) => {
       if (node.kind === k.VariableDeclaration) {
@@ -20923,7 +21502,7 @@ export class ModuleAnalysis {
           this.report('error', codes.typedAny, declaration.type,
             `"${this.text(declaration.name)}" holds schema data (${type}) typed any here, so the fields read from it cannot be followed ` +
               `back to the query and are not fetched. Remove the annotation, or type it as ${type}.`,
-            { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
+            { recipe: 'remove-any', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
         }
       }
       node.forEachChild(visit);
@@ -20945,7 +21524,7 @@ export class ModuleAnalysis {
         this.report('error', codes.typedAny, parameter.type!,
           `"${this.text(parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
             `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
-          { fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
+          { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
       }
     }
   }
@@ -20978,12 +21557,13 @@ export class ModuleAnalysis {
     const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
       `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
     if (here) {
-      this.report('error', codes.typedAny, parameter.type, message);
+      this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
     } else {
       // Reported where the data is passed, with the annotation to change as the related location.
       const annotation = parameter.type;
       const source = annotation.getSourceFile();
       this.report('error', codes.typedAny, expression, message, {
+        recipe: 'type-parameter',
         related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${name}" typed any, which to type as ${type}`)],
       });
     }
@@ -21242,7 +21822,7 @@ export class ModuleAnalysis {
     this.report('warning', codes.nothingRead, meta.call,
       `Nothing is read from this query: no field of what ${START_QUERY}() returns is read, and it is handed to nothing the compiler ` +
       `follows, so ${operation.name} would ask the server for nothing on every render. Read the fields the component shows ` +
-      `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`);
+      `(${START_QUERY}().viewer.name), hand the data to a component or hook that reads them, or remove the call.`, { recipe: 'read-fields' });
   }
 
   /**
@@ -21392,9 +21972,16 @@ export class ModuleAnalysis {
       const parent = reference.parent;
       const read = parent && (parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
         same((parent as Ast.PropertyAccessExpression).expression, reference) && !(this.isAssignment(parent.parent!) && same(parent.parent.left, parent));
-      if (!read) {
-        return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead`, cause: 'whole' };
+      if (read) continue;
+      // `const { todo, count } = props` reads the props it names; with a rest element the rest would hold the keys.
+      const taken = parent?.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, reference) && (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern
+        ? ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements
+        : undefined;
+      if (taken && !taken.some((element) => !!element.dotDotDotToken)) continue;
+      if (taken) {
+        return { reason: `${name} takes the rest of its props in its body ("${this.text(parent!)}"), which would take the keys along: destructure the props in the parameter list instead`, cause: 'whole' };
       }
+      return { reason: `${name} hands its props object on as a whole ("${this.text(parent ?? reference)}"), which would take the keys along: destructure the props it uses instead`, cause: 'whole' };
     }
     return { read: `${(pattern as Ast.Identifier).text}.${KEYS_PROP}`, edits: [] };
   }
@@ -22655,6 +23242,76 @@ export class ModuleAnalysis {
   }
 
   /**
+   * `const { fetch } = api; fetch(definition)` → `api.fetch(definition)` (and
+   * `const run = api.fetch` alike): every call of the name the method is held in, written as
+   * a call on the api, and the name taken out. Only when every use of the name is a call, it
+   * is not exported, and the api is a name the whole module sees (a module-level const, or
+   * an import) that nothing in the module declares again.
+   */
+  private methodFix(holder: Ast.VariableDeclaration | Ast.BindingElement, method: string, api: Ast.Node | undefined): Pick<Diagnostic, 'fix'> | undefined {
+    const k = this.kind;
+    const receiver = api && this.skipOuter(api);
+    const held = holder.name;
+    if (!receiver || receiver.kind !== k.Identifier || !held || held.kind !== k.Identifier) return undefined;
+    const apiSymbol = this.symbolAt(receiver);
+    const apiDeclaration = this.declarationOf(receiver);
+    const moduleWide = apiSymbol && (apiSymbol.flags & this.host.backend.sync.SymbolFlags.Alias ||
+      (apiDeclaration?.kind === k.VariableDeclaration && this.isModuleLevel(apiDeclaration as Ast.VariableDeclaration) && this.isConstName((apiDeclaration as Ast.VariableDeclaration).name)));
+    if (!moduleWide) return undefined;
+    // The statement the name is declared in, and what to take out of it.
+    let declaration: Ast.Node = holder;
+    while (declaration.kind !== k.VariableDeclaration) declaration = declaration.parent!;
+    const list = declaration.parent as Ast.VariableDeclarationList;
+    const statement = list.parent;
+    if (statement.kind !== k.VariableStatement || list.declarations.length !== 1 ||
+      (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return undefined;
+    let removal: { start: number; end: number };
+    if (holder.kind === k.BindingElement && ((holder.parent as Ast.ObjectBindingPattern).elements.length > 1)) {
+      const elements = (holder.parent as Ast.ObjectBindingPattern).elements;
+      const index = elements.findIndex((element) => same(element, holder));
+      removal = index < elements.length - 1
+        ? { start: holder.getStart(this.sourceFile), end: elements[index + 1]!.getStart(this.sourceFile) }
+        : { start: elements[index - 1]!.end, end: holder.end };
+    } else {
+      const text = this.sourceFile.text;
+      let end = statement.end;
+      while (text[end] === ' ' || text[end] === '\t') end++;
+      if (text[end] === '\n') end++;
+      removal = { start: statement.getStart(this.sourceFile), end };
+    }
+    const local = (held as Ast.Identifier).text;
+    const target = this.symbolAt(held);
+    const apiName = (receiver as Ast.Identifier).text;
+    const uses: Ast.Node[] = [];
+    let ok = !!target;
+    const visit = (node: Ast.Node) => {
+      if (!ok) return;
+      if (node.kind === k.Identifier && !same(node, held)) {
+        const text = (node as Ast.Identifier).text;
+        if (text === local && this.symbolAt(node)?.id === target!.id) {
+          const parent = node.parent;
+          if (parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, node)) uses.push(node);
+          else ok = false;
+        }
+        // A second declaration of the api's name would be what a call written elsewhere sees.
+        if (text === apiName && this.symbolAt(node) && this.symbolAt(node)!.id !== apiSymbol!.id) ok = false;
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    if (!ok || !uses.length) return undefined;
+    return {
+      fix: {
+        description: `Call ${method}() on ${apiName}`,
+        edits: [
+          { file: this.file, start: removal.start, end: removal.end, text: '' },
+          ...uses.map((use) => ({ file: this.file, start: use.getStart(this.sourceFile), end: use.end, text: `${apiName}.${method}` })),
+        ],
+      },
+    };
+  }
+
+  /**
    * `api.fetch`, `preload`, `watch` and `query` are compiled where they are called on
    * what `connect(client)` returned: the definition they run (or the ad-hoc callback) is
    * found at the call. A method taken off the object and called later is not seen as one.
@@ -22677,15 +23334,19 @@ export class ModuleAnalysis {
       while (callee.parent && this.isWrapper(callee.parent)) callee = callee.parent;
       if (callee.parent?.kind === k.CallExpression && same((callee.parent as Ast.CallExpression).expression, callee)) continue;
       if (!this.facts.isApi(this.typeAt((access as Ast.PropertyAccessExpression).expression))) continue;
-      this.report('error', codes.apiMethodNotCalled, access, message(name));
       const holder = callee.parent;
-      if (holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee)) this.takenMethods.add(keyOf(holder));
+      const held = holder?.kind === k.VariableDeclaration && same((holder as Ast.VariableDeclaration).initializer, callee);
+      this.report('error', codes.apiMethodNotCalled, access, message(name),
+        held ? this.methodFix(holder as Ast.VariableDeclaration, name, (access as Ast.PropertyAccessExpression).expression) : undefined);
+      if (held) this.takenMethods.add(keyOf(holder));
     }
     for (const binding of bindings) {
       const name = this.nameOfProperty(binding.propertyName ?? binding.name);
       if (!name || !methods.has(name) || binding.parent.kind !== k.ObjectBindingPattern) continue;
       if (!this.facts.isApi(this.typeAt(binding.parent))) continue;
-      this.report('error', codes.apiMethodNotCalled, binding, message(name));
+      const declaration = binding.parent.parent;
+      this.report('error', codes.apiMethodNotCalled, binding, message(name),
+        declaration.kind === k.VariableDeclaration && !binding.dotDotDotToken ? this.methodFix(binding, name, (declaration as Ast.VariableDeclaration).initializer) : undefined);
       this.takenMethods.add(keyOf(binding));
     }
   }

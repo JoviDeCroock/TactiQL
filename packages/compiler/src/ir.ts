@@ -283,9 +283,19 @@ export type PassedValue =
       readonly live?: string | undefined;
       /** The part of it no query can compute where it starts (`local` only), when that is not all of it. */
       readonly part?: string | undefined;
+      /** The function of the module that starts the query this data comes from (`local` only), when it is not the one passing it. */
+      readonly startsIn?: string | undefined;
+      /** `spread` only: the edits that move the property after the spread that may override it. */
+      readonly fix?: PassedFix | undefined;
       readonly start: number;
       readonly end: number;
     };
+
+/** Edits that make a passed value one the query can know, applied as they are. */
+export interface PassedFix {
+  readonly description: string;
+  readonly edits: readonly { readonly file: string; readonly start: number; readonly end: number; readonly text: string }[];
+}
 
 export interface PassedValues {
   /** By positional index or by property of a positional argument; see `passedValueKey`. */
@@ -331,6 +341,11 @@ export interface AmbientBinding {
   readonly export: string | undefined;
   /** The name it is declared with in its module (a global's name). */
   readonly local: string;
+  /**
+   * A project binding its module does not export: where `export ` goes so that it does (the
+   * start of its `const` statement), when that is all it takes.
+   */
+  readonly exportAt?: number | undefined;
   /** What declares it, when not a variable: a class whose static the value reads (`Config.size`). */
   readonly declares?: 'class' | undefined;
 }

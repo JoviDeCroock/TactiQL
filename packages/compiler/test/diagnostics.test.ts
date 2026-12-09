@@ -34,12 +34,16 @@ describe('diagnostics', () => {
     const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
     expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
     expect(note!.message).toContain('Its arguments are optional, but it can be null');
-    expect(note!.help).toContain('user.avatar({ size: 64 })');
+    // The recipe for this cause: call it with none.
+    expect(note!.recipe).toBe('call-with-none');
+    expect(note!.help).toContain('+ todo.note()');
     const source = readFileSync(file('uncalled.ts'), 'utf8');
     const [edit] = note!.fix!.edits;
     expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
-    expect(avatar).toMatchObject({ code: 'NOGQL1002' });
+    expect(avatar).toMatchObject({ code: 'NOGQL1002', recipe: 'pass-arguments' });
+    expect(avatar!.message).toContain('avatar({ size: <Int!> })');
+    expect(avatar!.help).toContain('user.avatar({ size: 64 })');
     expect(avatar!.fix).toBeUndefined();
   });
 
@@ -49,7 +53,10 @@ describe('diagnostics', () => {
     expect(conflict.related).toEqual([
       expect.objectContaining({ line: 18, column: 34, message: 'first site of ArgItem, with comments: 1' }),
     ]);
-    // The help is about this code, not the registry's generic example.
+    // The help is about this code, not the registry's generic example: the field the child
+    // reads with the argument, read in the parent at each place, keeps both values.
+    expect(conflict.message).toContain('and ArgItem reads comments({ first: comments }) with them');
+    expect(conflict.recipe).toBe('read-in-parent');
     expect(conflict.help).toMatchInlineSnapshot(`
       "Read comments where both are rendered, once for each, and pass the value as a prop instead of the object (the child can still take the object for its other fields):
         argErrors.tsx:18:34  todo.comments({ first: 1 })
@@ -350,7 +357,7 @@ export function Shared({ id }: { id: string }) {
     } finally {
       compiler.close();
     }
-  }, 60_000);
+  });
 });
 
 describe('README', () => {

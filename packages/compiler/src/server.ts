@@ -12,6 +12,7 @@ import { matchesGlob, relative } from 'node:path';
 import type { Entry, Edit, FnNode } from './analyze.ts';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import type { Fix, TextEdit } from './diagnostics.ts';
 import type { TypeFacts } from './facts.ts';
 import { inBuildDirectory, routeKindOf, type NextRoutes, type RouteKind } from './next.ts';
 
@@ -86,6 +87,8 @@ export interface ServerFinding {
   unit?: string | undefined;
   /** For a hook: what makes the server run it (none: the module is a route, or the function is exported by one). */
   reach?: ServerReach | undefined;
+  /** For `connect`: the edits that make one client per request (see `perRequestFix`). */
+  fix?: Fix | undefined;
   /** For a hook the server runs because a root exports it, or is in a root's top-level code: which root, and what of it. */
   origin?: ServerOrigin | undefined;
 }
@@ -113,6 +116,9 @@ interface Use {
 
 /** Library functions that render what they are handed: `memo(A)`, `forwardRef(A)`, `createElement(A)`. */
 const RENDERS = new Set(['memo', 'forwardRef', 'createElement', 'lazy', 'dynamic', 'cloneElement']);
+
+/** The same node of one file: by its range, as handles of either backend compare. */
+const at = (a: Ast.Node | undefined, b: Ast.Node): boolean => !!a && a.pos === b.pos && a.end === b.end && a.kind === b.kind;
 
 /** A top-level declaration: a function, a variable, a class, or `export default ...`. */
 type Unit = Ast.Node;
@@ -977,6 +983,66 @@ export class ServerGraph {
     return this.directiveOf(sourceFile) !== 'use client' && this.named(sourceFile).length > 0;
   }
 
+  /**
+   * `export const api = connect(...)` → `export const api = cache(() => connect(...))`, with
+   * `cache` imported from React, and every use of it in the project, `api.fetch(...)`,
+   * called first: `api().fetch(...)`. React's cache() hands each request its own client.
+   * Only when the client is a `const` of the module's top level, and every use of it is a
+   * property read (an import, an export or a property read); else the author decides.
+   */
+  private perRequestFix(sourceFile: Ast.SourceFile, call: Ast.CallExpression): Fix | undefined {
+    const k = this.kind;
+    const declaration = call.parent;
+    if (declaration?.kind !== k.VariableDeclaration || !at((declaration as Ast.VariableDeclaration).initializer, call)) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const list = declaration.parent as Ast.VariableDeclarationList;
+    if (name.kind !== k.Identifier || !(list.flags & this.host.backend.ast.NodeFlags.Const) || list.parent?.parent?.kind !== k.SourceFile) return undefined;
+    const [target] = this.host.checker.getSymbolAtLocation([name]);
+    if (!target) return undefined;
+    const edits: TextEdit[] = [
+      { file: sourceFile.fileName, start: call.getStart(sourceFile), end: call.getStart(sourceFile), text: 'cache(() => ' },
+      { file: sourceFile.fileName, start: call.end, end: call.end, text: ')' },
+    ];
+    // Every identifier of the project that may be it (by its text, and the names it is imported under).
+    const names = new Set([(name as Ast.Identifier).text]);
+    for (const file of this.host.sourceFiles()) {
+      const source = this.host.sourceFileOf(file);
+      if (!source || file === this.host.generatedPath) continue;
+      const identifiers: Ast.Identifier[] = [];
+      const visit = (node: Ast.Node) => {
+        if (node.kind === k.ImportSpecifier) {
+          const specifier = node as Ast.ImportSpecifier;
+          if (names.has((specifier.propertyName ?? specifier.name).text)) names.add(specifier.name.text);
+        }
+        if (node.kind === k.Identifier && names.has((node as Ast.Identifier).text)) identifiers.push(node as Ast.Identifier);
+        node.forEachChild(visit);
+      };
+      if (![...names].some((each) => source.text.includes(each))) continue;
+      visit(source);
+      const symbols = this.host.checker.getSymbolAtLocation(identifiers);
+      for (const [index, identifier] of identifiers.entries()) {
+        let symbol = symbols[index];
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.host.facts.aliased(symbol);
+        if (symbol?.id !== target.id || (file === sourceFile.fileName && at(identifier, name))) continue;
+        const parent = identifier.parent;
+        if (parent.kind === k.ImportSpecifier || parent.kind === k.ExportSpecifier) continue;
+        if (parent.kind !== k.PropertyAccessExpression || !at((parent as Ast.PropertyAccessExpression).expression, identifier)) return undefined;
+        edits.push({ file, start: identifier.end, end: identifier.end, text: '()' });
+      }
+    }
+    const reactImport = sourceFile.statements.find((statement) =>
+      statement.kind === k.ImportDeclaration && ((statement as Ast.ImportDeclaration).moduleSpecifier as Ast.StringLiteral).text === 'react');
+    const named = reactImport && (reactImport as Ast.ImportDeclaration).importClause?.namedBindings;
+    if (named?.kind === k.NamedImports && (named as Ast.NamedImports).elements.some((element) => element.name.text === 'cache' && !element.propertyName)) {
+      // Imported already.
+    } else if (sourceFile.text.match(/\bcache\b/)) {
+      return undefined; // another `cache` in the module: the author names it
+    } else {
+      edits.push({ file: sourceFile.fileName, start: 0, end: 0, text: "import { cache } from 'react';\n" });
+    }
+    return { description: 'Make a client per request with React\'s cache()', edits };
+  }
+
   /** The hooks the server runs in a module, and a module-level `connect()` in it. */
   findings(sourceFile: Ast.SourceFile): ServerFinding[] {
     // A hook at the top of a module runs when a server module loads it; one in a function when
@@ -1018,7 +1084,7 @@ export class ServerGraph {
         if (options.visitor && (candidate.top || !this.knowsVisitor(candidate.call))) {
           findings.push({ code: 'visitor', start, end: candidate.call.end, name: symbol.name, top: candidate.top });
         } else if (candidate.top && !options.shared) {
-          findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call) });
+          findings.push({ code: 'connect', start, end: candidate.call.end, name: symbol.name, signal: this.givenSignal(candidate.call), fix: this.perRequestFix(sourceFile, candidate.call) });
         }
       }
     });
