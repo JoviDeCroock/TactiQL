@@ -136,6 +136,7 @@ export const codes = {
   graphcacheVersion: 'NOGQL1250',
   importCasing: 'NOGQL1260',
   stripWithGraphcache: 'NOGQL1261',
+  testReadsMore: 'NOGQL1320',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -903,7 +904,8 @@ const entries = {
     explanation:
       'The compiler selects the field a read names. A computed key (`todo[key]`) works when the key is a literal or is ' +
       'typed as a string literal or a union of them, and then every field it can be is selected. Any other key (a ' +
-      '`string`, a number) could read any field at runtime, and only the ones selected are in the response.',
+      '`string`, a number) could read any field at runtime, and only the ones selected are in the response. A helper that reads ' +
+      'its input by key can use scalar field names supplied by the caller. For an unbounded record, pass an object with the fields it needs.',
     recipes: [
       {
         id: 'type-key',
@@ -1843,12 +1845,11 @@ const entries = {
     ],
   },
   NOGQL1096: {
-    title: 'Schema data is serialized, or read by any key, without reading its fields',
+    title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime, which the compiler cannot see; so does code that takes the ' +
-      'data as an object any key may be read from (`row: Record<string, unknown>`, `row[column]`): when nothing else reads a ' +
+      'any value and read every field the object has at runtime. When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -2190,7 +2191,8 @@ const entries = {
     rule: 'Insert a literal with every field the list reads',
     explanation:
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
-      'item type, its key fields (use `temporaryId()` for an object that has no id yet) and a `__typename` when the list ' +
+      'item type, its key fields (use `temporaryId()` for an object that has no id yet; a type without key fields cannot be ' +
+      'inserted, as nothing tells the object shown from the one the server returns) and a `__typename` when the list ' +
       'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
       'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
       'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
@@ -2254,6 +2256,13 @@ const entries = {
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
       },
       {
+        id: 'keyless',
+        when: 'The inserted object is of a type without key fields',
+        title: "Leave insert out: the list refreshes when the mutation returns",
+        before: "mutation.dismiss({ text }, { insert: { into: query.banners, value: { text } } })",
+        after: "mutation.dismiss({ text })",
+      },
+      {
         id: 'spread',
         when: 'The inserted value spreads an object',
         title: "Write the fields one by one instead of spreading",
@@ -2265,26 +2274,34 @@ const entries = {
   NOGQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
     topic: 'mutations',
-    rule: 'Hand a feed down as a prop, or start it in a hook',
+    rule: 'Provide the context it is read from, hand a feed down as a prop, or start it in a hook',
     explanation:
       'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
       'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
-      'hook that returns the feed, and through the props it is handed down as, to every component that renders the one inserting. ' +
-      'A feed it cannot follow there (kept in a context or a store, a prop of a component nothing in the project renders) is ' +
-      'inserted into unchecked, and this warning says so.',
+      'hook that returns the feed, through the props it is handed down as, to every component that renders the one inserting, ' +
+      'and through a context it is provided in, to every provider of the context. A feed it cannot follow there (kept in a ' +
+      'store, read from a context no component of the project provides, a prop of a component nothing in the project renders) ' +
+      'is inserted into unchecked, and this warning says so.',
     recipes: [
       {
+        id: 'provide',
+        when: 'The feed is read from a context no component of the project provides',
+        title: 'Provide the context with the feed in the component that starts it',
+        before: 'const feed = useContext(FeedContext)!;\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        after: '// where the feed starts:\nconst feed = useFeed();\nreturn <FeedContext value={feed}><Add /></FeedContext>;',
+      },
+      {
         id: 'hand-down',
-        when: 'The feed is kept in a context or a store',
+        when: 'The feed is kept in a store, or handed to a component nothing in the project renders',
         title: 'Hand the feed down as a prop from the component that starts it',
-        before: 'const feed = useContext(FeedContext);\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
+        before: 'const feed = useStore(feedStore).value;\nmutation.addTodo({ text }, { insert: { into: feed, value } });',
         after: 'function Add({ feed }: { feed: Feed }) {\n  mutation.addTodo({ text }, { insert: { into: feed, value } });\n}\n// where the feed starts:\nconst feed = useFeed();\nreturn <Add feed={feed} />;',
       },
       {
         id: 'start-in-hook',
         when: 'The component inserting can start the feed itself',
         title: 'Or start the feed in a hook the component calls',
-        before: 'const feed = useContext(FeedContext);',
+        before: 'const feed = useStore(feedStore).value;',
         after: 'const feed = useFeed(); // returns startPages(...)',
       },
     ],
@@ -2982,6 +2999,34 @@ const entries = {
         title: 'Keep the documents and send ids with @urql/exchange-persisted',
         before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
         after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
+      },
+    ],
+  },
+  NOGQL1320: {
+    topic: 'testing',
+    title: 'A test reads a field the app does not fetch',
+    rule: "Read in a test only what the app reads, or start the test's own query",
+    explanation:
+      'A test module (the config\'s "tests" globs: *.test.*, test/ and the rest) that reads the data of an operation the app ' +
+      'starts, from a definition, a hook or a context, adds nothing to that operation: the document the app sends, and the ' +
+      'persisted manifest, are what the app\'s own modules read. Were it otherwise, a field a test reads would be fetched ' +
+      'for every user, and the manifest would change with the tests. A read in a test of a field the document does not ' +
+      'have, with those arguments, would be undefined; a query the test starts itself selects what the test reads, and ' +
+      'is left out of the manifest.',
+    recipes: [
+      {
+        id: 'query-in-test',
+        when: 'Only the test needs the field',
+        title: "Start a query of the test's own for it",
+        before: "const todo = await api.fetch(todoById, '1');\nexpect(todo?.done).toBe(true);",
+        after: "const done = await api.query((query) => query.todo({ id: '1' })?.done);\nexpect(done).toBe(true);",
+      },
+      {
+        id: 'read-in-app',
+        when: 'The app should show the field too',
+        title: 'Read it in the app, where the data is shown',
+        before: 'return <h1>{todo.text}</h1>;',
+        after: "return <h1>{todo.text}{todo.done ? ' ✓' : ''}</h1>;",
       },
     ],
   },

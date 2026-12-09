@@ -136,19 +136,31 @@ describe('on the server', () => {
     expect(doneTwo.scripts.join()).toContain('(second)');
   });
 
-  it('a client made once for every render (module level): it streams nothing, so no page sends another request\'s data, and says so once', async () => {
+  it('a client made once for every render (module level): from its second request on, each renders from a client of its own and streams only its own results, said once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const server = createServer();
-    const shared = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }).client;
-    const first = await renderRequest(boundary(shared, 1));
-    expect(first.scripts).toHaveLength(1);
-    const second = await renderRequest(boundary(shared, 2));
-    const third = await renderRequest(boundary(shared, 3));
-    expect(second.html).toContain('<p>t1 t2</p>');
-    expect(third.html).toContain('<p>t1 t2 t3</p>');
-    expect([...second.scripts, ...third.scripts]).toEqual([]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]![0])).toContain('serves more than one server render');
+    const fetchBefore = globalThis.fetch;
+    // The boundary's own client fetches the config's serverUrl with the global fetch.
+    globalThis.fetch = server.fetch as typeof fetch;
+    try {
+      const shared = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+      const first = await renderRequest(boundary(shared, 1));
+      expect(first.scripts).toHaveLength(1);
+      const second = await renderRequest(boundary(shared, 2));
+      const third = await renderRequest(boundary(shared, 3));
+      expect(second.html).toContain('<p>t1 t2</p>');
+      expect(third.html).toContain('<p>t1 t2 t3</p>');
+      // Each request's script holds its own query's result, never another's.
+      expect(second.scripts).toHaveLength(1);
+      expect(third.scripts).toHaveLength(1);
+      expect(second.scripts[0]).toContain('t2');
+      expect(second.scripts[0]).not.toContain('t3');
+      expect(third.scripts[0]).toContain('t3');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain('serves more than one server request');
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
   });
 });
 
@@ -177,6 +189,27 @@ describe('in the browser', () => {
     await React.act(async () => root.render(tree));
     return { container, root };
   };
+
+  it('a streamed script removes its element once it ran: its results are in the list, its text is not in the document', async () => {
+    const scripts = streamed['provider document cache'];
+    expect(scripts).toBeDefined();
+    // A page of its own that runs its scripts, as a browser does (the window is the scripts' global).
+    const { Window } = await import('happy-dom');
+    const page = new Window({ url: 'http://localhost/', settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    try {
+      const element = page.document.createElement('script');
+      element.textContent = scripts![0]!;
+      page.document.body.appendChild(element);
+      // The scripts' global (symbol-keyed members are not mirrored onto the Window object).
+      const list = (page as unknown as { eval(code: string): unknown }).eval('globalThis[Symbol.for("nogql.streamed")]') as { results: Record<string, unknown> }[] | undefined;
+      expect(list).toHaveLength(1);
+      expect(JSON.stringify(list![0]!.results)).toContain('t1');
+      expect(element.isConnected).toBe(false);
+      expect(page.document.documentElement.outerHTML).not.toContain('t1');
+    } finally {
+      await page.happyDOM.close();
+    }
+  });
 
   it.each(caches)('a Provider client under <Hydrate> reads what the server streamed for the boundary, without asking again (%s)', async (name, cache) => {
     const scripts = streamed[`provider ${name}`];

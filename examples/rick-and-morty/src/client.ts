@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { ENDPOINT } from './endpoint';
 
@@ -9,7 +10,9 @@ export function replaceFetch(fetch: typeof globalThis.fetch): void {
 }
 
 /**
- * The app's one client: urql's document cache and a fetch to the public endpoint. The live
- * queries in queries.ts run on it, and Root provides it to the components that start their own.
+ * The app's client, in a signal: urql's document cache and a fetch to the public endpoint.
+ * queries.ts connects to the signal (`connect(client)`: its live query and preload run on the
+ * client it holds), and Root provides its value to the components that start their own
+ * queries. A test sets it to the fixture client: `client.value = mockClient(fixture)`.
  */
-export const client = new Client({ url: ENDPOINT, exchanges: [cacheExchange, fetchExchange], fetch: (input, init) => transport(input, init), preferGetMethod: false });
+export const client = signal(new Client({ url: ENDPOINT, exchanges: [cacheExchange, fetchExchange], fetch: (input, init) => transport(input, init), preferGetMethod: false }));

@@ -171,8 +171,16 @@ export class BuildSession {
    * for watchers that otherwise only see the files a build read: a new module can feed a
    * definition or a context that a bundled module holds the query of.
    */
-  watchDirectories(): string[] {
-    return this.compiler?.watchDirectories() ?? [];
+  watchDirectories(includeMissing = false): string[] {
+    return this.compiler?.watchDirectories(includeMissing) ?? [];
+  }
+
+  /** Files a watcher must track when a module outside its bundle can start reading a
+   * definition. Save their timestamps so rebuild() also picks up changes to their text. */
+  watchProjectFiles(): string[] {
+    const files = this.compiler?.projectFiles() ?? [];
+    for (const file of files) if (!this.seen.has(file)) this.remember(file);
+    return files;
   }
 
   /** Where packages the project imports but that are not installed would appear: for watchers to watch. */
@@ -385,7 +393,7 @@ export class BuildSession {
   /**
    * The persisted manifest (see `manifestText`): every operation of the project, those of
    * modules this build did not bundle too, so every tool and `nogql persist` write the
-   * same file for the same sources.
+   * same file for the same sources; without the operations only tests start.
    */
   manifest(): string {
     const compiler = this.compiler;

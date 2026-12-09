@@ -1,0 +1,24 @@
+{
+  "name": "nogql-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pracht dev",
+    "build": "tsc -p tsconfig.json && pracht build",
+    "preview": "pracht preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.2.0",
+    "@fontsource-variable/dm-sans": "^5.2.0",
+    "@pracht/core": "^1.0.1",
+    "preact": "^11.3.0",
+    "preact-render-to-string": "^6.8.3"
+  },
+  "devDependencies": {
+    "@pracht/adapter-static": "^1.0.0",
+    "@pracht/cli": "^1.18.1",
+    "@pracht/vite-plugin": "^1.0.1",
+    "typescript": "7.1.1-rc",
+    "vite": "^8.4.1"
+  }
+}

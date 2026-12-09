@@ -280,6 +280,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
+  it("asks the checker no more for a project's test modules than for its other modules", async () => {
+    // Hundreds of readers of a hook, half of them tests: which are is a match of each path
+    // against the config's globs, and which only tests import is the import graph's.
+    const files: Record<string, string> = { 'Owner.ts': HOOK };
+    for (let n = 0; n < 200; n++) {
+      files[`Consumer${n}.ts`] = `import { useData } from './Owner';\nexport function C() { return useData().text; }\n`;
+      files[`Consumer${n}.test.ts`] = `import { useData } from './Owner';\nexport function T() { return useData().text; }\n`;
+    }
+    const root = project(files);
+    roots.push(root);
+    const requests: number[] = [];
+    for (const tests of [undefined, []]) {
+      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...(tests ? { tests } : {}) }));
+      try {
+        const counter = countRequests(compiler);
+        const result = compiler.check();
+        expect(result.diagnostics).toEqual([]);
+        requests.push(counter.requests);
+      } finally {
+        compiler.close();
+      }
+    }
+    expect(requests[0], JSON.stringify(requests)).toBeLessThanOrEqual(requests[1]!);
+  });
+
   it('recompiles a component taking a value argument without asking the modules that render it', async () => {
     // A component's compiled code takes the keys a site may pass whether or not one does (see
     // `takesKeys` in compiler.ts), so a save of it analyses it alone: before, every module naming

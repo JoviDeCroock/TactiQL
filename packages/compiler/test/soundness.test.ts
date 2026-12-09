@@ -19,7 +19,14 @@ import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-const file = (name: string) => join(root, 'src', 'soundness', name);
+/**
+ * Fixtures only these tests read, in a project of their own with the app's schema: the
+ * whole app is compiled by every CLI and whole-project test, and these need not be in it.
+ */
+const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
+/** The project a fixture module is in: its own, or the app. */
+const projectOf = (name: string) => (existsSync(join(own, 'src', 'soundness', name)) ? own : root);
+const file = (name: string) => join(projectOf(name), 'src', 'soundness', name);
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
 /** The server's data: a few todos, their authors, and a viewer. */
@@ -68,17 +75,20 @@ interface Artifact {
 }
 
 /**
- * The type errors of fixture modules as `tsc` reports them under the fixture app's
- * tsconfig (strict): advised code has to compile as written.
+ * The type errors of fixture modules as `tsc` reports them under the tsconfig (strict) of
+ * their project, with its global declarations (React's hooks, JSX): advised code has to
+ * compile as written.
  */
 const typeErrors = (names: readonly string[]): string[] => {
-  const dir = join(root, `.typecheck-${process.pid}`);
+  const projects = new Set(names.map(projectOf));
+  if (projects.size > 1) throw new Error(`typeErrors: ${names.join(', ')} are in more than one project`);
+  const dir = join([...projects][0] ?? root, `.typecheck-${process.pid}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: names.map((name) => `../src/soundness/${name}`) }));
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: [...names.map((name) => `../src/soundness/${name}`), '../src/*.d.ts'] }));
   let output = '';
   try {
-    output = execFileSync(process.execPath, [join(root, '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+    output = execFileSync(process.execPath, [join(dir, '..', '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
   } catch (error) {
     output = String((error as { stdout?: string }).stdout ?? error);
   } finally {
@@ -173,13 +183,19 @@ interface Run {
 
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   let compiler: Compiler;
+  /** The compiler of the soundness tests' own project (see `own`). */
+  let ownCompiler: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+    ownCompiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
   });
-  afterAll(() => compiler.close());
+  afterAll(() => {
+    compiler.close();
+    ownCompiler.close();
+  });
 
-  const compile = (name: string, verify = false) => compiler.transform(file(name), undefined, { verify })!;
+  const compile = (name: string, verify = false) => (projectOf(name) === own ? ownCompiler : compiler).transform(file(name), undefined, { verify })!;
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
 
@@ -563,12 +579,45 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const rest = compile('actionsRest.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(rest[0]).toContain(
       '"list" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ' +
-        'Take the list as one parameter, (list: Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
+        'Take the list as one parameter, (list: readonly Todo[]) in place of (...list: Todo[]), and pass a list where it is called: remove(todos) in place of remove(...todos).',
     );
     expect(rest[1]).toContain('texts([todos[0]!, todos[1]!]) in place of texts(todos[0]!, todos[1]!).');
     expect((await run('actionsRestAdvised.ts', 'Rest')).value).toBe(true);
     expect((await run('actionsRestAdvised.ts', 'RestItems')).value).toEqual(['todo 1', 'todo 2']);
     expect(typeErrors(['actionsBound.ts', 'actionsBoundData.ts', 'actionsObjectProp.ts', 'actionsObjectPropCross.ts', 'actionsObjectPropCrossAdvised.ts', 'actionsRest.ts', 'actionsRestAdvised.ts'])).toEqual([]);
+  });
+
+  it('follows a feed kept in a context to every provider: what its readers read of the pages joins each feed\'s pages operation, and an insert into it is checked', () => {
+    // Readers through useContext(...)!, a hook returning it, { feed, filter }, a callback and an action; providers of three contexts.
+    expect(compile('feedContextReaders.tsx').diagnostics).toEqual([]);
+    expect(compile('feedContext.tsx').diagnostics).toEqual([]);
+    const feeds = documents('feedContextFeeds.ts');
+    const screens = documents('feedContext.tsx');
+    /** What a document selects on each todo of a page. */
+    const node = (document: string) => document.slice(document.indexOf('node {'), document.indexOf('pageInfo'));
+    // Screen's feed: the rows' text, Filtered's done (the feed in { feed, filter }, made in useMemo), Authors' name (a hook
+    // returning the context's value, read in a callback). The toolbar's hasMore, error and loadMore() select nothing.
+    const screen = node(feeds.feedContextFeeds_useFeedPagesQuery!);
+    for (const field of ['text', 'done', 'author {', 'name']) expect(screen).toContain(`    ${field}\n`);
+    // A second provider of FeedContext, with its own feed (<FeedContext value={feed}>): what FeedContext's readers read, not ListContext's.
+    const open = node(screens.feedContext_OpenScreen_feedPagesQuery!);
+    for (const field of ['text', 'name']) expect(open).toContain(`    ${field}\n`);
+    expect(open).not.toContain('done');
+    // A feed under the viewer: its first page comes with the viewer's query, the later ones with its pages operation.
+    const first = screens.feedContext_UserScreenQuery!;
+    expect(node(first.slice(first.indexOf('todoPages_')))).toContain('      text\n');
+    expect(node(feeds.feedContextFeeds_useUserFeedPagesQuery!)).toContain('text');
+    // An insert into the feed of ListContext is checked against what every reader of that feed reads (Authors through FeedContext);
+    // into the feed of a context no component provides, it says so and to provide it.
+    const inserts = compile('feedContextErrors.tsx').diagnostics;
+    expect(inserts.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '10:91 error NOGQL1129 undefined', '10:91 error NOGQL1129 undefined', '18:78 warning NOGQL1276 provide',
+    ].map((line) => line.replace(' undefined', ` ${inserts[0]!.recipe}`)));
+    expect(inserts[0]!.message).toContain('has no "author", which feedContextReaders_Authors_useFeedContext_pages (feedContextReaders.tsx:19) reads on each Todo of that list');
+    expect(inserts[1]!.message).toContain('has no "done", which feedContextReaders_Filtered_ListContext_feed_pages (feedContextReaders.tsx:26) reads on each Todo of that list');
+    expect(inserts[2]!.message).toContain('past the context UnprovidedContext, which no component of the project provides. ');
+    expect(inserts[2]!.message).toContain('Provide UnprovidedContext with the feed in the component that starts it (<UnprovidedContext value={feed}>)');
+    expect(typeErrors(['feedContextFeeds.ts', 'feedContextReaders.tsx', 'feedContext.tsx', 'feedContextErrors.tsx'])).toEqual([]);
   });
 
   it('selects what a function literal provided as a context value reads where its readers call it with data', () => {
@@ -1044,7 +1093,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('typedContainers.ts', 'TypedMap')).value).toEqual([expect.any(Boolean), expect.any(Boolean)]);
   });
 
-  // Known gaps (it.fails until fixed: then make each an it). Both are reads that compile and are not fetched:
+  // Known gap: the cast cuts the data off, so the read compiles and is not fetched.
   // at run time the dev check throws 'nogql: "text" was read ... but the response has no "text"', and without it
   // the value is undefined. Either way of fixing passes: the field fetched, or the read reported where it is lost.
   it.fails('GAP: data cast to never on its way into Object.groupBy is read and not fetched', async () => {
@@ -1055,20 +1104,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect((await run('gapCastGroupBy.ts', 'GroupByNever')).value).toEqual(['todo 1', 'todo 2']);
   });
 
-  it.fails('GAP: data read by any key while other code reads one of its fields is not reported, and the key read is not fetched', async () => {
-    const { diagnostics, operations } = compile('gapKeyedPartly.ts');
-    // Today: no diagnostic, and the query selects todos { __typename text }; run() throws at row['done'].
-    if (diagnostics.some((diagnostic) => diagnostic.code === 'NOGQL1096' && diagnostic.line === 12)) return; // reported as keyedReads.ts is
-    expect(operations[0]!.document).toContain('done');
+  it('selects the field named at a call to a keyed or generic helper alongside other fields', async () => {
+    expect(compile('gapKeyedPartly.ts').diagnostics).toEqual([]);
     expect((await run('gapKeyedPartly.ts', 'Partly')).value).toEqual(['todo 1: false', 'todo 2: true']);
+    expect(typeErrors(['genericCellCalls.ts'])).toEqual([]);
+    expect(compile('genericCellCalls.ts').diagnostics).toEqual([]);
+    expect((await run('genericCellCalls.ts', 'GenericCell')).value).toEqual(['todo 1: false', 'todo 2: true']);
+    expect((await run('genericCellCalls.ts', 'UnionCell', 'done')).value).toEqual(['false', 'true']);
+    expect((await run('genericCellCalls.ts', 'UnionCell', 'id')).value).toEqual(['1', '2']);
   });
 
-  it('warns when data is handed to code that reads it by any key and nothing selects a field of it', () => {
-    // Was: nothing, and the fields read by key never fetched (each cell undefined).
+  it('reports reads by key when the caller cannot supply a scalar selection', () => {
+    const { diagnostics } = compile('unresolvedCell.ts');
+    expect(failures(diagnostics).map((diagnostic) => [diagnostic.line, diagnostic.code])).toEqual([
+      [5, 'NOGQL1007'], [14, 'NOGQL1013'], [22, 'NOGQL1007'], [30, 'NOGQL1007'], [39, 'NOGQL1007'],
+    ]);
+  });
+
+  it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['10:35 NOGQL1096[send-fields]', '15:43 NOGQL1096[send-fields]']);
-    expect(diagnostics[0]!.message).toContain('code that reads it by any key (cell) reads no field the compiler can see');
+      .toEqual(['15:43 NOGQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {

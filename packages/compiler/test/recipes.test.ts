@@ -31,8 +31,9 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
-  'NOGQL1276/hand-down': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
-  'NOGQL1276/start-in-hook': 'a feed handed through a context or a prop nothing renders, across modules: test/feeds.test.ts (AddContext, AddLoose) reports it',
+  'NOGQL1276/provide': 'a feed read from a context nothing provides, across modules: test/feeds.test.ts (AddUnprovided) reports it, and a provided one (AddContext) is checked',
+  'NOGQL1276/hand-down': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one handed down (AddProp) is checked',
+  'NOGQL1276/start-in-hook': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one started in a hook (AddHook) is checked',
   'NOGQL2005/render-by-name': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'NOGQL2005/destructure-props': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
   'NOGQL2005/read-in-component': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
@@ -58,6 +59,8 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1148/read-where-followed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'NOGQL1148/hand-on-needed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
   'NOGQL1149/second-definition': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'NOGQL1320/query-in-test': 'a test module and an app module: test/test-modules.test.ts applies it to a test that reads what the app does not fetch',
+  'NOGQL1320/read-in-app': 'a test module and an app module: test/test-modules.test.ts applies it to the app module of a test that reads what the app does not fetch',
   'NOGQL1171/name-key-field': 'a nogql.config.ts error, thrown when the compiler starts: compiler.test.ts',
   'NOGQL1185/await-in-server': 'a server component: needs the rsc fixture (server.test.ts)',
   'NOGQL1185/use-client': 'a server component: needs the rsc fixture (server.test.ts)',
@@ -86,6 +89,7 @@ type Query {
   search(text: String!): [SearchResult!]!
   notifications: [Notification!]!
   board: Board!
+  banners: [Banner!]!
 }
 interface Node { id: ID! }
 type Todo implements Node {

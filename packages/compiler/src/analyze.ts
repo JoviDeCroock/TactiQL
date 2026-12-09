@@ -1271,6 +1271,17 @@ export function moduleNameOf(file: string): string {
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
 type Narrowing = 'none' | 'calls' | 'any';
 
+/** The places several ways of getting a feed lead to, together (see `FeedOrigin`). */
+function mergeFeedOrigins(origins: readonly FeedOrigin[]): FeedOrigin {
+  const contexts = origins.flatMap((origin) => origin.contexts ?? []);
+  return {
+    pages: origins.flatMap((origin) => origin.pages),
+    params: origins.flatMap((origin) => origin.params),
+    ...(contexts.length ? { contexts } : {}),
+    lost: origins.find((origin) => origin.lost !== undefined)?.lost,
+  };
+}
+
 export class ModuleAnalysis {
   readonly file: string;
   readonly moduleName: string;
@@ -1362,6 +1373,8 @@ export class ModuleAnalysis {
   private holding = new Map<number, boolean>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
+  /** Call arguments whose indexed reads were checked in the helper at this call site. */
+  private indexedInputs = new Set<string>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
   private throwingCalls = new Map<string, boolean>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
@@ -2806,6 +2819,60 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `print --fixture` of a screen: the props the first function of this module named
+   * `name` must be given (its first parameter's properties that are not optional), each with
+   * its type as written and a value of that type to start from (`''`-like strings, `0`,
+   * `false`, a literal's first member, `[]`, `{}` for an object of optional properties,
+   * `() => {}`), undefined where there is none to write.
+   */
+  propsOf(name: string): { name: string; type: string; value?: string }[] {
+    const { SymbolFlags } = this.host.backend.sync;
+    let fn: FnNode | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (!fn && this.isFnNode(node) && this.functionName(node) === name) fn = node;
+      if (!fn) node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    const parameter = fn?.parameters[0];
+    if (!parameter) return [];
+    const type = this.checker.getNonNullableType(this.typeAt(parameter));
+    const properties = this.checker.getPropertiesOfType(type).filter((property) => !(property.flags & SymbolFlags.Optional) && property.name !== 'children' && property.name !== 'key');
+    if (!properties.length || properties.length > 32) return [];
+    const types = this.checker.getTypeOfSymbol(properties);
+    return properties.map((property, index) => {
+      const value = this.valueOfType(types[index]!, property.name);
+      return { name: property.name, type: this.checker.typeToString(types[index]!), ...(value !== undefined ? { value } : {}) };
+    });
+  }
+
+  /** A value of a type, to start a test from (see `propsOf`). */
+  private valueOfType(type: Sync.Type, name: string, depth = 0): string | undefined {
+    const { TypeFlags, SignatureKind, SymbolFlags } = this.host.backend.sync;
+    if (depth > 4) return undefined;
+    if (type.flags & TypeFlags.StringLiteral) return JSON.stringify((type as Sync.StringLiteralType).value).replace(/^"|"$/g, "'");
+    if (type.flags & TypeFlags.NumberLiteral) return String((type as Sync.NumberLiteralType).value);
+    if (type.flags & TypeFlags.BooleanLiteral) return this.checker.typeToString(type);
+    if (type.flags & TypeFlags.String) return `'${name}'`;
+    if (type.flags & TypeFlags.Number) return '0';
+    if (type.flags & TypeFlags.Boolean) return 'false';
+    if (type.flags & (TypeFlags.Null | TypeFlags.Undefined)) return this.checker.typeToString(type);
+    if (type.flags & TypeFlags.Union) {
+      const members = (type as Sync.UnionOrIntersectionType).getTypes();
+      const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+      for (const member of present.length ? present : members) {
+        const value = this.valueOfType(member, name, depth + 1);
+        if (value !== undefined) return value;
+      }
+      return undefined;
+    }
+    if (!(type.flags & TypeFlags.Object)) return undefined;
+    if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return '() => {}';
+    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) return '[]';
+    const properties = this.checker.getPropertiesOfType(type);
+    return properties.every((property) => property.flags & SymbolFlags.Optional) ? '{}' : undefined;
+  }
+
+  /**
    * For `print --fixture` of a screen: the operations started in the functions of this
    * module named `name`, and the functions and definitions they render or call (JSX tags,
    * callees, and what calls are given: `startQuery(todo, id)`), by the module and name
@@ -3993,19 +4060,22 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /** What `startPages()` returns (`Pages<...>`), also when it may be null or undefined. */
+  private isFeedType(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+    return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
+  }
+
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
   private listOptionsHost(host: OptimisticHost, operation: OperationIR): ListOptionsHost {
-    const { TypeFlags } = this.host.backend.sync;
     return {
       ...host,
       typeAt: (node) => this.typeAt(node),
       direct: (type) => this.facts.direct(type),
       carried: (type) => this.facts.carried(type),
-      isFeed: (type) => {
-        const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
-        const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
-        return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
-      },
+      isFeed: (type) => this.isFeedType(type),
       constantArgument: (node, type) => this.literalArgument(node, type),
       responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
       start: (node) => node.getStart(this.sourceFile),
@@ -13998,7 +14068,8 @@ export class ModuleAnalysis {
     const fn = parameter.parent;
     if (!fn || !this.isFnNode(fn) || isExternalPath(fn.getSourceFile().fileName)) return undefined;
     const name = this.text(parameter.name);
-    const one = this.text(parameter).replace(/^\.\.\.\s*/, '');
+    // A list the query gives is readonly: the parameter takes one (`readonly Todo[]`), as a list of any kind passes there.
+    const one = this.text(parameter).replace(/^\.\.\.\s*/, '').replace(/:\s*(?!readonly\b)([^=]*\[\])$/, ': readonly $1');
     const index = (fn as FnNode).parameters.indexOf(parameter);
     // Where it is called, written with the list: `remove(...todos)` → `remove(todos)`, `f(a, b)` → `f([a, b])`.
     let call: Ast.CallExpression | undefined;
@@ -20391,7 +20462,66 @@ export class ModuleAnalysis {
     const value = this.resolve(expression);
     if (value !== CYCLE && value.feed) return { pages: [{ file: value.feed.file, start: value.feed.start }], params: [] };
     const param = this.parameterPathOf(expression);
-    return param ? { pages: [], params: [param] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+    if (param) return { pages: [], params: [param] };
+    const contexts = this.contextPathsOf(expression, [], 0);
+    return contexts ? { pages: [], params: [], contexts } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+  }
+
+  /**
+   * The contexts a value is read from and the member path into each one's value:
+   * `useContext(FeedContext)!` (`[]`), `useContext(ListContext).feed` or `const { feed } =
+   * useContext(ListContext)` (`['feed']`), through `const`s and a hook of the project that
+   * returns such a read (`useFeedContext()`). Undefined when any way the value may come
+   * leads elsewhere.
+   */
+  private contextPathsOf(expression: Ast.Node, after: readonly string[], depth: number):
+      { declaration: Ast.VariableDeclaration; path: readonly string[] }[] | undefined {
+    const k = this.kind;
+    if (depth > 8) return undefined;
+    const names: string[] = [];
+    let node = this.skipOuter(expression);
+    while (node.kind === k.PropertyAccessExpression) {
+      names.unshift((node as Ast.PropertyAccessExpression).name.text);
+      node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    }
+    const path = [...names, ...after];
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind === k.VariableDeclaration) {
+        const variable = declaration as Ast.VariableDeclaration;
+        return variable.name.kind === k.Identifier && variable.initializer && this.isConstName(variable.name)
+          ? this.contextPathsOf(variable.initializer, path, depth + 1) : undefined;
+      }
+      // `const { feed } = useContext(ListContext)!`
+      if (declaration?.kind !== k.BindingElement) return undefined;
+      const element = declaration as Ast.BindingElement;
+      const pattern = element.parent;
+      const name = this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName);
+      if (pattern.kind !== k.ObjectBindingPattern || element.dotDotDotToken || name === undefined || pattern.parent.kind !== k.VariableDeclaration) return undefined;
+      const variable = pattern.parent as Ast.VariableDeclaration;
+      if (!variable.initializer || !(variable.parent.flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+      return this.contextPathsOf(variable.initializer, [name, ...path], depth + 1);
+    }
+    if (node.kind !== k.CallExpression) return undefined;
+    const call = node as Ast.CallExpression;
+    const read = this.contextReadAt(call);
+    if (read) {
+      const declaration = this.declarationOf(read.named);
+      return declaration?.kind === k.VariableDeclaration && this.contextBinding(read.named)
+        ? [{ declaration: declaration as Ast.VariableDeclaration, path }] : undefined;
+    }
+    // A hook of the project returning what it reads of a context: each value it returns.
+    const fn = this.calleeFunction(call);
+    if (!fn?.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+    const returned = this.returnsOf(fn);
+    if (!returned.length) return undefined;
+    const out: { declaration: Ast.VariableDeclaration; path: readonly string[] }[] = [];
+    for (const value of returned) {
+      const found = this.contextPathsOf(value, path, depth + 1);
+      if (!found) return undefined;
+      out.push(...found);
+    }
+    return out;
   }
 
   /** What a `const` an expression names was given (`useContext(FeedContext)` for `feed`), through other consts. */
@@ -20488,27 +20618,7 @@ export class ModuleAnalysis {
   feedsPassed(node: CallLike, index: number, path: readonly string[]): FeedOrigin {
     const k = this.kind;
     const origins: FeedOrigin[] = [];
-    const descend = (expression: Ast.Node, rest: readonly string[]): void => {
-      const inner = this.skipOuter(expression);
-      if (!rest.length) {
-        origins.push(this.feedOriginOf(inner));
-        return;
-      }
-      if (inner.kind === k.ObjectLiteralExpression) {
-        for (const property of [...(inner as Ast.ObjectLiteralExpression).properties].reverse()) {
-          if (property.kind === k.SpreadAssignment) return descend((property as Ast.SpreadAssignment).expression, rest);
-          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
-          if (name !== rest[0]) continue;
-          if (property.kind === k.PropertyAssignment) return descend((property as Ast.PropertyAssignment).initializer, rest.slice(1));
-          if (property.kind === k.ShorthandPropertyAssignment) return descend((property as Ast.ShorthandPropertyAssignment).name, rest.slice(1));
-          break;
-        }
-        origins.push({ pages: [], params: [], lost: this.text(expression) });
-        return;
-      }
-      const param = this.parameterPathOf(inner);
-      origins.push(param ? { pages: [], params: [{ ...param, path: [...param.path, ...rest] }] } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) });
-    };
+    const descend = (expression: Ast.Node, rest: readonly string[]): void => void origins.push(this.feedAlong(expression, rest, 0));
     if (this.isCallLike(node)) {
       const arg = node.arguments?.[index];
       if (arg && arg.kind !== k.SpreadElement) descend(arg, path);
@@ -20530,11 +20640,79 @@ export class ModuleAnalysis {
         }
       }
     }
-    return {
-      pages: origins.flatMap((origin) => origin.pages),
-      params: origins.flatMap((origin) => origin.params),
-      lost: origins.find((origin) => origin.lost !== undefined)?.lost,
-    };
+    return mergeFeedOrigins(origins);
+  }
+
+  /**
+   * Where the feed at `path` in a value comes from: the value's own origin (see
+   * `feedOriginOf`), a member of an object literal written here or held in a `const`
+   * (`{ feed, filter }`, the last that gives it winning, as in JS), or of a parameter or a
+   * context the value is read from.
+   */
+  private feedAlong(expression: Ast.Node, path: readonly string[], depth: number): FeedOrigin {
+    const k = this.kind;
+    const inner = this.skipOuter(expression);
+    if (!path.length) return this.feedOriginOf(inner);
+    if (depth < 8 && inner.kind === k.Identifier) {
+      const declaration = this.declarationOf(inner);
+      const variable = declaration?.kind === k.VariableDeclaration ? declaration as Ast.VariableDeclaration : undefined;
+      if (variable?.initializer && variable.name.kind === k.Identifier && this.isConstName(variable.name) &&
+          this.skipOuter(variable.initializer).kind === k.ObjectLiteralExpression) return this.feedAlong(variable.initializer, path, depth + 1);
+    }
+    if (inner.kind === k.ObjectLiteralExpression) {
+      for (const property of [...(inner as Ast.ObjectLiteralExpression).properties].reverse()) {
+        if (property.kind === k.SpreadAssignment) return this.feedAlong((property as Ast.SpreadAssignment).expression, path, depth + 1);
+        const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        if (name !== path[0]) continue;
+        if (property.kind === k.PropertyAssignment) return this.feedAlong((property as Ast.PropertyAssignment).initializer, path.slice(1), depth + 1);
+        if (property.kind === k.ShorthandPropertyAssignment) return this.feedAlong((property as Ast.ShorthandPropertyAssignment).name, path.slice(1), depth + 1);
+        break;
+      }
+      return { pages: [], params: [], lost: this.text(expression) };
+    }
+    const param = this.parameterPathOf(inner);
+    if (param) return { pages: [], params: [{ ...param, path: [...param.path, ...path] }] };
+    const contexts = this.contextPathsOf(inner, path, 0);
+    return contexts ? { pages: [], params: [], contexts } : { pages: [], params: [], lost: this.text(this.heldIn(expression)) };
+  }
+
+  /**
+   * Where the feed this module's providers of a context put in its value at `path` comes
+   * from (`<FeedContext.Provider value={feed}>`, `value={{ feed, filter }}`, also made with
+   * `useMemo(() => ({ feed }), deps)`): for `Compiler.feedsOf`, which follows a feed read
+   * from a context to the `startPages()` of each provider.
+   */
+  contextFeeds(declaration: Ast.VariableDeclaration, path: readonly string[]): FeedOrigin {
+    const k = this.kind;
+    const origins: FeedOrigin[] = [];
+    for (const node of this.prepare().calls) {
+      const named = this.providerNamed(node);
+      if (!named || !same(this.declarationOf(named), declaration)) continue;
+      const value = this.jsxAttributes(node as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement).get('value');
+      if (!value) {
+        origins.push({ pages: [], params: [], lost: this.text(node) });
+        continue;
+      }
+      // `useMemo(() => ({ feed }), deps)`: what the function returns.
+      const unwrap = (expression: Ast.Node, depth: number): Ast.Node[] => {
+        const inner = this.skipOuter(expression);
+        if (depth < 4 && inner.kind === k.Identifier) {
+          const held = this.declarationOf(inner);
+          const initializer = held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name)
+            ? (held as Ast.VariableDeclaration).initializer : undefined;
+          if (initializer && this.skipOuter(initializer).kind === k.CallExpression && this.hookName((this.skipOuter(initializer) as Ast.CallExpression).expression) === 'useMemo') {
+            return unwrap(initializer, depth + 1);
+          }
+        }
+        if (inner.kind === k.CallExpression && this.hookName((inner as Ast.CallExpression).expression) === 'useMemo') {
+          const made = (inner as Ast.CallExpression).arguments[0] && this.skipOuter((inner as Ast.CallExpression).arguments[0]!);
+          if (made && this.isFunctionLiteral(made)) return this.returnsOf(made).flatMap((returned) => unwrap(returned, depth + 1));
+        }
+        return [expression];
+      };
+      for (const expression of unwrap(value, 0)) origins.push(this.feedAlong(expression, path, 0));
+    }
+    return mergeFeedOrigins(origins);
   }
 
   /**
@@ -20882,8 +21060,95 @@ export class ModuleAnalysis {
       }
       return;
     }
+    if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined &&
+        (expected.flags & this.host.backend.sync.TypeFlags.TypeParameter || !this.isLoose(expected) && this.isErased(expected)) &&
+        this.facts.direct(this.typeAt(input.expression)).length &&
+        this.selectIndexedParameter(input, context.node as Ast.CallExpression, context.fn)) {
+      this.indexedInputs.add(keyOf(input.expression));
+      return;
+    }
     if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
     this.sink(input.expression, expected, this.unseen(context));
+  }
+
+  /**
+   * A helper reading a parameter by key (`cell<T, K extends keyof T>(row: T, key: K)`):
+   * select its scalar fields at the call where the keys are known. Check every use before
+   * replacing the normal structural sink, including when the row or key is handed on.
+   */
+  private selectIndexedParameter(input: Input, call: Ast.CallExpression, fn: FnNode): boolean {
+    const k = this.kind;
+    const parameter = fn.parameters[input.index];
+    if (parameter?.name.kind !== k.Identifier || parameter.dotDotDotToken) return false;
+    const uses = this.usesOf(parameter.name as Ast.Identifier);
+    const accesses = uses.map((use) => {
+      let receiver = use;
+      while (receiver.parent && this.isWrapper(receiver.parent)) receiver = receiver.parent;
+      const member = receiver.parent;
+      if (member?.kind !== k.ElementAccessExpression && member?.kind !== k.PropertyAccessExpression) return undefined;
+      const access = member as Ast.ElementAccessExpression | Ast.PropertyAccessExpression;
+      return same(access.expression, receiver) ? access : undefined;
+    });
+    if (!accesses.some((access) => access?.kind === k.ElementAccessExpression)) {
+      // A helper with a keyof parameter can also forward or alias the row before indexing it.
+      // Its declared key identifies the data, but cannot prove what a second helper does with it.
+      const { TypeFlags } = this.host.backend.sync;
+      const row = this.typeAt(parameter);
+      if (!accesses.includes(undefined) || !(row.flags & TypeFlags.TypeParameter) || !fn.parameters.some((other) => {
+        const type = this.typeAt(other);
+        const key = type.flags & TypeFlags.TypeParameter ? this.checker.getConstraintOfTypeParameter(type as Sync.TypeParameter) : type;
+        return key && key.flags & TypeFlags.Index && (key as Sync.IndexType).getTarget().id === row.id;
+      })) return false;
+    }
+    const targets = this.resolve(input.expression).targets;
+    if (!targets.length) return false;
+    const typenames = this.facts.direct(this.typeAt(input.expression));
+    const names = new Set<string>();
+    for (const access of accesses) {
+      if (!access) {
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${this.text(call.expression)}" takes a field key and uses the whole object where the compiler cannot follow its indexed reads. Read the field directly in the helper, or pass an object with the fields it needs.`,
+          { recipe: 'type-with-fields' });
+        return true;
+      }
+      if (access.kind === k.PropertyAccessExpression) {
+        names.add((access as Ast.PropertyAccessExpression).name.text);
+        continue;
+      }
+      const key = (access as Ast.ElementAccessExpression).argumentExpression;
+      let fields = this.computedNames(key);
+      if (!fields && this.skipOuter(key).kind === k.Identifier) {
+        const binding = this.declarationOf(this.skipOuter(key));
+        const index = fn.parameters.findIndex((other) => same(other, binding));
+        const slot = fn.parameters[index];
+        if (slot?.name.kind === k.Identifier && !slot.dotDotDotToken && !slot.initializer && !call.arguments.some((arg) => arg.kind === k.SpreadElement)) {
+          const writes: Write[] = [];
+          for (const use of this.usesOf(slot.name as Ast.Identifier)) this.classifyWrite(use, writes);
+          const arg = call.arguments[index];
+          if (!writes.length && arg) fields = this.computedNames(arg);
+        }
+      }
+      if (!fields) {
+        this.report('error', codes.computedKey, input.expression,
+          `Cannot tell which field "${this.text(call.expression)}" reads on "${this.text(input.expression)}". Pass a literal field name or a union of field names, or pass an object with the fields it needs.`,
+          { recipe: 'type-key' });
+        return true;
+      }
+      for (const field of fields) names.add(field);
+    }
+    for (const name of names) {
+      if (name !== '__typename' && typenames.some((type) => {
+        const field = this.schema.field(type, name);
+        return !field || field.args.length > 0 || this.schema.compositeFieldType(field);
+      })) {
+        this.report('error', codes.slotNotTraceable, input.expression,
+          `"${this.text(call.expression)}" reads "${name}" by key. Pass a scalar field that takes no arguments, or read the field and the data it needs before passing it.`,
+          { recipe: 'type-with-fields' });
+        return true;
+      }
+      this.selectField(targets, typenames, name, input.expression);
+    }
+    return true;
   }
 
   /**
@@ -20909,6 +21174,9 @@ export class ModuleAnalysis {
     if (this.carriedAt(expression).length) {
       const value = this.resolve(expression);
       if (!value.targets.length) {
+        // A feed handed on in sight (`useMemo(() => ({ feed, filter }), [feed])`): what is read of its pages is
+        // traced where it is read, through the value that holds it.
+        if (unseen === undefined && (value.feed || this.isFeedType(this.typeAt(expression)))) return;
         // Made here, not fetched (column definitions typed `Column<Todo>[]`, a fixture): nothing to select.
         if (!value.why && this.madeHere(expression)) return;
         const inner = this.skipOuter(expression);
@@ -20950,7 +21218,7 @@ export class ModuleAnalysis {
     for (const { expression, targets, keyed } of this.serialized) {
       if (this.placeOptions.has(keyOf(this.skipOuter(expression)))) continue;
       const empty = targets.every((target) => !target.set.fields.size && !target.set.spreads.size && !target.set.inline.size);
-      if (!empty) continue;
+      if (!empty && !keyed) continue;
       const call = this.callAround(expression);
       // A type guard or assertion (`asserts x is User`) looks at the value, it does not copy it.
       const declaration = call && !this.checker.isUnknownSignature(this.signatureOf(call)) ? this.signatureOf(call).declaration?.resolve() : undefined;
@@ -20973,10 +21241,16 @@ export class ModuleAnalysis {
       // A definition's data has readers elsewhere, whose fields its one operation fetches too.
       const shared = targets.map((target) => this.definitionConsumers.has(target.root as FragmentIR) ? this.consumers.get(target.root as FragmentIR) : undefined).find(Boolean);
       const callee = this.calleeTextOf(expression);
+      if (keyed) {
+        this.report('error', codes.computedKey, expression,
+          `"${name}" is passed where any key can be read, so the compiler cannot tell which fields to fetch. Pass an object with the fields it needs, such as ${fix}.`,
+          { recipe: 'read-by-name' });
+        continue;
+      }
       const what = shared
         ? `Nothing here reads a field of "${name}", and code that serializes or copies it (${callee}) reads none the compiler can see: ` +
           `what is sent depends on what the other readers of the definition "${shared}" read (only its key fields when none reads one).`
-        : `Nothing is read from "${name}", so only its key fields are fetched: code that ${keyed ? 'reads it by any key' : 'serializes or copies it'} (${callee}) ` +
+        : `Nothing is read from "${name}", so only its key fields are fetched: code that serializes or copies it (${callee}) ` +
           'reads no field the compiler can see.';
       this.report('warning', codes.serializedData, expression, `${what} Send the fields you mean, ${fix}, or pass it where it is typed with the fields it needs.`,
         { recipe: 'send-fields' });
@@ -21145,7 +21419,7 @@ export class ModuleAnalysis {
    * field's selections (through lists and nullability). A list's targets are those
    * of its items, so arrays in the expected type are looked through.
    */
-  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number): void {
+  private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0): void {
     const { TypeFlags } = this.host.backend.sync;
     if (depth > 8) {
       this.report('error', codes.structuralDepth, site,
@@ -21157,7 +21431,7 @@ export class ModuleAnalysis {
     const type = this.constraintOf(expected);
     if (this.isLoose(type)) return;
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth);
+      for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth, listDepth);
       return;
     }
     const memo = `${targets.map((target) => this.setId(target.set)).join(',')}:${type.id}`;
@@ -21167,7 +21441,7 @@ export class ModuleAnalysis {
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
     if (this.facts.isList(type)) {
       for (const element of this.checker.getTypeArguments(type as Sync.TypeReference)) {
-        this.selectExpected(targets, element, site, unseen, depth + 1);
+        this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1);
       }
       return;
     }
@@ -21191,10 +21465,16 @@ export class ModuleAnalysis {
     }
     const properties = this.checker.getPropertiesOfType(type);
     const indexes = this.checker.getIndexInfosOfType(type);
-    // The data itself read by any key (`row: Record<string, unknown>`, `row[column]`): which fields is not written
-    // anywhere, as with data handed to `JSON.stringify` (see `checkSerialized`).
+    // A type that can consume any field. Direct indexed reads of a project helper were handled at its call.
     if (!properties.length && indexes.some((info) => !this.holdsObjects(info.valueType, 0))) {
-      this.serialized.push({ expression: site, targets, keyed: true });
+      // A record of rows (`Object.entries(byId)`) exposes its own keys. Only an
+      // actual schema object can lose field reads here, including each item when
+      // an array of schema objects is assigned to an array of unbounded records.
+      let source: Sync.Type | undefined = this.typeAt(site);
+      for (let level = 0; level < listDepth && source; level++) {
+        source = this.checker.getIndexTypeOfType(this.withoutNullish(source), this.host.backend.sync.IndexKind.Number);
+      }
+      if (source && this.facts.direct(source).length) this.serialized.push({ expression: site, targets, keyed: true });
       return;
     }
     for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
@@ -21379,6 +21659,8 @@ export class ModuleAnalysis {
     );
     this.prefetchTypes(candidates);
     for (const node of candidates) {
+      // The helper's actual reads already selected these fields, even when its declared input is an unbounded record.
+      if (this.indexedInputs.has(keyOf(node))) continue;
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
@@ -22929,6 +23211,12 @@ export class ModuleAnalysis {
    * The innermost read of schema data around an offset of this module. A position in
    * the argument list of a called read (`avatar({ size: 48 })`) means that read.
    */
+  /** The reads that landed in a root of this module, for checks across modules (see test-reads.ts). */
+  readsOf(root: RootIR): ReadProvenance[] {
+    this.run();
+    return [...this.provenance.values()].filter((entry) => entry.lands.some((land) => land.root === root));
+  }
+
   readAt(offset: number): ReadProvenance | undefined {
     let best: ReadProvenance | undefined;
     const size = (entry: ReadProvenance) => (entry.callEnd ?? entry.end) - entry.start;

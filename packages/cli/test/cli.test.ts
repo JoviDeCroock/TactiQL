@@ -307,6 +307,34 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect((await run('print', '--fixture', 'Header')).stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
   });
 
+  it('print --fixture: a screen whose queries run on a module-level connect(client), and how a test gives that client the fixture, as code', async () => {
+    const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
+    const liveConfig = join(scratch, 'nogql.live.config.json');
+    writeFileSync(liveConfig, JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }));
+    const run = async (...args: string[]) => {
+      const full = [...args, '--config', liveConfig];
+      return answer(full, inProcess ? await runHere(live, full) : runProcess(live, full));
+    };
+    // A client made once: no Provider reaches it, so it becomes a signal the test sets.
+    expect((await run('print', 'src/liveErrors.tsx', '--fixture', 'Inside')).stdout).toContain(
+      '// src/liveErrors.tsx runs on api = connect(client), made once, which no Provider reaches: hold the client in a signal ' +
+        "(in src/client.ts: export const client = signal(new Client({ ... }))), and the test sets it\n// import { client } from './client';\n// client.value = mockClient(fixture);\n",
+    );
+    // A computed client: a test cannot set it, and no code says it can.
+    const computed = (await run('print', 'src/session.tsx', '--fixture', 'Inside')).stdout;
+    expect(computed).toContain('// src/session.tsx runs on api = connect(session), computed from other signals, which a test cannot set: the test sets what session computes from, or session becomes a signal it sets\n');
+    expect(computed).not.toContain('session.value =');
+    const { json } = await run('print', 'src/liveErrors.tsx', '--fixture', 'Inside', '--json');
+    expect(json.screen.clients).toEqual([{ file: 'src/liveErrors.tsx', api: 'api', client: 'client', declaredIn: 'src/client.ts', holds: 'value' }]);
+    // A signal (examples/rick-and-morty): the test sets it.
+    const rick = join(here, '..', '..', '..', 'examples', 'rick-and-morty');
+    const args = ['print', '--fixture', 'App'];
+    const signal = answer(args, inProcess ? await runHere(rick, args) : runProcess(rick, args)).stdout;
+    expect(signal).toContain("// src/queries.ts runs on api = connect(client), a signal of the client: the test sets it\n// import { client } from './client';\n// client.value = mockClient(fixture);\n");
+    // A screen whose queries run on the api of its Provider: no such line.
+    expect((await nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App')).stdout).not.toContain(' runs on ');
+  });
+
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await nogql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");

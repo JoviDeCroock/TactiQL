@@ -20,6 +20,6 @@ it('passes, run by Vitest with the nogql plugin', () => {
     env: { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined },
   });
   const output = `${result.stdout}\n${result.stderr}`;
-  expect(output, output).toMatch(/Tests\s+16 passed \(16\)/);
+  expect(output, output).toMatch(/Tests\s+18 passed \(18\)/);
   expect(result.status).toBe(0);
 });

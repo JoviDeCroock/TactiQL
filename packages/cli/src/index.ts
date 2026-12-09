@@ -49,6 +49,7 @@ import {
   resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
+  type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
 } from '@nogql/compiler';
@@ -343,6 +344,10 @@ class Context {
       kind: operation.kind,
       id: operation.id,
       file: this.display(operation.file),
+      // Only tests start it: not in the persisted manifest.
+      ...(operation.test ? { test: true } : {}),
+      // Test modules' reads of its data, checked against the document instead of added to it.
+      ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: operation.variables.map((variable) => ({
@@ -736,6 +741,8 @@ async function run(
               kind: operation.kind,
               id: operation.id,
               file: context.display(operation.file),
+              // Only tests start it: not in the persisted manifest.
+              ...(operation.test ? { test: true } : {}),
             })),
             // Operations elsewhere that the modules' reads are part of.
             ...(files ? {
@@ -748,7 +755,7 @@ async function run(
             } : {}),
           });
         } else {
-          if (ok) console.log(`${result.operations.length} operation(s) OK`);
+          if (ok) console.log(`${result.operations.length} operation(s) OK${testOnlySummary(result.operations)}`);
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
@@ -782,15 +789,21 @@ async function run(
             ok,
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             manifest: ok ? context.display(file) : undefined,
-            operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
+            operations: result.operations.filter((operation) => !operation.test).map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
           });
         } else if (ok) {
-          console.log(`Wrote ${result.operations.length} operation(s) to ${context.display(file)}`);
+          console.log(`Wrote ${Object.keys(result.manifest).length} operation(s) to ${context.display(file)}${testOnlySummary(result.operations)}`);
         }
         return ok ? 0 : 1;
       });
   }
   throw new UsageError(`Unknown command "${command}".`);
+}
+
+/** `, 3 operations only tests use, not in the manifest`, or nothing. */
+function testOnlySummary(operations: readonly LinkedOperation[]): string {
+  const count = operations.filter((operation) => operation.test).length;
+  return count ? ` (${count} operation${count === 1 ? '' : 's'} only tests use, not in the manifest)` : '';
 }
 
 /** `nogql agents [topic] [--topics | --all]`. */
@@ -872,6 +885,7 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
           // Kept in a const, `satisfies` keeps its literal types (`status: 'OPEN'`), which a const alone widens.
           const: constFixture(screen.code),
           ...(screen.others ? { others: screen.others.map((file) => context.display(file)) } : {}),
+          ...(screen.clients ? { clients: screen.clients.map((client) => ({ ...client, file: context.display(client.file), declaredIn: context.display(client.declaredIn) })) } : {}),
         },
       } : {}),
       scope: questionScope(compiler),
@@ -889,13 +903,49 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
-        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component}${propsText(screen.props ?? [])} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        propsHint(screen.props ?? []) +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
+        clientHint(context, screen.file, screen.clients ?? []) +
         `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
     );
   }
   console.log(parts.join('\n\n'));
   return 0;
+}
+
+/** The props a screen is rendered with: ` filter={{}}`, `undefined as never` for one the compiler has no value of. */
+function propsText(props: NonNullable<ScreenFixture['props']>): string {
+  return props.map((prop) => ` ${prop.name}={${prop.value ?? 'undefined as never'}}`).join('');
+}
+
+/** A line per prop that sends a variable (which the fixture answers whatever it is) or has no value written for it (which the test provides). */
+function propsHint(props: NonNullable<ScreenFixture['props']>): string {
+  return props.filter((prop) => prop.variables || prop.value === undefined).map((prop) =>
+    `// ${prop.name}: ${prop.type}${prop.value === undefined ? ', which the test provides' : ''}` +
+      (prop.variables ? `; sent as ${prop.variables.join(', ')}: the fixture's answer is the same for every value, unless its function reads it\n` : '\n'),
+  ).join('');
+}
+
+/**
+ * For a module-level `connect(client)` the screen's operations run on (a live query, a preload:
+ * no Provider reaches them): the test sets the client's signal to the fixture client, as code;
+ * a client that is no signal is made one first; a computed one, the test cannot set.
+ */
+function clientHint(context: Context, screen: string, clients: NonNullable<ScreenFixture['clients']>): string {
+  return clients.map((client) => {
+    let path = relative(dirname(screen), client.declaredIn).replaceAll('\\', '/').replace(/\.[cm]?tsx?$/, '');
+    if (!path.startsWith('.')) path = `./${path}`;
+    const set = `// import { ${client.client} } from '${path}';\n// ${client.client}.value = mockClient(fixture);\n`;
+    const runs = `// ${context.display(client.file)} runs on ${client.api} = connect(${client.client})`;
+    if (client.holds === 'signal') return `${runs}, a signal of the client: the test sets it\n${set}`;
+    if (client.holds === 'computed') {
+      return `${runs}, computed from other signals, which a test cannot set: the test sets what ${client.client} computes from, ` +
+        `or ${client.client} becomes a signal it sets\n`;
+    }
+    return `${runs}, made once, which no Provider reaches: hold the client in a signal ` +
+      `(in ${context.display(client.declaredIn)}: export const ${client.client} = signal(new Client({ ... }))), and the test sets it\n${set}`;
+  }).join('');
 }
 
 /** The import of the generated `graphql.testing.ts`'s `mockClient` (and `ClientFixture`), from a module next to `file`. */
@@ -1022,7 +1072,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries);
+    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
@@ -1078,6 +1128,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       // with, are merged into the selection, not spread.
       const into = fragment.merged ? ` into ${fragment.into?.length ? fragment.into.join(', ') : operation.name}` : '';
       lines.push(`# ${fragment.merged ? 'merges' : 'includes'} ${fragment.name} from ${context.display(fragment.file)}${who}${into}`);
+    }
+    if (operation.test) lines.push('# only tests start it: not in the persisted manifest');
+    for (const fragment of operation.leftOut ?? []) {
+      const owner = ownerOf(compiler, fragment);
+      const who = owner.function && owner.function !== '(anonymous)' ? ` (${owner.function})` : '';
+      lines.push(`# leaves out ${fragment.name} from ${context.display(fragment.file)}${who}: a test reads what the app fetches and adds nothing (the config's "tests")`);
     }
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
@@ -1324,6 +1380,9 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
     for (const inclusion of result.operations) {
       const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      if (inclusion.test) {
+        lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
+      }
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);

@@ -57,6 +57,31 @@ export type Answered<T> = T extends string | number | boolean | bigint | symbol 
       ? { readonly [K in keyof T]?: K extends '__typename' ? T[K] : Answer<T[K]> }
       : T;
 
+type AnyFunction = (...args: never[]) => unknown;
+type FixtureObjects<T> = Exclude<NonNullable<T>, AnyFunction | readonly unknown[] | string | number | boolean | bigint | symbol>;
+type FixtureElements<T> = NonNullable<T> extends infer U ? (U extends readonly (infer E)[] ? E : never) : never;
+type FixtureKeys<T> = T extends unknown ? keyof T : never;
+type FixtureAt<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never;
+/** The member of a union an object names by its `__typename`; all of them when it names none. */
+type FixtureMember<T, F> = F extends { readonly __typename: infer N } ? Extract<T, { readonly __typename?: N }> : T;
+type FixtureName<T> = T extends unknown ? (T extends { readonly __typename?: infer N } ? NonNullable<N> & string : 'this object') : never;
+
+/**
+ * A fixture `F` as written, checked against the fixture type `T`: each value as `T` has it, and
+ * a field `T` does not have is the message `"Todo has no field staus"`, which the type error
+ * names. Generic inference keeps `F`'s literals (`status: 'OPEN'`) but checks no excess
+ * fields: this does (`defineFixture` in `graphql.testing.ts`).
+ */
+export type ExactFixture<T, F> = F extends AnyFunction
+  ? F
+  : F extends readonly (infer E)[]
+    ? readonly ExactFixture<FixtureElements<T>, E>[]
+    : F extends object
+      ? ExactObject<FixtureMember<FixtureObjects<T>, F>, F>
+      : F;
+
+type ExactObject<T, F> = { [K in keyof F]: K extends FixtureKeys<T> ? ExactFixture<FixtureAt<T, K>, F[K]> : `${FixtureName<T>} has no field ${K & string}` };
+
 /** A subscription field: an async iterable of events (each one answered as a result), or a function of the arguments returning one. */
 export type SubscriptionAnswer<T> = [T] extends [(args: infer A) => infer R]
   ? AsyncIterable<Answered<R>> | ((args: NonNullable<A>) => AsyncIterable<Answered<R>>)
@@ -78,6 +103,8 @@ export interface MockClientOptions {
   exchanges?: readonly Exchange[];
   /** The client's `requestPolicy`, `cache-first` unless given. */
   requestPolicy?: Operation['context']['requestPolicy'];
+  /** The session the client is (`connect({ session })`): a test of an account switch under `<Hydrate>`. */
+  session?: string;
 }
 
 const NETWORK = Symbol.for('nogql.mockNetworkError');
@@ -251,7 +278,9 @@ class Executor {
     } catch (error) {
       if (isNetworkError(error) || error instanceof FixtureError) throw error;
       run.errors.push({ message: error instanceof Error ? error.message : String(error), path });
-      value = null;
+      // The thrown error is the field's one error: a non-null field passes the null up, as a server does.
+      if (type.endsWith('!')) throw new Bubble();
+      return null;
     }
     return this.complete(run, type, nodes, value, path, names);
   }
@@ -480,5 +509,6 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     url: 'http://nogql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
+    ...(options.session !== undefined ? { session: options.session } : {}),
   });
 }
