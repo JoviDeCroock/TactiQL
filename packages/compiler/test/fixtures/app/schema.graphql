@@ -64,6 +64,8 @@ union SearchResult = Todo | User
 input TodoFilter {
   done: Boolean
   authorIds: [ID!]
+  """Todos every one of these filters matches: a recursive input type."""
+  and: [TodoFilter!]
 }
 
 enum Status {

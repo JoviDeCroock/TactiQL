@@ -23,7 +23,7 @@ function type(input: HTMLInputElement, value: string) {
 const button = (container: Element, label: string) =>
   [...container.querySelectorAll('button')].find((element) => element.textContent?.includes(label))!;
 
-export async function interact(): Promise<Record<string, unknown>> {
+export async function interact(cache: 'document' | 'graphcache' = 'document'): Promise<Record<string, unknown>> {
   const recorded = recordedFetch(recordings);
   const container = document.createElement('div');
   document.body.append(container);
@@ -36,7 +36,7 @@ export async function interact(): Promise<Record<string, unknown>> {
   // Offline at first: the error boundary shows, and Retry loads the page.
   recorded.goOffline(1);
   root.render(
-    <Root fetch={recorded.fetch}>
+    <Root fetch={recorded.fetch} cache={cache}>
       <App />
     </Root>,
   );

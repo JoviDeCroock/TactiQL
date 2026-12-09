@@ -1,6 +1,6 @@
 import { refetch, startPages } from './graphql';
 
-/** Every todo, three at a time: the page parameter is an offset, 0 for the first page. */
+/** Every todo, three at a time: the page parameter is an offset, 0 for the first page. A page that fails shows its error, and the button retries it. */
 export function AllTodos() {
   const feed = startPages(
     (query, offset = 0) => query.todos({ limit: 3, offset }),
@@ -16,7 +16,7 @@ export function AllTodos() {
       {feed.error && <p>Could not load more: {feed.error.message}</p>}
       {feed.hasMore && (
         <button disabled={feed.loading} onClick={() => feed.loadMore()}>
-          {feed.loading ? 'Loading more…' : 'Load more'}
+          {feed.loading ? 'Loading more…' : feed.error ? 'Retry' : 'Load more'}
         </button>
       )}{' '}
       <button onClick={() => refetch(feed)}>Refresh all</button>

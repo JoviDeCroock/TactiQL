@@ -274,8 +274,9 @@ export type PassedValue =
       /**
        * `default`: nothing is passed, and the default that applies is not a literal.
        * `definition`: passed by a reader of the definition `definition`, whose query has only its argument.
+       * `whole`: not passed by name, only a spread attribute could hold it (`<Inner {...props} />`).
        */
-      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition';
+      readonly reason: 'late' | 'local' | 'spread' | 'computed' | 'written' | 'throws' | 'opaque' | 'default' | 'definition' | 'whole';
       readonly definition?: string;
       readonly text: string;
       /** The live query whose reader passes it (`local` only): its variables are computed where it runs. */
@@ -345,6 +346,8 @@ export interface AmbientBinding {
    * start of its `const` statement), when that is all it takes.
    */
   readonly exportAt?: number | undefined;
+  /** What declares it, when not a variable: a class whose static the value reads (`Config.size`). */
+  readonly declares?: 'class' | undefined;
 }
 
 /** Identifies a binding: the same one, however a module imports it. */

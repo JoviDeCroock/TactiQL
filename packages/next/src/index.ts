@@ -83,6 +83,12 @@ interface WebpackContextLike {
  */
 const INSERT_HTML = '@nogql/runtime/insert-html';
 
+/**
+ * Which render `<Hydrate>` is in and when its response ended (see `@nogql/runtime/request`):
+ * Next's request store and `after()`, for the visitor's options of the HTML pass.
+ */
+const REQUEST = '@nogql/runtime/request';
+
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
@@ -110,7 +116,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     ...nextConfig,
     turbopack: {
       ...nextConfig.turbopack,
-      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html' },
+      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html', [REQUEST]: '@nogql/next/request' },
       rules: {
         ...nextConfig.turbopack?.rules,
         [SOURCES]: {
@@ -122,9 +128,14 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
       config.plugins ??= [];
       config.resolve ??= {};
-      const insertHtml = fileURLToPath(new URL('./insert-html.js', import.meta.url));
-      if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name: INSERT_HTML, alias: insertHtml, onlyModule: true });
-      else config.resolve.alias = { ...config.resolve.alias, [`${INSERT_HTML}$`]: insertHtml };
+      const aliases: [string, string][] = [
+        [INSERT_HTML, fileURLToPath(new URL('./insert-html.js', import.meta.url))],
+        [REQUEST, fileURLToPath(new URL('./request.js', import.meta.url))],
+      ];
+      for (const [name, alias] of aliases) {
+        if (Array.isArray(config.resolve.alias)) config.resolve.alias.push({ name, alias, onlyModule: true });
+        else config.resolve.alias = { ...config.resolve.alias, [`${name}$`]: alias };
+      }
       const current = shared(context.dev);
       config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;

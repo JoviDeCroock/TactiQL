@@ -1,0 +1,130 @@
+# Next.js
+
+The todos schema in the Next.js app router, with its GraphQL endpoint as a route handler
+([`src/app/graphql/route.ts`](src/app/graphql/route.ts)): server components that fetch and pass
+data down, client components that read the same query live after `<Hydrate>` sends it, a
+mutation shown at once, a server action whose result the tab's client accepts, a feed, a
+streamed `Suspense` boundary, and a search over a union. Read it after [todos](../todos/README.md).
+
+## Read these first
+
+1. [`src/app/todos/[id]/page.tsx`](src/app/todos/[id]/page.tsx#L12-L33): a server component.
+   It awaits the definition `todoById` on the request's api ([`getApi()`](src/api.ts#L9-L15),
+   one per request), hands the todo to [`TodoCard`](src/app/todos/[id]/TodoCard.tsx) (a server
+   component whose reads are in the page's query), preloads the comments for a client
+   component, and wraps the client components in `<Hydrate>`, which sends what the server
+   fetched to the browser's client.
+2. [`src/app/todos/[id]/LiveStatus.tsx`](src/app/todos/[id]/LiveStatus.tsx#L8-L26): a client
+   component reading the same definition with `startQuery(todoById, id)`; no request in the
+   browser, it was hydrated. Two ways to toggle: a [mutation](src/app/todos/[id]/LiveStatus.tsx#L13-L15)
+   from the client with an optimistic value, under `useAction`, and a
+   [server action](src/app/todos/[id]/LiveStatus.tsx#L17) whose result goes to the tab's
+   client with `api.accept`.
+3. [`src/app/actions.ts`](src/app/actions.ts#L10-L14): that action. The mutation runs on the
+   server, `revalidatePath` renders the server components again, and it returns the object
+   (`__typename`, `id`, `status`) for `api.accept`.
+
+The definition's query: the page, the server components and the client component all read
+from it (the compiler sees every file the tsconfig includes, so the test that reads it is listed
+too):
+
+<!-- $ nogql print queries_todoByIdQuery -->
+```graphql
+# queries_todoByIdQuery (query) in src/queries.ts
+# id: 7b7b0fbced44eff24bcc43b527e090a3a5b8e13ed3cefad989a67f2f8195e786
+# $id: ID! = $nogql_param
+# typenames: Todo, User
+# includes Author_todo from src/app/todos/[id]/Author.tsx (Author)
+# includes Avatar_user from src/app/todos/[id]/Avatar.tsx (Avatar)
+# merges LiveStatus_todoById from src/app/todos/[id]/LiveStatus.tsx (LiveStatus, what it reads from the definition todoById) into queries_todoByIdQuery
+# includes TodoCard_todo from src/app/todos/[id]/TodoCard.tsx (TodoCard)
+# merges fixture_const_todoById from test/fixture-const.test.tsx ((anonymous), what it reads from the definition todoById) into queries_todoByIdQuery
+# merges todos_id_page_TodoPage_todoById from src/app/todos/[id]/page.tsx (TodoPage, what it reads from the definition todoById) into queries_todoByIdQuery
+query queries_todoByIdQuery($id: ID!) {
+  todo_ddac779b: todo(id: $id) {
+    __typename
+    id  # key
+    status
+    ...TodoCard_todo
+  }
+}
+
+fragment Author_todo on Todo {
+  __typename
+  author {
+    __typename
+    avatar_dc12a158: avatar(size: 32)
+    id  # key
+    name
+  }
+  id  # key
+}
+
+fragment Avatar_user_270c994c on User {
+  __typename
+  avatar_aef36af9: avatar(size: 24)
+  id  # key
+  name
+}
+
+fragment Avatar_user_b4b21394 on User {
+  __typename
+  avatar_8958ccf1: avatar(size: 64)
+  id  # key
+  name
+}
+
+fragment TodoCard_todo on Todo {
+  __typename
+  author {
+    __typename
+    id  # key
+    ...Avatar_user_270c994c
+    ...Avatar_user_b4b21394
+  }
+  id  # key
+  text
+  ...Author_todo
+}
+# why each field: nogql print queries_todoByIdQuery --json --fields
+```
+
+`status` is read only in the browser, in a client component, yet it is in the query the server
+sends:
+
+<!-- $ nogql why src/app/todos/[id]/LiveStatus.tsx:21 -->
+```text
+src/app/todos/[id]/LiveStatus.tsx:21:31: todo.status
+  selects Todo.status in fragment LiveStatus_todoById (src/app/todos/[id]/LiveStatus.tsx) at status
+  in query queries_todoByIdQuery via LiveStatus_todoById: data.todo_ddac779b.status
+```
+
+Then [`src/app/page.tsx`](src/app/page.tsx) (a list read on the server, and a client
+[`Feed`](src/app/Feed.tsx) that loads in the browser and shows a page that failed with Retry),
+[`OpenTodos`](src/app/todos/[id]/OpenTodos.tsx) (a slow query streamed in its own `Suspense`
+boundary), and [`search/`](src/app/search) (a union of todos and people, narrowed in a client
+component). [`nogql.config.ts`](nogql.config.ts) turns on server components and persisted
+operations (production builds send ids only).
+
+## Run it, and its tests
+
+```sh
+pnpm install
+pnpm --filter nogql-example-next dev        # http://localhost:3000
+pnpm --filter nogql-example-next check      # nogql check
+pnpm --filter nogql-example-next build      # next build (its type check covers test/ too)
+pnpm --filter nogql-example-next test       # the unit tests, on the fixture client
+pnpm --filter nogql-example-next test:e2e   # next dev and next start, heavy
+```
+
+- [`test/hydrate.test.tsx`](test/hydrate.test.tsx): the page with `<Hydrate>` on `mockClient()`:
+  the server's api and the browser's client are each a fixture client, and the browser's takes
+  what `<Hydrate>` sent without asking its fixture.
+- [`test/screen.test.tsx`](test/screen.test.tsx): a feed, a live query and a mutation on one
+  fixture client; `requestLog(client)` says what each click sends.
+- [`test/client.test.tsx`](test/client.test.tsx), [`test/server.test.tsx`](test/server.test.tsx),
+  [`test/actions.test.tsx`](test/actions.test.tsx): client components (a feed's failed page and
+  its Retry among them), a server component awaited, a server action's mutation.
+- [`e2e/next.test.ts`](e2e/next.test.ts): the app under `next dev` and `next build && next
+  start`, with Turbopack and with webpack, its client bundle run in happy-dom: hydration,
+  clicks, and what each page sends from the server and from the browser.

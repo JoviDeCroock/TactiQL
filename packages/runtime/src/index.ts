@@ -20,6 +20,21 @@ export interface OperationArtifact {
    */
   typenames?: readonly string[];
   /**
+   * Set on a query: the keyed types it has an open place for, which a mutation's result
+   * cannot say it filled (`[Ticket]`: a list of them; `Ticket`: a link from an object its
+   * arguments do not name). After a mutation that returns one, urql's document cache asks the
+   * query again (see refetch-rule.ts).
+   */
+  open?: readonly string[];
+  /**
+   * Set on a query: per keyed type it holds by its own arguments (`ticket(id:)` and what that
+   * links to), what it reads there. A mutation's result that holds such an object and carries
+   * every one of them patched the query in full: it is not asked again. Marked: a field with
+   * arguments (`timeline(first:)`), a list of objects (`watchers[]`), an object without key
+   * fields (`address{}`), which a patch never writes.
+   */
+  reads?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Development builds only (the compiler's `verify` option): what the guard needs to
    * explain a read that does not match how the operation was started.
    */

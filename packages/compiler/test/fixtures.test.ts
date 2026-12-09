@@ -310,7 +310,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
         code
           .replace(/import\s*(?:type\s*)?\{[^}]*\}\s*from\s*'[^']*graphql';?/g, '')
           .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
-          .replace(/\bexport\s+(?=(?:async\s+)?function)/g, ''),
+          .replace(/\bexport\s+(?=(?:async\s+)?function|class|const|let)/g, ''),
       );
       const refuse = () => {
         throw new Error('starts an operation');
