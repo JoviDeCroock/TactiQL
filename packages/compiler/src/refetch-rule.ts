@@ -388,9 +388,17 @@ export function afterMutation(
  * fields of the result's items its `stableUnder` would have to name, or those it is paged by.
  */
 function feedOf(pagedBy: readonly string[] | undefined, why: readonly { readonly rule: string; readonly type: string }[], entities: ResultEntities | undefined): Pick<AfterMutation, 'feed'> {
-  if (!pagedBy || !why.every((reason) => reason.rule === `list of ${reason.type}`)) return {};
+  if (!pagedBy) return {};
+  const items = new Set(why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type));
+  // A link from its items alone, to an object the result only names: held as an anchored one once the items stay.
+  const fromItems = (reason: { readonly rule: string; readonly type: string }) => {
+    const from = reason.rule.startsWith(`link to ${reason.type} from `) ? reason.rule.slice(`link to ${reason.type} from `.length) : undefined;
+    const entity = entities?.[reason.type];
+    return !!from && items.has(from) && (!entity || onlyLinked(entity));
+  };
+  if (!items.size || !why.every((reason) => items.has(reason.type) || fromItems(reason))) return {};
   const fields = new Set<string>();
-  for (const { type } of why) {
+  for (const type of items) {
     const entity = entities?.[type];
     if (!entity || onlyLinked(entity)) return {};
     for (const field of entity.fields) if (!entity.keys.includes(field)) fields.add(field);

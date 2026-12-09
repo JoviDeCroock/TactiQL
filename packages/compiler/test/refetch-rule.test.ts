@@ -203,9 +203,10 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     type Mutation { setDone(id: ID!): Todo! }
     type TodoConnection { edges: [TodoEdge!]! }
     type TodoEdge { cursor: String!, node: Todo! }
-    type Todo { id: ID!, text: String!, done: Boolean!, status: String! }
+    type Todo { id: ID!, text: String!, done: Boolean!, status: String!, author: User! }
+    type User { id: ID!, name: String! }
   `);
-  const keyFields = (type: string) => (type === 'Todo' ? ['id'] : []);
+  const keyFields = (type: string) => (type === 'Todo' || type === 'User' ? ['id'] : []);
   const feed = (name: string, args: string, pagedBy: string[]) => ({
     name,
     typenames: ['Todo', 'TodoConnection', 'TodoEdge'],
@@ -227,5 +228,15 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     ]);
     expect(paged[0]!.feed).toEqual({ pagedBy: ['status'] });
     expect(rows[0]!.feed).toEqual({ stableUnder: ['done', 'text'] });
+  });
+
+  it('a link from its items to an object the result only names is held as an anchored one once the items stay; one the result carries is not', () => {
+    const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
+    authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { todoPages(first: 2) { __typename edges { __typename cursor node { __typename id done author { __typename id name } } } } }', keyFields);
+    const named = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } }, ['Todo', 'User'], [authors]);
+    expect(named[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo', 'link to User from Todo']);
+    expect(named[0]!.feed).toEqual({ stableUnder: ['author', 'done'] });
+    const carried = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: ['name'] } }, ['Todo', 'User'], [authors]);
+    expect(carried[0]!.feed).toBeUndefined();
   });
 });
