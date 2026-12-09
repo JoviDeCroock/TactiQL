@@ -19721,8 +19721,9 @@ export class ModuleAnalysis {
     const patched = !!found.unknown && !!this.memberWrite(this.skipOuter(found.unknown));
     if (!patched && (found.unknown || (!found.fns.length && !found.params.length))) {
       // (Where both stop, the place following the receiver stopped at names what to change.)
+      // (A value written onto the member, `r.render = external`, is no implementation of the type: it stays unknown.)
       const typed = this.memberImplementations(call.expression);
-      if (typed) found = typed.unknown && found.unknown ? { ...typed, unknown: found.unknown } : typed;
+      if (typed) found = found.unknown && (typed.unknown || this.writtenOnto(found.unknown)) ? { ...typed, unknown: found.unknown } : typed;
     }
     const fns = [...found.fns];
     let unknown = found.unknown;
@@ -19938,6 +19939,20 @@ export class ModuleAnalysis {
         `query, but ${what} ${written === PROTOTYPE ? 'sets the prototype of a value it may be called on to one' : `writes "${written}" onto a value it may be called on with a value`} ` +
         'the compiler does not follow. Declare the method in a class and make an instance of it (`class Done extends Base { override render(todo: Todo) { ... } }`, ' +
         '`new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).', { recipe: 'declare-method-in-class' });
+      return;
+    }
+    // `r.render = external`: a value written onto the member called, which the compiler cannot tell the function of.
+    const assignment = this.writtenOnto(unknown);
+    if (assignment) {
+      const at = local ? `\`${this.codeLine(assignment)}\` at line ${this.lineOf(assignment)}` : `\`${this.foreignText(assignment)}\` (${this.host.position(assignment)})`;
+      const value = returned.kind === this.kind.CallExpression || returned.kind === this.kind.NewExpression
+        ? `what ${what} returns, which the compiler does not follow to every function it may return`
+        : `${what}, which may be any function`;
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but ${at} puts there ${value}, and this call may run it. Declare the method in a class and make an instance of it ` +
+        '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or write a function there the compiler ' +
+        'sees, one written out or named (`r.render = renderDone`).', { recipe: 'declare-method-in-class' });
       return;
     }
     // What a Map, a ref or state keeps, lost where it is changed or handed on (see `lostKept`).
@@ -20284,6 +20299,16 @@ export class ModuleAnalysis {
     const parent = node.parent;
     if (!parent || !this.isAssignment(parent) || !same(this.skipOuter(parent.left), node)) return undefined;
     return this.calleeMember(node)?.name ?? 'a member';
+  }
+
+  /** The member write `value` is the value of (`r.render = value`), for errors about what it puts there. */
+  private writtenOnto(value: Ast.Node): Ast.BinaryExpression | undefined {
+    let node: Ast.Node = value;
+    while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+    const parent = node.parent;
+    if (!parent || !this.isAssignment(parent) || !same(parent.right, node)) return undefined;
+    const left = this.skipOuter(parent.left);
+    return left.kind === this.kind.PropertyAccessExpression || left.kind === this.kind.ElementAccessExpression ? parent as Ast.BinaryExpression : undefined;
   }
 
   /**

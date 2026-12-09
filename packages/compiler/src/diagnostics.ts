@@ -1309,7 +1309,7 @@ const entries = {
       },
       {
         id: 'declare-method-in-class',
-        when: 'The method called is put on the value after it is made, by a prototype or a getter the compiler does not follow',
+        when: 'The method called is put on the value after it is made, by a prototype, a getter or a function written there that the compiler does not follow',
         title: 'Declare the method in a class and make an instance of it',
         before: 'const r = new Base();\nObject.setPrototypeOf(r, loadPrototype());',
         after: 'class Done extends Base {\n    override render(todo: Todo) {\n      return todo.done;\n    }\n  }\n  const r = new Done();',

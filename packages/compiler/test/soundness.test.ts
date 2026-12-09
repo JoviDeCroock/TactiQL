@@ -567,6 +567,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     expect(typeErrors(['actionsBoundMethod.ts', 'actionsBoundMethodErrors.ts', 'actionsBoundMethodAdvice.ts'])).toEqual([]);
   });
 
+  it('names a function written onto the member called that it cannot tell, and keeps an item changed through this an error, each with advice that runs', async () => {
+    const lead = 'Cannot see which functions "r.render" may be: it is called with schema data, and what those functions read has to be added to the query, but ';
+    const advice = 'and this call may run it. Declare the method in a class and make an instance of it (`class Done extends Base { override render(todo: Todo) { ... } }`, ' +
+      '`new Done().render(todo)`), or write a function there the compiler sees, one written out or named (`r.render = renderDone`).';
+    expect(compile('writtenUnknown.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      `16:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = external\` at line 15 puts there "external", which may be any function, ${advice}`,
+      `22:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = make()\` at line 21 puts there what "make()" returns, which the compiler does not follow ` +
+        `to every function it may return, ${advice}`,
+    ]);
+    expect(errors('writtenUnknownAdvice.ts')).toEqual([]);
+    expect((await run('writtenUnknownAdvice.ts', 'InClass')).value).toBe(false);
+    expect((await run('writtenUnknownAdvice.ts', 'Named')).value).toBe(false);
+    // The item kept and changed through this: each place is an error (the read, both writes, the data handed to the constructor).
+    expect(compile('heldItemSwapped.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:12 NOGQL1001[pass-as-parameter]', '19:29 NOGQL1007[type-with-fields]', '8:17 NOGQL1007[keep-the-id]', '11:17 NOGQL1007[keep-the-id]',
+    ]);
+    expect(errors('heldItemSwappedAdvice.ts')).toEqual([]);
+    expect((await run('heldItemSwappedAdvice.ts', 'Swapped')).value).toBe('todo 2');
+    expect(typeErrors(['writtenUnknown.ts', 'writtenUnknownAdvice.ts', 'heldItemSwapped.ts', 'heldItemSwappedAdvice.ts'])).toEqual([]);
+  });
+
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
