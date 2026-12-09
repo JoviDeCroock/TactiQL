@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TOPIC_NAMES } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -130,13 +131,17 @@ function run(dir: string, command: string, ...args: string[]) {
  * outside `src` are written under `root/` (a `nogql.config.ts` there would replace the
  * project's own config) and type-checked only.
  */
-function compile({ files }: Pick<Snippets, 'files'>) {
+function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents?: boolean } = {}) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
   writeFileSync(join(dir, 'schema.graphql'), snippetSchema());
   // Samples of queries as signals: the option, and the signals they import (the runtime's).
   const signals = [...files.values()].some((text) => text.includes('.live('));
-  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}) }));
+  const serverComponents = options.serverComponents ? { serverComponents: true } : {};
+  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents }));
+  // Next.js is not installed next to the example: the types of what the samples import from it.
+  mkdirSync(join(dir, 'root'), { recursive: true });
+  writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
@@ -179,14 +184,28 @@ function compile({ files }: Pick<Snippets, 'files'>) {
   return { check, printed, tsc };
 }
 
-function expectCompiles(markdown: string, heading: string | undefined) {
+/** What the samples use of Next.js. */
+const NEXT_TYPES = `declare module 'next/cache' {
+  export function revalidatePath(path: string): void;
+}
+declare module 'next/headers' {
+  export function cookies(): Promise<{ get(name: string): { value: string } | undefined }>;
+  export function headers(): Promise<Headers>;
+}
+`;
+
+/** A section of a server-components page: a module marked for one side, or <Hydrate>. */
+const forServer = (files: Map<string, string>) =>
+  [...files.values()].some((text) => /^'use (client|server)';$/m.test(text) || text.includes('<Hydrate') || text.includes("from 'next/"));
+
+function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}) {
   const shown = snippets(markdown, heading);
   expect(shown.files.size + shown.errors.length).toBeGreaterThan(0);
   if (heading === '## Patterns') expect(shown.documents.length).toBeGreaterThanOrEqual(4);
   // Documents describe code that compiles.
   if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
   if (shown.files.size) {
-    const { check, printed, tsc } = compile(shown);
+    const { check, printed, tsc } = compile(shown, options);
     expect(check.diagnostics).toEqual([]);
     expect(check.ok).toBe(true);
     expect(tsc.stdout + tsc.stderr).toBe('');
@@ -199,7 +218,7 @@ function expectCompiles(markdown: string, heading: string | undefined) {
     }
   }
   for (const { files, code } of shown.errors) {
-    const { check } = compile({ files });
+    const { check } = compile({ files }, options);
     const codes = (check.diagnostics as { code: string }[]).map((diagnostic) => diagnostic.code);
     expect(codes, `the error sample for ${code}`).toContain(code);
     expect(new Set(codes), `the error sample for ${code} fails with that code only`).toEqual(new Set([code]));
@@ -220,6 +239,26 @@ describe('documented patterns compile and print the documents shown', () => {
   });
   it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('nogql agents: %s', (_, heading) => {
     expectCompiles(guide, heading);
+  });
+
+  // Each topic of `nogql agents <topic>`; a section of a server-components page compiles with serverComponents.
+  const topics = TOPIC_NAMES.flatMap((topic) => {
+    const text = readFileSync(join(here, '..', 'topics', `${topic}.md`), 'utf8');
+    return headings(text).filter((heading) => showsCode(text, heading)).map((heading) => ({ topic, text, heading }));
+  });
+  it('compiles a section of every topic', () => {
+    expect(new Set(topics.map(({ topic }) => topic))).toEqual(new Set(TOPIC_NAMES));
+  });
+  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading]))('nogql agents %s', (_, text, heading) => {
+    expectCompiles(text, heading, { serverComponents: forServer(snippets(text, heading).files) });
+  });
+
+  it('later-parts shows the todos example as it is, which its own test runs', () => {
+    const text = readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8');
+    const { files } = snippets(text, '## A header at once, a slow panel later');
+    for (const file of ['src/pageQueries.ts', 'src/TodoPage.tsx']) expect(files.get(file), file).toBe(readFileSync(join(example, file), 'utf8') + '\n');
+    const test = readFileSync(join(example, 'test', 'TodoPage.test.tsx'), 'utf8');
+    expect(files.get('src/TodoPage.test.tsx')).toBe(test.slice(test.indexOf('import ')).replaceAll("'../src/", "'./") + '\n');
   });
 
   const readme = readFileSync(join(repo, 'README.md'), 'utf8');
