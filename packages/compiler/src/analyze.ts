@@ -2806,6 +2806,60 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `print --fixture` of a screen: the props the first function of this module named
+   * `name` must be given (its first parameter's properties that are not optional), each with
+   * its type as written and a value of that type to start from (`''`-like strings, `0`,
+   * `false`, a literal's first member, `[]`, `{}` for an object of optional properties,
+   * `() => {}`), undefined where there is none to write.
+   */
+  propsOf(name: string): { name: string; type: string; value?: string }[] {
+    const { SymbolFlags } = this.host.backend.sync;
+    let fn: FnNode | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (!fn && this.isFnNode(node) && this.functionName(node) === name) fn = node;
+      if (!fn) node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    const parameter = fn?.parameters[0];
+    if (!parameter) return [];
+    const type = this.checker.getNonNullableType(this.typeAt(parameter));
+    const properties = this.checker.getPropertiesOfType(type).filter((property) => !(property.flags & SymbolFlags.Optional) && property.name !== 'children' && property.name !== 'key');
+    if (!properties.length || properties.length > 32) return [];
+    const types = this.checker.getTypeOfSymbol(properties);
+    return properties.map((property, index) => {
+      const value = this.valueOfType(types[index]!, property.name);
+      return { name: property.name, type: this.checker.typeToString(types[index]!), ...(value !== undefined ? { value } : {}) };
+    });
+  }
+
+  /** A value of a type, to start a test from (see `propsOf`). */
+  private valueOfType(type: Sync.Type, name: string, depth = 0): string | undefined {
+    const { TypeFlags, SignatureKind, SymbolFlags } = this.host.backend.sync;
+    if (depth > 4) return undefined;
+    if (type.flags & TypeFlags.StringLiteral) return JSON.stringify((type as Sync.StringLiteralType).value).replace(/^"|"$/g, "'");
+    if (type.flags & TypeFlags.NumberLiteral) return String((type as Sync.NumberLiteralType).value);
+    if (type.flags & TypeFlags.BooleanLiteral) return this.checker.typeToString(type);
+    if (type.flags & TypeFlags.String) return `'${name}'`;
+    if (type.flags & TypeFlags.Number) return '0';
+    if (type.flags & TypeFlags.Boolean) return 'false';
+    if (type.flags & (TypeFlags.Null | TypeFlags.Undefined)) return this.checker.typeToString(type);
+    if (type.flags & TypeFlags.Union) {
+      const members = (type as Sync.UnionOrIntersectionType).getTypes();
+      const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
+      for (const member of present.length ? present : members) {
+        const value = this.valueOfType(member, name, depth + 1);
+        if (value !== undefined) return value;
+      }
+      return undefined;
+    }
+    if (!(type.flags & TypeFlags.Object)) return undefined;
+    if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return '() => {}';
+    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) return '[]';
+    const properties = this.checker.getPropertiesOfType(type);
+    return properties.every((property) => property.flags & SymbolFlags.Optional) ? '{}' : undefined;
+  }
+
+  /**
    * For `print --fixture` of a screen: the operations started in the functions of this
    * module named `name`, and the functions and definitions they render or call (JSX tags,
    * callees, and what calls are given: `startQuery(todo, id)`), by the module and name

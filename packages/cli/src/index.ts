@@ -869,7 +869,8 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
     parts.push(
       `// ${component} in ${context.display(screen.file)} starts ${screen.operations.join(', ')}: ` +
-        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        `${/^[A-Z]/.test(component) ? `<Provider value={mockClient(fixture)}><${component}${propsText(screen.props ?? [])} /></Provider>, or ` : ''}connect(mockClient(fixture)) where it gets its api\n` +
+        propsHint(screen.props ?? []) +
         (screen.others ? `// also a screen of this name in ${screen.others.map((file) => context.display(file)).join(', ')}: name the module to print it\n` : '') +
         clientHint(context, screen.file, screen.clients ?? []) +
         `// ${importOfTesting(context, compiler, screen.file, true)}\n${constFixture(screen.code)}${needs}`,
@@ -877,6 +878,19 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
   }
   console.log(parts.join('\n\n'));
   return 0;
+}
+
+/** The props a screen is rendered with: ` filter={{}}`, `undefined as never` for one the compiler has no value of. */
+function propsText(props: NonNullable<ScreenFixture['props']>): string {
+  return props.map((prop) => ` ${prop.name}={${prop.value ?? 'undefined as never'}}`).join('');
+}
+
+/** A line per prop that sends a variable (which the fixture answers whatever it is) or has no value written for it (which the test provides). */
+function propsHint(props: NonNullable<ScreenFixture['props']>): string {
+  return props.filter((prop) => prop.variables || prop.value === undefined).map((prop) =>
+    `// ${prop.name}: ${prop.type}${prop.value === undefined ? ', which the test provides' : ''}` +
+      (prop.variables ? `; sent as ${prop.variables.join(', ')}: the fixture's answer is the same for every value, unless its function reads it\n` : '\n'),
+  ).join('');
 }
 
 /**

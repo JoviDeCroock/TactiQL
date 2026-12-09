@@ -23,14 +23,19 @@ import {
   getNamedType,
   getNullableType,
   isEnumType,
+  isInputObjectType,
   isListType,
   isNonNullType,
   Kind,
   parse,
+  type ArgumentNode,
   type FragmentDefinitionNode,
+  type GraphQLArgument,
+  type GraphQLInputType,
   type GraphQLOutputType,
   type SelectionNode,
   type SelectionSetNode,
+  type ValueNode,
 } from 'graphql';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -38,8 +43,28 @@ import type { Compiler } from './compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
 import { modulesNamingFunction } from './scope.ts';
 
-/** A field of the fixture: a printed value, or an object of fields; in a list when `list`. A custom scalar's value is `scalar`. */
-type Value = { kind: 'leaf'; text: string; list: number; scalar?: true } | { kind: 'object'; fields: Map<string, Value>; list: number };
+/**
+ * A field of the fixture: a printed value, or an object of fields; in a list when `list`. A
+ * custom scalar's value is `scalar`; a leaf the schema lets be null is `nullable`. An object
+ * selected with arguments the operation sends as variables is printed as a function of them
+ * (`args`).
+ */
+type Value =
+  | { kind: 'leaf'; text: string; list: number; scalar?: true; nullable?: true; boolean?: true }
+  | { kind: 'object'; fields: Map<string, Value>; list: number; nullable?: true; args?: FieldArgs };
+
+/**
+ * The arguments of a field that its operations send as variables, in the order the schema
+ * has them, with a test of a sample value for the comment that shows how to answer per value;
+ * `page`, the one a feed's page function changes, with the value of its first page as the
+ * page function's default writes it (undefined without one).
+ */
+interface FieldArgs {
+  params: Map<string, string>;
+  /** The arguments that cannot be null: a field of the same name takes their value. */
+  required: Set<string>;
+  page?: { arg: string; first: string | undefined };
+}
 
 export interface Fixture {
   /** The component (or function) that receives the data. */
@@ -136,6 +161,11 @@ interface Collecting {
   types: Set<string>;
   /** Fields that need a value the compiler could not write (see `Fixture.needs`). */
   needs: string[];
+  /** The last key given to an object of each type, and each object's: distinct per object, so a normalized cache keeps them apart. */
+  ids: Map<string, number>;
+  idOf: WeakMap<Map<string, Value>, number>;
+  /** The variables a feed's page function changes in the operation being collected, with its first page's value. */
+  pageVariables?: Map<string, string | undefined>;
 }
 
 function printFixture(
@@ -147,7 +177,7 @@ function printFixture(
   boxes?: readonly string[],
 ): { code: string; types: string[]; needs: string[] } {
   const root = new Map<string, Value>();
-  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set(), needs: [] };
+  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set(), needs: [], ids: new Map(), idOf: new WeakMap() };
   collect(context, fragment.set, root, [fragment.name], fragment.file, []);
   const scalarsOf = (value: Value) => {
     const scalars = scalarPaths(value, []);
@@ -257,7 +287,7 @@ function collect(context: Collecting, set: SelectionSet, into: Map<string, Value
       collect(context, field.set, fields, ancestors, file, [...path, field.name]);
       into.set(field.name, { kind: 'object', fields, list });
     } else if (!into.has(field.name)) {
-      const value = placeholder(context.compiler, field.name, definition.type);
+      const value = keyPlaceholder(context, into, type, field.name, definition.type) ?? placeholder(context.compiler, field.name, definition.type);
       if (value.needs) context.needs.push(`${[...path, field.name].join('.')}: ${value.needs}`);
       into.set(field.name, { kind: 'leaf', text: value.text, list, ...(value.scalar ? { scalar: true as const } : {}) });
     }
@@ -281,6 +311,25 @@ function typename(context: Collecting, declared: string, type: string): Value {
   const others = context.compiler.schema.possibleTypes(declared).filter((other) => other !== type);
   const hint = !others.length ? '' : others.length === 1 ? ` /* or ${others[0]}: --type ${others[0]} */` : ` /* or ${others.join(', ')}: --type <Name> */`;
   return { kind: 'leaf', text: quote(type) + hint, list: 0 };
+}
+
+/**
+ * The value of an object's key field (an `ID`, or an `Int` named `id`): a number per object,
+ * counted per type, so that no two objects of a type share a key and a normalized cache
+ * (Graphcache) keeps them apart. Undefined for another field.
+ */
+function keyPlaceholder(context: Collecting, into: Map<string, Value>, type: string, name: string, fieldType: GraphQLOutputType): { text: string; needs?: undefined; scalar?: undefined } | undefined {
+  const named = getNamedType(fieldType);
+  if (getNullableType(fieldType) !== named) return undefined;
+  const key = named.name === 'ID' || ((named.name === 'Int' || named.name === 'Float') && (name === 'id' || name === '_id'));
+  if (!key) return undefined;
+  let number = context.idOf.get(into);
+  if (number === undefined) {
+    number = (context.ids.get(type) ?? 0) + 1;
+    context.ids.set(type, number);
+    context.idOf.set(into, number);
+  }
+  return { text: named.name === 'ID' ? quote(String(number)) : String(number) };
 }
 
 /** How many lists a field's type is wrapped in. */
@@ -437,22 +486,150 @@ function splitUnion(text: string): string[] {
 
 const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
-/** Prints a value, on one line when it fits in 100 columns, else a field per line. */
-function print(value: Value, indent: string): string {
+/**
+ * Prints a value, on one line when it fits in 100 columns, else a field per line. An object
+ * with `args` is a function of them (see `printFunction`); a field named as an argument of
+ * that function (`id`) takes its value, so each id asked for is answered with its own object.
+ */
+function print(value: Value, indent: string, echo: ReadonlySet<string> = new Set()): string {
+  if (value.kind === 'object' && value.args) return printFunction(value, value.args, indent);
   let text: string;
   if (value.kind === 'leaf') text = value.text;
   else {
     const entries = [...value.fields].map(([key, field]) => [key, field] as const);
+    const entry = (key: string, field: Value, at: string) =>
+      echo.has(key) && field.kind === 'leaf' && !field.list ? key : `${key}: ${print(field, at)}`;
+    const comments = entries.map(([key, field]) => (field.kind === 'object' && field.args ? perValue(key, field, field.args) : undefined));
     if (!entries.length) text = '{}';
     else {
-      const inline = `{ ${entries.map(([key, field]) => `${key}: ${print(field, indent)}`).join(', ')} }`;
-      text = inline.length + indent.length <= 100 && !inline.includes('\n')
+      const inline = `{ ${entries.map(([key, field]) => entry(key, field, indent)).join(', ')} }`;
+      text = inline.length + indent.length <= 100 && !inline.includes('\n') && !comments.some(Boolean)
         ? inline
-        : `{\n${entries.map(([key, field]) => `${indent}  ${key}: ${print(field, `${indent}  `)},`).join('\n')}\n${indent}}`;
+        : `{\n${entries.map(([key, field], index) => `${comments[index] ? `${indent}  ${comments[index]}\n` : ''}${indent}  ${entry(key, field, `${indent}  `)},`).join('\n')}\n${indent}}`;
     }
   }
   for (let level = 0; level < value.list; level++) text = `[${text}]`;
   return text;
+}
+
+/**
+ * A field selected with arguments the operation sends as variables, as a function of them:
+ * `({ id }) => ({ id, ... })`. A feed's page field ends: its first page (the page function's
+ * default) has the rows, with `hasNextPage: true`, and every later page has none, its
+ * `hasNextPage` false and its `next`/`endCursor` null, so "load more" ends after one page.
+ */
+function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, indent: string): string {
+  const plain: Value = { kind: 'object', fields: value.fields, list: value.list };
+  const echo = new Set(value.list ? [] : [...args.required].filter((name) => name !== args.page?.arg && value.fields.get(name)?.kind === 'leaf'));
+  const used = [...args.params.keys()].filter((name) => name === args.page?.arg || echo.has(name));
+  const head = `({ ${(used.length ? used : [...args.params.keys()]).join(', ')} }) =>`;
+  if (!args.page) {
+    const body = print(plain, indent, echo);
+    return `${head} ${body.startsWith('{') ? `(${body})` : body}`;
+  }
+  const { arg, first } = args.page;
+  const later = first === undefined || first === 'null' || first === 'undefined' || first === '0' || first === "''" ? arg : `${arg} != null && ${arg} !== ${first}`;
+  const next = first !== undefined && /^\d+$/.test(first) ? String(Number(first) + 1) : undefined;
+  const firstPage = print(pageOf(plain, 'first', next), indent, echo);
+  const lastPage = print(pageOf(plain, 'last'), indent, echo);
+  return `${head} (${later} ? ${lastPage} : ${firstPage})`;
+}
+
+/** A feed's first page (more after it) or its last (no rows, nothing after it), read off the fixture's value. */
+function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
+  if (which === 'last' && value.list) return { kind: 'leaf', text: '[]', list: 0 };
+  if (value.kind === 'leaf') {
+    return value;
+  }
+  const fields = new Map<string, Value>();
+  for (const [key, field] of value.fields) {
+    if (field.kind === 'leaf' && field.boolean && /^has(Next|More)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
+    else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor)$/i.test(key) && !field.list) {
+      fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^next/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
+    } else if (field.kind === 'object' && !field.args) fields.set(key, pageOf(field, which, next));
+    else fields.set(key, field);
+  }
+  return { ...value, fields };
+}
+
+/** The line above a field printed as a function: how to answer per value of its first argument that is not a page's. */
+function perValue(key: string, value: Value & { kind: 'object' }, args: FieldArgs): string | undefined {
+  const [name, test] = [...args.params].find(([param]) => param !== args.page?.arg) ?? [];
+  if (!name) return undefined;
+  const other = value.list ? '[]' : value.nullable ? 'null' : '{ ... }';
+  return `// one answer for every ${name}; per value: ${key}: ({ ${name} }) => (${test} ? ${value.list ? '[{ ... }]' : '{ ... }'} : ${other})`;
+}
+
+/**
+ * The arguments of a field the operation sends as variables (`todo(id: $id)`, a variable
+ * inside an input object too), added to those another operation sends to the same field.
+ */
+function argumentsOf(
+  context: Collecting,
+  definitions: readonly GraphQLArgument[],
+  nodes: readonly ArgumentNode[],
+  before: FieldArgs | undefined,
+): FieldArgs | undefined {
+  const params = new Map(before?.params);
+  const required = new Set(before?.required);
+  let page = before?.page;
+  const variablesIn = (node: ValueNode): string[] =>
+    node.kind === Kind.VARIABLE ? [node.name.value]
+      : node.kind === Kind.OBJECT ? node.fields.flatMap((field) => variablesIn(field.value))
+        : node.kind === Kind.LIST ? node.values.flatMap(variablesIn) : [];
+  for (const definition of definitions) {
+    const node = nodes.find((candidate) => candidate.name.value === definition.name);
+    const variables = node ? variablesIn(node.value) : [];
+    if (!variables.length) continue;
+    const paged = variables.find((variable) => context.pageVariables?.has(variable));
+    if (paged !== undefined && !page) page = { arg: definition.name, first: context.pageVariables!.get(paged) };
+    if (!params.has(definition.name)) params.set(definition.name, sampleTest(definition.name, definition.type));
+    if (isNonNullType(definition.type) && node?.value.kind === Kind.VARIABLE) required.add(definition.name);
+  }
+  if (!params.size) return undefined;
+  // In the schema's order, whichever operation sent them.
+  const order = definitions.map((definition) => definition.name);
+  const sorted = new Map([...params].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
+  return { params: sorted, required, ...(page ? { page } : {}) };
+}
+
+/** A test of an argument against a sample value of its type: `id === '2'`, `filter?.name === 'name'`. */
+function sampleTest(name: string, type: GraphQLInputType, depth = 0): string {
+  const named = getNamedType(type);
+  if (isEnumType(named)) return `${name} === ${quote(named.getValues()[1]?.name ?? named.getValues()[0]?.name ?? '')}`;
+  if (isInputObjectType(named)) {
+    const fields = Object.values(named.getFields()).filter((candidate) => !isListType(getNullableType(candidate.type)));
+    const field = depth < 2 ? fields.find((candidate) => !isInputObjectType(getNamedType(candidate.type))) : undefined;
+    return field ? sampleTest(`${name}?.${field.name}`, field.type, depth + 1) : `${name} !== undefined`;
+  }
+  if (isListType(getNullableType(type))) return `${name}?.length`;
+  switch (named.name) {
+    case 'ID':
+      return `${name} === '2'`;
+    case 'Int':
+    case 'Float':
+      return `${name} === 2`;
+    case 'Boolean':
+      return `${name} === true`;
+    case 'String':
+      return `${name} === ${quote(name.replace(/^.*\?\./, ''))}`;
+  }
+  return `${name} !== undefined`;
+}
+
+/**
+ * The variables a feed's page function changes in a pages operation (`$after` of
+ * `(query, after = null) => query.todoPages({ first: 2, after })`), each with its first page's
+ * value: the default the page function gives its parameter, as written. Read off the call's
+ * text: a hint, not a proof.
+ */
+function pageVariables(compiler: Compiler, operation: OperationIR): Map<string, string | undefined> {
+  const analysis = compiler.analyze(operation.file);
+  if (!analysis?.isPages(operation)) return new Map();
+  const paged = operation.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr));
+  const text = analysis.sourceText.slice(operation.start, operation.end);
+  const first = /\(\s*[\w$]+\s*,\s*[\w$]+\s*(?::[^=()]*?)?=\s*([^,()]+?)\s*\)\s*=>/.exec(text)?.[1];
+  return new Map(paged.map((variable) => [variable.name.replace(/^\$/, ''), first]));
 }
 
 /** `print --fixture` of a function that starts queries: the `mockClient()` call to render it on. */
@@ -475,6 +652,13 @@ export interface ScreenFixture {
    * a `computed`, which a test cannot set; a `value`, made once.
    */
   clients?: { file: string; api: string; client: string; declaredIn: string; holds: 'signal' | 'computed' | 'value' }[];
+  /**
+   * The props the screen must be given (`<CharacterList filter={...} />`): each with its type,
+   * a value of it to start from (none where the compiler has none to write), and the
+   * variables of its operations it becomes (`$filter of CharacterList_feedPagesQuery`), which
+   * the fixture answers whatever their value.
+   */
+  props?: { name: string; type: string; value?: string; variables?: string[] }[];
 }
 
 /** `const api = connect(client)` at the top level of a module. */
@@ -575,7 +759,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
   const started = [...operations.values()].filter((operation) => operation.operation !== 'query' || !operation.feed);
   if (!file || !started.length) return undefined;
   const roots = new Map<string, Map<string, Value>>();
-  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap(), types: new Set(), needs: [] };
+  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap(), types: new Set(), needs: [], ids: new Map(), idOf: new WeakMap() };
   for (const operation of started.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const document = parse(compiler.link(operation).document);
     const fragments = new Map(document.definitions.filter((definition) => definition.kind === Kind.FRAGMENT_DEFINITION).map((definition) => [definition.name.value, definition]));
@@ -584,6 +768,7 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     if (!definition || !rootType) continue;
     const root = roots.get(operation.operation) ?? new Map<string, Value>();
     roots.set(operation.operation, root);
+    context.pageVariables = pageVariables(compiler, operation);
     collectDocument(context, definition.selectionSet, rootType, root, fragments, []);
   }
   const top = new Map<string, Value>();
@@ -599,6 +784,11 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     top.set('subscription', { kind: 'object', fields: events, list: 0 });
   }
   const clients = moduleClients(compiler, started.map((operation) => operation.file));
+  const props = (compiler.analyze(file)?.propsOf(name) ?? []).map((prop) => {
+    const variables = started.filter((operation) => operation.file === file).flatMap((operation) =>
+      operation.variables.filter((variable) => mentions(variable.expr, prop.name)).map((variable) => `$${variable.name.replace(/^[$]/, '')} of ${operation.name}`));
+    return { ...prop, ...(variables.length ? { variables } : {}) };
+  });
   return {
     component: name,
     file,
@@ -607,7 +797,20 @@ function screenFrom(compiler: Compiler, name: string, starts: readonly string[],
     ...(context.needs.length ? { needs: context.needs } : {}),
     ...(context.types.size ? { types: [...context.types].sort() } : {}),
     ...(clients.length ? { clients } : {}),
+    ...(props.length ? { props } : {}),
   };
+}
+
+/** Whether an expression reads a name: `filter`, `filter.name`, not `other.filter`. */
+function mentions(expression: string, name: string): boolean {
+  let at = expression.indexOf(name);
+  while (at >= 0) {
+    const before = expression[at - 1];
+    const after = expression[at + name.length];
+    if ((before === undefined || !/[\w$.]/.test(before)) && (after === undefined || !/[\w$]/.test(after))) return true;
+    at = expression.indexOf(name, at + 1);
+  }
+  return false;
 }
 
 /** The object type a fixture's object of `declared` is printed as: itself, the one asked for, the first a type condition in the selection names. */
@@ -665,15 +868,18 @@ function collectDocument(
       const definition = schema.field(type, name);
       if (!definition) continue;
       const list = depth(definition.type);
+      const nullable = !isNonNullType(definition.type);
       if (node.selectionSet) {
         const existing = into.get(name);
         const fields = existing?.kind === 'object' ? existing.fields : new Map<string, Value>();
         collectDocument(context, node.selectionSet, getNamedType(definition.type).name, fields, fragments, [...path, name]);
-        into.set(name, { kind: 'object', fields, list });
+        const args = argumentsOf(context, definition.args, node.arguments ?? [], existing?.kind === 'object' ? existing.args : undefined);
+        into.set(name, { kind: 'object', fields, list, ...(nullable ? { nullable } : {}), ...(args ? { args } : {}) });
       } else if (!into.has(name)) {
-        const value = placeholder(context.compiler, name, definition.type);
+        const value = keyPlaceholder(context, into, type, name, definition.type) ?? placeholder(context.compiler, name, definition.type);
         if (value.needs) context.needs.push(`${[...path, name].join('.')}: ${value.needs}`);
-        into.set(name, { kind: 'leaf', text: value.text, list });
+        const boolean = getNamedType(definition.type).name === 'Boolean';
+        into.set(name, { kind: 'leaf', text: value.text, list, ...(nullable ? { nullable } : {}), ...(boolean ? { boolean } : {}) });
       }
     }
   };
