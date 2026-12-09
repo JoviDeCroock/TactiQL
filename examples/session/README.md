@@ -17,22 +17,34 @@ sign out.
    test each, with `requestLog` saying `client` for the new account's first request.
 
 The main screen, [`src/Notes.tsx`](src/Notes.tsx): what it reads is merged into the query of
-the definition `viewer`, and its mutation:
+the definition `viewer`, and its mutation. `addNote` returns a payload wrapper,
+`{ note, userErrors }`: a text the server cannot take (empty, or over 80 characters) adds no
+note, and the form shows the message of the `userErrors` entry for its field next to it
+([`test/Notes.test.tsx`](test/Notes.test.tsx), on the fixture client: the refused text
+asks nothing again, the added note asks the list again).
 
 <!-- $ nogql print src/Notes.tsx -->
 ```graphql
-# Notes_addNoteMutation (mutation) in src/Notes.tsx
-# id: 44a90ff29e8fe4dea4940bd8b30a4f4e3c62fdfd66f1833c12eaa361a55bd8cf
-# $text: String! = `A note of ${user.name}`
-# typenames: Note
-mutation Notes_addNoteMutation($text: String!) {
+# Notes_add_addNoteMutation (mutation) in src/Notes.tsx
+# id: 2a3a04769831ac75100d02aef48700c2966445f5f3d25ef2dd0fb8a753cd6e36
+# $text: String! = text
+# typenames: AddNotePayload, Note, UserError
+mutation Notes_add_addNoteMutation($text: String!) {
   addNote(text: $text) {  # the call
     __typename
-    id  # key, for other queries
-    text  # for other queries
+    note {
+      __typename
+      id  # key, for other queries
+      text  # for other queries
+    }
+    userErrors {
+      __typename
+      field
+      message
+    }
   }
 }
-# why each field: nogql print Notes_addNoteMutation --json --fields
+# why each field: nogql print Notes_add_addNoteMutation --json --fields
 # after addNote, with urql's document cache (mounted queries):
 #   session_viewerQuery: asked again: list of Note
 #   (1 other query holds none of its types: never asked again)

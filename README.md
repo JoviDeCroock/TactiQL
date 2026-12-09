@@ -3596,6 +3596,7 @@ Where each feature of this README is shown, by file:
 | Pending state: `useAction` | [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L13-L17) |
 | Optimistic value of the object a mutation returns, between two literals | [todos/src/TodoItem.tsx](examples/todos/src/TodoItem.tsx#L23), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L14) |
 | Optimistic value through a payload wrapper | [preact/src/TodoItem.tsx](examples/preact/src/TodoItem.tsx#L14) |
+| A mutation's `userErrors` read from a payload wrapper, shown next to the field | [session/src/Notes.tsx](examples/session/src/Notes.tsx#L15-L22), [session/test/Notes.test.tsx](examples/session/test/Notes.test.tsx) |
 | A typed patch of many objects (a scalar result) | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L65-L76) |
 | `insert` carrying a list and query data, `remove` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L52) |
 | A server action's result applied with `api.accept` | [next/src/app/actions.ts](examples/next/src/app/actions.ts#L10-L14), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L17) |
@@ -3625,8 +3626,7 @@ Where each feature of this README is shown, by file:
 No example shows yet: [partial data](#partial-data) (`partial: true`, `errorsOf`), [not running a
 query](#not-running-a-query), [values every query can compute](#values-every-query-can-compute)
 in a fragment component, `startQuery({ pollInterval })` on a query (only a feed polls),
-`remove: { from: feed }` and `insert: { into: feed }`, and a mutation's `userErrors` read from a
-payload wrapper.
+`remove: { from: feed }` and `insert: { into: feed }`.
 
 ## Packages
 

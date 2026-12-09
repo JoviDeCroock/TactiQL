@@ -6,10 +6,12 @@ import type { Query, Mutation } from './graphql.js';
 const table: SchemaTable = {
   roots: { query: 'Query', mutation: 'Mutation' },
   types: {
-    Mutation: { addNote: 'Note!' },
+    AddNotePayload: { note: 'Note', userErrors: '[UserError!]!' },
+    Mutation: { addNote: 'AddNotePayload!' },
     Note: { id: 'ID!', text: 'String!' },
     Query: { viewer: 'User!' },
     User: { id: 'ID!', name: 'String!', notes: '[Note!]!' },
+    UserError: { field: 'String!', message: 'String!' },
   },
   possibleTypes: {},
   arguments: {},

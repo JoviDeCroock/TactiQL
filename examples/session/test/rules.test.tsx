@@ -73,14 +73,14 @@ it('calls use the client current when made: a mutation on its way settles on its
   click('Alice');
   await until(() => text().includes('Buy milk'));
   const release = holdResponses();
-  const adding = api.mutation.addNote({ text: 'Written as Alice' });
+  const adding = api.mutation.addNote({ text: 'Written as Alice' }).then((result) => result.note?.text);
   const fetching = api.fetch(viewerName, { requestPolicy: 'network-only' });
   const alice = () => requests.filter((request) => request.user === 'Alice').map((request) => request.operation);
   await until(() => alice().some((operation) => operation.endsWith('addNoteMutation')) && alice().some((operation) => operation.endsWith('viewerNameQuery')));
   click('Bob');
   release();
   // The mutation settles on Alice's client and server; Bob's screen never shows it.
-  await expect(adding).resolves.toMatchObject({ text: 'Written as Alice' });
+  await expect(adding).resolves.toBe('Written as Alice');
   await expect(fetching).rejects.toMatchObject({ name: 'AbortError' });
   await until(() => text().includes('Call mum'));
   expect(notesOf('Alice')).toContain('Written as Alice');
