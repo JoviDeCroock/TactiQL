@@ -46,11 +46,28 @@ fragment TodoItem_todo on Todo {
 
 ## Setup
 
+To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
+`pnpm build`, then `pnpm --filter nogql-example-todos dev`.
+
+To use NoGQL in an existing React and Vite app, install the packages from a checkout.
+The `@nogql` packages are currently distributed from source. From the app directory,
+with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+
 ```sh
-npm install @nogql/runtime urql @urql/core graphql
-npm install -D @nogql/cli @nogql/compiler @nogql/vite-plugin typescript
-npx nogql init            # writes nogql.config.ts for your schema.graphql, generates src/graphql.ts
+git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+npx nogql init
 ```
+
+Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
+`npm ci` works from a fresh clone. `nogql init` writes `nogql.config.ts` and generates
+`src/graphql.ts` from the schema.
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
 `pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
