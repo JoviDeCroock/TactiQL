@@ -99,4 +99,13 @@ declare module '@nogql/runtime/signals' {
     readonly error: ReadonlySignal<Error | undefined>;
     dispose(): void;
   }
+  export interface LiveFeed<T> {
+    readonly pages: ReadonlySignal<readonly T[]>;
+    readonly hasMore: ReadonlySignal<boolean>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    loadMore(): Promise<void>;
+    retry(): Promise<void>;
+    dispose(): void;
+  }
 }

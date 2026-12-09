@@ -317,7 +317,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
     const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
     out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
-    out += `import type { Live as $Live, LiveOptions as $LiveOptions, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
   }
   out += `import { ${entries.filter((entry) => !own(entry) && !live(entry)).join(', ')} } from ${runtime};\n`;
@@ -421,7 +421,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += ' * function returns for one page, `P` the argument it takes after the page parameter. Read it with\n';
     out += (hooks ? ' * `startPages(definition, arg)`, or with `connect(client)`' : ' * `connect(client)`') + ': `api.pages()`, `api.preload()`' + (signals ? ', `api.live()`' : '') + '.\n';
     out += ' */\n';
-    out += `export interface ${PAGES_DEFINITION}<R, P extends $Params = []> {\n  readonly $page?: R;\n  readonly $params?: P;\n}\n`;
+    // Required, so that a definition of one result is not one of these (both have optional members only otherwise).
+    out += `export interface ${PAGES_DEFINITION}<R, P extends $Params = []> {\n  readonly $pages: true;\n  readonly $page?: R;\n  readonly $params?: P;\n}\n`;
     if (free('PagesDefinition')) out += `export type PagesDefinition<R, P extends $Params = []> = ${PAGES_DEFINITION}<R, P>;\n`;
     out += '\n/**\n';
     out += ' * Defines a list read page by page, at module level' + (hooks ? ': the same two functions as `startPages()`.\n' : '.\n');
@@ -504,7 +505,9 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += '  /**\n';
       out += "   * The definition's result as signals, `{ data, loading, error }`: nothing is requested until one has a\n";
       out += '   * subscriber. The argument is a value or a signal (`computed(() => ...)`); a new value runs it again.\n';
+      out += '   * A feed definition\'s pages are `{ pages, hasMore, loading, error }`, with `loadMore()`: a new argument starts at page one.\n';
       out += '   */\n';
+      out += `  ${LIVE}<R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;\n`;
       out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
     }
     out += '  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */\n';

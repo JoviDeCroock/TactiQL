@@ -524,8 +524,10 @@ describe('the generated module and api.live', () => {
     const live = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react', signals: true });
     expect(live).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
     expect(live).toContain('live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;');
+    // A feed definition's pages as signals.
+    expect(live).toContain('live<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;');
     // The definitions stay the framework-free core's.
-    expect(live).toContain('import { defineQuery as $defineQuery } from "@nogql/runtime";');
+    expect(live).toContain('import { defineQuery as $defineQuery, definePages as $definePages } from "@nogql/runtime";');
   });
 
   it.each<BackendName>(['typescript', 'tsrs'])('api.live() without signals: true is an error that names the option (%s)', async (backend) => {

@@ -2402,6 +2402,51 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
 - Costs: as for any definition, every run fetches what every reader reads. A live query
   lives as long as its module; what it has fetched stays in urql's cache.
 
+A feed definition ([`definePages()`](#a-list-defined-outside-components-definepages)) as
+signals is a live feed: `pages`, `hasMore`, `loading` and `error`, with `loadMore()`,
+`retry()` and `dispose()`.
+
+```tsx
+// src/liveFeeds.ts
+import { computed, signal } from '@preact/signals-core';
+import { client } from './client';
+import { connect, definePages, type Status } from './graphql';
+
+export const todoPages = definePages(
+  (query, offset = 0, filter: { status: Status } = { status: 'OPEN' }) => query.todos({ status: filter.status, limit: 10, offset }),
+  (page, offset) => (page.length === 10 ? offset + 10 : null),
+);
+export const status = signal<Status>('OPEN');
+/** The todos of the status chosen, page by page: a new status starts again at page one. */
+export const shown = connect(client).live(todoPages, computed(() => ({ status: status.value })));
+
+// src/TodoPages.tsx
+import { shown } from './liveFeeds';
+
+export function TodoPages() {
+  return (
+    <section>
+      <ul>{shown.pages.value.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      {shown.hasMore.value && <button onClick={() => void shown.loadMore()}>More</button>}
+      {shown.error.value && <button onClick={() => void shown.retry()}>Retry</button>}
+    </section>
+  );
+}
+```
+
+- It runs the same chain of pages as `startPages()`: `loadMore()` (one promise while a page
+  loads), `refetch(shown)` (every loaded page again, the list kept until they are in),
+  `error` with `during` and `retry()`, `insert: { into: shown }` and `remove: { from: shown }`.
+  `pages` is empty until the first page is in.
+- Lazy and shared as a live query: the first subscriber starts page one (from the cache or a
+  preload when there), and the last one leaving stops it a microtask later; the pages it
+  showed stay readable, and the next subscriber starts again at page one. A read nobody
+  watches starts nothing. A new argument, client or variable starts again at page one;
+  with `{ keepPrevious: true }` the previous pages stay meanwhile, with `isStale(shown)` true.
+- The compiler follows `shown.pages.value` as it follows a live query's `data.value`, under
+  the same rules and errors (NOGQL1145 to NOGQL1148). `mockLive(shown, [page])` puts pages
+  in it for a test.
+
 ### Sign-in and sign-out: `connect(signal)`
 
 A browser session's client changes: none before sign-in, one per account after. Make the

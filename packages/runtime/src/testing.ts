@@ -22,7 +22,7 @@ import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
-import type { Live } from './signals.ts';
+import type { Live, LiveFeed } from './signals.ts';
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its
@@ -157,7 +157,9 @@ if (!onTestFinished && typeof globalAfterEach === 'function') {
  * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
-export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveState = {}): () => void {
+export function mockLive<T>(feed: LiveFeed<T>, pages: readonly T[] | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: Live<T>, data: T | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: Live<T> | LiveFeed<T>, data: unknown, state: MockLiveState = {}): () => void {
   const set = liveMocks.get(live);
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });

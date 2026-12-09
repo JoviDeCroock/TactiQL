@@ -245,6 +245,34 @@ interface Site {
   previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: FeedError | undefined } | undefined;
 }
 
+/** What a feed run outside rendering shows now (see `runPages`). */
+export interface PagesView {
+  /** The consistent list; undefined until the first page is in. */
+  readonly values: readonly unknown[] | undefined;
+  readonly hasMore: boolean;
+  /** A page `loadMore()` asked for is on its way, or the first page is. */
+  readonly loading: boolean;
+  readonly error: FeedError | undefined;
+  /** The errors of the pages it shows (`partial`). */
+  readonly errors: readonly QueryErrorEntry[];
+  /** Its pages overlapped and are asked for again: what shows may change. */
+  readonly stale: boolean;
+}
+
+/** A feed run outside rendering: `api.live()` of a feed definition (see `runPages`). */
+export interface PagesRun {
+  /** The key of its first page's request. */
+  readonly key: number;
+  read(): PagesView;
+  loadMore(): Promise<void>;
+  retry(): Promise<void>;
+  refetch(policy: RequestPolicy): Promise<void>;
+  /** `insert: { into: target }` and `remove: { from: target }` go to this feed. */
+  adopt(target: object): void;
+  /** Stops it for good: its pages are let go, and whoever waits on it is done. */
+  stop(): void;
+}
+
 /** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
 interface Handed {
   errors: readonly QueryErrorEntry[];
@@ -1893,8 +1921,96 @@ export function createPages(host: PagesHost) {
     return pages;
   };
 
+  /**
+   * A feed outside rendering (`api.live()` of a feed definition): the same chain of pages
+   * as `startPages()`, started at once, its first page subscribed to rather than awaited;
+   * `update` is called whenever what it shows may have changed, and `read()` says what.
+   */
+  const runPages = (
+    client: Client,
+    artifact: OperationArtifact,
+    callbacks: Callbacks,
+    partial: boolean,
+    context: Partial<OperationContext> | undefined,
+    update: () => void,
+  ): PagesRun => {
+    const query = host.toDocument(artifact);
+    const feed = startFeed(client, artifact, query, callbacks, partial);
+    if (context) feed.context = context;
+    const run: Site = {
+      mounted: true,
+      feed,
+      draft: undefined,
+      update: () => {
+        if (run.mounted) update();
+      },
+      loadMore: () => loadMore(run),
+      retry: () => retry(run),
+      last: undefined,
+      previous: undefined,
+    };
+    owners.set(feed, run);
+    const unwatch = watch(feed);
+    activate(feed);
+    let view: PagesView | undefined;
+    const read = (): PagesView => {
+      // What a callback threw while the feed settled: the reader gets it.
+      if (feed.thrown) throw feed.thrown.error;
+      const first = feed.pages[0]!;
+      let shown: Shown | undefined;
+      if (feed.skipped) shown = { values: [], hasMore: false, sources: [] };
+      else if (first.good) {
+        const before = feed.shown;
+        const now = consistent(feed, feed.callbacks);
+        if (now) {
+          const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
+            before.values.every((value, index) => value === now.values[index]);
+          shown = same ? before : now;
+        } else if (before) {
+          shown = repatched(feed, before, feed.callbacks);
+        } else {
+          // The first page is in, so the feed has been consistent at least with that page alone.
+          valueOf(feed, first, feed.callbacks);
+          shown = listOf(feed, feed.callbacks, [sourceOf(first)], feed.callbacks.next(chainOf(feed, first, feed.callbacks), first.param) != null);
+        }
+        show(feed, shown);
+        for (const value of shown.values) markStale(value, false);
+      }
+      const errors = partial && shown ? shown.sources.flatMap((source) => errorEntries(feed.query, source.good.error)) : [];
+      const next: PagesView = {
+        values: shown?.values,
+        hasMore: !!shown?.hasMore,
+        loading: shown ? !!feed.wanted || feed.pages.some((page) => !!page.more) : !first.failed,
+        error: feed.error,
+        errors: errors.length ? Object.freeze(errors) : NO_ERRORS,
+        stale: !!feed.refresh?.overlap,
+      };
+      // The same view when nothing changed: signals compare with `===`.
+      if (view && view.values === next.values && view.hasMore === next.hasMore && view.loading === next.loading && view.error === next.error &&
+        view.stale === next.stale && (view.errors === next.errors || (!view.errors.length && !next.errors.length))) {
+        return view;
+      }
+      return (view = next);
+    };
+    return {
+      key: feed.pages[0]!.key,
+      read,
+      loadMore: run.loadMore,
+      retry: run.retry,
+      refetch: (policy) => refetchPages(run, policy),
+      adopt: (target) => void sites.set(target, run),
+      stop: () => {
+        if (!run.mounted) return;
+        run.mounted = false;
+        deactivate(feed);
+        unwatch();
+      },
+    };
+  };
+
   return {
     startPages,
+    runPages,
     /** `errorsOf` for a `Pages` object: the errors of the pages it shows (with `partial`); undefined for anything else. */
     errorsOf(target: unknown): readonly QueryErrorEntry[] | undefined {
       return typeof target === 'object' && target !== null ? handed.get(target)?.errors : undefined;

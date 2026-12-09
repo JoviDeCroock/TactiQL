@@ -447,7 +447,15 @@ export interface LiveQuery {
   readonly fn: Ast.ArrowFunction | Ast.FunctionExpression;
   /** The definition's name, which its readers' fragments say they read from. */
   readonly definition: string;
+  /** A feed definition's: its data is `pages`, a list of what the page function returns. */
+  readonly feed?: boolean;
 }
+
+/** The signal of a live query that holds its data: `data`, or a live feed's `pages`. */
+const dataMember = (live: LiveQuery | undefined) => (live?.feed ? 'pages' : 'data');
+/** The members a live query has besides its data signal. */
+const LIVE_MEMBERS: ReadonlySet<string> = new Set(['loading', 'error', 'dispose']);
+const FEED_MEMBERS: ReadonlySet<string> = new Set(['hasMore', 'loading', 'error', 'loadMore', 'retry', 'dispose']);
 
 /** A reference to a live query, or to a module-level `computed()` of another module, and the base name of its reader fragments. */
 interface SignalSite {
@@ -3958,7 +3966,8 @@ export class ModuleAnalysis {
       isFeed: (type) => {
         const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
         const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
-        return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
+        // What `startPages()` returned, or a live feed (`api.live(feedDefinition, arg)`).
+        return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages' || member.getSymbol()?.name === 'LiveFeed');
       },
       constantArgument: (node, type) => this.literalArgument(node, type),
       responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
@@ -10665,7 +10674,7 @@ export class ModuleAnalysis {
     if (this.looksLive(declaration) && declaration.name.kind === this.kind.Identifier && this.isConstName(declaration.name) && this.isModuleLevel(declaration)) {
       const use = this.definitionUse(this.skipOuter(declaration.initializer!) as Ast.CallExpression);
       if (use?.kind === 'live' && use.fn) {
-        found = { declaration, name: (declaration.name as Ast.Identifier).text, fn: use.fn, definition: this.functionName(use.fn) ?? this.text(use.arg) };
+        found = { declaration, name: (declaration.name as Ast.Identifier).text, fn: use.fn, definition: this.functionName(use.fn) ?? this.text(use.arg), ...(use.feed ? { feed: true } : {}) };
       }
     }
     this.lives.set(key, found ?? null);
@@ -10782,8 +10791,9 @@ export class ModuleAnalysis {
     const found = inner && this.liveAlias(inner, depth + 1);
     if (!found) return undefined;
     const full = [...found.path, ...members, ...path];
-    // The live query, or one of its three signals.
-    if (full.length > 1 || (full.length === 1 && full[0] !== 'data' && full[0] !== 'loading' && full[0] !== 'error')) return undefined;
+    // The live query, or one of its signals.
+    const signals = found.live.feed ? ['pages', 'hasMore', 'loading', 'error'] : ['data', 'loading', 'error'];
+    if (full.length > 1 || (full.length === 1 && !signals.includes(full[0]!))) return undefined;
     return { live: found.live, path: full };
   }
 
@@ -10928,6 +10938,11 @@ export class ModuleAnalysis {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.live) return EMPTY;
     const data = memo(() => this.fromSignalShape(this.host.summaryFor(site.live!.fn), (path, on) => this.liveFragment(site, path, on), []));
+    if (site.live.feed) {
+      // A live feed: `pages` holds a list of what the page function returns, one per page.
+      const pages = this.signalOf(memo(() => this.pagesOfResult(data())));
+      return { targets: EMPTY.targets, why: pages.why, definition: true, lazy: new Map([['pages', () => pages], ['hasMore', () => EMPTY], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
+    }
     const signal = this.signalOf(data);
     return { targets: signal.targets, why: signal.why, definition: true, lazy: new Map([['data', () => signal], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
   }
@@ -11140,7 +11155,7 @@ export class ModuleAnalysis {
         'from it by that name, in every module that imports it, and what it cannot find would not be fetched. With a client per ' +
         'request (a server), run the definition with api.fetch() or api.watch() there instead.');
     }
-    if (!use.fn || use.fn.parameters.length < 2) return;
+    if (!use.fn || use.fn.parameters.length < (use.feed ? 3 : 2)) return;
     const arg = call.arguments[1];
     if (!arg || arg.kind === k.SpreadElement) return;
     const value = this.skipOuter(arg);
@@ -11237,15 +11252,18 @@ export class ModuleAnalysis {
       // `queries.todo` for a member of a namespace import.
       const parent = site.node.parent;
       const start = parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, site.node) ? parent : site.node;
+      const member = dataMember(site.live);
       // An alias of `loading` or `error` holds no data.
-      if (site.path?.length && site.path[0] !== 'data') continue;
-      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0);
+      if (site.path?.length && site.path[0] !== member) continue;
+      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0, site.live);
       if (!at || reported.has(keyOf(at.node))) continue;
       reported.add(keyOf(at.node));
+      const name = site.live.name;
       this.report('error', codes.liveHandoff, at.node,
-        `${at.what} so the compiler cannot follow what is read from ${site.live.name}, and it would not be fetched. Read it where the ` +
-        `compiler can follow it (${site.live.name}.data.value in a component, an effect or a computed), pass ${site.live.name}.data.value or ` +
-        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`);
+        `${at.what} so the compiler cannot follow what is read from ${name}, and it would not be fetched. Read it where the ` +
+        `compiler can follow it (${name}.${member}.value in a component, an effect or a computed), pass ${name}.${member}.value or ` +
+        `${name}.${member} to a component, or hand on only what is needed: ` +
+        (site.live.feed ? `computed(() => ${name}.pages.value.flatMap((page) => ...))).` : `computed(() => ({ text: ${name}.data.value?.text })).`));
     }
   }
 
@@ -11253,7 +11271,7 @@ export class ModuleAnalysis {
    * Where a live query (`kind` `live`) or its data signal (`data`) is handed to something the
    * compiler cannot follow, and what that is; undefined when every use is followed.
    */
-  private liveHandoff(reference: Ast.Node, kind: 'live' | 'data', depth: number): { node: Ast.Node; what: string } | undefined {
+  private liveHandoff(reference: Ast.Node, kind: 'live' | 'data', depth: number, live?: LiveQuery): { node: Ast.Node; what: string } | undefined {
     const k = this.kind;
     let node = reference;
     while (node.parent && this.isWrapper(node.parent)) node = node.parent;
@@ -11273,23 +11291,24 @@ export class ModuleAnalysis {
           if (key === 'peek' && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) return undefined;
           return { node: parent, what: `"${this.text(parent)}" hands the data to a method of the signal,` };
         }
-        if (key === 'data') return this.liveHandoff(parent, 'data', depth + 1);
-        if (key === 'loading' || key === 'error' || key === 'dispose') return undefined;
-        return { node: parent, what: `"${this.text(parent)}" is not one of data, loading, error and dispose,` };
+        if (key === dataMember(live)) return this.liveHandoff(parent, 'data', depth + 1, live);
+        const members = live?.feed ? FEED_MEMBERS : LIVE_MEMBERS;
+        if (members.has(key)) return undefined;
+        return { node: parent, what: `"${this.text(parent)}" is not one of ${[dataMember(live), ...members].join(', ').replace(/, (\w+)$/, ' and $1')},` };
       }
       case k.VariableDeclaration: {
         const declaration = parent as Ast.VariableDeclaration;
         if (!same(declaration.initializer, node)) return undefined;
         if (!this.isConstName(declaration.name)) return { node: declaration, what: `"${this.text(declaration.name)}" is a variable that can be changed,` };
-        if (declaration.name.kind === k.Identifier) return this.aliasHandoff(declaration.name as Ast.Identifier, kind, depth);
+        if (declaration.name.kind === k.Identifier) return this.aliasHandoff(declaration.name as Ast.Identifier, kind, depth, live);
         if (declaration.name.kind !== k.ObjectBindingPattern) return { node: declaration.name, what: `"${this.text(declaration.name)}" takes it apart as a list,` };
         for (const element of (declaration.name as Ast.ObjectBindingPattern).elements) {
           const key = element.dotDotDotToken ? undefined : this.nameOfProperty(element.propertyName ?? element.name);
           if (kind === 'data' || key === undefined || element.name?.kind !== k.Identifier) {
             return { node: element, what: `"${this.text(element)}" takes it apart in a way the compiler does not follow,` };
           }
-          if (key !== 'data') continue;
-          const found = this.aliasHandoff(element.name as Ast.Identifier, 'data', depth);
+          if (key !== dataMember(live)) continue;
+          const found = this.aliasHandoff(element.name as Ast.Identifier, 'data', depth, live);
           if (found) return found;
         }
         return undefined;
@@ -11325,8 +11344,11 @@ export class ModuleAnalysis {
       case k.ReturnStatement:
       case k.ArrowFunction:
         return { node, what: `"${text}" is returned from a function,` };
-      case k.ShorthandPropertyAssignment:
       case k.PropertyAssignment:
+        // `insert: { into: feed }`, `remove: { from: feed }` of a mutation: the feed the runtime finds its list in.
+        if (kind === 'live' && live?.feed && this.isFeedOption(parent as Ast.PropertyAssignment)) return undefined;
+        return { node, what: `"${text}" is put in an object or a list that can be changed or passed on,` };
+      case k.ShorthandPropertyAssignment:
       case k.ArrayLiteralExpression:
       case k.SpreadElement:
       case k.SpreadAssignment:
@@ -11339,8 +11361,18 @@ export class ModuleAnalysis {
     return { node, what: `"${text}" is used as a value here,` };
   }
 
+  /** `into: feed` of an `insert` option, or `from: feed` of a `remove` one, written in a call. */
+  private isFeedOption(property: Ast.PropertyAssignment): boolean {
+    const k = this.kind;
+    const name = this.nameOfProperty(property.name);
+    const option = property.parent?.parent;
+    if ((name !== 'into' && name !== 'from') || option?.kind !== k.PropertyAssignment) return false;
+    const which = this.nameOfProperty((option as Ast.PropertyAssignment).name);
+    return (name === 'into' ? which === 'insert' : which === 'remove') && option.parent?.parent?.kind === k.CallExpression;
+  }
+
   /** The uses of a `const` that holds a live query or its data signal (see `liveHandoff`). */
-  private aliasHandoff(name: Ast.Identifier, kind: 'live' | 'data', depth: number): { node: Ast.Node; what: string } | undefined {
+  private aliasHandoff(name: Ast.Identifier, kind: 'live' | 'data', depth: number, live?: LiveQuery): { node: Ast.Node; what: string } | undefined {
     const declaration = name.parent;
     const scope = this.functionOf(name) ?? this.sourceFile;
     const uses: Ast.Identifier[] = [];
@@ -11352,7 +11384,7 @@ export class ModuleAnalysis {
     this.prefetchSymbols(uses);
     for (const use of uses) {
       if (!same(this.declarationOf(use), declaration)) continue;
-      const found = this.liveHandoff(use, kind, depth + 1);
+      const found = this.liveHandoff(use, kind, depth + 1, live);
       if (found) return found;
     }
     return undefined;
@@ -19203,6 +19235,12 @@ export class ModuleAnalysis {
       const defined = use?.feed && use.fn?.parent;
       return [defined && defined.kind === k.CallExpression ? defined as Ast.CallExpression : call];
     }
+    // `api.live(todoFeed, arg)`: a live feed, whose pages are those of the definition's operation too.
+    const live = this.definitionUse(call);
+    if (live?.kind === 'live' && live.feed) {
+      const defined = live.fn?.parent;
+      return defined && defined.kind === k.CallExpression ? [defined as Ast.CallExpression] : undefined;
+    }
     const fn = this.calleeFunction(call);
     const returned = fn?.body ? this.returnsOf(fn) : [];
     if (!returned.length) return undefined;
@@ -21824,7 +21862,9 @@ export class ModuleAnalysis {
     // `queries.current` for a member of a namespace import.
     const parent = node.parent;
     if (parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) node = parent;
-    const data = this.checker.getTypeOfPropertyOfType(this.typeAt(node), 'data');
+    // A live feed's data is `pages`: a list, one entry per page.
+    const type = this.typeAt(node);
+    const data = this.checker.getTypeOfPropertyOfType(type, 'data') ?? this.checker.getTypeOfPropertyOfType(type, 'pages');
     const value = data && this.checker.getTypeOfPropertyOfType(data, 'value');
     return { live: this.text(node), list: !!value && this.facts.isList(this.withoutNullish(value)) };
   }
