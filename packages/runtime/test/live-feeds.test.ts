@@ -145,7 +145,7 @@ interface Todo {
 function server() {
   const todos: Todo[] = Array.from({ length: 7 }, (_, index) => ({ id: `t${index + 1}`, text: `t${index + 1}`, done: index % 3 === 0, status: index % 2 ? 'DONE' : 'OPEN' }));
   const sent: { operation: string; after?: string | null; status?: string | null }[] = [];
-  const control = { fail: false, hold: undefined as Promise<void> | undefined };
+  const control = { fail: false, offline: false, hold: undefined as Promise<void> | undefined };
   let ids = todos.length;
   const rootValue = {
     todoPages: ({ first, after, status }: { first: number; after?: string | null; status?: string | null }) => {
@@ -175,6 +175,7 @@ function server() {
       : { operation: body.operationName });
     await sleep(5);
     if (control.hold) await control.hold;
+    if (control.offline) throw new TypeError('Failed to fetch');
     if (control.fail) return Response.json({ errors: [{ message: 'The server is down' }] });
     return Response.json(await graphql({ schema, source: body.query, variableValues: variables, rootValue }));
   };
@@ -389,6 +390,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
       expect(run.pages()).toEqual(['OPEN -']);
       expect(feed.pages.peek()).toHaveLength(1);
       expect(feed.loading.peek()).toBe(false);
+      stop();
+    });
+
+    it.each(['a GraphQL error', 'a network error'] as const)('a first page that failed with %s shows in error with no pages, and retry() asks for it again', async (how) => {
+      const run = await fresh(dev, true, exchange);
+      const { feed } = await run.load<Queries>('queries.ts');
+      if (how === 'a network error') run.control.offline = true;
+      else run.control.fail = true;
+      const stop = effect(() => void feed.pages.value);
+      await until(() => expect(feed.error.peek()).toMatchObject({ message: expect.stringMatching(/The server is down|Failed to fetch/) }));
+      expect(feed.pages.peek()).toEqual([]);
+      expect(feed.loading.peek()).toBe(false);
+      run.control.fail = false;
+      run.control.offline = false;
+      await feed.retry();
+      await until(() => expect(feed.pages.peek()).toHaveLength(1));
+      expect(feed.error.peek()).toBeUndefined();
+      expect(run.pages()).toEqual(['OPEN -', 'OPEN -']);
       stop();
     });
 

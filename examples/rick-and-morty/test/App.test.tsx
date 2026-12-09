@@ -33,21 +33,47 @@ async function until(done: () => boolean) {
   expect(done(), text()).toBe(true);
 }
 
+// The end of the list shows when the test says so (happy-dom has no IntersectionObserver).
+const observing = new Set<IntersectionObserverCallback>();
+vi.stubGlobal('IntersectionObserver', class {
+  callback: IntersectionObserverCallback;
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+  }
+  observe() {
+    observing.add(this.callback);
+  }
+  disconnect() {
+    observing.delete(this.callback);
+  }
+});
+const reachEnd = () => {
+  for (const callback of observing) callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+};
+
 function go(hash: string) {
   window.location.hash = hash;
   window.dispatchEvent(new Event('hashchange'));
 }
 
-it('loads the next page, and starts over when a filter signal changes', async () => {
+it('loads the next page at the end of the list, and starts over when a filter signal changes', async () => {
   render(<Root><App /></Root>, container);
   await until(() => cards().length === 20);
-  expect(sent().map(lineOf)).toEqual(['page CharacterList_feedPagesQuery (mount)']);
+  expect(sent().map(lineOf)).toEqual(['page queries_characterListPagesQuery (mount)']);
   log.clear();
 
-  // More: page 2, the API's `info.next`.
-  [...container.querySelectorAll('button')].find((button) => button.textContent === 'More')!.click();
+  // Reaching the end of the list (as More does): page 2, the API's `info.next`, the last.
+  expect([...container.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['More']);
+  // Effects run after paint: then the list's end is observed.
+  await until(() => observing.size === 1);
+  reachEnd();
   await until(() => cards().length === 25);
-  expect(sent().map((entry) => [lineOf(entry), entry.variables.page])).toEqual([['page CharacterList_feedPagesQuery (page)', 2]]);
+  expect(sent().map((entry) => [lineOf(entry), entry.variables.page])).toEqual([['page queries_characterListPagesQuery (page)', 2]]);
+  expect(container.querySelectorAll('button')).toHaveLength(0);
+  // At the end of the last page: nothing more to ask for.
+  reachEnd();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sent()).toHaveLength(1);
   log.clear();
 
   // The status select sets a signal; the list gets a new `filter` and starts over from page 1.
@@ -56,7 +82,7 @@ it('loads the next page, and starts over when a filter signal changes', async ()
   status.dispatchEvent(new Event('change', { bubbles: true }));
   await until(() => cards().length === 12);
   expect(sent().map((entry) => [lineOf(entry), entry.cause?.variables, entry.variables])).toEqual([
-    ['page CharacterList_feedPagesQuery (arguments)', ['filter'], { page: 1, filter: { name: '', status: 'Dead', species: '' } }],
+    ['page queries_characterListPagesQuery (arguments)', ['filter'], { page: 1, filter: { name: '', status: 'Dead', species: '' } }],
   ]);
   log.clear();
 });
