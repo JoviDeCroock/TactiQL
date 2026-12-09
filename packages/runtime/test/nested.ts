@@ -699,6 +699,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       try {
         view.render(app(client, h(Screen, { id: '2' })));
         await until(() => expect(server.held).toHaveLength(1));
+        await until(() => expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/));
         await sleep(30);
         // The previous issue's pages stay while the new issue loads, and say so.
         expect(view.text()).toMatch(/^1c1,1c2,1c3,1c4( \+)? \(stale\)$/);
@@ -719,6 +720,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       await until(() => expect(view.text()).toBe('1c1,1c2 +'));
       await seen.feed!.loadMore();
       await until(() => expect(seen.feed!.error).toBeDefined());
+      await until(() => expect(view.text()).toBe('1c1,1c2 + !'));
       await sleep(30);
       expect(view.text()).toBe('1c1,1c2 + !');
       const pages = () => server.requests.filter(({ operation }) => operation === 'IssueComments_feedPagesQuery').length;
@@ -773,6 +775,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           await until(() => expect(view.text()).toBe(`other: ${during}; caller: ${during}; `));
           view.render(screen('2'));
           await until(() => expect(view.text()).toMatch(/caller: 2c1/));
+          await until(() => expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `));
           await sleep(30);
           // The other reader still shows the list the mutation was called for, with the change.
           expect(view.text()).toBe(`other: ${during}; caller: 2c1,2c2; `);
@@ -827,6 +830,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           await until(() => expect(view.text()).toBe(during));
           view.render(strictApp(client, h(Screen, { id: '2' })));
           await until(() => expect(server.held.map(({ operation }) => operation)).toContain('IssueQuery'));
+          await until(() => expect(view.text()).toBe(during));
           await sleep(20);
           expect(view.text()).toBe(during);
           // The mutation fails while the previous issue's pages are on screen.
@@ -930,6 +934,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         if (order === 'parent first') {
           server.release('IssueQuery');
           await refreshed;
+          await until(() => expect(view.text()).toMatch(/^1c1,1c2 \+|^1c0,1c1 \+/));
           await sleep(20);
           // The old page two waits behind the newer page one: the list on screen is the old page one alone.
           expect(view.text()).toMatch(/^1c1,1c2 \+|^1c0,1c1 \+/);
@@ -961,6 +966,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       seen.renders = [];
       await refetch(seen.parent);
       await until(() => expect(server.held).toHaveLength(1));
+      await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
       await sleep(20);
       // Page one is newer than page two: the old list stays whole until page two is in again.
       expect(view.text()).toBe('1c1,1c2,1c3,1c4 +');

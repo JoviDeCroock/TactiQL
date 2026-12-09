@@ -275,6 +275,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     wrapper.release();
     await saved;
+    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     await sleep(30);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     server.locked.delete('t1');
@@ -342,6 +343,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     view.render(app(client, [h(Todos, { key: 'todos' }), h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
     await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:ofirst t1:x t2:o'));
+    await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(1));
     await sleep(40);
     expect(after(server, 'FirstQuery', 1)).toHaveLength(1);
     expect(after(server, 'TodosQuery', 1)).toEqual([]);
@@ -583,6 +585,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
         if (label === 'document cache') {
           await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(2));
         }
+        await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:oevent -'));
         await sleep(60);
         expect(text()).toBe('feed t1:o t2:o t3:x t4:oevent -');
       } finally {
@@ -670,6 +673,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
             expect(requests()).toEqual(phase === 'unmounted' ? [0] : []);
             render(true);
             await until(() => expect(text()).toBe(changed));
+            await until(() => expect(requests()).toEqual(phase === 'unmounted' ? [0, 1] : [1]));
             await sleep(45);
             expect(requests()).toEqual(phase === 'unmounted' ? [0, 1] : [1]);
           }
@@ -740,6 +744,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
         await until(() => expect(text()).toBe(`t6:x ${ALL}`));
         listReply.release();
         await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+        await until(() => expect(text()).toBe(`t6:x ${ALL}`));
         await sleep(50);
         expect(text()).toBe(`t6:x ${ALL}`);
         expect(seen.texts.filter((shown) => shown.includes('t6:o'))).toEqual([]);
@@ -896,6 +901,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       }
       view.render(app(client, [h(Todos, { key: 'todos' }), h(First, { key: 'first' })]));
       await until(() => expect(text()).toContain('first t1:x t2:o'));
+      await until(() => expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]));
       await sleep(100);
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
@@ -934,6 +940,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
         expect(server.requests.length).toBe(requests + 1);
         older.release();
         await first;
+        await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
         await sleep(20);
         // The older answer does not take back the mutation's result.
         expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
@@ -1015,6 +1022,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await (connect(client).mutation as unknown as Mutate)(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
       start(client, h(First, { key: 'first' }));
       await until(() => expect(text()).toBe('first t1:x t2:o'));
+      await until(() => expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]));
       await sleep(100);
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
@@ -1061,6 +1069,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
         await (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(target);
         hold.release();
         await added;
+        await until(() => expect(text()).toBe(`t6:o ${ALL}`));
         await sleep(40);
         expect(text()).toBe(`t6:o ${ALL}`);
       } finally {
@@ -1123,6 +1132,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
         await until(() => expect(text()).toBe(patched));
         first.release();
         expect(await saved).toMatchObject({ todo: null });
+        await until(() => expect(text()).toBe(patched));
         await sleep(30);
         expect(text()).toBe(patched);
       } finally {
@@ -1208,6 +1218,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       server.fail = ({ operation }) => operation === 'FirstQuery';
       view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
       await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(1));
+      await until(() => expect(text()).toBe('first t1:o t2:o'));
       await sleep(60);
       expect(text()).toBe('first t1:o t2:o');
       unmount();
@@ -1215,6 +1226,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       server.fail = () => false;
       view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
       await until(() => expect(text()).toBe('first t1:x t2:o'));
+      await until(() => expect(after(server, 'FirstQuery', 1)).toHaveLength(2));
       await sleep(70);
       expect(after(server, 'FirstQuery', 1)).toHaveLength(2);
     });
@@ -1229,6 +1241,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
       view.render(app(client, [h(First, { key: 'first' }), h(Mutator, { key: 'mutator' })]));
       await until(() => expect(text()).toBe('first t1:x t2:o'));
+      await until(() => expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]));
       await sleep(60);
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
@@ -1292,6 +1305,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       const value = { __typename: 'Todo', id: temporaryId(), done: false };
       await seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: { feed: seen.feed, edge: 'TodoEdge', type: 'Todo' }, value, at: 'end' }, refetch: false });
       await until(() => expect(text()).toBe('feed t6:o t1:o'));
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1));
       await sleep(70);
       expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1);
     });

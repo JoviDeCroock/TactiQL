@@ -647,6 +647,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       await done;
       // The fetch answers with data from before the mutation; urql dropped the cache's refetch meanwhile.
       await refetching;
+      await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
       await sleep(20);
       expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
       await until(() => expect(todosAfter(server, 1).length).toBe(1));
@@ -672,6 +673,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     expect([(one as Todo).done, (two as Todo).done]).toEqual([true, false]);
     expect(server.todos[0]!.done).toBe(false);
     await until(() => expect(plain(client)).toBe(true));
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
     await sleep(50);
     expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
   });
@@ -687,6 +689,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     failing = true;
     await toggle('t1', true);
     await until(() => expect(todosAfter(server, 1).length).toBe(1));
+    await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
     await sleep(40);
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
     failing = false;
@@ -708,6 +711,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     await until(() => expect(text()).toBe('first t1:x t2:o'));
     expect(seen.first.every((shown) => shown === 't1:x t2:o')).toBe(true);
     await done;
+    await until(() => expect(text()).toBe('first t1:x t2:o'));
     await sleep(50);
     expect(text()).toBe('first t1:x t2:o');
     view.render(app(client, [h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' })]));
@@ -882,6 +886,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     const done = seen.mutate(setDoneMutation, 'setDone', { id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
     await until(() => expect(server.requests.filter(({ operation }) => operation === 'SetDoneMutation')).toHaveLength(2));
     refetched.release();
+    await until(() => expect(text()).toContain('t1:x'));
     await sleep(50);
     expect(text()).toContain('t1:x');
     second.release();
@@ -1321,6 +1326,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           expect((result as { error: unknown }).error).toBeInstanceOf(CombinedError);
           expect(((result as { error: Error }).error).message).toContain('neither data nor errors');
+          await until(() => expect(server.requests.length).toBe(queries + 1));
           await sleep(30);
           // A failure changed nothing on the server: nothing is asked again.
           expect(server.requests.length).toBe(queries + 1);
@@ -1781,6 +1787,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             await until(() => expect(text()).toBe(`other: ${during}; caller: ${during}; `));
             view.render(readers(client, 1));
             await until(() => expect(text()).toMatch(/caller: (?!t1,t2)/));
+            await until(() => expect(text()).toMatch(new RegExp(`^other: ${during}; `)));
             await sleep(30);
             // The other reader still shows the list the mutation was called for, with the change.
             expect(text()).toMatch(new RegExp(`^other: ${during}; `));

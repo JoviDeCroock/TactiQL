@@ -271,6 +271,7 @@ export function sessionScenarios(reader: SessionReader): void {
       await until(() => expect(mounted.text()).toBe('t1b t2b'));
       // The mutation settles on its own client: code after `await` may run in the next session.
       await expect(done).resolves.toMatchObject({ id: 't1', text: 'renamed' });
+      await until(() => expect(mounted.text()).toBe('t1b t2b'));
       await sleep(30);
       expect(mounted.text()).toBe('t1b t2b');
       expect(mounted.seen.slice(switched).filter((value) => fromA(value) || /optimistic|renamed/.test(value))).toEqual([]);
