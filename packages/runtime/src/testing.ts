@@ -291,7 +291,9 @@ export function lineOf(entry: RequestEntry): string {
  * Every operation nogql starts on the client from now on, why (`reason`, `cause`), and
  * what answered it (`outcome`): hooks, feeds, live queries, `api.*`, and what urql's
  * cache asks again by itself. Given `print` (`console.log`), it prints one line per entry
- * instead of keeping them. Development and tests: it keeps variables.
+ * instead of keeping them, once its reason can no longer change (a microtask after the
+ * operation, or at its answer), in the order of the ids: the printed lines are the kept
+ * log's. Development and tests: it keeps variables.
  */
 export function requestLog(client: Client, print?: (line: string) => void): RequestLog {
   const log = [] as unknown as RequestLog;
@@ -305,6 +307,22 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
    */
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   let next = 0;
+  /**
+   * Printing: the entries not printed yet, in order. One is printed once its reason can no
+   * longer change: a microtask after it was seen (the cache's refetches of a mutation are
+   * attributed in one queued before it), or at its outcome, whichever is first; never
+   * before an earlier one, so the lines keep the order of the ids.
+   */
+  const unprinted: { entry: RequestEntry; ready: boolean }[] = [];
+  const printReady = () => {
+    while (unprinted[0]?.ready) print!(lineOf(unprinted.shift()!.entry));
+  };
+  const settle = (entry: RequestEntry) => {
+    const waiting = unprinted.find((each) => each.entry === entry);
+    if (!waiting) return;
+    waiting.ready = true;
+    printReady();
+  };
   const stopListening = listen(client, {
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
@@ -319,7 +337,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       // makes it a request after all.
       if (!entry) {
         if (!early.has(tag.id)) early.set(tag.id, outcome);
-      } else if (!entry.outcome || entry.outcome === 'cancelled') entry.outcome = outcome;
+      } else if (!entry.outcome || entry.outcome === 'cancelled') {
+        entry.outcome = outcome;
+        if (print) settle(entry);
+      }
     },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
     attributed(tag) {
@@ -358,12 +379,17 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       early.delete(tag.id);
     }
     byId.set(tag.id, entry);
-    if (print) print(lineOf(entry));
-    else log.push(entry);
+    if (!print) log.push(entry);
+    else {
+      unprinted.push({ entry, ready: entry.outcome !== undefined });
+      if (entry.outcome !== undefined) printReady();
+      else queueMicrotask(() => settle(entry));
+    }
   })(client.operations$);
   Object.defineProperties(log, {
     clear: { value: () => {
       log.splice(0);
+      unprinted.splice(0);
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
@@ -371,6 +397,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
+      // What was seen is printed as it is now.
+      for (const each of unprinted) each.ready = true;
+      if (print) printReady();
     } },
     lines: { value: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });

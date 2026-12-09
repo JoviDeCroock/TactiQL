@@ -8,7 +8,7 @@
  * switch shows an `a`.
  */
 import { batch, computed, effect, signal } from '@preact/signals-core';
-import { Client, cacheExchange, fetchExchange, makeResult, type Exchange, type Operation } from '@urql/core';
+import { Client, cacheExchange, fetchExchange, makeResult, subscriptionExchange, type Exchange, type ExecutionResult, type Operation } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { merge, makeSubject, onPush, pipe } from 'wonka';
@@ -23,6 +23,11 @@ export interface SessionReader {
   name: string;
   /** Mounts a reader whose output is `render()`, recording each value it shows. */
   mount(render: () => string): Promise<Mounted>;
+  /**
+   * Mounts a reader that runs `setup` in its effect (once; React's StrictMode runs it, its
+   * cleanup and it again) and shows what `setup` hands `show`; unmounting runs the cleanup.
+   */
+  mountEffect(setup: (show: (text: string) => void) => () => void): Promise<Mounted>;
   /** Runs a change the way the reader's framework expects one (React's `act`). */
   change(update: () => void): Promise<void>;
 }
@@ -124,6 +129,40 @@ function account(letter: string, cache: () => true | Exchange) {
     pushLate(data: Record<string, unknown>) {
       late.next(makeResult(operations.at(-1)!, { data }));
     },
+  };
+}
+
+const tick: OperationArtifact = {
+  kind: 'subscription',
+  name: 'SessionTickSubscription',
+  id: 'SessionTickSubscription',
+  document: 'subscription SessionTickSubscription { todoChanged { __typename id text } }',
+  typenames: ['Todo'],
+};
+
+/** A client of one account whose subscriptions the test feeds: `push` sends an event on the stream opened last. */
+function subscribing(name: string, cache: () => true | Exchange) {
+  let stream: { next(result: ExecutionResult): void; closed: boolean } | undefined;
+  const made = cache();
+  const client = new Client({
+    url: `http://localhost/${name}`,
+    exchanges: [made === true ? cacheExchange : made, subscriptionExchange({
+      forwardSubscription: () => ({
+        subscribe(sink) {
+          const opened = { next: (result: ExecutionResult) => sink.next(result), closed: false };
+          stream = opened;
+          return { unsubscribe: () => void (opened.closed = true) };
+        },
+      }),
+    })],
+  });
+  return {
+    client,
+    /** Whether a stream is open now. */
+    open: () => stream !== undefined && !stream.closed,
+    /** Whether a stream was opened and is closed now. */
+    closed: () => stream !== undefined && stream.closed,
+    push: (text: string) => stream!.next({ data: { todoChanged: { __typename: 'Todo', id: 't1', text } } }),
   };
 }
 
@@ -354,6 +393,38 @@ export function sessionScenarios(reader: SessionReader): void {
       await mounted.unmount();
     });
 
+    it('a subscription iterated with for await in an effect ends at the switch: its stream closes at once, and an event on its way is never shown', async () => {
+      const a = subscribing('a', cache);
+      const b = subscribing('b', cache);
+      const session = signal<Client | null>(a.client);
+      const api = connect(session);
+      const mounted = await reader.mountEffect((show) => {
+        const iterator = api.subscription(tick, 'todoChanged')[Symbol.asyncIterator]();
+        void (async () => {
+          try {
+            for await (const event of { [Symbol.asyncIterator]: () => iterator }) show((event as Todo).text!);
+          } catch (error) {
+            show(`ended: ${(error as Error).name}`);
+          }
+        })();
+        return () => void iterator.return?.();
+      });
+      await until(() => expect(a.open()).toBe(true));
+      await reader.change(() => a.push('one'));
+      await until(() => expect(mounted.text()).toBe('one'));
+      let closedAtSwitch = false;
+      // An event of the first account arrives, and the second signs in before the loop reads it.
+      await reader.change(() => {
+        a.push('two');
+        session.value = b.client;
+        closedAtSwitch = a.closed();
+      });
+      expect(closedAtSwitch).toBe(true);
+      await until(() => expect(mounted.text()).toBe('ended: AbortError'));
+      expect(mounted.seen.filter((text) => text === 'two')).toEqual([]);
+      await mounted.unmount();
+    });
+
     it('mockLive and restoreLive still work', async () => {
       const { b, session, api } = signedIn();
       const list = api.live(todos, 2);
@@ -379,9 +450,14 @@ export const effectReader: SessionReader = {
     const stop = effect(() => void seen.push(render()));
     return { seen, text: () => seen.at(-1)!, unmount: async () => stop() };
   },
+  async mountEffect(setup) {
+    const seen: string[] = [];
+    const cleanup = setup((text) => void seen.push(text));
+    return { seen, text: () => seen.at(-1) ?? '', unmount: async () => cleanup() };
+  },
   async change(update) {
     update();
   },
 };
 
-export { account, rename, todos, texts, sleep };
+export { account, rename, subscribing, tick, todos, texts, sleep };

@@ -134,6 +134,13 @@ interface Hydration {
    * `<Hydrate>` (a urql Provider) takes the boundary's (see `nameTab`).
    */
   tabs: Set<string>;
+  /**
+   * The scripts of inserted HTML this client was the first of its tab's clients to be named
+   * for (see `claimStreamed`): only it takes their results, whichever client asks later.
+   */
+  streams: WeakSet<object>;
+  /** The server requests (`tab` and id) whose scripts are this client's. */
+  streamRequests: Set<string>;
   /** The server renders that stream what this client fetched (see `openStream`). */
   renders: number;
   /** What this client fetched from the network, by request key, on a server: what is sent to the browser. */
@@ -308,6 +315,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const hydration: Hydration = {
     config,
     tabs: new Set(tab === undefined ? [] : [tab]),
+    streams: new WeakSet(),
+    streamRequests: new Set(),
     renders: 0,
     fetched: new Map(),
     definitions: new Set(),
@@ -445,6 +454,7 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     }
     return;
   }
+  if (!ownsPayload(client, payload.results)) return;
   // A component renders again with the same payload: it was restored the first time.
   let done = restoredPayloads.get(client);
   if (!done) restoredPayloads.set(client, (done = new WeakSet()));
@@ -465,6 +475,26 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     if (onServer() || !hydration.running.has(key)) hand(hydration, key);
     else hydration.later.add(key);
   }
+}
+
+/**
+ * The client each payload (by its results) was first restored into: the one the page had
+ * when it arrived, which the server rendered it for. A payload is the server's answer for
+ * that client only: after a switch (signing out, another account) it is not restored into
+ * the next client, also when its boundary mounts again with it (the app kept the element,
+ * a router shows a route again from what it kept). The next payload is the new client's.
+ */
+const payloadOwners = new WeakMap<object, WeakRef<Client>>();
+
+/** Whether a payload is this client's: the first client to ask takes it. */
+export function ownsPayload(client: Client, results: object): boolean {
+  if (onServer()) return true;
+  const owner = payloadOwners.get(results);
+  if (!owner) {
+    payloadOwners.set(results, new WeakRef(client));
+    return true;
+  }
+  return owner.deref() === client;
 }
 
 /** The payloads each client restored, by their results. */
@@ -506,7 +536,7 @@ function hand(hydration: Hydration, key: number): void {
 export function isRestored(client: Client, key: number, hydrating = false): boolean {
   const hydration = hydrations.get(client);
   if (!hydration) return false;
-  return hydration.restored.has(key) || hasStreamed(hydration.tabs, key) || (hydrating && hydration.used.has(key));
+  return hydration.restored.has(key) || hasStreamed(hydration, key) || (hydrating && hydration.used.has(key));
 }
 
 /** The tab changed data itself (an accepted mutation result): results fetched before it are older. */
@@ -656,14 +686,47 @@ function streamedList(): Streamed[] {
   return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
 }
 
-function hasStreamed(tabs: Set<string>, key: number): boolean {
-  if (onServer() || !tabs.size) return false;
-  return streamedList().some((entry) => tabs.has(entry.tab) && entry.results[key]);
+/** Scripts some client of their tab was named for first (see `claimStreamed`). */
+const claimedStreams = new WeakSet<object>();
+/** Server requests (`tab` and id) whose scripts some client took as its own. */
+const claimedRequests = new Set<string>();
+
+/**
+ * What the server's HTML pass streamed was fetched for the client the page was rendered
+ * for: the first of the tab's clients to be named for a script after it arrived takes it as
+ * its own (the next scripts of the same server request too), and no other client takes its
+ * results. After a switch (signing out, another account) the boundary names the next
+ * client for the tab; it asks for what it reads.
+ */
+function claimStreamed(hydration: Hydration): void {
+  if (onServer() || !hydration.tabs.size) return;
+  for (const entry of streamedList()) {
+    if (claimedStreams.has(entry) || !hydration.tabs.has(entry.tab)) continue;
+    const request = entry.request && `${entry.tab}\n${entry.request.id}`;
+    if (request !== undefined && claimedRequests.has(request) && !hydration.streamRequests.has(request)) continue;
+    claimedStreams.add(entry);
+    hydration.streams.add(entry);
+    if (request !== undefined && !claimedRequests.has(request)) {
+      claimedRequests.add(request);
+      hydration.streamRequests.add(request);
+    }
+  }
+}
+
+/** The scripts whose results this client takes. */
+function ownStreamed(hydration: Hydration): Streamed[] {
+  if (onServer() || !hydration.tabs.size) return [];
+  claimStreamed(hydration);
+  return streamedList().filter((entry) => hydration.streams.has(entry));
+}
+
+function hasStreamed(hydration: Hydration, key: number): boolean {
+  return ownStreamed(hydration).some((entry) => entry.results[key]);
 }
 
 function takeStreamed(hydration: Hydration, key: number): Restored | undefined {
-  if (onServer() || !hydration.tabs.size) return undefined;
-  const entries = streamedList().filter((entry) => hydration.tabs.has(entry.tab));
+  const entries = ownStreamed(hydration);
+  if (!entries.length) return undefined;
   // Every script of a request that arrived tells when it started (the earliest counts).
   const starts = entries.map((entry) => startOf(hydration, entry.request, entry.sentAt, entry.arrived, entry.results));
   let found: Restored | undefined;
@@ -685,7 +748,10 @@ const UNSAFE: Record<string, string> = { '<': '\\u003c', '>': '\\u003e', '&': '\
  * what the server's inserted HTML sent for the boundary's tab, as the tab's client would.
  */
 export function nameTab(client: Client, tab: string): void {
-  hydrations.get(client)?.tabs.add(tab);
+  const hydration = hydrations.get(client);
+  if (!hydration) return;
+  hydration.tabs.add(tab);
+  claimStreamed(hydration);
 }
 
 const warnedShared = new WeakSet<Client>();

@@ -1744,7 +1744,11 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   call or the client's default (`new Client({ requestPolicy })`) says so: data urql's
   `ssrExchange` restored is not fetched again. Its next request (new variables, a remount,
   a `refetch`) follows the policy. Without server rendering the cache is empty at that
-  point, so the query is sent once.
+  point, so the query is sent once. With `staleWhileRevalidate`, restored data is asked
+  again once per key, for the first reader that subscribes (a component, a live query, a
+  `watch`; also when a render that suspended started over), never for two readers:
+  `stale`, `restored` in the request log. What `<Hydrate>` sent is that request's own
+  answer and is not asked again.
 - **Without a cache exchange** (`exchanges: [fetchExchange]`, or `[ssrExchange, fetchExchange]`),
   urql sends a request each time something subscribes to one. A `'cache-first'` call site
   then holds what its own request brought instead of letting urql's hook subscribe again:
@@ -2326,7 +2330,8 @@ export function App() {
   `fetch`, `query`, `preload`, mutations and subscriptions use the client current when called;
   while it is `null`, `preload` resolves without sending and the others reject: nothing waits
   for the next client. A `fetch` or `query` on its way at a change rejects with an
-  `AbortError`, and a subscription ends with it. A mutation on its way settles on its own
+  `AbortError`, and a subscription ends with it: its stream closes at the change, what it
+  received that nobody read yet is dropped, and its next read rejects. A mutation on its way settles on its own
   client: code after `await` may run in the next session.
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](#why-did-it-fetch)).
@@ -2456,7 +2461,10 @@ fragment Author_todo on Todo { author { id name } id }
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
   follows it: when the app switches clients (signing out, another account), everything
   below reads and requests with the new one, and a payload the page rendered for the
-  old client is not restored into it (the next one, after a navigation, is).
+  old client is not restored into it (the next one, after a navigation, is), also when
+  the page mounts again with it (a sign-in after a sign-out, a `key` on the Provider, a
+  route the router shows again from what it kept); nor is what the server's HTML pass
+  streamed for the old client.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
@@ -3436,6 +3444,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/todos`](examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
+| [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
 | [`examples/worker`](examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.

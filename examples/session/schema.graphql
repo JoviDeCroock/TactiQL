@@ -1,0 +1,21 @@
+type Query {
+  "The signed-in user: who the request's token belongs to."
+  viewer: User!
+}
+
+type Mutation {
+  "Adds a note to the signed-in user's notes."
+  addNote(text: String!): Note!
+}
+
+type User {
+  id: ID!
+  name: String!
+  "Only the signed-in user's own."
+  notes: [Note!]!
+}
+
+type Note {
+  id: ID!
+  text: String!
+}
