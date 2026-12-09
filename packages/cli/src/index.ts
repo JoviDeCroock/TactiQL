@@ -13,8 +13,10 @@ import {
   screenFixtureOf,
   loadConfig,
   printFragment,
+  findTopic,
   recipeOf,
   registry,
+  topicOf,
   rootFieldsOf,
   scalarsHint,
   SchemaModel,
@@ -50,7 +52,7 @@ import {
   type WhyResult,
 } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
-import { agentGuide } from './guide.ts';
+import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { transform } from './transform.ts';
 
@@ -169,10 +171,15 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql persist dist/persisted-operations.json',
   },
   agents: {
-    usage: 'nogql agents',
-    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md',
-    details: '"nogql init --agents" writes it into AGENTS.md instead, replacing the nogql section when there is one.',
-    example: 'nogql agents > CLAUDE.md',
+    usage: 'nogql agents [topic] [--topics | --all]',
+    summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md, or one of its topics',
+    details:
+      'Without arguments: the guide, with the list of topics at its top. A topic (or one of its other names, such as\n' +
+      'sign-in for auth or load-more for pagination) prints that topic; --topics lists them, one line each; --all\n' +
+      'prints the guide and every topic. An unknown name prints the list (exit code 1). "nogql init --agents" writes\n' +
+      'the guide into AGENTS.md instead, replacing the nogql section when there is one; "nogql check" notes when that\n' +
+      'section is another version\'s.',
+    example: 'nogql agents sign-in',
   },
   explain: {
     usage: 'nogql explain [code]',
@@ -216,6 +223,8 @@ interface JsonDiagnostic {
   help: string | undefined;
   /** The registry's recipe for this cause: `id` tells causes of one code apart. */
   recipe: { id: string; title: string; before: string; after: string } | undefined;
+  /** The topic of the agents' guide about its cause: \`nogql agents <topic>\`. */
+  topic?: string;
   file: string;
   range: { start: Position; end: Position };
   related: { file: string; range: { start: Position; end: Position }; message: string }[];
@@ -292,6 +301,7 @@ class Context {
       message: diagnostic.message,
       help: diagnostic.help,
       recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
+      ...(topicOf(diagnostic) ? { topic: topicOf(diagnostic) } : {}),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
       related: (diagnostic.related ?? []).map((related) => ({
@@ -403,6 +413,8 @@ export async function main(argv: string[]): Promise<void> {
         type: { type: 'string' },
         check: { type: 'boolean' },
         fix: { type: 'boolean' },
+        topics: { type: 'boolean' },
+        all: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -619,14 +631,15 @@ async function run(
     type?: string | undefined;
     check?: boolean | undefined;
     fix?: boolean | undefined;
+    topics?: boolean | undefined;
+    all?: boolean | undefined;
   },
 ): Promise<number> {
   switch (command) {
     case 'explain':
       return explain(context, args[0]);
     case 'agents':
-      process.stdout.write(agentGuide());
-      return 0;
+      return agents(args, options);
     case 'init':
       return initProject(context, { agents: options.agents ?? false });
     case 'codegen': {
@@ -675,11 +688,18 @@ async function run(
         const files = args.length ? modules(context, compiler, args) : undefined;
         const result = compiler.check(files);
         const ok = context.report(result.diagnostics);
+        // The topics of the agents' guide these files use, and a guide another version wrote.
+        const topics = compiler.topics(files);
+        const stale = staleGuide(context.config.root);
+        const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
+          `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
             ok,
             ...(fixed ? { fixed } : {}),
+            topics,
+            ...(note ? { notes: [note] } : {}),
             diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -704,7 +724,9 @@ async function run(
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
+          if (note) context.log(`Note: ${note}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
+          if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }
         return ok ? 0 : 1;
       });
@@ -747,6 +769,30 @@ async function run(
 function testOnlySummary(operations: readonly LinkedOperation[]): string {
   const count = operations.filter((operation) => operation.test).length;
   return count ? ` (${count} operation${count === 1 ? '' : 's'} only tests use, not in the manifest)` : '';
+}
+
+/** `nogql agents [topic] [--topics | --all]`. */
+function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }): number {
+  if (options.all) {
+    process.stdout.write(fullGuide());
+    return 0;
+  }
+  if (options.topics) {
+    process.stdout.write(topicList());
+    return 0;
+  }
+  if (!args.length) {
+    process.stdout.write(agentGuide());
+    return 0;
+  }
+  const topic = findTopic(args.join(' '));
+  if (!topic) {
+    console.error(`No topic "${args.join(' ')}". The topics:`);
+    process.stdout.write(topicList());
+    return 1;
+  }
+  process.stdout.write(topicGuide(topic));
+  return 0;
 }
 
 function explain(context: Context, code: string | undefined): number {

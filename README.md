@@ -2177,6 +2177,106 @@ export async function firstAdded(client: Client): Promise<string> {
   that read different fields are two queries). A component's own `startQuery()` that
   repeats a definition is not detected, so run the definition there instead.
 
+## A part that may come later
+
+There is no `@defer`. The part that may come later is a component with its own query, both
+preloaded together; a list that arrives in pieces is a feed ([Pagination](#pagination)).
+
+The header and the comments below are two definitions. One function preloads both, so both
+requests go out at once, before anything renders (on hover, on navigation, in a router's
+loader). The header shows when its answer is in; the comments, a component with its own query
+under `<Suspense>`, show their fallback until theirs is. Without the preload the comments'
+request would start only once the header rendered. A slow field slows only its own part: keep it
+out of the fast part's definition. In server components it is two `api.fetch` calls, the slow
+one awaited in a server component inside `<Suspense>`, which streams in later.
+
+```tsx
+// src/pageQueries.ts
+import { defineQuery, type Api } from './graphql';
+
+/** The part shown at once: the todo's text. */
+export const todoHeader = defineQuery((query, id: string) => query.todo({ id }));
+/** The part that may come later: its comments, a query of its own. */
+export const todoComments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null);
+
+/** Starts both requests together, before anything renders: on hover, on navigation, in a router's loader. */
+export function preloadTodoPage(api: Api, id: string) {
+  void api.preload(todoHeader, id);
+  void api.preload(todoComments, id);
+}
+
+// src/TodoPage.tsx
+import { Suspense } from 'react';
+import { startQuery } from './graphql';
+import { todoComments, todoHeader } from './pageQueries';
+
+export function TodoPage({ id }: { id: string }) {
+  const todo = startQuery(todoHeader, id);
+  if (!todo) return <p>Not found</p>;
+  return (
+    <article>
+      <h1>{todo.text}</h1>
+      <Suspense fallback={<p>Loading comments…</p>}>
+        <Comments id={id} />
+      </Suspense>
+    </article>
+  );
+}
+
+function Comments({ id }: { id: string }) {
+  const comments = startQuery(todoComments, id) ?? [];
+  return <ul>{comments.map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+// src/TodoPage.test.tsx
+import { Provider } from '@nogql/runtime/react';
+import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { act, Suspense } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it } from 'vitest';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { preloadTodoPage } from './pageQueries';
+import { TodoPage } from './TodoPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+it('sends both requests together and shows the header before the slow part', async () => {
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const client = mockClient({
+    query: {
+      todo: ({ id }) => ({
+        id, text: 'Write the compiler',
+        // The slow part: its request is in flight until the test answers it.
+        comments: async () => (await slow, [{ id: 'c1', body: 'Ship it' }]),
+      }),
+    },
+  });
+  const log = requestLog(client);
+  preloadTodoPage(connect(client), 't1');
+  // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
+  const requests = () => log.filter((entry) => entry.outcome !== 'cache');
+  expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
+    ['query pageQueries_todoHeaderQuery', undefined],
+    ['query pageQueries_todoCommentsQuery', undefined],
+  ]);
+
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Provider value={client}><Suspense fallback="loading"><TodoPage id="t1" /></Suspense></Provider>));
+  expect(container.textContent).toBe('Write the compilerLoading comments…');
+  await act(async () => answer());
+  expect(container.textContent).toBe('Write the compilerShip it');
+  // The render asked for nothing more: the two preloads answered it.
+  expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
+    ['query pageQueries_todoHeaderQuery', 'network'],
+    ['query pageQueries_todoCommentsQuery', 'network'],
+  ]);
+  await act(async () => root.unmount());
+});
+```
+
 ## Queries as signals
 
 With `signals: true` in the config (`nogql init` sets it when `@preact/signals`,
@@ -3116,7 +3216,7 @@ GraphQL.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
 | Store updaters (`updater`, `commitLocalUpdate`) | None. A mutation result updates the objects it returns; lists change with `insert` / `remove` or a refetch |
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`); there is no client state in the store: keep it next to the data |
-| `@defer` / `@stream` | None: a part that should come later is a child with its own query, a second request |
+| `@defer` / `@stream` | None: the part that may come later is a component with its own query, both preloaded together; a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
 
@@ -3188,7 +3288,7 @@ nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end 
 nogql persist [file]             write the persisted operations manifest
 nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 nogql explain [code]             explain a diagnostic and how to fix it
-nogql agents                     print the guide for coding agents
+nogql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
 Every command has `--help` with an example. Run it in the package that has the config
@@ -3336,18 +3436,14 @@ src/TodoItem.tsx:5:57: user.name
 
 ## Working with coding agents
 
-nogql is built to be driven by an agent that edits code, runs a command and fixes
-what it says. `nogql init --agents` writes a guide into `AGENTS.md` (between markers,
-replaced on the next run), and `nogql agents` prints it, to pipe into `CLAUDE.md` or
-wherever your agent reads instructions. Like every command, run it in the package that has
-`nogql.config.*`: at a monorepo root `pnpm exec nogql` is not found (the binary is
-installed in the app's package), and `nogql` elsewhere names the directories below that
-have a config. It holds the mental model, the argument rules,
-the [patterns](#patterns) above (tested to compile), the costs, the workflow and a
-table of every diagnostic generated from the same registry as `nogql explain`, so it
-cannot drift. The loop it teaches: edit; `nogql check <changed files> --json`; apply
-`fix.edits` (`nogql check --fix` applies them all) or follow `help` until exit code 0; verify with `nogql print <file> --json`
-and `nogql why <file>:<line> --json`.
+nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
+
+- `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
+- `nogql agents` prints the guide (mental model, argument rules, the [patterns](#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
+- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `testing`, `later-parts`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
+- `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
+- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`.
 
 ## What is an error, and how to fix it
 
@@ -3451,6 +3547,9 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 ## Not built yet
 
+- **`@defer` and `@stream`**: one request whose answer comes in parts. The part that may come
+  later is a component with its own query, both preloaded together; a list that arrives in pieces
+  is a feed ([A part that may come later](#a-part-that-may-come-later)).
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
@@ -3504,6 +3603,7 @@ Where each feature of this README is shown, by file:
 | A feed by offset, by page number, by cursor | [pokedex/src/usePokedex.ts](examples/pokedex/src/usePokedex.ts#L11-L31), [rick-and-morty/src/CharacterList.tsx](examples/rick-and-morty/src/CharacterList.tsx#L8-L13), [todos/src/AllTodos.tsx](examples/todos/src/AllTodos.tsx#L11-L15) |
 | A list that belongs to something | [todos/src/TodoDetails.tsx](examples/todos/src/TodoDetails.tsx#L30-L46) |
 | Queries outside components (definitions, `api.query`, `watch`, `for await`) | [worker/src/report.ts](examples/worker/src/report.ts#L16-L57), [worker/src/queries.ts](examples/worker/src/queries.ts#L3-L7) |
+| A part that may come later (no `@defer`): its own query, preloaded with the rest | [todos/src/TodoPage.tsx](examples/todos/src/TodoPage.tsx), [todos/src/pageQueries.ts](examples/todos/src/pageQueries.ts), [todos/test/TodoPage.test.tsx](examples/todos/test/TodoPage.test.tsx) |
 | Preloading on hover | [rick-and-morty/src/CharacterCard.tsx](examples/rick-and-morty/src/CharacterCard.tsx#L8), [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L48) |
 | Queries as signals (`api.live`) | [rick-and-morty/src/queries.ts](examples/rick-and-morty/src/queries.ts#L9-L27), [rick-and-morty/src/CharacterPage.tsx](examples/rick-and-morty/src/CharacterPage.tsx#L7-L16) |
 | Server components and `<Hydrate>` | [next/src/app/todos/[id]/page.tsx](examples/next/src/app/todos/[id]/page.tsx#L12-L33), [next/src/api.ts](examples/next/src/api.ts#L9-L15) |

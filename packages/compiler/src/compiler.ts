@@ -53,6 +53,7 @@ import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
 import { testReadProblems } from './test-reads.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
+import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
@@ -2418,6 +2419,18 @@ export class Compiler implements AnalysisHost {
    * Analyzes and links the whole project, or only the given modules and the modules
    * their operations spread fragments from.
    */
+  /**
+   * The topics of the agents' guide the given modules use (all source files without them),
+   * from their syntax: what `nogql check` points at. No type is asked for.
+   */
+  topics(files?: readonly string[]): Topic[] {
+    return topicsIn({
+      kind: this.backend.ast.SyntaxKind,
+      serverComponents: this.config.serverComponents,
+      sourceFileOf: (file) => this.sourceFileOf(file),
+    }, files ?? this.sourceFiles());
+  }
+
   check(files?: readonly string[]): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
