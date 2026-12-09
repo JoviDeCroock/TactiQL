@@ -9,7 +9,7 @@ import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
 import { useInsertHTML, type InsertHTML } from '@nogql/runtime/insert-html';
 import { replacedInSession } from './client.ts';
-import { flush, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, streamedScript, tabId, type HydrationPayload } from './hydration.ts';
+import { flush, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, servesThisRequest, streamedScript, tabId, visitorClient, type HydrationPayload } from './hydration.ts';
 
 /** The client a `<Hydrate>` above provides: a nested one restores into the same client. */
 const Hydrating = createContext<Client | undefined>(undefined);
@@ -27,6 +27,12 @@ export interface HydrateClientProps extends HydrationPayload {
    * holds nothing of the server's options, not even their names.
    */
   withheld?: boolean;
+  /**
+   * The server render (request) the boundary is part of, an opaque id `<Hydrate>` takes
+   * from React's render scope: on a server, a Provider's client that served another one is
+   * not rendered from (see `servesThisRequest`).
+   */
+  render?: string;
   children?: ReactNode;
 }
 
@@ -57,7 +63,7 @@ interface Kept {
   tab: { id: string; client: Client } | undefined;
 }
 
-export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, children }: HydrateClientProps): ReactNode {
+export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, render, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
@@ -65,10 +71,17 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   const [kept] = useState<Kept>(() => ({ tab: undefined }));
   // The client of every render: the one a `<Hydrate>` above or the Provider gives now (it
   // changes when the app switches clients, signing out), else the tab's client for the config.
+  // On a server two things come first. A boundary whose api is the visitor's
+  // (`clientComponentsAsVisitor`) renders from a client made from its options, also under
+  // another `<Hydrate>` (a layout's service api) or a Provider: each boundary's HTML pass is
+  // its own api's. And a Provider's client is used only while it serves this request alone
+  // (one made once for the server process would hand this visitor the last one's data).
   const id = tabId(config);
+  const own = visitorClient(config, visitor);
   let client: Client;
-  if (outer) client = outer;
-  else if (isClient(provided)) client = provided;
+  if (own) client = own;
+  else if (outer) client = outer;
+  else if (isClient(provided) && servesThisRequest(provided, render ?? insert ?? request?.id)) client = provided;
   else {
     // On a server: the visitor's options when `<Hydrate>` filed them, else the browser's config.
     if (kept.tab?.id !== id) kept.tab = { id, client: htmlPassClient(config, visitor, withheld) };
@@ -90,6 +103,6 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   // (React runs no effects on a server.)
   useLayoutEffect(() => mountBoundary(client, id), [client, id]);
   useLayoutEffect(() => flush(client));
-  if (outer) return children;
+  if (client === outer) return children;
   return createElement(Hydrating.Provider, { value: client }, client === provided ? children : createElement(Provider, { value: client }, children));
 }

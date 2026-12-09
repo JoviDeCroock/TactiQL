@@ -329,6 +329,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
         'and keep shared: true for an api of public data without it.',
     );
   }
+  if (shared && onServer() && process.env.NODE_ENV !== 'production') checkShared(options);
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
@@ -366,6 +367,51 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
   return client;
+}
+
+/*
+ * Development: `shared: true` is the app's word that what the api fetches is the same for
+ * every visitor, and one cache serves them all. Two ways it is not kept are said, once per
+ * url: `fetchOptions` given as a function that returns other options from one call to the
+ * next (a visitor's header read per request), and the api made again with other options
+ * (made per request from the visitor's session, so not one for every request). Anything
+ * else the options vary by is out of sight: the promise is the app's.
+ */
+const sharedOptions = new Map<string, string>();
+const saidShared = new Set<string>();
+
+function sayShared(url: string, why: string): void {
+  if (saidShared.has(url)) return;
+  saidShared.add(url);
+  console.error(
+    `nogql: connect({ url: ${JSON.stringify(url)}, shared: true }) ${why}: shared: true says what the api fetches is the same for ` +
+      "every visitor, and one cache serves them all, so one visitor's data would answer another's. Make an api of a visitor's data " +
+      'per request without shared: export const getApi = cache(async () => connect({ url, fetchOptions })) from React (with ' +
+      'clientComponentsAsVisitor: true for client components); keep shared: true for the same options in every request.',
+  );
+}
+
+function fingerprint(value: unknown): string {
+  return JSON.stringify(value, (_key, each: unknown) => (typeof each === 'function' ? `fn:${String(each)}` : each)) ?? '';
+}
+
+function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' | 'shared'>): void {
+  const { url } = options;
+  const print = fingerprint(options);
+  const before = sharedOptions.get(url);
+  if (before === undefined) sharedOptions.set(url, print);
+  else if (before !== print) sayShared(url, 'was made again with other options');
+  const given = options.fetchOptions;
+  if (typeof given === 'function') {
+    let first: string | undefined;
+    (options as { fetchOptions?: unknown }).fetchOptions = () => {
+      const made = given();
+      const now = fingerprint(made);
+      if (first === undefined) first = now;
+      else if (now !== first) sayShared(url, 'has fetchOptions that differ from one request to the next');
+      return made;
+    };
+  }
 }
 
 /** A definition's request ran on this client: `<Hydrate>` sends its result. */
@@ -707,12 +753,57 @@ export const serverOnlyOptions = (client: Client): string[] => hydrations.get(cl
  */
 export function htmlPassClient(config: BrowserClientConfig, handle: string | undefined, withheld: boolean | undefined): Client {
   if (!onServer()) return tabClient(config);
-  const filed = handle === undefined ? undefined : visitors().get(handle);
-  if (filed) return (filed.client ??= createClient(filed.options, tabId(config)));
+  const visitor = visitorClient(config, handle);
+  if (visitor) return visitor;
   const client = tabClient(config);
   const hydration = hydrations.get(client);
   if (hydration && withheld && process.env.NODE_ENV !== 'production') hydration.withheld = true;
   return client;
+}
+
+/**
+ * On a server: the HTML pass's client made from the visitor's options filed under `handle`,
+ * or undefined (no handle, or its entry is gone). A boundary given one renders from it,
+ * whatever client is above it (another `<Hydrate>`'s, a Provider's): its api says so.
+ */
+export function visitorClient(config: BrowserClientConfig, handle: string | undefined): Client | undefined {
+  if (!onServer() || handle === undefined) return undefined;
+  const filed = visitors().get(handle);
+  return filed && (filed.client ??= createClient(filed.options, tabId(config)));
+}
+
+/** On a server: the server request each client a Provider gave a `<Hydrate>` served first. */
+const providedFor = new WeakMap<Client, unknown>();
+/** Provided clients seen in two server requests: made once for the server process. */
+const providedToMany = new WeakSet<Client>();
+
+/**
+ * On a server, whether a `<Hydrate>` may render this request from the client a urql
+ * Provider above it gives, and restore the request's payload into it: only while that
+ * client served no other request (`request` names this one). A client made once for the
+ * server process (a module-level client in a `'use client'` layout) holds what each request
+ * fetched, and its cache would answer the next visitor's client components with the last
+ * one's data; from its second request on the boundary renders from a client of its own, as
+ * without a Provider. In the browser the Provider's client is always the one.
+ */
+export function servesThisRequest(client: Client, request: unknown): boolean {
+  if (!onServer()) return true;
+  if (providedToMany.has(client)) return false;
+  if (request === undefined) return true;
+  if (!providedFor.has(client)) {
+    providedFor.set(client, request);
+    return true;
+  }
+  if (providedFor.get(client) === request) return true;
+  providedToMany.add(client);
+  console.warn(
+    'nogql: the urql Provider above <Hydrate> gives a client that serves more than one server request (it was made once, at ' +
+      'module level): its cache holds what an earlier request fetched. <Hydrate> renders this request\'s client components from a ' +
+      'client of its own instead, as without a Provider, and restores nothing into the shared one; the browser keeps the ' +
+      'Provider\'s client. Make the client per request, e.g. const [client] = useState(() => connect({ url }).client) in the ' +
+      'component with the Provider.',
+  );
+  return false;
 }
 
 const noted = new Set<string>();
@@ -724,8 +815,10 @@ function noteWithheld(operation: Operation): void {
   noted.add(name);
   console.warn(
     `nogql: ${name} was sent by the server's HTML pass (a client component's query) without the options of the api given to ` +
-      "<Hydrate> (its fetchOptions, fetch or exchanges): the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, " +
-      'add clientComponentsAsVisitor: true to its connect(); never for an api that holds the server\'s own token. Or fetch it ' +
+      `the nearest <Hydrate> above that component (the api of ${operation.context.url}, with fetchOptions, fetch or exchanges): ` +
+      "the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, add clientComponentsAsVisitor: true " +
+      "to its connect(); never for an api that holds the server's own token (a layout's service api): render the component under " +
+      "a <Hydrate> of the visitor's api instead, which uses its own api's options also inside another <Hydrate>. Or fetch it " +
       'in a server component, where the api has its options: void api.preload(definition, arg).',
   );
 }

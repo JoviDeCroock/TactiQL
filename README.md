@@ -2453,6 +2453,13 @@ export function App() {
   (NOGQL1245). In development, a component that starts a query on another client of the
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
+- A token refreshed for the same account is not a new client: a new client is a new
+  account, and everything of the last one is dropped. Keep the client and refresh in it,
+  with urql's auth exchange among the options' `exchanges` (a client made by
+  `connect(options)`, which `<Hydrate>` can restore into):
+  `connect({ url, exchanges: [cacheExchange, authExchange(async (utils) => ({ addAuthToOperation, didAuthError: (error) => error.response?.status === 401, refreshAuth })), fetchExchange] }).client`.
+  A request the API refused with 401 is sent again with the new token, and the data on
+  screen and in the cache stays.
 - A server does not use this: a module the server runs makes a client per request
   (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
   why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
@@ -2572,8 +2579,10 @@ fragment Author_todo on Todo { author { id name } id }
   the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again, whichever client
   `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
-  the server shares between requests (made once, at module level) streams nothing, with a
-  warning: no page sends another request's data. Make it per request
+  the server shares between requests (made once, at module level) holds what each request
+  fetched: from its second request on, `<Hydrate>` renders that request from a client of
+  its own, as without a Provider, restores nothing into the shared one, and says so once,
+  so no page holds or sends another request's data. Make it per request
   (`useState(() => connect({ url }).client)`).
   `<Hydrate url="/graphql">` gives the browser another address than the server's. Under
   a urql `Provider` of your own, `<Hydrate>` restores into the Provider's client and
@@ -2714,15 +2723,48 @@ export const getServiceApi = cache(() =>
   it renders as the `Suspense` fallback and the browser asks again. In development nogql
   says so, once per query, naming the flag. Or leave the flag out and fetch it in the
   server component, where the api has its options: `void api.preload(definition, arg)`.
+  Each `<Hydrate>`'s HTML pass is its own api's: a page's `<Hydrate>` of the visitor's api
+  inside a layout's `<Hydrate>` of the server's own api renders the page's client
+  components as the visitor and the layout's as an anonymous visitor (the layout's api
+  keeps no flag); it does so under a urql `Provider` too. A `<Hydrate>` without the flag
+  inside a flagged one uses the outer boundary's client, as the browser does.
 - **Never the flag on an api with the server's own token**: what client components fetch
   with it would be rendered into a page every visitor gets. `<Hydrate>` refuses a flagged
   api, with an error in the server's log, where there is no visitor (a prerender: at build
   time, for revalidation, a static shell, a `'use cache'` scope) and when it is given the
   same one in two requests; `nogql check` warns (NOGQL1270) of a flagged `connect()` at a
-  module's top level, or in a function that neither reads `cookies()` or `headers()` nor
-  takes a request.
+  module's top level, or in a function that neither reads `cookies()` or `headers()` (also
+  through a function of the project it calls, such as a `getSession()`) nor takes a
+  request. It finds the flag where the options are written: in the call, a constant, a
+  spread, under `satisfies` or `as const`, in a function that returns them. Where it cannot
+  see them, NOGQL1186 comes without its automatic fix, which would make such a client per
+  request with its flag. Neither the check nor `<Hydrate>` can tell where a token comes
+  from: an api made in a function that reads the cookie but is given the server's own
+  token is the visitor's as far as either can see.
 - **A mutation as the member** is a server action whose api is made the same way:
-  `await getApi()` there reads the action's request's cookie.
+  `await getApi()` there reads the action's request's cookie. Followed by
+  `revalidatePath()`, the page's server components run again, and client components
+  reading what they preloaded show the new data without a request of their own. A route
+  handler and `generateMetadata` make the visitor's api the same way.
+- **A session the API refuses (401).** A server component's `await api.fetch(...)`
+  rejects with urql's `CombinedError`, whose `response.status` is 401. Send the visitor to
+  sign in from one place, a helper every server fetch as the member goes through
+  (`redirect()` must be called outside urql, so not from a `fetch` option):
+
+  ```ts
+  async function asMember<T>(run: (api: Api) => Promise<T>): Promise<T> {
+    try {
+      return await run(await getApi());
+    } catch (error) {
+      if ((error as CombinedError).response?.status === 401) redirect('/login');
+      throw error;
+    }
+  }
+  const viewer = await asMember((api) => api.fetch(me));
+  ```
+
+  A client component's query in the HTML pass that the API refuses renders its
+  `QueryBoundary` fallback, and the browser asks again with its own cookie.
 - **Signing out**: a server action deletes the cookie, then the page loads again in full
   (`window.location.assign('/login')`), so the tab's client starts again, empty, and asks
   as an anonymous visitor: until then it holds the member's results. A browser that holds
@@ -2732,8 +2774,10 @@ export const getServiceApi = cache(() =>
   for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
   process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
-  `<Hydrate>` uses (made by `connect(options)`: `connect({ url }).client`), in the HTML pass too, so the visitor's options reach the HTML pass
-  only where no Provider is rendered there.
+  `<Hydrate>` uses in the browser (made by `connect(options)`: `connect({ url }).client`).
+  In the HTML pass a flagged api's `<Hydrate>` renders as the visitor also under a urql
+  `Provider`; an unflagged one renders from the Provider's client while that client
+  serves this request alone.
 - **One api for every request.** An api made once (at module level) and given to
   `<Hydrate>` in two requests serves both from one cache: the second request's preload is
   answered with the first one's data, and its `<Hydrate>` sends nothing the first one
@@ -2741,7 +2785,12 @@ export const getServiceApi = cache(() =>
   `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
   `connect({ url, shared: true })` (no warning, no NOGQL1186). It is an explicit word, not
   inferred from an api without `fetchOptions`: no options does not mean public data.
-  `shared` and `clientComponentsAsVisitor` together throw.
+  `shared` and `clientComponentsAsVisitor` together throw. `shared: true` is the app's
+  promise that the api fetches the same for every visitor; in development nogql reports,
+  as an error once per url, what it can see of a broken one: `fetchOptions` given as a
+  function that returns other options from one request to the next, and the api made
+  again with other options. What else the options vary by (a `fetch` of your own reading
+  the request) it cannot see.
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the
