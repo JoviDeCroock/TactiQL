@@ -33,6 +33,7 @@ import {
   ticketsQuery,
   timelineQuery,
   touch,
+  viewerQuery,
 } from './helpdesk.ts';
 import { gate, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
@@ -103,6 +104,10 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
   function Assigned() {
     const viewer = startQuery(assignedQuery, { run }).viewer as { name: string; assignedTicket: Shown | null };
     return h('p', null, `assigned: ${viewer.name} ${describeTicket(viewer.assignedTicket)};`);
+  }
+  function Viewer() {
+    const viewer = startQuery(viewerQuery, { run }).viewer as { name: string };
+    return h('p', null, `viewer: ${viewer.name};`);
   }
   function Mutator() {
     seen.mutate = startMutation();
@@ -353,11 +358,12 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
 
   it('changes nothing with Graphcache: it asks nothing again by type, a list neither', async () => {
     const server = helpdeskServer();
-    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }));
-    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;');
+    // The viewer too: a link to a member the result only names (no words, nothing asked).
+    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }), h(Viewer, { key: 'v' }));
+    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;viewer: Ada;');
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
-    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'));
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;viewer: Ada;'));
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus']);
     expect(mutationOf(log).skipped).toBeUndefined();
@@ -512,5 +518,23 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(text()).toBe('managed: Ada / -;');
     held.release();
     await until(() => expect(text()).toBe('managed: Grace / Pat;'));
+  });
+
+  it('says where a query is asked only for an object the result names by key: the requests a stricter rule would save', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Viewer, { key: 'v' }), h(Assigned, { key: 'a' }));
+    await shown('viewer: Ada;assigned: Ada t1 Printer OPEN;');
+    log.clear();
+    // `assignee { id }`: the viewer is asked for that alone; the assigned ticket for a link to a ticket the result carries.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(server.after('ViewerQuery')).toHaveLength(1));
+    await until(() => expect(server.after('AssignedQuery')).toHaveLength(1));
+    const rules = () => Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
+    expect(rules()).toEqual({ ViewerQuery: 'link to Member (Member only named by the result)', AssignedQuery: 'link to Ticket' });
+    // `assignee { id name }`: the result says something of the member; the words are the rule's alone.
+    log.clear();
+    await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
+    await until(() => expect(server.after('ViewerQuery')).toHaveLength(2));
+    await until(() => expect(rules().ViewerQuery).toBe('link to Member'));
   });
 }

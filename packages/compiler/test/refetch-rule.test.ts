@@ -111,7 +111,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket",
         "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
-        "#   ViewerBadgeQuery: Member is only linked from the result",
+        "#   ViewerBadgeQuery: Member only named by the result",
       ]
     `);
   });

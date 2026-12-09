@@ -197,6 +197,12 @@ export const assignedQuery = query(
   'query AssignedQuery($run: Int) { viewer(run: $run) { __typename id name assignedTicket { __typename id subject status } } }',
   { typenames: ['Member', 'Ticket'], open: ['Member', 'Ticket'] },
 );
+/** The viewer's name: a link to a member from the root, nothing else. */
+export const viewerQuery = query(
+  'ViewerQuery',
+  'query ViewerQuery($run: Int) { viewer(run: $run) { __typename id name } }',
+  { typenames: ['Member'], open: ['Member'] },
+);
 /** The ticket query as compiled before the lists: asked again as before. */
 export const ticketQueryUnlisted = query('UnlistedQuery', ticketQuery.document!.replace(/TicketQuery/g, 'UnlistedQuery'), { typenames: ticketQuery.typenames });
 

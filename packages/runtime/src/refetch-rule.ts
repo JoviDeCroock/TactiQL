@@ -16,6 +16,9 @@
  * - the result holds an object without key fields of a type the query can contain (the patch
  *   writes nothing of it): `Stats has no key fields`.
  *
+ * An open place of a type the result only names by key says so: `link to Member (Member only
+ * named by the result)`, the requests a stricter rule would save.
+ *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
  * object of the result that carries only its key fields says which object a field links to,
@@ -66,6 +69,15 @@ export const countsAsReturned = (_object: ResultObject): boolean => true;
 /** The object only says where a field links: the result carries nothing of it but its key. */
 const onlyLinked = (object: ResultObject): boolean => object.fields.size === 0;
 
+/**
+ * Whether the result only names objects of a type: each carries nothing but its key fields
+ * (`setStatus { assignee { id } }`). A query asked for that alone says so in its rule
+ * (`link to Member (Member only named by the result)`): the requests a rule where such links
+ * do not count as returned would save (`countsAsReturned`), counted in the request log.
+ */
+const onlyNamed = (result: Result, type: string): boolean =>
+  [...result.objects.values()].every((object) => object.typename !== type || onlyLinked(object));
+
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 const fieldOf = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)?.[0] ?? entry;
@@ -86,9 +98,14 @@ export function decide(result: Result, places: Places, typenames: readonly strin
   for (const type of result.unkeyed) if (typenames?.includes(type)) return { ask: true, rule: `${type} has no key fields` };
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
+  // An open place of a type the result only names (each of its objects carries only its key):
+  // asked, with words that say so, when nothing else asks (see `onlyNamed`).
+  let named: Verdict | undefined;
   for (const object of returned) {
     const rule = open.get(object.typename);
-    if (rule) return { ask: true, rule };
+    if (!rule) continue;
+    if (!onlyNamed(result, object.typename)) return { ask: true, rule };
+    named ??= { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
   }
   let held = 0;
   let verdict: Verdict | undefined;
@@ -110,7 +127,7 @@ export function decide(result: Result, places: Places, typenames: readonly strin
     for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1);
   };
   visit(data, 0);
-  return verdict ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
+  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
 }
 
 /**

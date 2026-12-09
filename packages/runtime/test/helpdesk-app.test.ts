@@ -122,9 +122,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
       TimelineQuery: 'reads Ticket.timeline',
       BellMenuQuery: 'link to Ticket',
-      ViewerBadgeQuery: 'link to Member',
+      ViewerBadgeQuery: 'link to Member (Member only named by the result)',
     });
     expect(sent).toHaveLength(4);
+    // What a rule where a link does not count as returned would save: the result names the
+    // assignee by key only (`assignee { id }`), and the viewer is asked for that alone.
+    expect(sent.filter((entry) => entry.cause?.rule?.includes('only named by the result')).length).toBe(1);
     // Left alone: the ticket screen, patched by the result.
     expect(sent[0]!.skipped).toEqual([{ operation: 'TicketPageQuery', variables: { id: 't1' }, rule: 'patched' }]);
     expect(container.querySelector('#subject')!.textContent).toBe('#7 Printer CLOSED HIGH');

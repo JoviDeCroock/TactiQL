@@ -346,7 +346,8 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
     lines.push('# note, about a possible future rule where links in a result do not count as returned:');
     for (const row of notes) {
       const types = row.onlyLinked!;
-      lines.push(`#   ${row.query}: ${types.join(', ')} ${types.length === 1 ? 'is' : 'are'} only linked from the result`);
+      // The words of the run time's `cause.rule` for such a request.
+      lines.push(`#   ${row.query}: ${types.join(', ')} only named by the result`);
     }
   }
   return lines;
