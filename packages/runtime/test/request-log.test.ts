@@ -37,6 +37,23 @@ describe('requestLog()', () => {
     log.stop();
   });
 
+  it('says what was sent, and why, in one read (sent); every entry with what answered it (lines); lines() throws', async () => {
+    let requests = 0;
+    const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: `answer ${++requests}` }) } });
+    const api = connect(client);
+    const log = requestLog(client);
+    await api.fetch(viewer);
+    await api.fetch(viewer, { requestPolicy: 'cache-first' });
+    await api.fetch(viewer);
+    expect(requests).toBe(2);
+    expect(log.sent).toEqual(['query ViewerQuery', 'query ViewerQuery']);
+    expect(log.lines).toEqual(['query ViewerQuery', 'query ViewerQuery [cache]', 'query ViewerQuery']);
+    // A property: reading it without calling cannot pass for something else, and calling it fails.
+    expect(Array.isArray(log.lines)).toBe(true);
+    expect(() => (log.lines as unknown as () => string[])()).toThrow(TypeError);
+    log.stop();
+  });
+
   it('links an entry only to one the log still has: after clear(), what the cleared mutation caused has no after', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));

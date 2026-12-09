@@ -254,10 +254,17 @@ export interface RequestLog extends Array<RequestEntry> {
   /** Stops listening. */
   stop(): void;
   /**
-   * The entries as lines (`lineOf`), for a test to compare as strings. An entry that was no
-   * request ends in its outcome: `[cache]`, `[cancelled]`.
+   * What was sent, and why: the lines (`lineOf`) of the entries that went to the network (an
+   * answer from it, a failure, or none yet), in order. What the cache answered and what urql
+   * let go of are left out (`lines` has them). A new array at each read.
    */
-  lines(): string[];
+  readonly sent: string[];
+  /**
+   * Every entry as a line (`lineOf`), for a test to compare as strings. An entry that was no
+   * request ends in its outcome: `[cache]`, `[cancelled]`. A new array at each read; a
+   * property, not a method: `log.lines()` throws.
+   */
+  readonly lines: string[];
 }
 
 /**
@@ -404,7 +411,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
-    lines: { value: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
+    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }

@@ -30,7 +30,7 @@ export function TodoScreen() {
 
 // src/TodoScreen.test.tsx
 import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { requestLog } from '@nogql/runtime/testing';
 import { prerender } from 'react-dom/static';
 import { expect, it } from 'vitest';
 import { connect, type Status } from './graphql';
@@ -62,7 +62,7 @@ it('renders the first page; the log says what each step sent', async () => {
   const { prelude } = await prerender(<Provider value={client}><TodoScreen /></Provider>);
   expect(await new Response(prelude).text()).toContain('Write OPEN');
   await connect(client).mutation.toggleTodo({ id: 't0' });
-  expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+  expect(log.sent).toEqual([
     'page TodoScreen_feedPagesQuery (mount)',
     'mutation toggleTodo',
   ]);
@@ -79,7 +79,7 @@ it('renders the first page; the log says what each step sent', async () => {
 ## Why each request was sent: `requestLog(client)`
 
 Every entry is `{ id, kind, operation, reason, cause?, after?, outcome?, skipped? }`; `lineOf(entry)` is one
-line. Count requests with `outcome === 'network'`; `cache` and `cancelled` entries sent nothing.
+line. `log.sent`: the lines of what went to the network; `log.lines`: every entry, `[cache]`/`[cancelled]` marked.
 
 | Reason | What started it |
 | --- | --- |

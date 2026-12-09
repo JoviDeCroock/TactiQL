@@ -234,7 +234,7 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
     expect(sent(logB)).toEqual(['query session_todosQuery (client)']);
     // Printed and kept agree, line for line.
     // The first read of the cache is the mount's, marked as a component's is.
-    expect(logA.lines()[0]).toBe('query session_todosQuery (mount) [cache]');
+    expect(logA.lines[0]).toBe('query session_todosQuery (mount) [cache]');
     expect(printedA).toEqual(logA.map(lineOf));
     expect(printedA).toContain('query session_todosQuery (mutation: renameTodo) after 5');
     logA.stop();

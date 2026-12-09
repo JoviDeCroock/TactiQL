@@ -3115,15 +3115,17 @@ answer it, and a component that suspends starts its operation again as the rende
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
-was aborted), so a test that counts requests filters on `network`. `log.lines()` gives each
-entry as one line in a stable form, with `[cache]` or `[cancelled]` at the end of one that
-was no request; `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+was aborted). `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network, in order, what the cache answered and what urql let go of left out.
+`log.lines` gives every entry as one line in a stable form, with `[cache]` or `[cancelled]`
+at the end of one that was no request (both are properties: `log.lines()` throws);
+`log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment
 const log = requestLog(client);
 await mutation.deleteComment({ id }, { refetch: ['Comment'] });
-expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([
+expect(log.sent).toEqual([
   'mutation deleteComment',
   'query IssueQuery (mutation: deleteComment) after 1',
   'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
