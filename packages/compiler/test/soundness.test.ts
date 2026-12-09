@@ -19,7 +19,14 @@ import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-const file = (name: string) => join(root, 'src', 'soundness', name);
+/**
+ * Fixtures only these tests read, in a project of their own with the app's schema: the
+ * whole app is compiled by every CLI and whole-project test, and these need not be in it.
+ */
+const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
+/** The project a fixture module is in: its own, or the app. */
+const projectOf = (name: string) => (existsSync(join(own, 'src', 'soundness', name)) ? own : root);
+const file = (name: string) => join(projectOf(name), 'src', 'soundness', name);
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
 /** The server's data: a few todos, their authors, and a viewer. */
@@ -72,13 +79,15 @@ interface Artifact {
  * tsconfig (strict): advised code has to compile as written.
  */
 const typeErrors = (names: readonly string[]): string[] => {
-  const dir = join(root, `.typecheck-${process.pid}`);
+  const projects = new Set(names.map(projectOf));
+  if (projects.size > 1) throw new Error(`typeErrors: ${names.join(', ')} are in more than one project`);
+  const dir = join([...projects][0] ?? root, `.typecheck-${process.pid}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: names.map((name) => `../src/soundness/${name}`) }));
   let output = '';
   try {
-    output = execFileSync(process.execPath, [join(root, '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+    output = execFileSync(process.execPath, [join(dir, '..', '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
   } catch (error) {
     output = String((error as { stdout?: string }).stdout ?? error);
   } finally {
@@ -173,13 +182,19 @@ interface Run {
 
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   let compiler: Compiler;
+  /** The compiler of the soundness tests' own project (see `own`). */
+  let ownCompiler: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
+    ownCompiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
   });
-  afterAll(() => compiler.close());
+  afterAll(() => {
+    compiler.close();
+    ownCompiler.close();
+  });
 
-  const compile = (name: string, verify = false) => compiler.transform(file(name), undefined, { verify })!;
+  const compile = (name: string, verify = false) => (projectOf(name) === own ? ownCompiler : compiler).transform(file(name), undefined, { verify })!;
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
 
