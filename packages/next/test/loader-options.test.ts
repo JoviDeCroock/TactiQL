@@ -5,7 +5,7 @@
  * option sets. The loader runs with withNogql's current options whatever a call carries, and a
  * worker holds one session per project.
  */
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,3 +110,29 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(snapshot(root)).toBeUndefined();
   });
 });
+
+describe("withNogql's stamp, which the bundlers' persistent caches are keyed by", () => {
+  /** What withNogql makes of Next.js's webpack config: its cache's version. */
+  function webpackVersion(root: string, options: { verify?: boolean } = {}): string {
+    const config = { cache: { type: 'filesystem', version: 'next' } as { version?: string } };
+    withNogql({}, { root, ...options }).webpack!(config as never, { dev: true, isServer: false });
+    return config.cache.version!;
+  }
+
+  it("changes with withNogql's options and with the project's config file, which no module names as a dependency", () => {
+    const root = project('stamp');
+    const stampOf = (options: { verify?: boolean } = {}) => {
+      const rules = withNogql({}, { root, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+      return Object.values(rules)[0]!.loaders[0]!.options.stamp;
+    };
+    const first = stampOf();
+    expect(stampOf()).toBe(first);
+    expect(stampOf({ verify: false })).not.toBe(first);
+    // Webpack's cache: Next.js's version of it, and the stamp.
+    expect(webpackVersion(root)).toBe(`next|nogql:${first}`);
+    appendFileSync(join(root, 'nogql.config.ts'), '// Edited.\n');
+    expect(stampOf()).not.toBe(first);
+    expect(webpackVersion(root)).not.toBe(`next|nogql:${first}`);
+  });
+});
+
