@@ -115,6 +115,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const operation of result.operations) expect(operation.document).not.toContain('@defer');
   });
 
+  it('a tag bound by a value inside <Later> is a part for each component it may be, named after it (AN: a false NOGQL1345)', () => {
+    const result = transform('tagParam');
+    expect(result.diagnostics).toEqual([]);
+    const parts = (name: string) => result.operations.find((operation) => operation.name === `tagParam_${name}Query`)!.parts;
+    // `const Read = open ? Comments : Done`, `const Read = byKind[kind]`: both components are parts, none read with the first.
+    for (const name of ['EitherTag', 'PickedTag']) {
+      expect(parts(name)).toEqual([
+        { label: `tagParam_${name}_Comments`, fragment: 'tagParam_Comments_todo', path: ['todo_ddac779b'] },
+        { label: `tagParam_${name}_Done`, fragment: 'tagParam_Done_todo', path: ['todo_ddac779b'] },
+      ]);
+      expect(documents('tagParam')[`tagParam_${name}Query`]).toContain('todo_ddac779b: todo(id: $id) { __typename id text ...tagParam_Comments_todo @defer');
+    }
+    expect(result.code).toContain('<Later pending="…" $parts={[{ label: "tagParam_EitherTag_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }, { label: "tagParam_EitherTag_Done", of: todo, has: [["done"]] }]}><Read todo={todo} /></Later>');
+    // A parameter (`readers.map((Read) => ...)`): each component it is followed to, by its name, not the parameter's.
+    expect(parts('EachReader')).toContainEqual({ label: 'tagParam_EachReader_Comments', fragment: 'tagParam_Comments_todo', path: ['todo_ddac779b'] });
+    expect(parts('EachReader')!.every((part) => !part.label.endsWith('_Read'))).toBe(true);
+  });
+
+  it('<Later> around a tag the compiler cannot tell the component of says so in NOGQL1345', () => {
+    const result = transform('tagUnknown');
+    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['NOGQL1007 7:90', 'NOGQL1345 7:60']);
+    expect(result.diagnostics[1]!.message).toContain('<Later> defers nothing: the compiler could not tell which component <Read> inside it is (the error at <Read> says why)');
+    expect(result.diagnostics[1]!.message).not.toContain('no component inside it is given data');
+  });
+
   it('labels: the function after its module, as fragment names; two modules with one function name give a document two labels', () => {
     const result = transform('bothRows');
     expect(result.diagnostics).toEqual([]);
@@ -346,11 +371,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
       '  return <article><h1>{current.text}</h1><Later pending="…"><Comments todo={current} /></Later></article>;\n}\n' +
       // What the part reads, also read by a computed (queries.ts `author`): it comes with the first part.
       'function Byline({ todo }: { todo: Todo }) {\n  return <p>{todo.author?.name}</p>;\n}\n' +
-      'export function Authored() {\n  const current = todo.data.value;\n  return current && <Later pending="…"><Byline todo={current} /></Later>;\n}\n');
+      'export function Authored() {\n  const current = todo.data.value;\n  return current && <Later pending="…"><Byline todo={current} /></Later>;\n}\n' +
+      // What the part reads, also read by an effect (Detail.tsx `note()`): the same.
+      'function Note({ todo }: { todo: Todo }) {\n  return <p>{todo.note()}</p>;\n}\n' +
+      'export function Noted() {\n  const current = todo.data.value;\n  return current && <Later pending="…"><Note todo={current} /></Later>;\n}\n');
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('api.live() data in <Later>: the live query has the part (step 2); what a computed also reads comes with the first part', async () => {
+  it('api.live() data in <Later>: the live query has the part (step 2); what a computed or an effect also reads comes with the first part', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
     try {
       compiler.writeSchemaModule();
@@ -363,10 +391,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
       expect(live.parts).toEqual([
         { label: 'signalsLater_Authored_Byline', fragment: 'signalsLater_Byline_todo', path: ['todo_ddac779b'] },
         { label: 'signalsLater_Signals_Comments', fragment: 'signalsLater_Comments_todo', path: ['todo_ddac779b'] },
+        { label: 'signalsLater_Noted_Note', fragment: 'signalsLater_Note_todo', path: ['todo_ddac779b'] },
       ]);
       expect(flat(live.document)).toContain('...signalsLater_Comments_todo @defer(label: "signalsLater_Signals_Comments")');
-      // Byline reads author.name, which queries.ts's computed `author` reads too: it comes with the first part, and the part defers nothing.
-      expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1345 16:40']);
+      // Byline reads author.name, which queries.ts's computed `author` reads too, and Note reads note(), which Detail.tsx's effect
+      // reads: each comes with the first part, and each part defers nothing.
+      expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1345 16:40', 'NOGQL1345 23:40']);
     } finally {
       compiler.close();
     }

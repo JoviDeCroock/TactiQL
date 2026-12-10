@@ -1537,6 +1537,8 @@ export class ModuleAnalysis {
   private laterElements = new Map<number, Ast.JsxElement>();
   /** What sites inside `<Later>` that are refused (NOGQL1346) are given: no read of a part either. */
   private laterWays: { start: number; end: number; later: number }[] = [];
+  /** JSX tags given schema data whose component the compiler could not tell (NOGQL1055), by start: said by NOGQL1345 inside `<Later>`. */
+  private unknownTags = new Map<number, string>();
   /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
   private laterLabels = new Map<string, string>();
   /** Argument expressions of the module and what each becomes, for `nogql why`. */
@@ -19790,7 +19792,7 @@ export class ModuleAnalysis {
    * so, whose other arguments bind the fragment's arguments; without it (a function
    * handed over by reference) nothing is known about them.
    */
-  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false): void {
+  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false, component?: string): void {
     const possible = this.schema.possibleTypes(slot.on);
     // (A component loaded lazily: the call it is loaded through, for `nogql why`.)
     const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
@@ -19807,10 +19809,13 @@ export class ModuleAnalysis {
       // A JSX element can be handed a hidden prop after its attributes (see `KeyPlan` in link.ts).
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       // Inside `<Later>`: a part of the response, a spread of its own for each site.
-      const later = element !== undefined && this.schema.canDefer ? this.laterAround(call!) : undefined;
+      // (Also a tag bound by a value, `<Read todo={todo} />`: a part for each component it may be, named after it.)
+      const later = (element !== undefined || component !== undefined) && this.schema.canDefer ? this.laterAround(call!) : undefined;
+      // (A parameter, `.map((Read) => <Read todo={todo} />)`, of the one component it is.)
+      component ??= later && this.parameterTag(call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement) ? entry.name : undefined;
       const refused = later && this.laterRefused(target.root, call!);
       if (refused) this.laterWays.push({ start: site.getStart(this.sourceFile), end: site.end, later: later.getStart(this.sourceFile) });
-      const defer = later && !refused ? this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file) : undefined;
+      const defer = later && !refused ? this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file, component) : undefined;
       const key = (passedId ? `${id}(${passedId})` : id) + (defer ? ` @defer ${defer}` : '');
       const existing = target.set.spreads.get(key);
       const { providers, writes } = this.renderedAround(site, target.root);
@@ -19835,6 +19840,16 @@ export class ModuleAnalysis {
         });
       }
     }
+  }
+
+  /** Whether a JSX tag is a parameter (`(Read) => <Read />`, `({ Read }) => <Read />`), named after the component it is rather than itself. */
+  private parameterTag(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): boolean {
+    const k = this.kind;
+    const tag = this.skipOuter(element.tagName);
+    if (tag.kind !== k.Identifier) return false;
+    let declaration: Ast.Node | undefined = this.declarationOf(tag);
+    while (declaration && (declaration.kind === k.BindingElement || declaration.kind === k.ObjectBindingPattern || declaration.kind === k.ArrayBindingPattern)) declaration = declaration.parent;
+    return declaration?.kind === k.Parameter;
   }
 
   /** Whether a JSX opening tag names the generated module's `Later` (also through an alias or a re-export). */
@@ -19923,6 +19938,16 @@ export class ModuleAnalysis {
           `(<CommentCount todo={todo} /> reading ${text.replace(/^[\w$]+/, 'todo')}), or read it outside <${LATER}>.`, { recipe: 'component-inside' });
       }
       if (!sites.length && !reads.length && !this.laterWays.some((way) => way.later === start)) {
+        // A tag given data whose component the compiler could not tell (NOGQL1007, NOGQL1055 at it): said so, not "no component".
+        const unknown = [...this.unknownTags].find(([at]) => at >= element.end && at < later.closingElement.pos)?.[1];
+        if (unknown) {
+          this.report('warning', codes.laterDefersNothing, element.tagName,
+            `<${LATER}> defers nothing: the compiler could not tell which component <${unknown}> inside it is (the error at <${unknown}> says why), ` +
+            `so nothing inside it is a part, and it renders with the rest of the response. Render each component by its name inside <${LATER}> ` +
+            `(<${LATER} pending={...}><Comments todo={todo} /></${LATER}>), or pick it from a list or object of the project written out (const readers = [Comments, Done]).`,
+            { recipe: 'component-inside' });
+          continue;
+        }
         this.report('warning', codes.laterDefersNothing, element.tagName,
           `<${LATER}> defers nothing: no component inside it is given data of a query, so it renders what is inside it with the rest of the response, a QueryBoundary. ` +
           `Put the component that reads the slow fields inside it (<${LATER} pending={...}><Comments todo={todo} /></${LATER}>), or use QueryBoundary.`, { recipe: 'component-inside' });
@@ -19989,7 +20014,7 @@ export class ModuleAnalysis {
    * `_2`, `_3` for further sites of the same pair in one function, in source order. A second fragment
    * the same element spreads (a component with two data props) takes the next number.
    */
-  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string): string {
+  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string, resolved?: string): string {
     const k = this.kind;
     const start = element.getStart(this.sourceFile);
     const id = `${start}#${file}#${fragment}`;
@@ -20002,7 +20027,8 @@ export class ModuleAnalysis {
     // depend on which other modules an operation spreads beside it.
     const owner = this.qualifiedName((fn && this.functionName(fn)) ?? undefined);
     const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
-    const name = component(element.tagName);
+    // (A tag bound by a value, `<Read>`: the component it is this time, so each one it may be has a label of its own.)
+    const name = resolved !== undefined ? graphqlName(resolved) : component(element.tagName);
     // Every element of that component inside a `<Later>` of the function, in source order.
     const elements: number[] = [];
     const visit = (node: Ast.Node, inside: boolean): void => {
@@ -21330,6 +21356,7 @@ export class ModuleAnalysis {
     }
     if (unknown) {
       const text = this.text(node.tagName);
+      this.unknownTags.set(node.getStart(this.sourceFile), text);
       const local = unknown.getSourceFile().fileName === this.file;
       const made = this.skipOuter(unknown);
       if (made.kind === k.CallExpression && this.unreadLoader(made as Ast.CallExpression)) {
@@ -21363,6 +21390,24 @@ export class ModuleAnalysis {
     }
     this.spreadEach(node, fns, [0]);
     return { fixed: [0], tagged: true };
+  }
+
+  /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */
+  private jsxAttributeAt(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, name: string | undefined): Ast.Node | undefined {
+    const k = this.kind;
+    if (name === undefined) return undefined;
+    let at: Ast.Node | undefined;
+    let spread: Ast.Node | undefined;
+    for (const attribute of node.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        spread = (attribute as Ast.JsxSpreadAttribute).expression;
+        continue;
+      }
+      const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
+      if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
+      if (initializer?.kind === k.JsxExpression && (initializer as Ast.JsxExpression).expression) at = (initializer as Ast.JsxExpression).expression;
+    }
+    return at ?? spread;
   }
 
   /** What a JSX element passes for a path of its props (`['todo']`, `['todo', 'author']`): the last attribute of that name, or what a spread before it holds there. */
@@ -21418,7 +21463,11 @@ export class ModuleAnalysis {
       for (const slot of entry?.slots ?? []) {
         if (!fixed.includes(slot.index)) continue;
         const value = call ? this.passedAt(call, slot.index, slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
-        if (value.targets.length) this.addSpread(value.targets, slot, entry!, site, site, true);
+        if (!value.targets.length) continue;
+        // Inside `<Later>`: a part of its own for each component the tag may be (`<Read todo={todo} />` of `[Comments, Done].map((Read) => ...)`).
+        const passed = !call && this.schema.canDefer && this.laterAround(site) ? this.jsxAttributeAt(site as Ast.JsxSelfClosingElement, slot.path[0]) : undefined;
+        if (passed) this.addSpread(value.targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
+        else this.addSpread(value.targets, slot, entry!, site, site, true);
       }
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
@@ -23489,6 +23538,7 @@ export class ModuleAnalysis {
     const { node, fn } = context;
     const k = this.kind;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
+    if (!this.isCallLike(node)) this.unknownTags.set(node.getStart(this.sourceFile), callee);
     const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
     if (hoc) {
       return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
