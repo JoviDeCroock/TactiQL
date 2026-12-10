@@ -2,7 +2,10 @@
  * Feed definitions (`definePages()`), compiled by the nogql compiler on both backends and
  * run on React and Preact against an in-process GraphQL server: what readers in several
  * modules add to the one operation, `startPages(definition, arg)` in components,
- * `api.preload()` before the first render, and `api.pages()` in a loop.
+ * `api.preload()` before the first render, and `api.pages()` in a loop. Each twice: as written,
+ * and as a `{ previous }` definition over the list's mirror (`todoHistory`, the todos reversed,
+ * read from its end), whose readers read it back the forward way: the same requests and screens,
+ * except where a `{ previous }` feed is meant to differ (an insert at its end asks nothing again).
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -12,6 +15,7 @@ import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -26,11 +30,14 @@ const scratch = join(here, '.scratch', `feed-definitions-${process.pid}`);
 
 const SDL = `
 enum Status { OPEN DONE }
-type Query { todoPages(first: Int!, after: String, status: Status): TodoConnection! }
+type Query {
+  todoPages(first: Int!, after: String, status: Status): TodoConnection!
+  todoHistory(last: Int!, before: String, status: Status): TodoConnection!
+}
 type Todo { id: ID! text: String! done: Boolean! status: Status! }
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
-type PageInfo { hasNextPage: Boolean! endCursor: String }
+type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
 type Mutation { addTodo(text: String!): Todo! removeTodo(id: ID!): Todo }
 `;
 const schema = buildSchema(SDL);
@@ -106,9 +113,38 @@ export function preload(client: Client, status: Status | null) {
 `,
 };
 
-/** Compiled once per backend; each view library loads the modules with its own runtime entry and JSX. */
-async function compile(backend: BackendName) {
-  const root = join(scratch, backend);
+type Direction = 'next' | 'previous';
+
+/**
+ * The modules as a `{ previous }` feed over the list's mirror: the definition reads `todoHistory`
+ * from its end (its page parameter keeps its name, so the requests send the same `$after`), the
+ * readers read the pages and their edges the other way round, and the insert goes at the
+ * mirror's end (the forward list's start).
+ */
+function mirrorFiles(files: Record<string, string>): Record<string, string> {
+  const swaps: [string, string][] = [
+    ['query.todoPages({ first: SIZE, after, status: filter.status })', 'query.todoHistory({ last: SIZE, before: after, status: filter.status })'],
+    ['(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),', '{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },'],
+    ['feed.pages.flatMap((page) => page.edges)', 'feed.pages.toReversed().flatMap((page) => page.edges.toReversed())'],
+    ['feed.hasMore', 'feed.hasPrevious'],
+    ['feed.loadMore()', 'feed.loadPrevious()'],
+    ["value: { id: temporaryId(), text: 'new', done: false } } }", "value: { id: temporaryId(), text: 'new', done: false }, at: 'end' } }"],
+    ['for (const edge of page.edges)', 'for (const edge of page.edges.toReversed())'],
+  ];
+  const out: Record<string, string> = {};
+  for (const [file, text] of Object.entries(files)) {
+    out[file] = swaps.reduce((written, [from, to]) => written.replaceAll(from, to), text);
+  }
+  for (const [from] of swaps) {
+    if (!Object.values(files).some((text) => text.includes(from))) throw new Error(`mirrorFiles: no module writes ${from}`);
+  }
+  return out;
+}
+
+/** Compiled once per backend and direction; each view library loads the modules with its own runtime entry and JSX. */
+async function compile(backend: BackendName, direction: Direction) {
+  const root = join(scratch, `${backend}-${direction}`);
+  const files = direction === 'previous' ? mirrorFiles(FILES) : FILES;
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
@@ -120,14 +156,14 @@ async function compile(backend: BackendName) {
     },
     include: ['src'],
   }));
-  for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
   const compiler = await Compiler.create(config);
   compiler.writeSchemaModule();
   compiler.update({ created: [config.output] });
   const diagnostics: Diagnostic[] = compiler.check().diagnostics;
   const code = new Map<string, string>();
-  for (const file of ['graphql.ts', ...Object.keys(FILES)]) {
+  for (const file of ['graphql.ts', ...Object.keys(files)]) {
     const path = join(root, 'src', file);
     code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
   }
@@ -178,7 +214,18 @@ async function server() {
       const nodes = matching.slice(start, start + first);
       return {
         edges: nodes.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < matching.length, endCursor: nodes.at(-1)?.id ?? null },
+        pageInfo: { hasNextPage: start + first < matching.length, endCursor: nodes.at(-1)?.id ?? null, hasPreviousPage: false, startCursor: null },
+      };
+    },
+    // The mirror: the matching todos reversed, read from its end (page one is its last `last`).
+    todoHistory: ({ last, before, status }: { last: number; before?: string | null; status?: string | null }) => {
+      const list = todos.filter((todo) => !status || todo.status === status).reverse();
+      const end = before ? list.findIndex((todo) => todo.id === before) : list.length;
+      const start = Math.max(0, end - last);
+      const nodes = list.slice(start, end);
+      return {
+        edges: nodes.map((node) => ({ cursor: node.id, node })),
+        pageInfo: { hasNextPage: false, endCursor: null, hasPreviousPage: start > 0, startCursor: nodes[0]?.id ?? null },
       };
     },
   };
@@ -254,11 +301,12 @@ async function views(view: 'react' | 'preact'): Promise<(client: unknown, tree: 
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (%s)', (backend) => {
+describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'], ['typescript', 'previous'], ['tsrs', 'previous']])('feed definitions, compiled (%s, %s)', (backend, direction) => {
+  const mirrored = direction === 'previous';
   let built: Awaited<ReturnType<typeof compile>>;
   beforeAll(async () => {
-    built = await compile(backend);
-  }, 240_000);
+    built = await compile(backend, direction);
+  }, compileLimit(24));
 
   it('compiles without diagnostics, into one operation with what every reader reads, in any module', () => {
     expect(built.diagnostics.map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
@@ -267,7 +315,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
     // The page function's own reads (the cursor and pageInfo for the next page), the component's
     // (the edge's cursor), the row's (text, through its fragment) and the script's (done).
     expect(document).toMatch(/^query queries_todoFeedPagesQuery\(\$after: String, \$status: Status\) \{/);
-    for (const field of ['cursor', 'endCursor', 'hasNextPage', 'text', 'done']) expect(document).toContain(field);
+    for (const field of ['cursor', mirrored ? 'startCursor' : 'endCursor', mirrored ? 'hasPreviousPage' : 'hasNextPage', 'text', 'done']) expect(document).toContain(field);
+    expect(document).toContain(mirrored ? 'todoHistory' : 'todoPages');
     expect(document).not.toMatch(/\bstatus\s*\n/);
   });
 
@@ -345,7 +394,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
 
     it('renders on the mockClient() fixture nogql print --fixture prints for it', async () => {
       const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
-      expect(built.fixture).toContain('todoPages');
+      expect(built.fixture).toContain(mirrored ? 'todoHistory' : 'todoPages');
       const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;
       const client = new Function('mockClient', `return ${built.fixture};`)((fixture: object) => mockClientOf(table, fixture as never));
       const screen = await mount(client, (h) => h(Feed as never, { status: null, id: 'all' }));
@@ -369,8 +418,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions, compiled (
         await until(() => expect(screen.text()).toBe('newt1t3addremove'));
         api.control.hold = undefined;
         release();
-        // The server put it first: page one is it and t1 now.
-        await until(() => expect(screen.text()).toBe('newt1addremove'));
+        if (mirrored) {
+          // At the mirror's end, where page one is anchored: the server's todo takes the value's
+          // place, and no page is asked again (the feed's page, then the mutation).
+          await until(() => expect(api.sent).toHaveLength(2));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(screen.text()).toBe('newt1t3addremove');
+          expect(api.sent).toEqual([{ after: null, status: 'OPEN' }, { after: null, status: null }]);
+        } else {
+          // The server put it first: page one is it and t1 now.
+          await until(() => expect(screen.text()).toBe('newt1addremove'));
+        }
         await screen.unmount();
       });
 
