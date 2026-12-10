@@ -1,0 +1,89 @@
+/**
+ * The guards a QA pass found said wrongly or not at all (fixtures/guards-qa, one module per
+ * finding and its neighbours), on every surface a guard is said on: the rows of
+ * `print --fields` (`ignoredGuard`), the summary of `print` (`guards`), `why` on the read
+ * and on the guard, the note of `nogql check` and what a dev server prints on a save.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BuildSession, Compiler, fieldModules, guardedFields, operationFields, readIndex, resolveConfig, why, type BackendName, type FieldRow } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards-qa');
+const module = (name: string) => join(root, 'src', 'qa', `${name}.tsx`);
+
+/** The line and column of the nth (from 0) place `needle` is written in a module. */
+function at(name: string, needle: string, nth = 0): { line: number; column: number } {
+  const text = readFileSync(module(name), 'utf8');
+  let index = -1;
+  for (let n = 0; n <= nth; n++) index = text.indexOf(needle, index + 1);
+  if (index < 0) throw new Error(`no ${needle} in ${name}`);
+  const before = text.slice(0, index).split('\n');
+  return { line: before.length, column: before.at(-1)!.length + 1 };
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on %s', (backend) => {
+  let compiler: Compiler;
+  let session: BuildSession;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+    await session.start(root, { serve: true, production: false });
+  }, 300_000);
+  afterAll(() => {
+    compiler.close();
+    session.close();
+  });
+
+  const place = (guard: { line: number; column: number }) => `@${guard.line}:${guard.column}`;
+  /**
+   * Every surface for a module: `fields` (path: guard @place (why)), `summary` (guard @place: paths),
+   * `read` (why on the read: operation: dropped guards), `guard` (why on the guard: operation: guard: fields),
+   * `notes` (code @place [recipe]), `dev` (what a dev server prints on a first save, and on a second).
+   */
+  const surfaces = (name: string, read: { line: number; column: number }, guards: { line: number; column: number }[] = []) => {
+    const file = module(name);
+    const result = compiler.transform(file)!;
+    const fields: string[] = [];
+    const summary: string[] = [];
+    for (const operation of result.operations) {
+      const found = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
+      for (const row of found.rows as FieldRow[]) {
+        for (const entry of row.because) {
+          if ('ignoredGuard' in entry && entry.ignoredGuard) fields.push(`${row.path}: ${entry.ignoredGuard.text} ${place(entry.ignoredGuard)} (${entry.ignoredGuard.why})`);
+        }
+      }
+      for (const { guard, paths } of found.guards) summary.push(`${guard.text} ${place(guard)}: ${paths.join(', ')}`);
+    }
+    const asked = why(compiler, file, read.line, read.column);
+    const reads = (asked?.operations ?? []).map((inclusion) => `${inclusion.operation.name}: ${(inclusion.dropped ?? []).map((guard) => `${guard.text} ${place(guard)} (${guard.why})`).join('; ')}`);
+    const guarded = guards.flatMap((guard) => guardedFields(compiler, file, guard.line, guard.column)
+      .map((entry) => `${entry.operation}: ${entry.guard.text} (${entry.guard.why}): ${entry.fields.map((field) => field.path).join(', ')}`));
+    const notes = compiler.notes(result.operations).map((note) => `${note.code} ${place(note)} [${note.recipe}]`);
+    const text = readFileSync(file, 'utf8');
+    const first = session.transform(file, text)?.notes.map((note) => `${note.code} ${place(note)}`) ?? [];
+    const again = session.transform(file, text)?.notes.length ?? 0;
+    return { documents: result.operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim()), fields, summary, read: reads, guard: guarded, notes, dev: { first, again } };
+  };
+
+  it('#8: two guarded places that spread one fragment each say their guard', () => {
+    const said = surfaces('f08', at('f08', 'todo.text'), [at('f08', 'todo.done &&'), at('f08', 'todo.priority')]);
+    expect(said).toEqual({
+      documents: ['query f08_AppQuery { todo { __typename done id priority ...f08_Details_todo } } fragment f08_Details_todo on Todo { __typename id text }'],
+      fields: ['todo.text: todo.done @8:13 (query data)', 'todo.text: todo.priority > 0 @8:51 (query data)'],
+      summary: ['todo.done @8:13: todo.text', 'todo.priority > 0 @8:51: todo.text'],
+      read: ['f08_AppQuery: todo.done @8:13 (query data)', 'f08_AppQuery: todo.priority > 0 @8:51 (query data)'],
+      guard: ['f08_AppQuery: todo.done (query data): todo.text', 'f08_AppQuery: todo.priority > 0 (query data): todo.text'],
+      notes: ['NOGQL1342 @8:13 [own-query]', 'NOGQL1342 @8:51 [own-query]'],
+      dev: { first: ['NOGQL1342 @8:13', 'NOGQL1342 @8:51'], again: 0 },
+    });
+  });
+
+  it('#8: three places, two guarded differently: each guard', () => {
+    const said = surfaces('f08b', at('f08b', 'todo.text'), [at('f08b', 'todo.done &&'), at('f08b', 'todo.priority')]);
+    expect(said.notes).toEqual(['NOGQL1342 @9:6 [own-query]', 'NOGQL1342 @10:6 [own-query]', 'NOGQL1342 @11:6 [own-query]']);
+    expect(said.read).toHaveLength(3);
+  });
+
+});

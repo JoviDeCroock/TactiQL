@@ -19085,6 +19085,9 @@ export class ModuleAnalysis {
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
+        // Another place (`{a && <Details todo={todo} />}{b && <Details todo={todo} />}`): kept for what is said of its guards.
+        const at = site.getStart(this.sourceFile);
+        if (at !== existing.start && !existing.sites?.some((other) => other.start === at)) existing.sites = [...(existing.sites ?? []), { start: at, end: site.end }];
         existing.through ??= through;
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));

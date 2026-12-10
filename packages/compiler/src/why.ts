@@ -350,13 +350,24 @@ function inclusions(
     const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
     // Through a test module's fragment: what it (and what it renders) reads adds nothing to an app operation.
     const inTest = test || compiler.testOnly(fragment.file);
-    const links = [...chain, { root, spread, path }];
     const hops = spread.through ? [...through, { fragment: fragment.name, call: spread.through }] : through;
-    if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
+    for (const place of spreadPlaces(spread)) {
+      const links = [...chain, { root, spread: place, path }];
+      if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
+      else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
+    }
   }
   for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, chain, through);
   for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, chain, through);
+}
+
+/** Each place a spread comes from, as a spread of its own (the first is the spread itself): its guards are each place's. */
+const placesOf = new WeakMap<SpreadNode, readonly SpreadNode[]>();
+export function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
+  if (!spread.sites?.length) return [spread];
+  let places = placesOf.get(spread);
+  if (!places) placesOf.set(spread, places = [spread, ...spread.sites.map((site) => ({ ...spread, start: site.start, end: site.end, sites: undefined }))]);
+  return places;
 }
 
 /** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
@@ -381,9 +392,11 @@ function reachable(compiler: Compiler, set: SelectionSet, path: string[], via: s
     if (via.includes(spread.name)) continue;
     const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
     if (!fragment) continue;
-    const links = [...chain, { root, spread, path }];
-    out.push({ via: [...via, fragment.name], path, chain: links });
-    reachable(compiler, fragment.set, path, [...via, fragment.name], out, fragment, links);
+    for (const place of spreadPlaces(spread)) {
+      const links = [...chain, { root, spread: place, path }];
+      out.push({ via: [...via, fragment.name], path, chain: links });
+      reachable(compiler, fragment.set, path, [...via, fragment.name], out, fragment, links);
+    }
   }
   for (const [key, field] of set.fields) if (field.set) reachable(compiler, field.set, [...path, key], via, out, root, chain);
   for (const inline of set.inline.values()) reachable(compiler, inline, path, via, out, root, chain);
