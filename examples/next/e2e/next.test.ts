@@ -7,12 +7,13 @@
  * requests the tab makes (the GraphQL server's log, `GET /graphql`).
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1022,7 +1023,8 @@ function writeFixtures(): void {
   }
   for (const [file, text] of Object.entries(CACHE_COMPONENTS_ROUTES)) writeFileSync(join(root, file), text);
 }
-writeFixtures();
+// Before the first test (not as the file loads): a run whose -t matches nothing writes none.
+beforeAll(writeFixtures);
 
 /** GraphQL requests the browser (happy-dom) sent, by operation name. */
 const browserRequests: string[] = [];
@@ -1154,11 +1156,34 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
+/**
+ * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
+ * or the built @nogql/next changed since it was made: Turbopack ran cached loader tasks again with
+ * the options they were cached with, so a dev server after a change of withNogql's options ran
+ * the loader with both (two sessions in one worker, one of them keeping the committed snapshot
+ * current although next.config.ts said `snapshot: false`).
+ */
+function freshCacheOf(distDir: string): void {
+  const hash = createHash('sha256');
+  for (const file of [join(root, 'next.config.ts'), ...['index.js', 'loader.js'].map((name) => join(root, '..', '..', 'packages', 'next', 'dist', name))]) hash.update(readFileSync(file));
+  const stamp = hash.digest('hex');
+  // In the cache directory: next dev empties the rest of <distDir>/dev as it starts.
+  const cache = join(root, distDir, 'dev', 'cache');
+  const file = join(cache, 'nogql-e2e-stamp');
+  if (existsSync(file) && readFileSync(file, 'utf8') === stamp) return;
+  rmSync(cache, { recursive: true, force: true });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, stamp);
+}
+
 async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
-  if (command === 'dev') includeTypesOf(distDir);
+  if (command === 'dev') {
+    includeTypesOf(distDir);
+    freshCacheOf(distDir);
+  }
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir, options) });
   // In the journal while it runs: a run killed before it stops this server stops it next time.
   mkdirSync(pidsDir, { recursive: true });
