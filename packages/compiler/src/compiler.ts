@@ -1758,6 +1758,10 @@ export class Compiler implements AnalysisHost {
     return writer;
   }
 
+  exportsNamed(file: string, name: string): readonly Ast.Node[] {
+    return this.exportsOf(file).filter((entry) => entry.name === name && entry.module === undefined).map((entry) => entry.declaration);
+  }
+
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}`;

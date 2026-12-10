@@ -11,6 +11,7 @@
 import { matchesGlob, relative } from 'node:path';
 import type { Entry, Edit, FnNode } from './analyze.ts';
 import { isTestModule } from './config.ts';
+import { loadedBy, loaderArgument } from './loader.ts';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import type { Fix, TextEdit } from './diagnostics.ts';
@@ -430,8 +431,9 @@ export class ServerGraph {
       const renders = callee !== undefined && RENDERS.has(callee);
       // `dynamic(() => import('./Chart'), { ssr: false })` loads it in the browser only.
       const browserOnly = call.arguments.some((argument) => this.isBrowserOnly(argument));
-      for (const argument of call.arguments) {
-        const loaded = this.loaderOf(argument);
+      for (const [index, argument] of call.arguments.entries()) {
+        // (`dynamic({ loader: () => import('./Chart') })`: the loader of the options.)
+        const loaded = this.loaderOf(argument) ?? (index === 0 ? this.loaderOf(loaderArgument(k, call)) : undefined);
         if (loaded) {
           if (!browserOnly) exportOf(loaded.file, loaded.name, { how: use.how === 'exported' ? 'exported' : 'rendered', file: use.file, at: argument, origin: use.origin, from: use.from });
           continue;
@@ -696,27 +698,11 @@ export class ServerGraph {
     return argument && this.loads.get(this.keyOf(argument));
   }
 
-  /**
-   * A loader handed to `lazy()` or `dynamic()`: `() => import('./Chart')` (its default
-   * export), or `() => import('./Chart').then((mod) => mod.Chart)` (that export).
-   */
-  private loaderOf(argument: Ast.Node): { file: string; name: string } | undefined {
-    const k = this.kind;
-    if (argument.kind !== k.ArrowFunction && argument.kind !== k.FunctionExpression) return undefined;
-    const [returned] = this.returnsOf(argument);
-    if (!returned) return undefined;
-    const body = this.unwrap(returned);
-    const direct = this.loadOf(body);
-    if (direct) return { file: direct, name: 'default' };
-    if (body.kind !== k.CallExpression) return undefined;
-    const call = body as Ast.CallExpression;
-    if (call.expression.kind !== k.PropertyAccessExpression || (call.expression as Ast.PropertyAccessExpression).name.text !== 'then') return undefined;
-    const file = this.loadOf(this.unwrap((call.expression as Ast.PropertyAccessExpression).expression));
-    const [pick] = call.arguments;
-    const [picked] = pick ? this.returnsOf(pick) : [];
-    if (!file || !picked) return undefined;
-    const member = this.unwrap(picked);
-    return member.kind === k.PropertyAccessExpression ? { file, name: (member as Ast.PropertyAccessExpression).name.text } : undefined;
+  /** A loader handed to `lazy()` or `dynamic()`: the project module and export it loads (see `loadedBy`). */
+  private loaderOf(argument: Ast.Node | undefined): { file: string; name: string } | undefined {
+    const loaded = argument && loadedBy(this.kind, argument);
+    const file = loaded && this.loads.get(this.keyOf(loaded.specifier));
+    return loaded && file ? { file, name: loaded.name } : undefined;
   }
 
   /**

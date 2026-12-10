@@ -20,6 +20,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { loadedBy, loaderArgument, loadsModule, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
@@ -255,6 +256,8 @@ export interface AnalysisHost {
   returnedUse(fn: FnNode): Ast.Node | undefined;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
+  /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
+  exportsNamed(file: string, name: string): readonly Ast.Node[];
   /**
    * The first use of an exported `const` Map that is not a read, in any module that can name it (`ModuleAnalysis.mapUseIn`),
    * or a load of its module with `import()` / `require()`, which may change it under any name.
@@ -17235,6 +17238,8 @@ export class ModuleAnalysis {
       const initializer = (node as Ast.VariableDeclaration).initializer;
       return initializer ? this.functionFromExpression(initializer, depth + 1) : undefined;
     }
+    // `export default memo(Details)`.
+    if (node.kind === k.ExportAssignment) return this.functionFromExpression((node as Ast.ExportAssignment).expression, depth + 1);
     // `const [run, pending] = useAction(fn)`: calling `run` runs `fn`, and resolves to what it returns.
     if (node.kind === k.BindingElement && node.parent?.kind === k.ArrayBindingPattern && (node.parent as Ast.ArrayBindingPattern).elements[0] === node) {
       const declaration = node.parent.parent;
@@ -17527,6 +17532,9 @@ export class ModuleAnalysis {
       const wrapped = this.transparentlyWrapped(node as Ast.CallExpression);
       if (wrapped) return this.functionFromExpression(wrapped, depth + 1);
       if (!this.isExternalCall(node as Ast.CallExpression)) return undefined;
+      // `lazy(() => import('./Details'))`: the component the loader loads.
+      const lazy = this.lazyComponent(node as Ast.CallExpression);
+      if (lazy) return lazy === 'unread' ? undefined : lazy.fn;
       for (const arg of (node as Ast.CallExpression).arguments) {
         // `useMemo(() => pick(kind))`: its value is what the function returns, not the function;
         // `lazy(() => import('./Item'))`: not the loader.
@@ -20002,8 +20010,20 @@ export class ModuleAnalysis {
       const text = this.text(node.tagName);
       const local = unknown.getSourceFile().fileName === this.file;
       const made = this.skipOuter(unknown);
+      if (made.kind === k.CallExpression && this.lazyComponent(made as Ast.CallExpression) === 'unread') {
+        // `lazy(() => import(path))`: a loader the compiler cannot read (one it reads is followed, see `lazyComponent`).
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
+          `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" loads it with a loader the compiler cannot read: ` +
+          `${this.unreadLoaderWhy(made as Ast.CallExpression)}. The compiler reads a loader written in the call or in a \`const\`, ` +
+          "`() => import('./Details')` (its default export), `.then((module) => module.Details)` or `({ default: module.Details })`, " +
+          'and selects what the component reads in this query, as for a static import; the code still loads later. Write the loader ' +
+          'that way with the path written out, or pass the component an id and start its own query there (`startQuery().todo({ id })`).',
+          { recipe: 'write-loader-in-place' });
+        return { fixed: [0], tagged: true };
+      }
       if (made.kind === k.CallExpression && this.isExternalCall(made as Ast.CallExpression)) {
-        // `lazy(() => import('./Item'))`: the component is found when it runs.
+        // A library function made it from a function that does not take the props.
         this.report('error', codes.callbackUnbound, node.tagName,
           `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
           `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" is made by a library function from a function that does not take ` +
@@ -21224,6 +21244,12 @@ export class ModuleAnalysis {
     // What a call returns: 8 calls deep, and on through calls of functions not already being followed (`hop1()` returning
     // `hop2()` ... returning a function: as many as the source writes, each once), each with the steps of its own. A call
     // of one already followed (`deep(n - 1)` in `deep`) stops at 8.
+    // `lazy(() => import('./Details'))`, `dynamic(...)`: the component its loader loads, as a static import gives it.
+    const lazy = node.kind === k.CallExpression ? this.lazyComponent(node as Ast.CallExpression) : undefined;
+    if (lazy && lazy !== 'unread') {
+      out.fns.push(lazy.fn);
+      return out;
+    }
     const hop = node.kind !== k.CallExpression || this.transparentlyWrapped(node as Ast.CallExpression) ? undefined
       : depth < CALLS_DEEP ? depth : this.newOnChain(node as Ast.CallExpression) ? 0 : undefined;
     if (hop !== undefined) {
@@ -21243,6 +21269,73 @@ export class ModuleAnalysis {
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
     if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /**
+   * The component a library call made from a loader renders (`lazy(() => import('./Details'))`, `memo` of one,
+   * `dynamic(...)` of `next/dynamic`): the export of the module the loader loads (`loadedBy`), the loader written in
+   * the call or held in a `const` (of this module or one it imports). The code comes later; the data does not: what
+   * the component reads is selected where it is rendered, as for a static import. `unread` for a loader the compiler
+   * cannot read (a specifier not written out, a loader handed in, a module outside the project); undefined for a call
+   * handed no loader.
+   */
+  lazyComponent(call: Ast.CallExpression): { fn: FnNode; loaded: Loaded } | 'unread' | undefined {
+    const k = this.kind;
+    if (!this.isExternalCall(call)) return undefined;
+    let loader = loaderArgument(k, call);
+    if (!loader) return undefined;
+    for (let depth = 0; depth < 8 && loader.kind === k.Identifier; depth++) {
+      const declaration = this.declarationOf(loader);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) break;
+      loader = this.skipOuter(initializer);
+    }
+    const loaded = loadedBy(k, loader);
+    if (!loaded) return this.isLoader(loader) ? 'unread' : undefined;
+    const target = this.symbolAt(loaded.specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
+    if (!target || isExternalPath(target)) return 'unread';
+    for (const declaration of this.host.exportsNamed(target, loaded.name)) {
+      const fn = this.functionFromDeclaration(declaration);
+      if (fn) return { fn, loaded };
+    }
+    return 'unread';
+  }
+
+  /** Why the loader of a `lazy()` / `dynamic()` call is not read (see `lazyComponent`), for its error. */
+  private unreadLoaderWhy(call: Ast.CallExpression): string {
+    const k = this.kind;
+    let loader = loaderArgument(k, call);
+    for (let depth = 0; loader && depth < 8 && loader.kind === k.Identifier; depth++) {
+      const declaration = this.declarationOf(loader);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) return `"${this.text(loader)}" is handed in, not written where the component is made`;
+      loader = this.skipOuter(initializer);
+    }
+    if (!loader || !this.isFunctionLiteral(loader)) return `"${loader ? this.text(loader) : 'its loader'}" is not a function written out`;
+    let load: Ast.CallExpression | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (load) return;
+      if (node.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.ImportKeyword) load = node as Ast.CallExpression;
+      else node.forEachChild(visit);
+    };
+    visit(loader);
+    const specifier = load?.arguments[0] && this.skipOuter(load.arguments[0]);
+    if (!specifier) return `"${this.text(loader)}" loads no module with \`import()\``;
+    if (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral) return `the path it loads, "${this.text(specifier)}", is not written out`;
+    const target = this.symbolAt(specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
+    if (!target || isExternalPath(target)) return `it loads "${(specifier as Ast.StringLiteral).text}", which is not a module of the project`;
+    return `"${this.text(loader)}" takes the component some other way`;
+  }
+
+  /** Whether a library call's argument is a loader: a function that loads a module (`import()`), or a value of a type taking nothing and returning a promise. */
+  private isLoader(node: Ast.Node): boolean {
+    const k = this.kind;
+    const value = this.skipOuter(node);
+    if (this.isFunctionLiteral(value) && loadsModule(k, value)) return true;
+    return this.callSignaturesOf(this.withoutNullish(this.typeAt(value))).some((signature) => signature.parameters.length === 0 &&
+      !!this.checker.getPropertyOfType(this.withoutNullish(this.checker.getReturnTypeOfSignature(signature)), 'then'));
   }
 
   /** The functions of the project being followed into for what they return (see `returnedFunctions`), outermost first. */

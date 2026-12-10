@@ -1227,6 +1227,15 @@ const entries = {
       'by a function of the project) is this error, rather than a call of the first of them.',
     recipes: [
       {
+        id: 'write-loader-in-place',
+        when: 'A component lazy() or dynamic() makes is given schema data, and the compiler cannot read its loader',
+        title: 'Write the loader with the path written out',
+        before: "const path = '../soundness/pickedLazy';\nconst Widget = lazy(() => import(path).then((module) => ({ default: module.LazyWidget })));",
+        after: "const Widget = lazy(() => import('../soundness/pickedLazy').then((module) => ({ default: module.LazyWidget })));",
+        setup: "import { lazy } from 'react';\n{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 2 }).map((todo) => <Widget key={todo.id} todo={todo} />);\n}",
+        reads: ['Todo.done'],
+      },
+      {
         id: 'pass-function-written',
         when: 'The function passed is picked at runtime, or returned by a call',
         title: 'Pass a function written here, which calls the one picked with what it needs',
