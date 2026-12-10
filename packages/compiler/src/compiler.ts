@@ -30,6 +30,7 @@ import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfi
 import { guardNotes } from './guard-notes.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
 import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
@@ -385,6 +386,7 @@ export class Compiler implements AnalysisHost {
   private readonly api: Sync.API;
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
+  private filesInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private links = new Map<OperationIR, LinkedOperation>();
@@ -413,6 +415,7 @@ export class Compiler implements AnalysisHost {
   private providers = new Map<string, readonly string[]>();
   private contextFunctions = new Map<string, Passed>();
   private listWriters = new Map<string, Ast.Node | undefined>();
+  private mapUses = new Map<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
@@ -512,6 +515,7 @@ export class Compiler implements AnalysisHost {
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
     if (!project) throw new Error(`nogql: could not load the TypeScript project at ${config.tsconfig}.`);
     this.program = project.program;
+    this.filesInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = this.program.getSourceFile(config.output);
@@ -519,10 +523,9 @@ export class Compiler implements AnalysisHost {
       throw new Error(`nogql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
     this.generatedPath = generated.path;
-    this.facts = new TypeFacts(this.backend, this.checker, this.schema, this.generatedPath);
+    this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
-    this.selectedByQueries = undefined;
     this.listReads = undefined;
     this.binders.clear();
     this.contextFunctions.clear();
@@ -531,6 +534,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
+    this.mapUses.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
     this.writesByType.clear();
@@ -586,34 +590,53 @@ export class Compiler implements AnalysisHost {
     });
   }
 
-  /** Field names without arguments that the project's queries and fragments select, by type (see `sharedFields`). */
-  private selectedByQueries: Map<string, Set<string>> | undefined;
+  private readonly queryFields = new SharedFields();
+  private readonly sharedReads = new WeakMap<LinkedOperation, ReadonlyMap<string, readonly string[]>>();
+  private projectWideLookup = false;
+  /** A change can introduce the first caller under any name (including a re-export) that a module searched for. */
+  private readonly callerNames = new Map<string, Set<string>>();
+  private readonly watchesImporters = new Set<string>();
+  private readonly searchedMembers = new Set<string>();
 
-  /**
-   * The fields without arguments that a query, a feed, a definition or a fragment of the
-   * project selects on a type: what mutation results and subscription events select too
-   * (`mutationResults: 'shared'`). Whole-program, like linking: every module is analyzed.
-   */
+  /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
-    if (!this.selectedByQueries) {
-      const index = new Map<string, Set<string>>();
-      const record = (set: SelectionSet) => {
-        let names = index.get(set.type);
-        for (const field of set.fields.values()) {
-          if (field.args.length || field.name.startsWith('__')) continue;
-          if (!names) index.set(set.type, (names = new Set()));
-          names.add(field.name);
-        }
-      };
-      for (const file of this.sourceFiles()) {
-        const analysis = this.analyze(file);
-        if (!analysis) continue;
-        for (const fragment of analysis.fragments.values()) walkSelectionSets(fragment.set, record);
-        for (const operation of analysis.operations) if (operation.operation === 'query') walkSelectionSets(operation.set, record);
-      }
-      this.selectedByQueries = index;
+    return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+  }
+
+  /** Whether this operation's document consulted the project-wide field index. */
+  readsSharedFields(operation: LinkedOperation): boolean {
+    return this.sharedReads.has(operation);
+  }
+
+  /** Whether another module changed the fields this operation selects for the cache. */
+  sharedReadsChanged(operation: LinkedOperation): boolean {
+    const reads = this.sharedReads.get(operation);
+    if (!reads) return false;
+    for (const [type, before] of reads) {
+      const now = this.sharedFields(type);
+      if (before !== now && (before.length !== now.length || before.some((name, i) => name !== now[i]))) return true;
     }
-    return [...(this.selectedByQueries.get(type) ?? [])].sort();
+    return false;
+  }
+
+  private invalidateFieldContributions(files: readonly string[]): void {
+    if (!this.queryFields.initialized) return;
+    const region = !this.projectWideLookup && files.length ? this.callerIndex().selectionRegion(files, this.config.output, this.callerNames, this.watchesImporters) : undefined;
+    if (region) {
+      const members = [...this.searchedMembers];
+      // A member called by type can acquire its first implementation in an unrelated
+      // module. Test the old and new region for the names actually queried, misses included.
+      for (const file of region) {
+        const analysis = members.length ? this.analysisOf(file) : undefined;
+        if (analysis && members.some((name) => analysis.membersNamed(name).length)) {
+          this.queryFields.invalidate();
+          return;
+        }
+      }
+      this.queryFields.invalidate(region);
+    } else {
+      this.queryFields.invalidate();
+    }
   }
 
   /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`). */
@@ -1101,6 +1124,12 @@ export class Compiler implements AnalysisHost {
       if (existsSync(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
       else this.overlay.delete(file);
     }
+    const edited = [...(options.changed ?? []), ...Object.keys(options.overlay ?? {})];
+    const local = edited.length > 0 && !options.created?.length && !options.deleted?.length && edited.every((file) => this.isProjectSource(file));
+    const changes = local ? edited : [];
+    // Both sides of an import edit count: a caller may stop reading one module and start reading another.
+    this.invalidateFieldContributions(changes);
+    const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
     this.snapshot = previous.update({
       fileNotifications:
@@ -1111,7 +1140,19 @@ export class Compiler implements AnalysisHost {
       ensurePrograms: true,
     });
     previous.dispose();
+    if (!local) this.callers.resetResolutions();
     this.bind();
+    if (previousFiles) {
+      const next = this.programFiles();
+      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) this.queryFields.invalidate();
+      else this.invalidateFieldContributions(changes);
+    }
+    if (!this.queryFields.initialized) {
+      this.projectWideLookup = false;
+      this.searchedMembers.clear();
+      this.callerNames.clear();
+      this.watchesImporters.clear();
+    }
   }
 
   /** Re-reads the schema and regenerates the schema module. */
@@ -1136,13 +1177,16 @@ export class Compiler implements AnalysisHost {
    * the generated schema module (what a copy of the project needs to compile).
    */
   projectFiles(): string[] {
-    return this.program.getSourceFileNames().filter((file) => !file.includes('/node_modules/'));
+    return this.programFiles().filter((file) => !file.includes('/node_modules/'));
+  }
+
+  private programFiles(): readonly string[] {
+    return this.filesInSnapshot ??= this.program.getSourceFileNames();
   }
 
   /** Source files of the project that may contain selections. */
   sourceFiles(): string[] {
-    return this.program
-      .getSourceFileNames()
+    return this.programFiles()
       .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output);
   }
 
@@ -1433,6 +1477,7 @@ export class Compiler implements AnalysisHost {
    * alias of it or of its signals another module exports (`export const data = current.data`).
    */
   private liveModules(live: Ast.VariableDeclaration, name: string): string[] {
+    this.projectWideLookup = true;
     const modules = new Set(this.modulesNaming(live, name, false, (other) => same(other, live)));
     const queue = [...modules];
     const seen = new Set<Ast.Node>();
@@ -1456,6 +1501,10 @@ export class Compiler implements AnalysisHost {
 
   private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
     const index = this.callerIndex();
+    const source = origin.getSourceFile();
+    if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || source.fileName.includes('/node_modules/')) {
+      this.projectWideLookup = true;
+    }
     const names = new Set<string>();
     const visited = new Set<string>();
     const queue: string[] = [];
@@ -1468,7 +1517,15 @@ export class Compiler implements AnalysisHost {
       if (names.has(named)) return;
       names.add(named);
       // A number's spelling varies (`x[0x1]`); any other name that is not an identifier is written as a string.
-      const files = isIdentifierName(named) ? index.filesWith(named) : /^[0-9]/.test(named) ? index.allFiles() : index.filesContaining(named);
+      const identifier = isIdentifierName(named);
+      if (identifier) {
+        let origins = this.callerNames.get(named);
+        if (!origins) this.callerNames.set(named, (origins = new Set()));
+        origins.add(source.fileName);
+      } else {
+        this.projectWideLookup = true;
+      }
+      const files = identifier ? index.filesWith(named) : /^[0-9]/.test(named) ? index.allFiles() : index.filesContaining(named);
       for (const file of files) visit(file);
     };
     visit(origin.getSourceFile().fileName);
@@ -1479,6 +1536,7 @@ export class Compiler implements AnalysisHost {
       for (const entry of this.exportsOf(file)) {
         if (!denotes(entry.declaration)) continue;
         if (entry.name === 'default' || entry.name === 'export=') {
+          this.projectWideLookup = true;
           // Imported without its name (`import x from`, `import x = require()`): by the modules importing this one.
           const importers = entry.module !== undefined ? index.importersOfSpecifier(entry.module) : index.importersOf(file);
           for (const importer of importers) visit(importer);
@@ -1643,6 +1701,7 @@ export class Compiler implements AnalysisHost {
       declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
     }
     const sites: (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] = [];
+    if (declaration) this.projectWideLookup = true;
     for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
       const call = usage.call?.resolve();
       if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression)) {
@@ -1672,6 +1731,7 @@ export class Compiler implements AnalysisHost {
     const declaration = this.namingDeclaration(fn);
     if (!declaration) return undefined;
     const keys = new Set<string>();
+    this.projectWideLookup = true;
     for (const usage of this.languageService.getSignatureUsage(declaration)) {
       const call = usage.call?.resolve();
       if (call?.kind === k.CallExpression) {
@@ -1719,6 +1779,7 @@ export class Compiler implements AnalysisHost {
     this.returnedUses.set(key, null);
     const declaration = this.namingDeclaration(fn);
     let use: Ast.Node | undefined = declaration ? undefined : fn;
+    if (declaration) this.projectWideLookup = true;
     for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
       if (use) break;
       const call = usage.call?.resolve();
@@ -1749,6 +1810,7 @@ export class Compiler implements AnalysisHost {
     }
     // A module that loads it with `import()` or `require()` may change it under any name.
     if (!writer) {
+      this.watchesImporters.add(home);
       for (const file of [...this.callerIndex().importersOf(home)].sort()) {
         if (file === home) continue;
         writer = this.analysisOf(file)?.dynamicLoadOf(home);
@@ -1759,7 +1821,35 @@ export class Compiler implements AnalysisHost {
     return writer;
   }
 
+  mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
+    const home = variable.getSourceFile().fileName;
+    const key = `${home}:${variable.pos}:${variable.end}`;
+    if (this.mapUses.has(key)) return this.mapUses.get(key);
+    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
+    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      use = this.analysisOf(file)?.mapUseIn(variable);
+      if (use) break;
+    }
+    if (!use) {
+      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+        if (file === home) continue;
+        const load = this.analysisOf(file)?.dynamicLoadOf(home);
+        if (load) {
+          use = { node: load, changed: true };
+          break;
+        }
+      }
+    }
+    this.mapUses.set(key, use);
+    return use;
+  }
+
   membersNamed(name: string): readonly Member[] {
+    // A structural implementation or prototype write can be declared in an unrelated module,
+    // including the first implementation of a member for which the old search found none.
+    this.searchedMembers.add(name);
     const cached = this.memberIndex.get(name);
     if (cached) return cached;
     const members: Member[] = [];
@@ -1778,6 +1868,10 @@ export class Compiler implements AnalysisHost {
 
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
+  }
+
+  heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
+    return this.analysisOf(variable.getSourceFile().fileName)?.heldValues(variable, name, depth);
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
@@ -1940,6 +2034,12 @@ export class Compiler implements AnalysisHost {
       this.testFiles.set(file, known);
     }
     return known;
+  }
+
+  /** A test's importers can change which implementations a structural call includes in its selections. */
+  testOnlyForDispatch(file: string): boolean {
+    if (this.isTest(file)) this.projectWideLookup = true;
+    return this.testOnly(file);
   }
 
   /** The project files that reach one of these files through imports, these included. */
@@ -2322,6 +2422,7 @@ export class Compiler implements AnalysisHost {
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
     };
+    if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
     // What a guard the query cannot keep covers (NOGQL1342): from the linked document, so after it is cached.
