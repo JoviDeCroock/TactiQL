@@ -8,8 +8,10 @@ import { composeExchanges } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { afterCacheExchange, toDocument, type OperationArtifact } from '../src/index.ts';
-import { requestLog } from '../src/testing.ts';
-import { createDeferServer, gate, type Format } from './incremental.ts';
+import { mockClientOf, requestLog } from '../src/testing.ts';
+import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
+import type { SchemaTable } from '../src/mock-client.ts';
+import { createDeferServer, gate, sdl, type Format } from './incremental.ts';
 import { type View, until } from './scenarios.ts';
 
 export const todoPage: OperationArtifact = {
@@ -370,6 +372,45 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       expect(renders.sibling).toBe(2);
       expect(log.parts).toEqual(['query TodoPageQuery: first part', 'query TodoPageQuery: TodoPage_Comments at todo', 'query TodoPageQuery: complete']);
       log.stop();
+    });
+  });
+
+  describe('the fixture client (mockClient)', () => {
+    const table = schemaTable(SchemaModel.fromSDL(sdl)) as SchemaTable;
+    const fixture = (comments: () => unknown) => ({
+      query: {
+        viewer: { id: 'u1', name: 'me' },
+        todo: ({ id }: { id: string }) => ({ id, text: 'first', note: null, comments }),
+      },
+    });
+
+    it('no new syntax: a part whose fields are promises comes once they settle, after the rest', async () => {
+      reset();
+      const comments = gate<{ id: string; body: string }[]>();
+      const client = mockClientOf(table, fixture(() => comments.promise));
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+      comments.release([{ id: 'c1', body: 'hello' }]);
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)']);
+      log.stop();
+    });
+
+    it('{ defer: false } never splits: the page shows when every field settled, <Later> never pending', async () => {
+      reset();
+      const comments = gate<{ id: string; body: string }[]>();
+      view.render(page(mockClientOf(table, fixture(() => comments.promise), { defer: false })));
+      await until(() => expect(view.text()).toBe('loading page'));
+      comments.release([{ id: 'c1', body: 'hello' }]);
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(renders.pending).toBe(0);
+    });
+
+    it('a field that throws fails its part: its <Later> shows the fallback with the error, the rest stays', async () => {
+      reset();
+      view.render(page(mockClientOf(table, fixture(() => { throw new Error('no comments today'); }))));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: no comments today'));
     });
   });
 }
