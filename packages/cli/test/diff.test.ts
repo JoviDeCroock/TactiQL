@@ -107,7 +107,8 @@ describe('the snapshot in codegen and check', () => {
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
     // Places, not lines: the module and the function around the code.
     expect(text).toContain('# ListQuery · query · src/List.tsx › List · id ');
-    expect(text).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`\n    text  # per item of todos(limit: 50)\n');
+    // Read in a row and in the panel given one todo: from the row, which is why every todo has it.
+    expect(text).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n');
     // Kept from now on: the file is there.
     expect(nogql(root, 'codegen').stdout).toContain(`Up to date: ${SNAPSHOT}\n`);
     expect(nogql(root, 'check').stderr).not.toContain('Note:');

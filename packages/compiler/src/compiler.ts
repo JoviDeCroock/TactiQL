@@ -594,23 +594,34 @@ export class Compiler implements AnalysisHost {
   sharedFields(type: string): readonly string[] {
     if (!this.selectedByQueries) {
       const index = new Map<string, Set<string>>();
-      const record = (set: SelectionSet) => {
-        let names = index.get(set.type);
-        for (const field of set.fields.values()) {
-          if (field.args.length || field.name.startsWith('__')) continue;
-          if (!names) index.set(set.type, (names = new Set()));
-          names.add(field.name);
-        }
-      };
       for (const file of this.sourceFiles()) {
-        const analysis = this.analyze(file);
-        if (!analysis) continue;
-        for (const fragment of analysis.fragments.values()) walkSelectionSets(fragment.set, record);
-        for (const operation of analysis.operations) if (operation.operation === 'query') walkSelectionSets(operation.set, record);
+        for (const [on, names] of this.sharedFieldsOf(file)) {
+          const all = index.get(on) ?? new Set<string>();
+          for (const name of names) all.add(name);
+          index.set(on, all);
+        }
       }
       this.selectedByQueries = index;
     }
     return [...(this.selectedByQueries.get(type) ?? [])].sort();
+  }
+
+  /** What one module adds to `sharedFields`: the fields without arguments its queries and fragments select, by type. */
+  sharedFieldsOf(file: string): Map<string, Set<string>> {
+    const index = new Map<string, Set<string>>();
+    const analysis = this.analyze(file);
+    if (!analysis || analysis.file !== file) return index;
+    const record = (set: SelectionSet) => {
+      let names = index.get(set.type);
+      for (const field of set.fields.values()) {
+        if (field.args.length || field.name.startsWith('__')) continue;
+        if (!names) index.set(set.type, (names = new Set()));
+        names.add(field.name);
+      }
+    };
+    for (const fragment of analysis.fragments.values()) walkSelectionSets(fragment.set, record);
+    for (const operation of analysis.operations) if (operation.operation === 'query') walkSelectionSets(operation.set, record);
+    return index;
   }
 
   /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`). */

@@ -48,7 +48,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation } from './refetch-rule.ts';
-import { operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause } from './fields.ts';
+import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 
 /**
@@ -178,21 +178,63 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
 
 /** The snapshot of these operations (those only tests start are left out, as in the manifest). */
 export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
-  const root = compiler.config.root;
-  const display = (file: string) => relative(root, file) || file;
+  const operations = appOperations(linked);
+  const reads = readIndex(compiler, compiler.sourceFiles());
+  const places = placesOf(compiler);
+  return assemble(compiler, operations.map((operation) => partOf(compiler, operation, reads, places)));
+}
+
+/** The operations a snapshot lists: none only tests start, each name and document once, in order. */
+function appOperations(linked: readonly LinkedOperation[]): LinkedOperation[] {
   const unique = new Map<string, LinkedOperation>();
   for (const operation of linked) if (!operation.test && !unique.has(`${operation.name} ${operation.id}`)) unique.set(`${operation.name} ${operation.id}`, operation);
-  const operations = [...unique.values()].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
-  const reads = readIndex(compiler, compiler.sourceFiles());
-  const rows = new Map(operations.map((operation) => [operation, operationFields(compiler, operation, reads).rows]));
-  const places = new Places(compiler, display);
+  return [...unique.values()].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
+}
 
+const placesOf = (compiler: Compiler) => new Places(compiler, (file: string) => relative(compiler.config.root, file) || file);
+
+/**
+ * What an operation's section is made of that its own modules decide (its file, its
+ * dependencies, the modules of its fragments: `files`): the fields and their reads, by place
+ * and by line, where its fragments are spread from, where it starts. What other operations
+ * add (a mutation's `for other queries` and `after this mutation`) is not in it.
+ */
+interface Part {
+  operation: LinkedOperation;
+  files: ReadonlySet<string>;
+  /** The reads that land in it, by response path (its entry of the `ReadIndex`): they change only with `files`. */
+  reads: ReadIndex;
+  rows: FieldRow[];
+  sites: Map<FieldRow, Site[]>;
+  spreads: Map<string, Site & { path: string }>;
+  at: string;
+  line: string;
+}
+
+function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places): Part {
+  const own: ReadIndex = new Map([[operation.name, reads.get(operation.name) ?? new Map()]]);
+  const rows = operationFields(compiler, operation, own).rows;
+  const start = startOf(compiler, operation);
+  return {
+    operation,
+    files: new Set([operation.file, ...operation.dependencies, ...fieldModules([operation])]),
+    reads: own,
+    rows,
+    sites: new Map(rows.map((row) => [row, readSites(row, places)])),
+    spreads: spreadSites(compiler, operation, places),
+    at: places.place(operation.file, start),
+    line: places.line(operation.file, start),
+  };
+}
+
+/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's never: what other queries read is in it). */
+function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Snapshot {
   // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
   const queryReads = new Map<string, Map<string, string>>();
-  for (const operation of operations) {
-    if (operation.kind !== 'query') continue;
-    for (const row of rows.get(operation)!) {
-      const sites = readSites(row, places);
+  for (const part of parts) {
+    if (part.operation.kind !== 'query') continue;
+    for (const row of part.rows) {
+      const sites = part.sites.get(row)!;
       if (!sites.length) continue;
       const key = `${row.on}.${row.field}`;
       const map = queryReads.get(key) ?? new Map<string, string>();
@@ -200,15 +242,17 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
       queryReads.set(key, map);
     }
   }
-  const queries = operations.filter((operation) => operation.kind === 'query');
+  const queries = parts.filter((part) => part.operation.kind === 'query').map((part) => part.operation);
 
   return {
-    operations: operations.map((operation) => {
-      const spreads = spreadSites(compiler, operation, places);
-      const byId = new Map(rows.get(operation)!.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
+    operations: parts.map((part) => {
+      const { operation } = part;
+      const kept = operation.kind === 'mutation' ? undefined : sections?.get(part);
+      if (kept) return kept;
+      const byId = new Map(part.rows.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
-        spreads,
-        places,
+        spreads: part.spreads,
+        sites: (row) => part.sites.get(row) ?? [],
         shared: (on, field) => [...(queryReads.get(`${on}.${field}`) ?? [])].map(([place, line]) => ({ place, line })).sort((a, b) => compare(a.place, b.place)),
       });
       const document = parse(operation.document);
@@ -219,19 +263,140 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
             .map((row) => row.outcome === 'patched' ? `${row.query}: patched` : `${row.query}: asked again: ${[...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))].join(', ')}`)
             .sort()
         : [];
-      const start = startOf(compiler, operation);
-      return {
+      const section: SnapshotOperation = {
         name: operation.name,
         kind: operation.kind,
-        at: places.place(operation.file, start),
-        line: places.line(operation.file, start),
+        at: part.at,
+        line: part.line,
         id: operation.id.slice(0, 12),
         signature: `${operation.kind} ${operation.name}${variables}`,
         fields,
         after,
       };
+      sections?.set(part, section);
+      return section;
     }),
   };
+}
+
+/**
+ * The snapshot of a running build (dev servers, watch builds), kept up to date from the
+ * modules a change compiles again rather than by checking the whole project after each:
+ * the sections of the operations whose modules (their own, their dependencies, their
+ * fragments') changed are made again, those of the others kept, and a mutation's lines that
+ * depend on other queries made from the kept parts. The same text as `snapshotOf` of a whole
+ * check (the build session's tests compare them after each edit).
+ */
+export class SnapshotTracker {
+  private compiler: Compiler;
+  /** By operation name; none until `reset`, and after a change it cannot follow. */
+  private parts: Map<string, Part> | undefined;
+  private sections = new WeakMap<Part, SnapshotOperation>();
+  /**
+   * Under `mutationResults: 'shared'`: what each module adds to the fields a mutation's
+   * result and a subscription's event select (`Compiler.sharedFieldsOf`), as `Type.field`.
+   * When their union changes, those operations are made again, wherever they are.
+   */
+  private shared: Map<string, string[]> | undefined;
+
+  constructor(compiler: Compiler) {
+    this.compiler = compiler;
+  }
+
+  /** From a check of the whole project; undefined (and nothing kept) when it has errors. */
+  reset(result: { diagnostics: readonly Diagnostic[]; operations: readonly LinkedOperation[] }): Snapshot | undefined {
+    this.parts = undefined;
+    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
+    const operations = appOperations(result.operations);
+    const reads = readIndex(this.compiler, this.compiler.sourceFiles());
+    const places = placesOf(this.compiler);
+    this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places)]));
+    this.shared = this.sharesResults() ? new Map(this.compiler.sourceFiles().map((file) => [file, this.sharedOf(file)])) : undefined;
+    return this.snapshot();
+  }
+
+  private sharesResults(): boolean {
+    const { config } = this.compiler;
+    return config.mutationResults === 'shared' && config.keyFields.length > 0;
+  }
+
+  private sharedOf(file: string): string[] {
+    return [...this.compiler.sharedFieldsOf(file)].flatMap(([on, names]) => [...names].map((name) => `${on}.${name}`)).sort();
+  }
+
+  /** Whether the shared fields change with these files (and keeps what they add now). */
+  private sharedChanged(files: ReadonlySet<string>): boolean {
+    const shared = this.shared;
+    if (!shared) return false;
+    const union = () => {
+      const all = new Set<string>();
+      for (const fields of shared.values()) for (const field of fields) all.add(field);
+      return all;
+    };
+    const before = union();
+    for (const file of files) {
+      if (this.compiler.analyze(file)) shared.set(file, this.sharedOf(file));
+      else shared.delete(file);
+    }
+    const after = union();
+    return before.size !== after.size || [...after].some((field) => !before.has(field));
+  }
+
+  /** Whether `update` can follow a change (a whole check made the parts, and none since failed). */
+  get ready(): boolean {
+    return !!this.parts;
+  }
+
+  /**
+   * After the compiler took these files' changes (saved, created, deleted, and the modules
+   * compiled again because of them): the snapshot, from a check of only the modules the
+   * changed operations are made of. Undefined when one of them has errors: then nothing is
+   * kept, and the next snapshot is from a whole check (`reset`).
+   */
+  update(files: Iterable<string>): Snapshot | undefined {
+    const parts = this.parts;
+    if (!parts) return undefined;
+    const changed = new Set(files);
+    if (!changed.size) return this.snapshot();
+    const touched = (part: Part) => [...part.files].some((file) => changed.has(file));
+    const stale = [...parts.values()].filter(touched);
+    // The fields a mutation's result and a subscription's event select changed: each is linked
+    // again, its reads (in modules that did not change) kept.
+    const relinked = this.sharedChanged(changed) ? [...parts.values()].filter((part) => part.operation.kind !== 'query' && !touched(part)) : [];
+    // An operation whose modules did not change keeps its reads, whatever brings its module into the check.
+    const kept = new Map([...parts.values()].filter((part) => !touched(part)).map((part) => [part.operation.name, part]));
+    const scope = new Set([...changed, ...[...stale, ...relinked].map((part) => part.operation.file)].filter((file) => this.compiler.analyze(file)));
+    const result = this.compiler.check([...scope]);
+    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+      this.parts = undefined;
+      return undefined;
+    }
+    // The operations of the modules checked, as they are now: they replace those the modules had.
+    const fresh = appOperations(result.operations.filter((operation) => scope.has(operation.file)));
+    for (const [name, part] of parts) if (scope.has(part.operation.file) || changed.has(part.operation.file)) parts.delete(name);
+    // A name another module's operation has: how the two are named is the whole project's to say.
+    if (fresh.some((operation) => parts.has(operation.name))) return this.reset(this.compiler.check());
+    // Those whose modules changed (or that are new): their reads found again, in their modules only.
+    const found = fresh.filter((operation) => {
+      const part = kept.get(operation.name);
+      return !part || [operation.file, ...operation.dependencies, ...fieldModules([operation])].some((file) => !part.files.has(file));
+    });
+    const reads = found.length ? readIndex(this.compiler, fieldModules(found), { operations: found }) : new Map();
+    const places = placesOf(this.compiler);
+    for (const operation of fresh) {
+      const part = kept.get(operation.name);
+      if (found.includes(operation) || !part) parts.set(operation.name, partOf(this.compiler, operation, reads, places));
+      // Its modules and its document the same: all of it is.
+      else if (part.operation.id === operation.id) parts.set(operation.name, part);
+      else parts.set(operation.name, partOf(this.compiler, operation, part.reads, places));
+    }
+    return this.snapshot();
+  }
+
+  private snapshot(): Snapshot {
+    const parts = [...this.parts!.values()].sort((a, b) => compare(a.operation.name, b.operation.name) || compare(a.operation.id, b.operation.id));
+    return assemble(this.compiler, parts, this.sections);
+  }
 }
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -363,7 +528,7 @@ function fieldsOf(
   compiler: Compiler,
   operation: LinkedOperation,
   rowOf: (path: string, on: string, field: string) => FieldRow | undefined,
-  context: { spreads: Map<string, Site & { path: string }>; places: Places; shared: (on: string, field: string) => Site[] },
+  context: { spreads: Map<string, Site & { path: string }>; sites: (row: FieldRow) => Site[]; shared: (on: string, field: string) => Site[] },
 ): SnapshotField[] {
   const { schema } = compiler;
   const document: DocumentNode = parse(operation.document);
@@ -445,7 +610,7 @@ function fieldsOf(
       }
       // Each part by place (the file) and by line (the diff).
       const parts: { place: string; line: string }[] = [];
-      const sites = row ? readSites(row, context.places) : [];
+      const sites = row ? context.sites(row) : [];
       if (sites.length) {
         const read = listed(sites, 4);
         parts.push({ place: `read at ${read.place}`, line: `read at ${read.line}` });
@@ -454,14 +619,22 @@ function fieldsOf(
       // whether every item is read or one picked out of them (`todos.find(...)`).
       // The innermost list that has one, so a field of a nested list says where its outer item came from.
       if (lists.length && row) {
+        // Each read's: the first spread of its way in (`via`, outermost first) inside the list. Of
+        // two reads', the shallower; of two as deep, the one handing on every item (it is why every
+        // item has the field), then by place: not the order the reads were found in.
+        const picked = (site: Site) => PICKED.test(site.place.replace(/`$/, '').replace(/^[^`]*`/, ''));
+        const better = (a: Site & { path: string }, b: Site & { path: string }) =>
+          a.path.length - b.path.length || Number(picked(a)) - Number(picked(b)) || compare(a.place, b.place);
         let best: (Site & { path: string }) | undefined;
         for (const { path: list } of [...lists].reverse()) {
           for (const entry of row.because) {
             if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
+            let first: (Site & { path: string }) | undefined;
             for (const name of entry.via) {
               const spread = context.spreads.get(name);
-              if (spread && (spread.path === list || spread.path.startsWith(`${list}.`)) && (!best || spread.path.length < best.path.length)) best = spread;
+              if (spread && (spread.path === list || spread.path.startsWith(`${list}.`)) && (!first || spread.path.length < first.path.length)) first = spread;
             }
+            if (first && (!best || better(first, best) < 0)) best = first;
           }
           if (best) break;
         }

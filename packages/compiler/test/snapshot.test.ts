@@ -5,11 +5,12 @@
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  BuildSession,
   CHANGE_KINDS,
   Compiler,
   diffJson,
@@ -331,7 +332,7 @@ export function Details({ todo }: { todo: Todo | undefined }) {
       `    #@ for other queries (Todo.text): ${place}, src/List.tsx › Row, src/Page.tsx › Page`,
       // The document has Title's fragment now: another persisted id.
       expect.stringMatching(/^# ListQuery · query · src\/List\.tsx › List · id \w{12}$/),
-      `    #@ read at ${place}, src/List.tsx › Row · from src/List.tsx › List \`todos.find((todo) => todo.id === selected)\``,
+      `    #@ read at ${place}, src/List.tsx › Row · from src/List.tsx › List \`todo\``,
     ];
     expect(minus(before, after)).toEqual(lines('src/Details.tsx › Details'));
     expect(minus(after, before)).toEqual(lines('src/Details.tsx › Title'));
@@ -344,6 +345,71 @@ export function Details({ todo }: { todo: Todo | undefined }) {
     const inner = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>')));
     expect(inner).toContain('    #@ read at src/Page.tsx › Page, src/Page.tsx › Page › onShow\n    text\n');
   });
+
+  it('a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project', async () => {
+    // Its own copy of the project: a build session as the dev plugins run it, every module handed out.
+    const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
+    cpSync(root, dev, { recursive: true });
+    for (const [name, text] of Object.entries(APP)) writeFileSync(join(dev, 'src', name), text);
+    for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
+    rmSync(join(dev, 'nogql.operations.graphql'), { force: true });
+    const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
+    await session.start(dev, { serve: true, production: false });
+    try {
+      const file = join(dev, 'nogql.operations.graphql');
+      const whole = () => renderSnapshot(snapshotOf(session.compiler!, session.compiler!.check().operations));
+      const handOut = (files: readonly string[]) => {
+        for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
+      };
+      handOut(session.compiler!.sourceFiles());
+      expect(session.writeSnapshot()).toBe(true);
+      expect(readFileSync(file, 'utf8')).toBe(whole());
+      let files: Record<string, string> = { ...APP };
+      /** Saves these files (null: deleted) as a dev server is told, compiles what it says changed, and writes the snapshot. */
+      const save = (edit: Record<string, string | null>) => {
+        const reported: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
+        for (const [name, text] of Object.entries(edit)) {
+          const path = join(dev, 'src', name);
+          if (text === null) {
+            rmSync(path);
+            reported.push({ file: path, event: 'delete' });
+            const { [name]: _, ...rest } = files;
+            files = rest;
+          } else {
+            reported.push({ file: path, event: name in files ? 'update' : 'create' });
+            writeFileSync(path, text);
+            files = { ...files, [name]: text };
+          }
+        }
+        handOut([...reported.map((each) => each.file), ...session.changed(reported)]);
+        session.writeSnapshot();
+        return readFileSync(file, 'utf8');
+      };
+      const back = (edit: Record<string, string | null>) => Object.fromEntries(Object.keys(edit).map((name) => [name, APP[name] ?? null]));
+      const moved = {
+        'Details.tsx': "import type { Todo } from './graphql';\n\nfunction Title({ todo }: { todo: Todo }) {\n  return <b>{todo.text}</b>;\n}\n\nexport function Details({ todo }: { todo: Todo | undefined }) {\n  if (!todo) return null;\n  return <p><Title todo={todo} /></p>;\n}\n",
+      };
+      const inner = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>');
+      const renamed = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onReveal() { alert(todo?.text); }}>{todo?.text}</h1>');
+      const spread = replace('List.tsx', 'todo.id === selected', 'selected === todo.id');
+      const shifted = { 'List.tsx': `\n\n${APP['List.tsx']}` };
+      // A module whose component has another's name: its operations are named after the module.
+      const twice = { 'Sidebar2.tsx': APP['Sidebar.tsx']! };
+      for (const edit of [...[...CASES, ...REVERSED].map((each) => each.edit), moved, inner, renamed, spread, shifted, twice]) {
+        expect(save(edit)).toBe(whole());
+        expect(save(back(edit))).toBe(whole());
+      }
+      // A module with an error: nothing written, and the next write checks the whole project.
+      const before = readFileSync(file, 'utf8');
+      const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
+      expect(save(broken)).toBe(before);
+      expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
+      expect(save(back(broken))).toBe(whole());
+    } finally {
+      session.close();
+      rmSync(dev, { recursive: true, force: true });
+    }
+  }, 300_000);
 
   it('is the same whatever order the operations come in, and after a rebuild', async () => {
     const result = compiler.check();

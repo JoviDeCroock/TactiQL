@@ -23,7 +23,7 @@ query ListQuery {
   todos(limit: 50) {  # list
     #@ read at src/List.tsx › List
     id  # per item of todos(limit: 50) · key
-    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
+    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`
     text  # per item of todos(limit: 50)
   }
 }

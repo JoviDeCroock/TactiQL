@@ -6,7 +6,7 @@ import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
-import { snapshotFile, snapshotState, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
+import { readSnapshot, renderSnapshot, snapshotFile, SnapshotTracker, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -99,6 +99,10 @@ export class BuildSession {
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
+  private snapshotTracker: SnapshotTracker | undefined;
+  /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
+  private snapshotChanges = new Set<string>();
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -119,6 +123,8 @@ export class BuildSession {
     this.operations.clear();
     this.seen.clear();
     this.prepared.clear();
+    this.snapshotTracker = undefined;
+    this.snapshotChanges.clear();
     for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
   }
 
@@ -240,7 +246,11 @@ export class BuildSession {
     }
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
-    return this.affected(changes.map((change) => change.file));
+    const affected = this.affected(changes.map((change) => change.file));
+    // The snapshot follows the modules: another schema or tsconfig is a new one.
+    if (schema || changes.some((change) => change.file === this.config.tsconfig)) this.snapshotTracker = undefined;
+    for (const file of [...changes.map((change) => change.file), ...affected]) this.snapshotChanges.add(file);
+    return affected;
   }
 
   /**
@@ -336,18 +346,27 @@ export class BuildSession {
   /**
    * Writes the operations snapshot when the project keeps one and it is not current (dev
    * servers and watch builds; a file the same as before is not written, so a watcher sees
-   * nothing). Compiles the whole project; nothing is written while it has errors. Returns
-   * whether it wrote.
+   * nothing); nothing is written while the modules it is made of have errors. The first
+   * time, and after the schema, the tsconfig or a module with errors, it checks the whole
+   * project; after that, only the operations whose modules changed since (see
+   * `SnapshotTracker`). Returns whether it wrote.
    */
   writeSnapshot(): boolean {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     const compiler = this.compiler;
-    if (!compiler || !snapshotFile(this.config)) return false;
-    const result = compiler.check();
-    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return false;
-    const state = snapshotState(compiler, result.operations);
-    return !!state && writeSnapshotFile(state);
+    const file = snapshotFile(this.config);
+    if (!compiler || !file) return false;
+    let snapshot;
+    if (this.snapshotTracker?.ready) {
+      snapshot = this.snapshotTracker.update(this.snapshotChanges);
+    } else {
+      this.snapshotTracker = new SnapshotTracker(compiler);
+      snapshot = this.snapshotTracker.reset(compiler.check());
+    }
+    this.snapshotChanges.clear();
+    if (!snapshot) return false;
+    return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
   }
 
   /** `writeSnapshot` after changes settle: one write for a burst of saves. */
