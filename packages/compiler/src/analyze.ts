@@ -24,7 +24,7 @@ import { loadedBy, loaderArgument, loadsModule, type Loaded } from './loader.ts'
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -4256,9 +4256,20 @@ export class ModuleAnalysis {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
-      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both.
-      if (read.optimistic && read.patch && !this.schema.compositeFieldType(field)) {
-        this.report('error', codes.optimisticPatch, read.patch,
+      // `optimistic: undefined`, `patch: undefined`: given as nothing, which is not given.
+      for (const option of ['optimistic', 'patch'] as const) {
+        const value = read[option];
+        if (value && !alternatives(host, value).nodes.length) delete read[option];
+      }
+      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both. Both
+      // given is both written as objects for sure: one that may be nothing (`c ? { ... } : undefined`) is not.
+      const given = (value: Ast.Node | undefined) => {
+        if (!value) return false;
+        const { nodes, empty } = alternatives(host, value);
+        return !empty && nodes.every((node) => this.skipOuter(node).kind !== this.kind.Identifier);
+      };
+      if (given(read.optimistic) && given(read.patch) && !this.schema.compositeFieldType(field)) {
+        this.report('error', codes.optimisticPatch, read.patch!,
           `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
           'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
           "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });

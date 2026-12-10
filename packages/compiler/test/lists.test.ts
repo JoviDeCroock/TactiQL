@@ -422,6 +422,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
+    const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
+    // Both from variables: each is a variable the compiler cannot see, not both given.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['20 NOGQL1125 literal', '20 NOGQL1125 literal']);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.slice(diagnostic.message.lastIndexOf('not "')))).toEqual([
+      'not "first", so the compiler sees which type each is and which fields it writes.',
+      'not "second", so the compiler sees which type each is and which fields it writes.',
+    ]);
+    const mutations = operations.filter((operation) => operation.kind === 'mutation');
+    expect(mutations.map((operation) => operation.patch)).toEqual([{ Query: ['openCount'] }, { Query: ['openCount'] }, undefined, undefined]);
+  });
+
   it('reads a patch written after a spread of the options, and refuses a spread that may replace it (QA #24)', () => {
     const { operations, diagnostics } = transform('patches/PatchSpread.tsx', values);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['23:90 NOGQL1070', '25:102 NOGQL1070']);
