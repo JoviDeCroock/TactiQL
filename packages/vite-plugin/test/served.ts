@@ -842,6 +842,39 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // A prototype set in a module the caller never imports (`membersNamed('__proto__')`), to an object a third
+    // module declares: a new file that sets it, and a change of the object where it is declared.
+    name: 'a new module sets the prototype of the object a view calls, to an object a third module declares, which changes',
+    steps: [
+      ['a class, an instance of it, a view calling its method, an object with another render elsewhere', (root) => {
+        write(root, 'src/protoset/base.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  readonly kind = 'base';\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport const shared = new Base();\n");
+        write(root, 'src/protoset/noted.ts', "import type { Todo } from '../graphql';\n\nexport const noted = {\n  render(todo: Todo): unknown {\n    return todo.note;\n  },\n};\n");
+        write(root, 'src/protoset/view.ts', "import { startQuery } from '../graphql';\nimport { shared } from './base';\n\nexport function view() {\n  return shared.render(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './protoset/view';");
+      }],
+      ['a new module sets the prototype of the instance to the object', (root) => write(root, 'src/protoset/patch.ts', "import { shared } from './base';\nimport { noted } from './noted';\n\nObject.setPrototypeOf(shared, noted);\n")],
+      ['the object reads the priority instead', (root) => replace(root, 'src/protoset/noted.ts', 'todo.note', 'todo.priority')],
+      ['the module sets it with Reflect', (root) => replace(root, 'src/protoset/patch.ts', 'Object.setPrototypeOf', 'Reflect.setPrototypeOf')],
+      ['and keeps the instance only', (root) => write(root, 'src/protoset/patch.ts', "import { shared } from './base';\n\nexport const kept = shared;\n")],
+      ['the module sets the prototype again', (root) => write(root, 'src/protoset/patch.ts', "import { shared } from './base';\nimport { noted } from './noted';\n\nObject.setPrototypeOf(shared, noted);\n")],
+      ['and keeps the instance only again', (root) => write(root, 'src/protoset/patch.ts', "import { shared } from './base';\n\nexport const kept = shared;\n")],
+    ],
+  },
+  {
+    // An exported const Map, followed while nothing changes it (see `Compiler.mapUse`): any module that can name it.
+    name: 'a module the caller does not import starts setting an entry of an exported Map it calls through',
+    steps: [
+      ['a Map of renderers, a row calling one, a module reading its size', (root) => {
+        write(root, 'src/maps/table.ts', "import type { Todo } from '../graphql';\n\nconst text = (todo: Todo) => todo.text;\nexport const renderers = new Map<string, (todo: Todo) => unknown>([['row', text]]);\n");
+        write(root, 'src/maps/row.ts', "import { startQuery } from '../graphql';\nimport { renderers } from './table';\n\nexport function row() {\n  return renderers.get('row')!(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        write(root, 'src/maps/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './maps/row';");
+      }],
+      ['the module sets the entry to a renderer reading the note', (root) => write(root, 'src/maps/register.ts', "import type { Todo } from '../graphql';\nimport { renderers } from './table';\n\nrenderers.set('row', (todo: Todo) => todo.note);\n")],
+      ['and reads its size again', (root) => write(root, 'src/maps/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n")],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => {
