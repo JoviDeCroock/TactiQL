@@ -4,7 +4,7 @@ import type { Client } from '@urql/core';
 import { Context, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
 import { noClient } from './index.ts';
-import { laterStatus, retryParts, type LaterPart } from './parts.ts';
+import { laterStatus, onPartsChange, retryParts, type LaterPart } from './parts.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
@@ -142,10 +142,21 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
 /**
  * What a `<Later>` renders inside its `Suspense`: its children once the parts they read are
  * in, `pending` while they are on their way, and it throws to the `<Later>` when the response
- * ended without them (see parts.ts).
+ * ended without them (see parts.ts). While pending it listens to the responses in parts: what
+ * ends one may change nothing its parent reads (see `onPartsChange`).
  */
 function PartsGate({ parts, pending, children }: { parts: readonly LaterPart[] | undefined; pending: ReactNode; children?: ReactNode }) {
   const status = laterStatus(parts);
+  const [, changed] = useState(0);
+  useEffect(() => {
+    if (status.status !== 'pending') return;
+    const check = () => {
+      if (laterStatus(parts).status !== 'pending') changed((count) => count + 1);
+    };
+    const stop = onPartsChange(check);
+    check();
+    return stop;
+  }, [parts, status.status]);
   if (status.status === 'failed') throw status.error;
   return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
 }

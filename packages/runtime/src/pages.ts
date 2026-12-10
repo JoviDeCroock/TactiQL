@@ -8,7 +8,8 @@
  * page ahead of it.
  */
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
+import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, readCache, requestPolicyOf } from './client.ts';
+import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
@@ -39,8 +40,11 @@ export interface PagesHost {
   useEffect(effect: () => () => void, deps: readonly unknown[]): void;
   /** An effect that runs when React or Preact commits the render, before it paints (see `UrqlHooks.useLayoutEffect`). */
   useLayoutEffect(effect: () => () => void, deps: readonly unknown[]): void;
-  /** The result for a request, suspending (throwing a promise) until there is one. */
-  awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>): OperationResult;
+  /**
+   * The result for a request, suspending (throwing a promise) until there is one. With the
+   * artifact of an operation with parts (in the browser), its first payload is one.
+   */
+  awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, parts?: OperationArtifact): OperationResult;
   /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
   release(client: Client, key: number): void;
   /** Every piece of data handed out passes here. */
@@ -218,6 +222,12 @@ interface Feed {
   lost?: CombinedError | undefined;
   /** Its route led a later page to no entity, or to another one: `feed.error` says so until a refetch. */
   strayed?: boolean;
+  /**
+   * Its operation has parts (`<Later>` in its rows, see parts.ts), in the browser: a page's first
+   * load shows its first payload and each part as it comes; a page asked again shows what its
+   * response brings once complete.
+   */
+  parts: boolean;
 }
 
 /** A feed whose first page is part of its parent's data; later pages are read through the pages operation. */
@@ -599,6 +609,8 @@ export function createPages(host: PagesHost) {
       const nested = feed.nested!;
       return guardAs(entityOf(feed, nested, page, data), entityOf(feed, nested, page, page.good && (nested.shown.get(page.good) ?? page.good.data)));
     }
+    // The objects the parts arrive on, for `<Later>` in the rows: retrying asks the page again.
+    if (feed.parts) place(feed.client, page.key, feed.artifact, data, () => request(feed, page, 'network-only', RETRY), feed.partial, page.good);
     const handed = host.handOut(data, feed.artifact, page.checked);
     return feed.nested ? entityOf(feed, feed.nested, page, handed) : handed;
   };
@@ -900,6 +912,8 @@ export function createPages(host: PagesHost) {
    * reasons.ts), or for what the caller is doing (a mount, a `refetch(feed)`).
    */
   type Why = Omit<RequestTag, 'id'>;
+  /** A `<Later>` in a page's rows retrying: the page is asked again (`refetch: retry`). */
+  const RETRY: Why = { reason: 'refetch', cause: { name: 'retry' } };
   const asking = <T,>(feed: Feed, why: Why | undefined, start: () => T): T =>
     because({ ...(why ?? currentReason() ?? { reason: 'mount', cause: { name: feed.artifact.name } }), page: true }, start);
 
@@ -937,7 +951,11 @@ export function createPages(host: PagesHost) {
       if (isPageOne(feed, page)) host.release(feed.client, page.key);
       return;
     }
-    asking(feed, why, () => subscribe(feed, page, feed.failedKeys.delete(page.key) ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
+    // What the cache has of a page in parts lacks a part, with no response of it ended: the network
+    // is asked (`stale`, `parts`), as `startQuery` does (Graphcache's own ask of it is dropped).
+    const missing = !page.good && feed.parts && partsMissing(feed.client, page.key, feed.artifact, readCache(feed.client, feed.query, page.variables, feed.context));
+    if (missing) why ??= { reason: 'stale', cause: { name: 'parts' } };
+    asking(feed, why, () => subscribe(feed, page, feed.failedKeys.delete(page.key) || missing ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
   };
 
   const subscribe = (feed: Feed, page: Page, context: Partial<OperationContext>) => {
@@ -1022,6 +1040,12 @@ export function createPages(host: PagesHost) {
       page.running ??= clock;
       return;
     }
+    // A page asked again whose response comes in parts shows it once complete: only a page's
+    // first load shows its first payload and each part as it comes.
+    if (result.hasNext && page.good && !page.good.hasNext && !page.given) {
+      page.running ??= clock;
+      return;
+    }
     // Whether it answers a request sent for the page, rather than handing out what the page has
     // again. Read from the cache, it answers only the opening read of a page without data: a
     // page that has some was sent for no earlier than what the cache holds (Graphcache hands
@@ -1038,13 +1062,15 @@ export function createPages(host: PagesHost) {
     if (answers) page.running = undefined;
     clock++;
     if (isPageOne(feed, page)) host.release(feed.client, page.key);
+    // The errors a page's parts brought are its rows' `<Later>`'s to show (see parts.ts), not the page's.
+    const error = feed.parts ? pageError(result.error) : result.error;
     // Through a derived route: the path may lead to no entity now, or to another one.
-    const astray = result.data != null && (!result.error || feed.partial) ? strayed(feed, page, result.data) : undefined;
+    const astray = result.data != null && (!error || feed.partial) ? strayed(feed, page, result.data) : undefined;
     if (astray) {
       // The pages stay; the error says why until a refetch of the feed or of the parent.
       feed.strayed = true;
       fail(feed, page, astray, result);
-    } else if (result.error && feed.partial && result.data != null) {
+    } else if (error && feed.partial && result.data != null) {
       // `partial`: data that came with errors is what the page shows.
       if (page.good?.data !== result.data) {
         page.good = result;
@@ -1052,10 +1078,10 @@ export function createPages(host: PagesHost) {
         page.sent = stamp(result.data, sent);
       }
       page.failed = undefined;
-    } else if (result.error && (answers || !page.good || result.data !== page.good.data)) {
+    } else if (error && (answers || !page.good || result.data !== page.good.data)) {
       // A result with an error never replaces what a page has, and never adds a page,
       // whatever data comes with it: an exchange may hand the page's own data back.
-      fail(feed, page, result.error, result);
+      fail(feed, page, error, result);
     } else if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
@@ -1427,8 +1453,11 @@ export function createPages(host: PagesHost) {
       again: false,
       thrown: undefined,
       overlapped: false,
+      parts: !!artifact.parts?.length && typeof window !== 'undefined',
       nested: artifact.feed && source ? { ...artifact.feed, source: source.value, results: new WeakMap(), shown: new WeakMap(), wrapped: new WeakMap() } : undefined,
     };
+    // Followed before its first request is sent, so that request's first payload is seen.
+    if (feed.parts) followParts(client);
     const first = pageFor(feed, undefined);
     feed.pages.push(first);
     if (feed.nested) {
@@ -1862,7 +1891,7 @@ export function createPages(host: PagesHost) {
         const why: Why | undefined = earlier
           ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])) } }
           : undefined;
-        result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context));
+        result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context, feed.parts ? artifact : undefined));
       } catch (thrown) {
         // `keepPrevious`: the list of the previous arguments stays while the first page of
         // these loads, when it has the same shape. The site renders again once it is in.
@@ -1882,7 +1911,8 @@ export function createPages(host: PagesHost) {
         }
         throw thrown;
       }
-      if (result.error && (result.data == null || !partial)) throw queryError(artifact, query, result.error);
+      const error = feed.parts ? pageError(result.error) : result.error;
+      if (error && (result.data == null || !partial)) throw queryError(artifact, query, error);
       if (result.data == null) throw new Error(`nogql: ${artifact.name} returned no data.`);
       first.good = result;
       // Sent when the feed started: a `refetch(feed)` started since does not take it for its answer.

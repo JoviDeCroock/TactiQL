@@ -491,10 +491,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     result(result) {
       const tag = tagOf(result.operation);
       // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
-      // network again, as an entry of its own (reason `stale`). So does the cache's answer to an
-      // ask of a key whose request is on its way (a refetch): that request brings the news.
-      // Other stale answers repeat one.
-      const cached = result.stale && (result.operation.context.requestPolicy === 'cache-and-network' || result.operation.context.meta?.cacheOutcome === 'hit');
+      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one: a
+      // stale hit of Graphcache (a re-ask after a mutation) goes on to the network under its own entry.
+      const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
       const outcome = cached ? 'cache' : outcomeOf(result);
       const entry = byId.get(tag.id);
