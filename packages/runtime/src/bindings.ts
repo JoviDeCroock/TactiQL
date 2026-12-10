@@ -51,8 +51,9 @@ import {
   networkAnswer,
 } from './client.ts';
 import { isRestored } from './hydration.ts';
+import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, place } from './parts.ts';
+import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -568,7 +569,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     key: number,
     context: Partial<OperationContext>,
     again = false,
-    parts = false,
+    /** The operation's artifact when it has parts (see parts.ts), in the browser. */
+    parts?: OperationArtifact,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, context);
@@ -588,10 +590,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const started: Awaited = { result: undefined, promise: undefined! };
       const patches = optimism.patches(client);
       const policy = requestPolicyOf(client, createRequest(query, variables), context.requestPolicy);
-      // An operation with parts is answered by its first payload (see parts.ts). The first
-      // payloads a cache kept of a response torn down midway are not one, and nothing more comes
-      // to them: with no request of it on its way, the network is asked (`stale`, `parts`).
-      const kept = parts && policy !== 'network-only' && readCache(client, query, variables, context)?.hasNext && !readingNow(client, key);
+      // An operation with parts is answered by its first payload (see parts.ts). What a cache
+      // hands out lacking a part (the first payloads urql's document cache kept of a response torn
+      // down midway; Graphcache's read of what it has) is not one, and nothing more comes to it:
+      // with no request of it on its way, the network is asked (`stale`, `parts`).
+      const kept = parts && policy !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, parts, readCache(client, query, variables, context));
       const later = (result: OperationResult) => partCame(client, key, result);
       const asked = kept
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
@@ -849,49 +852,56 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     },
   });
 
-  /** Refetches running, by client and request key. */
-  const running = new WeakMap<Client, Map<number, Promise<void>>>();
+  /** Refetches running, by client and request key: with the client's tick at the call (see ledger.ts). */
+  const running = new WeakMap<Client, Map<number, { readonly promise: Promise<void>; readonly at: number }>>();
 
   /**
    * Runs a request again; resolves once the fresh (not stale) result from the network is
-   * in. A refetch of a request that is being refetched already shares that one, and a
-   * `network-only` one shares any request of the key on its way (a poll, the cache asking
-   * again, another reader's fetch): it takes that answer and sends nothing, whatever urql
-   * would do (it sends one more for a key whose last result it handed out again as stale).
-   * urql hands every result for the key to everyone waiting for it, so a cache read that
-   * another render starts meanwhile reaches this one too: it is not the answer.
+   * in, to a request sent after this client's last write (a mutation sent or settled) as
+   * of the call. A refetch of a request that is being refetched already shares that one, and
+   * a `network-only` one shares any request of the key on its way (a poll, the cache asking
+   * again, another reader's fetch), as long as it was called or sent after that write: it
+   * takes that answer and sends nothing, whatever urql would do (it sends one more for a key
+   * whose last result it handed out again as stale). Otherwise it sends its own (see
+   * ledger.ts: urql forwards it although it has the key on its way), and the earlier
+   * answer, when it comes after, is dropped. urql hands every result for the key to
+   * everyone waiting for it, so a cache read that another render starts meanwhile reaches
+   * this one too: it is not the answer.
    */
   const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<void> => {
     let byKey = running.get(request.client);
     if (!byKey) running.set(request.client, (byKey = new Map()));
+    const since = lastWrite(request.client);
     const known = byKey.get(request.key);
-    if (known) return known;
+    if (known && known.at >= since) return known.promise;
     const onItsWay = requestPolicy === 'network-only' && !now ? answerOnItsWay(request.client, request.key) : undefined;
     // Sent now when nothing is on its way, with the caller's reason; after, when urql let go
     // of the request on its way before its answer.
     const why = currentReason();
     const answer = onItsWay
-      ? onItsWay.then((shared) => (shared ? carried(request.client, shared) : why ? because(why, () => ask(request, requestPolicy)) : ask(request, requestPolicy)))
-      : ask(request, requestPolicy);
-    const promise = answer
+      ? onItsWay.then((shared) => (shared ? carried(request.client, shared) : why ? because(why, () => ask(request, requestPolicy, since)) : ask(request, requestPolicy, since)))
+      : ask(request, requestPolicy, since);
+    const promise: Promise<void> = answer
       .then((result) => {
         // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
         optimism.answered(request.client, request.key, result);
         if (result.error) throw queryError(request.artifact, request.query, result.error);
       })
-      .finally(() => byKey.delete(request.key));
-    byKey.set(request.key, promise);
+      .finally(() => {
+        if (byKey.get(request.key)?.promise === promise) byKey.delete(request.key);
+      });
+    byKey.set(request.key, { promise, at: tickNow(request.client) });
     return promise;
   };
-  /** Sends the request; resolves with the fresh result from the network (see `execute`). */
-  const ask = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<OperationResult> =>
+  /** Sends the request; resolves with the fresh result from the network to a request sent after `since` (see `execute`). */
+  const ask = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, since: number): Promise<OperationResult> =>
     new Promise<OperationResult>((resolve) => {
       let done = false;
       const subscription = request.client
         .query(request.query, request.variables, { ...request.context, requestPolicy })
         .subscribe((answer) => {
           const result = carried(request.client, answer);
-          if (done || result.stale || result.hasNext || !fromNetwork(result)) return;
+          if (done || result.stale || result.hasNext || !fromNetwork(result) || !answeredSince(request.client, result, since)) return;
           done = true;
           resolve(result);
           // Subscribing can deliver a result synchronously, before `subscription` is set.
@@ -1289,7 +1299,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts));
+          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined));
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);
