@@ -983,6 +983,9 @@ function env(distDir: string): NodeJS.ProcessEnv {
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
 function build(bundler: Bundler, distDir: string): Promise<string> {
   const started = Date.now();
+  // Next keeps `unstable_cache` and fetch entries in the build directory across builds: an
+  // entry an earlier run stored would answer this one (a year's revalidate by default).
+  rmSync(join(root, distDir, 'cache', 'fetch-cache'), { recursive: true, force: true });
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir) });
     let output = '';
