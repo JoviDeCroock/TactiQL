@@ -1,0 +1,225 @@
+/**
+ * `patch` on a mutation call, past the mutation: what a query that mounts later from the cache
+ * does (the staleness rule, per field: a patch that writes `Ticket.commentCount` makes older
+ * the cached data that shows a ticket's `commentCount`, and one of `Query.openCount` the data
+ * that reads `openCount`), two patches of one field, and `api.mutation` with nothing mounted.
+ * React and Preact, urql's document cache and Graphcache.
+ */
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { frameworks, mount, sleep } from './framework-views.ts';
+import { addComment, commentCountQuery, helpdeskServer, openCountQuery, patched, setStatus, ticketQuery } from './helpdesk.ts';
+import { gate } from './optimistic.ts';
+import { until } from './scenarios.ts';
+import { lineOf, requestLog } from '../src/testing.ts';
+import { connect } from '../src/client.ts';
+
+const clear: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of clear.splice(0)) cleanup();
+  vi.restoreAllMocks();
+});
+let run = 94000;
+
+describe.each(frameworks)('patch, later mounts: %s', (framework) => {
+  describe.each([['document cache', undefined], ['Graphcache', () => graphcache()]] as const)('%s', (_name, cache) => {
+    function setup() {
+      const view = mount(framework);
+      clear.push(view.unmount);
+      const server = helpdeskServer();
+      const client = server.client(cache?.());
+      const seen: { mutate?: any } = {};
+      const mine = ++run;
+      const { h } = view;
+      function CommentCount() {
+        const ticket = view.bindings.startQuery(commentCountQuery, { id: 't1', run: mine }).ticket as { commentCount: number };
+        return h('p', null, `count: ${ticket.commentCount};`);
+      }
+      function OpenCount({ at = mine }: { at?: number }) {
+        return h('p', null, `open: ${view.bindings.startQuery(openCountQuery, { run: at }, { keepPrevious: true }).openCount};`);
+      }
+      function Ticket() {
+        const ticket = view.bindings.startQuery(ticketQuery, { id: 't1', run: mine }).ticket as { status: string };
+        return h('p', null, `status: ${ticket.status};`);
+      }
+      function Mutator() {
+        seen.mutate = view.bindings.startMutation();
+        return null;
+      }
+      const show = (...children: any[]) => view.render(client, ...children, h(Mutator, { key: 'm' }));
+      const holding = (operation: string, nth = 1) => {
+        const held = gate();
+        const before = server.hold;
+        let count = 0;
+        server.hold = (request) => (request.operation === operation && ++count === nth ? held.promise : before(request));
+        return held;
+      };
+      const log = requestLog(client);
+      const lines = () => log.map(lineOf);
+      return { view, h, server, client, seen, show, holding, log, lines, CommentCount, OpenCount, Ticket, mine };
+    }
+
+    it('a query not mounted when a patch writes a root value it has cached asks once when it mounts', async () => {
+      const { view, h, server, seen, show, lines, OpenCount, Ticket } = setup();
+      // Route A shows the count; route B shows the ticket, and closes it with the count patched.
+      show(h(OpenCount, { key: 'o' }));
+      await until(() => expect(view.text()).toBe('open: 2;'));
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: OPEN;'));
+      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 } });
+      await until(() => expect(view.text()).toBe('status: CLOSED;'));
+      await sleep(40);
+      // Back to route A.
+      show(h(OpenCount, { key: 'o' }));
+      await until(() => expect(view.text()).toBe('open: 1;'));
+      await sleep(80);
+      expect(server.requests.filter((request) => request.operation === 'OpenCountQuery')).toHaveLength(2);
+      expect(lines()).toContain('query OpenCountQuery (stale: patch)');
+    });
+
+    it("the same for an object's field (Ticket.commentCount)", async () => {
+      const { view, h, server, seen, show, lines, CommentCount, Ticket } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: OPEN;'));
+      await seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      await sleep(40);
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 2;'));
+      await sleep(80);
+      expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2);
+      expect(lines()).toContain('query CommentCountQuery (stale: patch)');
+    });
+
+    it('a query of the patched type that does not read the written field mounts from the cache and asks nothing', async () => {
+      const { view, h, server, seen, show, CommentCount, Ticket } = setup();
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: OPEN;'));
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      await seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      await until(() => expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2));
+      // The ticket's status: nothing the patch wrote. Its cached answer is as new as before.
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: OPEN;'));
+      await sleep(120);
+      expect(server.requests.filter((request) => request.operation === 'TicketQuery')).toHaveLength(1);
+    });
+
+    it('a keepPrevious query loading new variables while a root patch confirms (refetch: false) never shows the value from before it', async () => {
+      const { view, h, server, seen, show, holding, OpenCount, mine } = setup();
+      const texts: string[] = [];
+      const record = () => texts.push(view.text());
+      show(h(OpenCount, { key: 'o', at: mine }));
+      await until(() => expect(view.text()).toBe('open: 2;'));
+      // The next variables' answer is computed now (open: 2) and held.
+      const held = holding('OpenCountQuery', 2);
+      show(h(OpenCount, { key: 'o', at: mine + 1000 }));
+      await until(() => expect(server.requests.filter((request) => request.operation === 'OpenCountQuery')).toHaveLength(2));
+      // `refetch: false`: nothing asks the new variables again; the patch holds them until newer data.
+      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 }, refetch: false });
+      await until(() => expect(view.text()).toBe('open: 1;'));
+      // What the screen shows from here on, sampled.
+      const sampling = setInterval(record, 1);
+      try {
+        held.release();
+        await sleep(150);
+        record();
+      } finally {
+        clearInterval(sampling);
+      }
+      expect(view.text()).toBe('open: 1;');
+      // (React with Graphcache sometimes shows the boundary's fallback beside it while the
+      // answer from before is asked again: the first load's renewal suspends; not this test's.)
+      expect(texts.filter((text) => text.includes('open: 2'))).toEqual([]);
+    });
+
+    it("two mutations patch the same field; the first fails while the second runs: the second's value shows, then the server's", async () => {
+      const { view, h, server, seen, show, holding, CommentCount } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      const heldA = holding('AddComment', 1);
+      const heldB = holding('AddComment', 2);
+      server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'A';
+      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      await until(() => expect(view.text()).toBe('count: 3;'));
+      heldA.release();
+      await expect(a).rejects.toThrow();
+      await sleep(40);
+      expect(view.text()).toBe('count: 3;');
+      heldB.release();
+      await b;
+      await sleep(120);
+      // The server: A failed, B added one: 2 comments.
+      expect(view.text()).toBe('count: 2;');
+    });
+
+    it("two mutations patch the same field; the second fails while the first runs: the first's value shows again", async () => {
+      const { view, h, server, seen, show, holding, CommentCount } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      const heldA = holding('AddComment', 1);
+      const heldB = holding('AddComment', 2);
+      server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
+      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      await until(() => expect(view.text()).toBe('count: 3;'));
+      heldB.release();
+      await expect(b).rejects.toThrow();
+      await sleep(40);
+      expect(view.text()).toBe('count: 2;');
+      heldA.release();
+      await a;
+      await sleep(120);
+      expect(view.text()).toBe('count: 2;');
+    });
+
+    it("the first succeeds and its re-ask answers while the second still runs: the second's value keeps showing; when it fails, the server's shows", async () => {
+      const { view, h, server, seen, show, holding, CommentCount } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      const heldB = holding('AddComment', 2);
+      server.fail = (request) => request.operation === 'AddComment' && request.variables.text === 'B';
+      const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+      const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
+      await a;
+      await until(() => expect(server.after('CommentCountQuery')).toHaveLength(1));
+      await sleep(60);
+      const whileBRuns = view.text();
+      heldB.release();
+      await expect(b).rejects.toThrow();
+      await sleep(120);
+      expect(whileBRuns).toBe('count: 3;');
+      expect(view.text()).toBe('count: 2;');
+    });
+
+    it('a patch of an object nothing shows: the mutation resolves, development warns, nothing is asked', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { view, h, server, seen, show, CommentCount } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      const before = server.requests.length;
+      await seen.mutate(patched(addComment), 'addComment', { ticket: 't2', text: 'x' }, { patch: { __typename: 'Ticket', id: 'nope', commentCount: 9 } });
+      await sleep(80);
+      expect(view.text()).toBe('count: 1;');
+      expect(server.requests.slice(before).map((each) => each.operation)).toEqual(['AddComment']);
+      expect(warn.mock.calls.some((call) => /matched nothing/.test(String(call[0])))).toBe(true);
+    });
+  });
+});
+
+describe.each([['document cache', undefined], ['Graphcache', () => graphcache()]] as const)('patch, api.mutation with nothing mounted (a server, a script): %s', (_name, cache) => {
+  it('a cache-first fetch after a patched mutation is not answered with the value from before it', async () => {
+    const server = helpdeskServer();
+    const client = server.client(cache?.());
+    const api = connect(client);
+    const mine = ++run;
+    const count = { arity: 1, artifact: commentCountQuery, variables: (given: unknown) => [given as Record<string, unknown>, given] as [Record<string, unknown>, unknown], read: (data: unknown) => (data as { ticket: { commentCount: number } }).ticket.commentCount };
+    expect(await api.fetch(count, { id: 't1', run: mine })).toBe(1);
+    await api.mutation(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+    const after = await api.fetch(count, { id: 't1', run: mine }, { requestPolicy: 'cache-first' });
+    expect(after).toBe(2);
+  });
+});

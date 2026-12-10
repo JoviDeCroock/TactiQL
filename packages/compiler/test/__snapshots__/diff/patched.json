@@ -42,11 +42,14 @@
     "list-field": 0,
     "unconditional": 0,
     "refetch": 0,
+    "patch": 0,
     "field": 0,
     "arguments": 0,
     "shared": 0,
     "conditional": 0,
     "patched": 1,
+    "left-alone": 0,
+    "unpatch": 0,
     "removed-field": 1,
     "removed-operation": 0
   }

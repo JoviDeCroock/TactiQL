@@ -39,8 +39,8 @@ mutation report_addTodoMutation($text: String!) {
   }
 }
 # after this mutation: queries_todosByStatusQuery: asked again: list of Todo
-# after this mutation: queries_viewerQuery: asked again: link to User from Query
-# after this mutation: report_pageQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: queries_viewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: report_pageQuery: asked again: list of Todo, when the result names a User: link to User from Todo
 
 # report_added_todoAddedSubscription · subscription · src/report.ts › report › added · id d66b31b1232c
 subscription report_added_todoAddedSubscription {

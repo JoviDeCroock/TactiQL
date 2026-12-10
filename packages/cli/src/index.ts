@@ -5,6 +5,8 @@ import {
   applyFixes,
   afterMutation,
   mutationAsks,
+  laterMount,
+  laterMountLine,
   patchAsks,
   patchLines,
   patchReaches,
@@ -1192,6 +1194,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
     return patchReaches(compiler.schema, operation.patch, operation.entities, queries);
   };
+  // A mutation: what makes a cached result from before it older, per type and per field of `patch`.
+  const laterOf = (operation: LinkedOperation) => (operation.kind === 'mutation' ? laterMount(operation.entities, operation, patchOf(operation) ?? []) : undefined);
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
   // whatever errors other modules have (counted in `errors`). It fails when none matched, or
   // when a module they are built from (theirs, their fragments') has an error.
@@ -1218,6 +1222,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           // A mutation: per query of the project, whether it is asked again once the call succeeds (urql's document cache).
           ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? []) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),
+          // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
+          ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
         };
       }),
@@ -1277,8 +1283,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const removed = operation.kind === 'mutation' && operation.removes?.length && !operation.refetch
       ? `# the call removes ${operation.removes.join(', ')}: a query that holds the removed object is asked again (request log: '${operation.removes[0]} removed')\n`
       : '';
+    const later = laterMountLine(laterOf(operation));
     const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
-      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '');
+      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('');
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
