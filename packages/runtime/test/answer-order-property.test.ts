@@ -87,7 +87,11 @@ const caches = [
   ['Graphcache', (): Exchange => graphcache({ keys: { Todo: (todo) => String(todo.id) } })],
 ] as const;
 
-it.each(caches.flatMap(([name, cache]) => (['query', 'feed'] as const).map((target) => [name, target, cache] as const)))('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s, a live %s)', async (_name, target, cache) => {
+it.each(caches)('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)', (_name, cache) => property(cache, 'query'), 60_000);
+
+it.each(caches)('a live feed: the screen ends on the answer of the request sent last, and an awaited refetch(feed) is as new as the writes before it (%s)', (_name, cache) => property(cache, 'feed'), 60_000);
+
+async function property(cache: () => Exchange, target: 'query' | 'feed'): Promise<void> {
   const rng = random(20261210);
   for (let run = 0; run < 40; run++) {
     let version = 0;
@@ -164,4 +168,4 @@ it.each(caches.flatMap(([name, cache]) => (['query', 'feed'] as const).map((targ
       live.dispose();
     }
   }
-}, 60_000);
+}
