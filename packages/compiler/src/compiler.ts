@@ -2017,6 +2017,8 @@ export class Compiler implements AnalysisHost {
         if (importer !== self && this.server().isServerModule(importer)) for (const reached of this.importClosure(importer)) out.add(reached);
       }
     }
+    // A file created where an import of one of them that resolves nowhere looks makes it resolve (see `unresolvedImports`).
+    for (const reached of [...out, self]) for (const { candidates } of this.unresolvedImports(reached)) for (const candidate of candidates) out.add(candidate);
     for (const global of this.callerIndex().globalFiles()) out.add(global);
     out.add(this.config.output);
     out.add(this.config.tsconfig);
@@ -2024,6 +2026,15 @@ export class Compiler implements AnalysisHost {
     out.delete(self);
     out.delete(file);
     return [...out].sort();
+  }
+
+  /**
+   * The relative imports of a project file that resolve to no file, with the paths a file created at would
+   * make each resolve (see `CallerIndex.unresolvedImportsOf`): `dependenciesOf` lists them, since what does
+   * not exist yet is no import to follow, and a module created there changes what the file compiles to.
+   */
+  unresolvedImports(file: string): readonly { specifier: string; candidates: readonly string[] }[] {
+    return this.isProjectSource(file) ? this.callerIndex().unresolvedImportsOf(file) : [];
   }
 
   /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */

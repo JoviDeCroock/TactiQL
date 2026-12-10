@@ -5705,10 +5705,12 @@ export class ModuleAnalysis {
 
   /**
    * The first of the statements run between the query start and a read (see
-   * `guardsOnPath`) with a call that may throw: an assertion function (`asserts x`), or
-   * a project function that throws, directly or through the functions it calls. A value
-   * that can throw must not run before it: where the call throws, the source never
-   * gets to the value.
+   * `guardsOnPath`) with a call that may throw (see `callMayThrow`), a getter or setter
+   * that may, or a read of what `!` says is there (`ids.at(0)!.length`, `ids[0].length`:
+   * a list may be empty). A value that can throw must not run before it: where the call
+   * throws, the source never gets to the value, and evaluated first the value would
+   * throw its own error in place of the one the code throws (a RangeError for `1n / n`
+   * where `JSON.parse` throws a SyntaxError: what catches the one may not catch the other).
    */
   private throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined {
     const k = this.kind;
@@ -5725,13 +5727,37 @@ export class ModuleAnalysis {
       let found = false;
       const visit = (node: Ast.Node) => {
         if (found || this.isFunctionBoundary(node)) return;
+        // What an exit (`if (n === 0n) throw new Error(...)`) runs leaves anyway, and the value is guarded by its
+        // condition (see `guardsOnPath`); a `throw` elsewhere makes the way unmodeled: only the condition counts.
+        if (node.kind === k.ThrowStatement) return;
+        const conditional = node as Ast.IfStatement;
+        if (node.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) return visit(conditional.expression);
         if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, 0)) found = true;
         else if (node.kind === k.PropertyAccessExpression && this.accessorMayThrow(node as Ast.PropertyAccessExpression, 0)) found = true;
+        else if (this.readOfMissing(node)) found = true;
         else node.forEachChild(visit);
       };
       visit(statement);
       return found;
     });
+  }
+
+  /**
+   * For `throwingCallIn`: a read or call of what may not be there although its type says it is: what `!` asserts
+   * (`ids.at(0)!.length`, of a value whose type admits null or undefined) or an element of a list (`ids[i].length`).
+   */
+  private readOfMissing(node: Ast.Node): boolean {
+    const k = this.kind;
+    if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression && node.kind !== k.CallExpression) return false;
+    if ((node as Ast.PropertyAccessExpression).questionDotToken) return false;
+    let object = (node as Ast.PropertyAccessExpression).expression;
+    while (object.kind === k.ParenthesizedExpression) object = (object as Ast.ParenthesizedExpression).expression;
+    if (object.kind === k.NonNullExpression) return this.mayBeNullish((object as Ast.NonNullExpression).expression);
+    if (object.kind !== k.ElementAccessExpression) return false;
+    const index = this.skipOuter((object as Ast.ElementAccessExpression).argumentExpression);
+    // `p['label']` names a member; a number reads an element, which a list may not have.
+    if (index.kind === k.StringLiteral || index.kind === k.NoSubstitutionTemplateLiteral) return false;
+    return !(object as Ast.ElementAccessExpression).questionDotToken;
   }
 
   /** Whether a property read or assignment runs a getter or setter of the project that may throw, like a call. */
@@ -5744,10 +5770,11 @@ export class ModuleAnalysis {
     const assigned = !!parent.parent && this.isAssignment(parent.parent) && same(parent.parent.left, parent);
     const read = !assigned || (parent.parent as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken;
     for (const handle of symbol.declarations) {
-      if (isExternalPath(handle.path)) continue;
       if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
+      // A library's, or one declared without code (`declare class`): it may run anything.
+      if (isExternalPath(handle.path)) return true;
       const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
-      if (accessor?.body && this.bodyMayThrow(accessor.body, depth)) return true;
+      if (!accessor?.body || this.bodyMayThrow(accessor.body, depth)) return true;
     }
     return false;
   }
@@ -5786,6 +5813,13 @@ export class ModuleAnalysis {
     return found.unknown || found.params.length ? 'unknown' : bodies(found.fns);
   }
 
+  /**
+   * Whether a call may throw: an assertion function (`asserts x`); a function of the project that throws, directly or
+   * through what it calls (each function a value may be, see `valueCandidates`); a function declared without code (a
+   * library's, `declare function`, a method of an interface, a function type), except the few of the language that
+   * cannot (see `quietLibraryCall`); a callee whose signature the checker does not know (typed any). The generated
+   * schema module's functions are taken as declared.
+   */
   private callMayThrow(call: Ast.CallExpression, depth: number): boolean {
     const k = this.kind;
     const key = keyOf(call);
@@ -5799,7 +5833,10 @@ export class ModuleAnalysis {
     // `asserts x`, `asserts x is T`: it throws where `x` does not hold.
     const predicate = declaration?.type;
     if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) throws = true;
-    else if (declaration && handle && !isExternalPath(handle.path) && depth < 4) {
+    else if (!declaration || !handle) throws = this.skipOuter(call.expression).kind !== k.SuperKeyword;
+    else if (handle.path === this.host.generatedPath) throws = false;
+    else if (isExternalPath(handle.path)) throws = !this.quietLibraryCall(call, declaration);
+    else if (depth < 4) {
       // A value that may be any of several functions (`run(n)` of `run = flag ? quiet : check`, a parameter, a `let`
       // written elsewhere): each of them, not the one the checker names; one the compiler cannot follow may throw.
       // (The generated schema module's functions are what the runtime has: as declared.)
@@ -5808,11 +5845,40 @@ export class ModuleAnalysis {
       else if (values) throws = values.some((fn) => !!fn.body && this.bodyMayThrow(fn.body, depth));
       else {
         const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
-        throws = !!fn?.body && this.bodyMayThrow(fn.body, depth);
+        // Declared without code (`declare function`, `declare class`, a method of an interface, a function type): anything.
+        throws = fn?.body ? this.bodyMayThrow(fn.body, depth) : true;
       }
     }
     this.throwingCalls.set(key, throws);
     return throws;
+  }
+
+  /**
+   * For `callMayThrow`: a function of the language that cannot throw on what it is given: `Math`'s of numbers,
+   * `Number.isInteger` and the other tests of `Number`, `Array.isArray`, `Object.is`. Any other library function may
+   * (`JSON.parse`, `structuredClone`, `new URL`, a getter, a function typed `never`): it is not read.
+   */
+  private quietLibraryCall(call: Ast.CallExpression, declaration: Ast.SignatureDeclaration): boolean {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression) return false;
+    const owner = declaration.parent;
+    const member = declaration.kind === k.MethodSignature ? (declaration as Ast.MethodSignatureDeclaration).name : undefined;
+    if (!owner || owner.kind !== k.InterfaceDeclaration || member?.kind !== k.Identifier) return false;
+    const interfaceName = (owner as Ast.InterfaceDeclaration).name.text;
+    const name = (member as Ast.Identifier).text;
+    if (!/(^|\/)lib\.[\w.]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) return false;
+    if (interfaceName === 'Math') {
+      // Of a bigint or a symbol, a TypeError.
+      const { TypeFlags } = this.host.backend.sync;
+      const args = call.arguments.map((argument) => this.skipOuter(argument));
+      if (args.some((argument) => argument.kind === k.SpreadElement)) return false;
+      this.prefetchTypes(args);
+      return args.every((argument) => !!(this.typeAt(argument).flags & TypeFlags.NumberLike));
+    }
+    if (interfaceName === 'NumberConstructor') return ['isFinite', 'isInteger', 'isNaN', 'isSafeInteger'].includes(name);
+    if (interfaceName === 'ArrayConstructor') return name === 'isArray';
+    if (interfaceName === 'ObjectConstructor') return name === 'is';
+    return false;
   }
 
   /**
@@ -24369,13 +24435,19 @@ export class ModuleAnalysis {
       const value = valueOf(argument);
       return this.isFunctionLiteral(value) && value.parameters.some((parameter) => !!(this.typeAt(parameter).flags & TypeFlags.Any));
     };
-    for (const node of calls) {
-      if (node.kind !== k.CallExpression && node.kind !== k.NewExpression) continue;
-      const call = node as Ast.CallExpression;
+    // The callees' types in one round trip, then what the calls of those typed any are given in another.
+    const candidates = calls.filter((node) => (node.kind === k.CallExpression || node.kind === k.NewExpression) &&
+      !!(node as Ast.CallExpression).arguments?.length && this.skipOuter((node as Ast.CallExpression).expression).kind !== k.SuperKeyword &&
+      this.skipOuter((node as Ast.CallExpression).expression).kind !== k.ImportKeyword) as Ast.CallExpression[];
+    this.prefetchTypes(candidates.map((call) => this.skipOuter(call.expression)));
+    const untyped = candidates.filter((call) => !!(this.typeAt(this.skipOuter(call.expression)).flags & TypeFlags.Any));
+    this.prefetchTypes(untyped.flatMap((call) => call.arguments!.flatMap((argument) => {
+      const value = valueOf(argument);
+      return this.isFunctionLiteral(value) ? this.returnsOf(value) : [value];
+    })));
+    for (const call of untyped) {
       const callee = this.skipOuter(call.expression);
-      if (callee.kind === k.SuperKeyword || callee.kind === k.ImportKeyword) continue;
-      if (!(this.typeAt(callee).flags & TypeFlags.Any)) continue;
-      const input = (call.arguments ?? []).find(hands);
+      const input = call.arguments!.find(hands);
       if (!input) continue;
       // What it returns, kept (not a statement of its own, not `void`), or a function it may hand the data to.
       let user = call.parent;
