@@ -36,7 +36,7 @@ import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -94,14 +94,22 @@ export interface LinkedOperation {
   places?: QueryPlaces | undefined;
   /** First keyed types a mutation returns through its selected payload fields and lists. */
   directResultTypes?: readonly string[] | undefined;
+  /** Keyed types every result of a mutation names beside those (non-null links of what it returns: `author: User!`). */
+  namedResultTypes?: readonly string[] | undefined;
   /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
   patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch` (see `refetchOption`): what is asked again after it. */
   refetch?: RefetchOption | undefined;
   /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
   inserts?: boolean | undefined;
+  /** The lists a mutation call inserts into (see `InsertTarget`): for `nogql print`, the queries that hold one are asked again. */
+  insertsInto?: readonly InsertTarget[] | undefined;
   /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
   removes?: readonly string[] | undefined;
+  /** A mutation call's `remove: { from: feed }`: the types it removes from that feed only; the feed is asked again, no other list. */
+  removesFromFeed?: readonly string[] | undefined;
+  /** The pages operations of those feeds, where the compiler follows each to its `startPages()`. */
+  removesFromFeeds?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -131,6 +139,11 @@ export interface LinkedOperation {
   feed?: { type: string; via: string; parent: string } | undefined;
   /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
   pagedBy?: readonly string[] | undefined;
+  /**
+   * A feed's pages operation: its `startPages(..., { stableUnder })` as written, `none` without
+   * it; unset where the compiler cannot read it. `nogql print` asks a feed without it as any list.
+   */
+  stableUnder?: readonly string[] | 'none' | undefined;
   /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
@@ -1015,6 +1028,23 @@ export class Compiler implements AnalysisHost {
    * providers of the contexts it is read from (`useContext(FeedContext)!`), with the modules
    * that says so and the first place it cannot be followed past, as written.
    */
+  /**
+   * The pages operations a feed comes from, where the compiler follows it to its every
+   * `startPages()` (nothing it cannot follow past): `nogql print` asks those feeds alone.
+   * `files`: the modules followed, which the answer depends on.
+   */
+  private feedNames(origin: () => FeedOrigin): { names: string[] | undefined; files: readonly string[] } {
+    const feeds = this.feedsOf(origin());
+    if (feeds.lost !== undefined || !feeds.pages.length) return { names: undefined, files: feeds.files };
+    const names: string[] = [];
+    for (const at of feeds.pages) {
+      const pages = this.analyze(at.file)?.operations.find((candidate) => candidate.start === at.start);
+      if (!pages) return { names: undefined, files: feeds.files };
+      names.push(pages.name);
+    }
+    return { names, files: feeds.files };
+  }
+
   private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined; unprovided?: string | undefined } {
     const pages = new Map<string, FeedOrigin['pages'][number]>();
     const files = new Set<string>();
@@ -2472,6 +2502,8 @@ export class Compiler implements AnalysisHost {
     // What the inserts of a mutation write, against what their lists' items read.
     const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
+    // The feeds of `remove: { from: feed }`: where the compiler follows each.
+    const removedFrom = operation.removeFeeds?.map((origin) => this.feedNames(origin));
 
     // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
     // a text against its id (automatic persisted queries) accepts what arrives.
@@ -2493,7 +2525,7 @@ export class Compiler implements AnalysisHost {
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
       // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
-      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
         result.merged.includes(fragment.name)
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
@@ -2509,15 +2541,26 @@ export class Compiler implements AnalysisHost {
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
         : undefined,
+      namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? namedResultTypes(this.schema, result.document, entities)
+        : undefined,
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names) } : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
+      ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
+      // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.
+      ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
         ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
         : undefined,
+      ...(() => {
+        const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
+        return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
+      })(),
       ...(test ? { test: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,

@@ -1,0 +1,23 @@
+# Types keyed by the config's keyFields ['id', 'code']: an Account has no id (its code is its
+# key), a Ledger has both (its key is the two). patch-keys.test.ts runs what this compiles.
+type Query {
+  accounts: [Account!]!
+  account(code: ID!): Account
+  ledger: Ledger!
+}
+
+type Mutation {
+  rename(code: ID!, name: String!): Boolean!
+  bump(id: ID!, code: ID!, total: Int!): Boolean!
+}
+
+type Account {
+  code: ID!
+  name: String!
+}
+
+type Ledger {
+  id: ID!
+  code: ID!
+  total: Int!
+}

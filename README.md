@@ -2924,7 +2924,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   answers in one piece never shows `pending`.
 - **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
   `keepPrevious` with new variables and a server's render show what they bring once the
-  response is complete; a `<Later>` never goes back to `pending` for data on screen.
+  response is complete; a `<Later>` never goes back to `pending` for data on screen. With
+  `keepPrevious`, the previous object and its parts stay until the new one's response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
   under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
   and shows its answer once complete. With `partial: true`, a nullable field that failed is

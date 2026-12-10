@@ -7,10 +7,10 @@ One rule per line, then the test that holds it. `later.ts` runs in React (`react
 
 ## When the part is in
 
-A line that says "no test yet" is a rule the code follows and nothing pins.
+Every rule has a test; a new rule comes with one.
 
 - A `<Later>`'s part is in on an object when every path of its `has` is there (`in`, never a read; `null` or an empty list on the way counts as there; `"*"` is every item); then it renders its children. — later.ts › a first load in parts › shows the first part, then the comments
-- A `<Later>` with `has: []` (nothing to tell by) is in once its response is complete, unless errors came under its object. — parts.ts `laterStatus`; no test of its own yet
+- A `<Later>` with `has: []` (nothing to tell by) is pending while its response may still bring parts, in once it is complete, and fails with the errors that came under its object (any field: it names none). — later.ts › a <Later> whose part tells nothing by its fields (has: []) (both)
 - A value no query handed out (an inserted row, a fixture) is in when it has the part's fields, and fails at once when it does not. — later.ts › mutations and values no query handed out › a value no query handed out
 - Pending: the object lacks the part and its response may still bring it (a reader holds the request open, it did not settle, its latest result says `hasNext`). — later.ts › a first load in parts › a part that never comes: pending stays, and nothing else is asked
 - A server that answers in one piece never shows pending. — later.ts › a first load in parts › a server that answers in one piece
@@ -33,7 +33,7 @@ A line that says "no test yet" is a rule the code follows and nothing pins.
 ## Which results show their parts as they come
 
 - Only a first load, from the network, in the browser: its first payload renders, then each part. — later.ts › a first load in parts; later.ts › a feed's rows › page one and a page loadMore(); later-live.test.ts › a first load shows its first payload
-- A refetch, a poll, a re-ask after a mutation, `keepPrevious` with new variables and a server's render show what they bring once complete: a `<Later>` never goes back to pending for data on screen. — later.ts › after the first load › a refetch shows what it brings; later.ts › a feed's rows › refetch(feed); later-live.test.ts › a refetch shows what it brings; the re-ask: later.ts › a mutation between parts; a poll and `keepPrevious`: no test yet
+- A refetch, a poll, a re-ask after a mutation, `keepPrevious` with new variables and a server's render show what they bring once complete: a `<Later>` never goes back to pending for data on screen. — later.ts › after the first load › a refetch shows what it brings; later.ts › a feed's rows › refetch(feed); later-live.test.ts › a refetch shows what it brings; the re-ask: later.ts › a mutation between parts; a poll: later.ts › after the first load › a poll shows what it brings; `keepPrevious`: later.ts › after the first load › keepPrevious with new variables. Without a cache the call site hears only complete answers (`onAnswer`); with urql's document cache its hook was never handed the first payload of a poll or of new variables: the hook's own check (`firstPart` in bindings.ts) is a second line, which these tests do not reach
 - An optimistic value or a mutation's result never writes a field a part has not brought: the part shows once it came. — later.ts › mutations and values no query handed out › a mutation between parts
 - On the server (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is used only complete; the browser hydrates it without a request. — later-server.test.ts (all four)
 
