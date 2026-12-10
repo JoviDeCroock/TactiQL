@@ -21,6 +21,7 @@ import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
+import { onSuperseded } from './ledger.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
@@ -276,9 +277,11 @@ export interface RequestEntry {
    * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
    * answer (a render that suspended and started over, an unmount): a request it sent was aborted;
    * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): nogql
-   * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one).
+   * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
+   * `superseded` when it went to the network and its answer came after the answer to a request
+   * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts).
    */
-  outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
+  outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
   /**
@@ -515,6 +518,15 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       else queueMicrotask(() => settle(entry));
     }
   })(client.operations$);
+  // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
+  const stopSuperseded = onSuperseded(client, (operation) => {
+    const tag = tagOf(operation);
+    const entry = tag && !cleared.has(tag.id) ? (byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined) : undefined;
+    if (!entry) return;
+    entry.outcome = 'superseded';
+    entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
+    if (print) settle(entry as RequestEntry);
+  });
   Object.defineProperties(log, {
     clear: { value: () => {
       log.splice(0);
@@ -526,12 +538,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
+      stopSuperseded();
       // What was seen is printed as it is now.
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
     sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
-    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }
