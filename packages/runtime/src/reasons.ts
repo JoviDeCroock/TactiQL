@@ -16,6 +16,8 @@
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 
+declare const process: { env: { NODE_ENV?: string } };
+
 /**
  * Why nogql started an operation, named for what happened in the app:
  *
