@@ -2933,14 +2933,13 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
 - **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
-  as it comes; a refresh of a page shows it once complete. A row's part that fails is that row's
-  `<Later>`'s: the page and the other rows stay, and `retry` asks that page again
+  as it comes; a refresh of the feed shows what it brings once complete. A row's part that fails is
+  that row's `<Later>`'s: the page stays, and `retry` asks that page again
   (`page ... (refetch: retry)` in the request log).
 - **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
-  it brings once complete. Its `error` signal is the query's own: errors only a part brought are
-  that part's `<Later>`'s (with `partial`, `errorsOf(data)` lists them). A `<Later>` waiting for a
-  part listens to the response itself, so a part that fails shows its fallback also when the live
-  query's data stays the same object.
+  it brings once complete. Its `error` signal is the query's own: a part that fails shows its
+  `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
+  request (`query ... (refetch: retry)`).
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
@@ -3258,12 +3257,16 @@ import { computed, signal } from '@preact/signals-core';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
+/** The session's opaque id, set with the token at sign-in: the same one the server's api names. */
+export const sessionId = signal<string | undefined>(undefined);
 /**
  * A client per token: a new account starts with an empty cache. Made by connect(options),
- * so that <Hydrate> can restore what the server sent into it.
+ * so that <Hydrate> can restore what the server sent into it, for this session only.
  */
 export const session = computed(() =>
-  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
+  token.value
+    ? connect({ url: '/graphql', session: sessionId.value, fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client
+    : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -3542,12 +3545,16 @@ import { connect } from './graphql';
 
 /** The visitor's: their session becomes the token of every request the server makes for them. */
 export const getApi = cache(async () => {
-  const token = (await cookies()).get('session')?.value;
+  const jar = await cookies();
+  const token = jar.get('session')?.value;
   return connect({
     url: process.env.API_URL!,
     preferGetMethod: false,
     fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },
     clientComponentsAsVisitor: true,
+    // The session's opaque id (random, kept with the session, never the token): the browser's
+    // client of this session is made with the same one (`connect({ url, session })`).
+    session: jar.get('session-id')?.value,
   });
 });
 
@@ -3557,6 +3564,12 @@ export const getServiceApi = cache(() =>
 );
 ```
 
+- **Name the session.** What `<Hydrate>` sends names the `session` it was rendered for, and the
+  browser restores it only into a client of that session (the browser's session client:
+  `connect({ url, session })`, see [Sign-in and sign-out](#sign-in-and-sign-out-connectsignal)). Without it, a payload
+  that first reaches the browser after a sign-in, a sign-out or another account cannot say
+  whose it is: it is not restored, and its readers ask again (in development a note says so,
+  with the line to write).
 - **Credentials stay on the server.** `connect(options)` hands every urql client option to
   the server's client (`url`, `fetch`, `fetchOptions`, an object or a function called per
   request, `preferGetMethod`, `requestPolicy`, `exchanges`, ...). The browser's client is
@@ -4225,7 +4238,7 @@ GraphQL.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
 | Store updaters (`updater`, `commitLocalUpdate`) | Per call, by what changes: the result updates the objects it returns; `patch` writes objects it does not return and the root's own values ([`patch`](#objects-the-result-does-not-return-patch)); `insert` / `remove` change lists; `api.accept(result)` takes a result that came from elsewhere (a server action); data without a key is refetched. With Graphcache, its `updates` config keeps working beside these |
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](#client-state)) |
-| `@defer` / `@stream` | None: the part that may come later is a component with its own query, both preloaded together; a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
+| `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
 
@@ -4575,9 +4588,10 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 ## Not built yet
 
-- **`@defer` and `@stream`**: one request whose answer comes in parts. The part that may come
-  later is a component with its own query, both preloaded together; a list that arrives in pieces
-  is a feed ([A part that may come later](#a-part-that-may-come-later)).
+- **`@stream`**: a list whose items arrive one by one in one response; a list that arrives in
+  pieces is a feed ([A part that may come later](#a-part-that-may-come-later)). `@defer` is
+  `<Later>` ([A slow part of a page](#a-slow-part-of-a-page)), in a query's data, a feed's rows
+  and `api.live()` data; a mutation's or a subscription's result comes whole (NOGQL1346).
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).

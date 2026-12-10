@@ -823,6 +823,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useLayoutEffect,
     awaitResult: (client, query, variables, key, context, parts) => awaitResult(client, query, variables, key, context, false, parts),
     release,
+    held: (client, key, listener) => {
+      const latest = awaited.get(client)?.get(key)?.result;
+      const stopAnswers = onAnswer(client, key, listener);
+      const stopParts = hearParts(client, key, listener);
+      return { latest, stop: () => { stopParts(); stopAnswers(); } };
+    },
     handOut,
     queryContext: (client, artifact) => queryContext(client, artifact),
     toDocument: (artifact) => toDocument(artifact),
