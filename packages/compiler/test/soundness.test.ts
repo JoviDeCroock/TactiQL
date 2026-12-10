@@ -906,6 +906,49 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
     expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
   });
+
+  it('reads what each function a value-callee may be returns, not what the first one does (QA9)', async () => {
+    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap NOGQL1001 (the candidates are typed through an alias, so
+    // the checker names no function); typed by inference instead, the second's result fetched only `author { __typename }`.
+    // MethodAlias (a method a prototype write replaces, read into a const) selected the comment's author without its name.
+    expect(compile('qa9Returned.ts').diagnostics).toEqual([]);
+    for (const fn of ['Aliased', 'Keyed', 'EitherObject']) {
+      expect([fn, (await run('qa9Returned.ts', fn, true)).value, (await run('qa9Returned.ts', fn, false)).value]).toEqual([fn, 'user 1', 'user 9']);
+    }
+    expect([(await run('qa9Returned.ts', 'FromMap', true)).value, (await run('qa9Returned.ts', 'FromMap', false)).value]).toEqual(['user 2', 'user 9']);
+    expect((await run('qa9Returned.ts', 'MethodAlias')).value).toBe('user 2');
+    expect(documents('qa9Returned.ts').qa9Returned_MethodAliasQuery).toMatch(/comments[^}]*author \{[^}]*\bname\b/);
+  });
+
+  it('runs every function a pattern binding or a helper writing into a const may hold (QA9)', async () => {
+    // Was (main at 65e8e9c7): the first function only, silently: Destructured selected text (qaMakeText, which the checker
+    // names), WrittenByHelper text (qaSetHeldDone's write into the object through its parameter unseen).
+    expect(compile('qa9Callees.ts').diagnostics).toEqual([]);
+    for (const fn of ['Destructured', 'WrittenByHelper']) {
+      expect([fn, (await run('qa9Callees.ts', fn, true)).value, (await run('qa9Callees.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
+
+  it('reads what the action of each hook a value may be returns (QA9)', async () => {
+    // Was (main at 65e8e9c7): useQaAddDone's mutation selected nothing, silently: the run was useQaAdd's only.
+    expect(compile('qa9Actions.ts').diagnostics).toEqual([]);
+    expect([(await run('qa9Actions.ts', 'EitherHook', true)).value, (await run('qa9Actions.ts', 'EitherHook', false)).value]).toEqual(['a', 'b']);
+  });
+
+  it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
+    // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
+    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '36:35 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+  });
+
+  it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
+    const docs = documents('qa9Proof.tsx');
+    for (const name of ['qa9Proof_useQaOpenPagesQuery', 'qa9Proof_useQaDonePagesQuery', 'qa9Proof_useQaFirstQuery', 'qa9Proof_useQaSecondQuery']) {
+      expect([name, /\btext\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+    }
+    for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2']) expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
