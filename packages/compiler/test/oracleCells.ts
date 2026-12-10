@@ -1,0 +1,141 @@
+/**
+ * The oracle matrix (see oracleMatrix.test.ts): every container of functions the compiler follows (an object literal, a
+ * list, a Map, a Set, a generator, an iterable class, a class's methods, a factory, a conditional, a parameter's default,
+ * a prototype write, ...) × every way a function leaves it (a call, an alias, a pattern, iteration, a spread, `Array.from`,
+ * an iterator's `.next().value`, `forEach`, a helper, a return, ...). Each cell is a module whose `Cell` hands one todo to
+ * two candidates that read different fields (`reads`), or that return different parts of it which `Cell` then reads
+ * (`returns`): its document must have both, or the compiler must refuse it. No third outcome.
+ */
+
+export interface Container {
+  name: string;
+  /** Module-level declarations; `A` and `B` are the two candidates. */
+  defs: string;
+  /** One candidate, chosen at run time by `flag`. */
+  one: string;
+  /** Every candidate, as an iterable (undefined: the container has no such form). */
+  all?: string;
+  /** The container itself, when it has its own forEach (a list, a Map, a Set). */
+  own?: string;
+  /** What gives [key, candidate] pairs, when there is one. */
+  entries?: string;
+}
+
+export interface Kind {
+  name: string;
+  /** What each candidate gives of `todo`. */
+  a: string;
+  b: string;
+  /** The candidates' type. */
+  fn: string;
+  /** What `Cell` does with what a candidate gives. */
+  use: (value: string) => string;
+  /** What the document must have: each candidate's reads. */
+  expect: RegExp[];
+}
+
+export const kinds: Kind[] = [
+  { name: 'reads', a: 'todo.text', b: 'String(todo.done)', fn: '(todo: Todo) => string', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] },
+  {
+    name: 'returns',
+    a: 'todo.author',
+    b: 'todo.comments({ first: 1 })[0]?.author',
+    fn: '(todo: Todo) => User | null | undefined',
+    use: (v) => `${v}?.name`,
+    // A's author under the todo, B's under its comment: both with their name.
+    expect: [/\bcomments\b[^}]*\bauthor\b[^}]*\bname\b/, /\bauthor\b[^]*\bauthor\b/],
+  },
+  ];
+
+export function containersFor(kind: Kind): Container[] {
+  const A = `(todo: Todo) => ${kind.a}`;
+  const B = `(todo: Todo) => ${kind.b}`;
+  return [
+  { name: 'object', defs: `const box = { a: ${A}, b: ${B} };`, one: `box[flag ? 'a' : 'b']`, all: 'Object.values(box)', entries: 'Object.entries(box)' },
+  { name: 'array', defs: `const list = [${A}, ${B}];`, one: 'list[flag ? 0 : 1]!', all: 'list', own: 'list', entries: 'list.entries()' },
+  { name: 'map', defs: `const map = new Map([['a', ${A}], ['b', ${B}]]);`, one: "map.get(flag ? 'a' : 'b')!", all: 'map.values()', own: 'map', entries: 'map.entries()' },
+  { name: 'set', defs: `const set = new Set([${A}, ${B}]);`, one: '[...set][flag ? 0 : 1]!', all: 'set', own: 'set', entries: 'set.entries()' },
+  { name: 'generator', defs: `function* both() { yield ${A}; yield ${B}; }`, one: '[...both()][flag ? 0 : 1]!', all: 'both()' },
+  {
+    name: 'iterable',
+    defs: `class Pair { *[Symbol.iterator]() { yield ${A}; yield ${B}; } }`,
+    one: '[...new Pair()][flag ? 0 : 1]!',
+    all: 'new Pair()',
+  },
+  {
+    name: 'destructuredParam',
+    defs: `function choose({ a, b }: { a: ${kind.fn}; b: ${kind.fn} }, flag: boolean) { return flag ? a : b; }`,
+    one: `choose({ a: ${A}, b: ${B} }, flag)`,
+  },
+  { name: 'eitherObject', defs: `const oa = { read: ${A} };\nconst ob = { read: ${B} };`, one: '(flag ? oa : ob).read' },
+  { name: 'returns', defs: `function pick(flag: boolean) {\n  if (flag) return ${A};\n  return ${B};\n}`, one: 'pick(flag)', all: '[pick(true), pick(false)]' },
+  { name: 'returnsHeld', defs: `function pickHeld(flag: boolean) {\n  const held = [${A}, ${B}];\n  return held[flag ? 0 : 1]!;\n}`, one: 'pickHeld(flag)' },
+  { name: 'reassigned', defs: '', one: `(() => {\n    let read = ${A};\n    if (flag) read = ${B};\n    return read;\n  })()` },
+  { name: 'generic', defs: `function same<F>(read: F): F { return read; }\nconst fa = ${A};\nconst fb = ${B};`, one: 'same(flag ? fa : fb)' },
+  {
+    name: 'class',
+    defs: `abstract class Shown { abstract show(todo: Todo): ReturnType<${kind.fn}>; }\nclass ShowText extends Shown { show(todo: Todo) { return ${kind.a}; } }\nclass ShowDone extends Shown { show(todo: Todo) { return ${kind.b}; } }\nconst shown: Shown[] = [new ShowText(), new ShowDone()];`,
+    one: '(flag ? new ShowText() : new ShowDone() as Shown).show',
+    all: 'shown.map((each) => each.show)',
+  },
+  { name: 'factory', defs: `const makeA = () => ${A};\nconst makeB = () => ${B};`, one: '(flag ? makeA : makeB)()', all: '[makeA(), makeB()]' },
+  { name: 'conditional', defs: `const fa = ${A};\nconst fb = ${B};`, one: '(flag ? fa : fb)', all: '[flag ? fa : fb]' },
+  {
+    name: 'default',
+    defs: `const fb = ${B};\nfunction orText(read: ${kind.fn} = ${A}) { return read; }`,
+    one: 'orText(flag ? undefined : fb)',
+    all: '[orText(), orText(fb)]',
+  },
+  {
+    name: 'prototype',
+    defs: `class Shows { show(todo: Todo) { return ${kind.a}; } }\nexport function patch() { Shows.prototype.show = ${B}; }`,
+    one: 'new Shows().show',
+    all: '[new Shows().show]',
+  },
+  ];
+}
+
+export interface Way {
+  name: string;
+  /** Module-level helpers the way needs, given the candidates' type. */
+  defs?: (fn: string) => string;
+  /** The body of `Cell`, given the container and what to do with what a candidate gives (`use`); `todo` is the data. Undefined: the way does not apply. */
+  body(c: Container, use: (value: string) => string): string | undefined;
+}
+
+export const ways: Way[] = [
+  { name: 'direct', body: (c, u) => `return ${u(`(${c.one})(todo)`)};` },
+  { name: 'alias', body: (c, u) => `const read = ${c.one};\n  return ${u('read(todo)')};` },
+  { name: 'destructure', body: (c, u) => `const { read } = { read: ${c.one} };\n  return ${u('read(todo)')};` },
+  { name: 'destructureList', body: (c, u) => `const [read] = [${c.one}];\n  return ${u('read!(todo)')};` },
+  { name: 'iterate', body: (c, u) => c.all && `for (const read of ${c.all}) ${u('read(todo)')};` },
+  { name: 'spread', body: (c, u) => c.all && `return [...${c.all}].map((read) => ${u('read(todo)')});` },
+  { name: 'arrayFrom', body: (c, u) => c.all && `return Array.from(${c.all}).map((read) => ${u('read(todo)')});` },
+  { name: 'next', body: (c, u) => c.all && `return ${u(`[...${c.all}][Symbol.iterator]().next().value!(todo)`)};` },
+  { name: 'iteratorNext', body: (c, u) => c.all && `const it = (${c.all})[Symbol.iterator]();\n  return ${u('it.next().value!(todo)')};` },
+  { name: 'forEach', body: (c, u) => c.all && `[...${c.all}].forEach((read) => ${u('read(todo)')});` },
+  { name: 'ownForEach', body: (c, u) => c.own && `${c.own}.forEach((read) => ${u('read(todo)')});` },
+  { name: 'entries', body: (c, u) => c.entries && `for (const [, read] of ${c.entries}) ${u('read(todo)')};` },
+  { name: 'call', body: (c, u) => `return ${u(`(${c.one}).call(undefined, todo)`)};` },
+  { name: 'bind', body: (c, u) => `return ${u(`(${c.one}).bind(undefined)(todo)`)};` },
+  { name: 'optional', body: (c, u) => `return ${u(`(${c.one})?.(todo)`)};` },
+  { name: 'held', body: (c, u) => `const holder = { read: ${c.one} };\n  return ${u('holder.read(todo)')};` },
+  { name: 'helper', defs: (fn) => `function apply(read: ${fn}, todo: Todo) { return read(todo); }`, body: (c, u) => `return ${u(`apply(${c.one}, todo)`)};` },
+  { name: 'returned', body: (c, u) => `const chosen = () => ${c.one};\n  return ${u('chosen()(todo)')};` },
+  { name: 'returnedGiven', defs: (fn) => `function given(read: ${fn}) { return read; }`, body: (c, u) => `return ${u(`given(${c.one})(todo)`)};` },
+  ];
+
+export interface Cell {
+  name: string;
+  kind: Kind;
+  source: string;
+}
+
+export function cells(only?: readonly string[]): Cell[] {
+  return kinds.filter((kind) => !only?.length || only.includes(kind.name)).flatMap((kind) => containersFor(kind).flatMap((c) => ways.flatMap((w) => {
+    const body = w.body(c, kind.use);
+    if (body === undefined) return [];
+    const source = `import { startQuery, type Todo, type User } from '../graphql';\n\n${c.defs}\n${w.defs?.(kind.fn) ?? ''}\n\nexport function Cell(flag: boolean) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
+    return [{ name: `${kind.name}_${c.name}_${w.name}`, kind, source }];
+  })));
+}
