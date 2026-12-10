@@ -1116,6 +1116,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
+  it('startQuery(holder.todo) evaluates the object once, as the source does: a getter read twice would throw (QA12 #9)', async () => {
+    let reads = 0;
+    const holder = (id: string, order?: string[]) => ({
+      get todo() {
+        order?.push('object');
+        if (++reads > 1) throw new Error('read the same getter again');
+        return { __typename: 'Todo', id, text: `todo ${id}` };
+      },
+    });
+    const read = await run('againObjectOnce.ts', 'useRead', holder('1'));
+    expect([read.value, reads, read.sent]).toEqual(['todo 1', 1, [{ operation: 'againObjectOnce_useReadQuery', variables: { id: '1', keyed: true } }]]);
+    reads = 0;
+    const order: string[] = [];
+    const withOptions = await run('againObjectOnce.ts', 'useReadWith', holder('2', order), order);
+    expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
+  });
+
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
     expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
       expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),

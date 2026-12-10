@@ -3072,7 +3072,9 @@ fragment Details_todo on Todo { id text }
   component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
   those of the component's own query. The object may come from either side of `??` or `?:`,
-  in parentheses or with `!` (`startQuery(primary ?? secondary)`).
+  in parentheses or with `!` (`startQuery(primary ?? secondary)`). The compiled call evaluates it
+  once, as written, the options after it: its key is read off that value (`startQuery(holder.todo)`
+  runs a getter once).
 - While `todo` is an optimistic object not yet on the server (its key from `temporaryId()`),
   nothing is sent and the component suspends until the mutation's answer gives it its key; it
   waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away

@@ -826,6 +826,11 @@ interface KeyedMeta {
   path?: NestedPath | null;
   /** The fragments the object is data of (a component's parameter): where it is spread is where it is asked from. */
   fragments?: string[];
+  /**
+   * The name the compiled call binds the object to when it is not a plain name (`holder.todo`, a getter): the
+   * source evaluates it once, and so does the compiled call, its key variables read off the binding (QA12 #9).
+   */
+  once?: string;
 }
 
 /** A `startQuery(todo)` of a module: the operation it starts, the function it is in, the fragments of the object. */
@@ -4158,7 +4163,9 @@ export class ModuleAnalysis {
       return undefined;
     }
     // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
-    const sourceText = this.memberBase(source, this.hoistText(source));
+    // Anything but a plain name is evaluated once, as the source does: the key variables read the object's binding (see `queryEdit`).
+    if (this.skipOuter(source).kind !== this.kind.Identifier) keyed.once ??= this.binding('$nogql_object');
+    const sourceText = keyed.once ?? this.memberBase(source, this.hoistText(source));
     const byKey = (name: string, via: string): NestedPath | undefined => {
       const field = this.schema.field(queryType, name)!;
       const keys = field.args.map((arg) => arg.name);
@@ -25462,10 +25469,15 @@ export class ModuleAnalysis {
       if (!path) return [];
       const object = `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`;
       const callee = this.sourceFile.text.slice(meta.call.expression.getStart(this.sourceFile), meta.call.expression.end);
+      const again = `${this.binding(AGAIN_BINDING)}(${callee}, ${binding}, ${object}, ${JSON.stringify(path.path)}, ${JSON.stringify(path.keys)}, `;
+      // `startQuery(holder.todo, options)`: the object and the options are evaluated once, in their order, as written,
+      // and handed to a function that reads the keys off the object's binding: `((o, ...rest) => $again(..., { id: o.id }, ..., o, ...rest))(holder.todo, options)`.
+      const once = meta.keyed.once;
+      const rest = once && this.binding('$nogql_rest');
       return [{
         start: meta.call.getStart(this.sourceFile),
         end: meta.keyed.source.getStart(this.sourceFile),
-        text: `${this.binding(AGAIN_BINDING)}(${callee}, ${binding}, ${object}, ${JSON.stringify(path.path)}, ${JSON.stringify(path.keys)}, `,
+        text: once ? `((${once}, ...${rest}) => ${again}${once}, ...${rest}))(` : again,
       }];
     }
     const paramName = this.binding(PAGE_PARAM);
