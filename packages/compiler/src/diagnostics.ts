@@ -150,6 +150,7 @@ export const codes = {
   laterNoDefer: 'NOGQL1347',
   keyedNotHere: 'NOGQL1348',
   keyedPerItem: 'NOGQL1349',
+  mutationPromiseMember: 'NOGQL1350',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -3411,6 +3412,27 @@ const entries = {
         title: "Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config's diagnostics)",
         before: '<Details todo={todo} />',
         after: '{/* nogql-ignore NOGQL1349: each row loads on its own */}\n<Details todo={todo} />',
+      },
+    ],
+  },
+  NOGQL1350: {
+    topic: 'mutations',
+    title: "A member read off a mutation's promise, not off its result",
+    rule: 'Await the call first: (await mutation.addTodo(...)).author',
+    explanation:
+      'A mutation\'s call returns a promise of its result: mutation.addTodo(...).author reads author of the promise, ' +
+      'which is undefined, whatever the mutation selects (TypeScript says it too, TS2339). Nothing of it can be selected, ' +
+      'so the compiler refuses it, naming the member, where it would otherwise compile to a mutation that selects nothing ' +
+      'under it. Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
+      'also by the caller of an action that returns it.',
+    recipes: [
+      {
+        id: 'await-first',
+        title: 'Await the call, then read the member of its result',
+        before: 'const author = mutation.addTodo({ text }).author;',
+        after: 'const author = (await mutation.addTodo({ text })).author;',
+        setup: "export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n  return author?.name;\n}",
+        reads: ['User.name'],
       },
     ],
   },

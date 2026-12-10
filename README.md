@@ -1485,7 +1485,9 @@ it threw (cleared by the next call): an `Error`, or one made of anything else th
 value as its `cause`. `pending` is `true` while a call runs. `run` is the
 same function on every render, and calls the `fn` of the last render. The compiler follows
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
-is selected, as when the mutation is called directly. `fn` may take schema data
+is selected, as when the mutation is called directly; so is a member of the result `fn` returns
+(`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
+read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
@@ -4564,6 +4566,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
 | NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
+| NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`): undefined whatever is selected | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

@@ -883,8 +883,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
-    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: it does not type-check
-    // (TS2339) and is undefined at run time whatever is selected. Written with await or .then, each way the member leaves
+    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
+    // selected, refused as NOGQL1350 (below). Written with await or .then, each way the member leaves
     // the action is followed: the caller's reads are selected under it.
     const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
     const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
@@ -901,6 +901,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(runs).toEqual([
       ['Member', 'user 9'], ['Narrowed', true, 'x'], ['Narrowed', false, 'user 9'], ['Then', 'user 9'], ['Destructured', 'user 9'], ['InObject', ['user 9', 'o']], ['Deeper', 1],
     ]);
+  });
+
+  it("refuses a member read off a mutation call's promise, naming it (NOGQL1350, AN's audit)", () => {
+    const result = compile('actionMembersRefused.ts');
+    const found = result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.match(/^"([^"]+)"/)?.[1]}`);
+    expect(found).toEqual([
+      '7:38 NOGQL1350 author',
+      '18:50 NOGQL1350 0',
+      '19:48 NOGQL1350 author',
+      '21:13 NOGQL1350 author',
+      '21:21 NOGQL1350 text',
+      '24:55 NOGQL1350 author',
+      '29:10 NOGQL1350 done',
+    ]);
+    expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
+      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {

@@ -3781,6 +3781,39 @@ export class ModuleAnalysis {
     return operation;
   }
 
+  /**
+   * NOGQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
+   * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select.
+   */
+  private checkPromiseMember(call: Ast.CallExpression): void {
+    const k = this.kind;
+    let node: Ast.Node = call;
+    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression ||
+      node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    const parent = node.parent;
+    let members: { name: string; at: Ast.Node }[] = [];
+    if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === node) {
+      const name = (parent as Ast.PropertyAccessExpression).name;
+      members = [{ name: this.nameOfProperty(name) ?? this.text(name), at: parent }];
+    } else if (parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === node) {
+      members = [{ name: this.text((parent as Ast.ElementAccessExpression).argumentExpression), at: parent }];
+    } else if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node &&
+      (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern) {
+      members = ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements.map((element) => ({
+        name: this.text((element.propertyName ?? element.name) as Ast.Node),
+        at: element,
+      }));
+    }
+    for (const member of members) {
+      if (member.name === 'then' || member.name === 'catch' || member.name === 'finally') continue;
+      const callText = `${this.text(call.expression)}(...)`;
+      this.report('error', codes.mutationPromiseMember, member.at,
+        `"${member.name}" is read off the promise ${callText} returns (a mutation's call is sent and resolves later), not off its result: it is undefined, ` +
+        `whatever the mutation selects. Await the call first, (await ${callText}).${member.name}, or take it in .then((result) => result.${member.name}).`,
+        { recipe: 'await-first' });
+    }
+  }
+
   /** The name a function has of its own (a declaration's, or the variable it initializes); undefined for a callback. */
   private ownName(fn: Ast.Node): string | undefined {
     const k = this.kind;
@@ -4570,6 +4603,7 @@ export class ModuleAnalysis {
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
     operation.outsideRender = `a ${kind} is sent where it is called, which may be outside rendering (an event handler)`;
+    if (kind === 'mutation') this.checkPromiseMember(call);
     const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
     if (spread) {
       // The compiled call puts the artifact first and the variables in their own
