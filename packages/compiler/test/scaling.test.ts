@@ -111,6 +111,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 
+  it('records what a module with thousands of calls of a hook depends on with work per module, not per call', async () => {
+    // Counted, not timed, so that load cannot hide it: the test-reads check asks the key plan
+    // at each of the operation's spreads (one per call), and each lookup asks whether a file
+    // is a test. A module's key plan is walked once per snapshot, and a file is matched
+    // against the `tests` globs once: the same at 200 calls as at 4000.
+    const files = (count: number) => ({
+      'Owner.ts': HOOK,
+      'Bulk.ts': `import { useData } from './Owner';\n${Array.from({ length: count }, (_, n) =>
+        `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`).join('\n')}\n`,
+    });
+    const work = async (count: number) => {
+      const { root, compiler } = await compilerFor(files(count));
+      try {
+        compiler.transform(join(root, 'src', 'Owner.ts'));
+        compiler.transform(join(root, 'src', 'Bulk.ts'));
+        return { ...compiler.recordingWork, files: compiler.projectFiles().length };
+      } finally {
+        compiler.close();
+      }
+    };
+    const [small, large] = [await work(30), await work(600)];
+    expect(large.planWalks, JSON.stringify({ small, large })).toBe(small.planWalks);
+    expect(large.testMatches, JSON.stringify({ small, large })).toBe(small.testMatches);
+    expect(large.planWalks).toBeLessThanOrEqual(large.files);
+    expect(large.testMatches).toBeLessThanOrEqual(large.files);
+  });
+
   it('compiles calls of a method many classes of the project declare in time that does not grow with their number', async () => {
     // The reviewer's perf-d programs: `count` classes with a `render(todo)` method and as many
     // unrelated ones with a `render()`, and 40 modules that each call one on an instance made

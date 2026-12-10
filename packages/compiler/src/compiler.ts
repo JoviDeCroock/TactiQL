@@ -483,6 +483,16 @@ export class Compiler implements AnalysisHost {
   private returnedUses = new Map<string, Ast.Node | null>();
   /** The modules whose calls `returnedUse` asked, by function: what a module taking the cached answer depends on too. */
   private returnedCallers = new Map<string, Set<string>>();
+  /** Per snapshot: the modules each module's key plan reads (see `recordKeyPlan`), walked once. */
+  private planReads = new Map<string, readonly string[]>();
+  /** Per snapshot: whether a file is a test by the config's globs (see `isTest`). */
+  private testModules = new Map<string, boolean>();
+  /**
+   * The work the dependency recording does, for the scaling tests to count rather than time:
+   * walks of a module's key plan (once per module per snapshot), and matches of a file
+   * against the `tests` globs (once per file per snapshot).
+   */
+  readonly recordingWork = { planWalks: 0, testMatches: 0 };
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   private readonly callers = new CallerIndex();
@@ -637,6 +647,8 @@ export class Compiler implements AnalysisHost {
     this.callSites.clear();
     this.returnedUses.clear();
     this.returnedCallers.clear();
+    this.planReads.clear();
+    this.testModules.clear();
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
@@ -2373,7 +2385,12 @@ export class Compiler implements AnalysisHost {
 
   /** Whether a module is a test, by the config's `tests` globs (see `isTestModule`). */
   isTest(file: string): boolean {
-    return isTestModule(this.config, file);
+    let known = this.testModules.get(file);
+    if (known === undefined) {
+      this.recordingWork.testMatches++;
+      this.testModules.set(file, (known = isTestModule(this.config, file)));
+    }
+    return known;
   }
 
   /** Whether a module is a test that only tests import, directly or not. */
@@ -2683,19 +2700,28 @@ export class Compiler implements AnalysisHost {
    */
   private recordKeyPlan(analysis: ModuleAnalysis, uses = this.usesOf(analysis.file)): void {
     uses.analyses.add(analysis.file);
-    const seen = new Set<FragmentIR>();
-    const visit = (root: RootIR) =>
-      walkSelectionSets(root.set, (set) => {
-        for (const spread of set.spreads.values()) {
-          uses.analyses.add(spread.file);
-          const child = this.analyze(spread.file)?.fragments.get(spread.name);
-          if (child && !seen.has(child)) {
-            seen.add(child);
-            visit(child);
+    // The same for every operation linked in the snapshot that asks of the plan (a test-reads
+    // check asks at each spread): walked once.
+    let reads = this.planReads.get(analysis.file);
+    if (!reads) {
+      this.recordingWork.planWalks++;
+      const files = new Set<string>();
+      const seen = new Set<FragmentIR>();
+      const visit = (root: RootIR) =>
+        walkSelectionSets(root.set, (set) => {
+          for (const spread of set.spreads.values()) {
+            files.add(spread.file);
+            const child = this.analyze(spread.file)?.fragments.get(spread.name);
+            if (child && !seen.has(child)) {
+              seen.add(child);
+              visit(child);
+            }
           }
-        }
-      });
-    for (const root of [...analysis.operations, ...analysis.fragments.values()]) visit(root);
+        });
+      for (const root of [...analysis.operations, ...analysis.fragments.values()]) visit(root);
+      this.planReads.set(analysis.file, (reads = [...files]));
+    }
+    for (const file of reads) uses.analyses.add(file);
   }
 
   /** What a module's compiled code does with sites' own response keys (see `ModuleAnalysis.keyRewrites`). */
