@@ -422,6 +422,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('counts the fields of a patch\'s nested objects with key fields as theirs, as deep as they go (QA #18)', () => {
+    const { operations, diagnostics } = transform('patches/NestedPatch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch)).toEqual([
+      { Todo: ['author'], User: ['name'] },
+      { Todo: ['related', 'author'], User: ['name'] },
+      { Todo: ['done', 'author'], User: ['email'] },
+    ]);
+  });
+
   it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
     const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
     // Both from variables: each is a variable the compiler cannot see, not both given.

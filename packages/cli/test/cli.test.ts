@@ -372,15 +372,33 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(stdout).toContain(
       '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
         "#   Todo.done: read by ChoicesQuery (the result carries it: where the patch names the object the mutation returns, the result's value shows and nothing is asked for it)\n" +
-        '#   Query.openCount: read by PatchOptionQuery\n',
+        '#   Query.openCount: read by PatchOptionQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
     expect(mutation.patch).toEqual([
       { field: 'Todo.done', queries: ['ChoicesQuery'], carried: true },
-      { field: 'Query.openCount', queries: ['PatchOptionQuery'], carried: false },
+      { field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false },
     ]);
+  });
+
+  it('print <mutation>: a patch\'s nested object with key fields reaches the queries that read it (QA #18)', async () => {
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'NestedPatch_updateTodoMutation', '--json', '--config', own];
+    const { json } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const patches = Object.fromEntries(json.operations.map((operation: { name: string; patch: unknown }) => [operation.name, operation.patch]));
+    // The author is the viewer: NestedPatchQuery reads its name, though it reads no todo's author.
+    const reaches = (name: string) => Object.fromEntries((patches[name] as { field: string; queries: string[] }[]).map((reach) => [reach.field, reach.queries]));
+    expect(Object.keys(reaches('NestedPatch_updateTodoMutation'))).toEqual(['Todo.author', 'User.name']);
+    expect(reaches('NestedPatch_updateTodoMutation')['User.name']).toContain('NestedPatchQuery');
+    expect(reaches('NestedPatch_updateTodoMutation')['Todo.author']).not.toContain('NestedPatchQuery');
+    // Two deep, and a list of patches with one nested.
+    expect(Object.keys(reaches('NestedPatch_updateTodoMutation2'))).toEqual(['Todo.related', 'Todo.author', 'User.name']);
+    expect(reaches('NestedPatch_updateTodoMutation2')['User.name']).toContain('NestedPatchQuery');
+    expect(Object.keys(reaches('NestedPatch_updateTodoMutation3'))).toEqual(['Todo.done', 'Todo.author', 'User.email']);
   });
 
   it('print: comments why each field no read selected is there, which is never sent', async () => {

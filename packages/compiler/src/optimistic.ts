@@ -425,21 +425,49 @@ function typedPatch(
       ok = false;
       continue;
     }
-    if (writes) {
-      const keys = shape.keys[type.name] ?? [];
-      const names = (literal as Ast.ObjectLiteralExpression).properties.flatMap((property) => {
-        const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
-          ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
-          : undefined;
-        return name === undefined || name === '__typename' || keys.includes(name) ? [] : [name];
-      });
-      writes[type.name] = [...new Set([...(writes[type.name] ?? []), ...names])];
-    }
+    if (writes) writtenFields(host, literal as Ast.ObjectLiteralExpression, type.name, shape, writes);
     const before = typed[type.name];
     // The same type twice (or an object named twice): one shape with the nested objects of both.
     typed[type.name] = before?.fields || shape.fields ? { ...shape, fields: { ...before?.fields, ...shape.fields } } : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
+}
+
+/**
+ * The fields a patch's object literal writes, by type, key fields left out; a nested object with
+ * key fields is an object of its own, as the runtime patches it (`author: { id, name }` writes
+ * `Todo.author` and `User.name`), each arm of a condition alike.
+ */
+function writtenFields(host: OptimisticHost, literal: Ast.ObjectLiteralExpression, type: string, shape: OptimisticShape, writes: Record<string, string[]>): void {
+  const k = host.kind;
+  const keys = shape.keys[type] ?? [];
+  for (const property of literal.properties) {
+    const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+      ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
+      : undefined;
+    if (name === undefined || name === '__typename' || keys.includes(name)) continue;
+    if (!writes[type]?.includes(name)) writes[type] = [...(writes[type] ?? []), name];
+    const nested = shape.fields?.[name];
+    if (!nested || property.kind !== k.PropertyAssignment) continue;
+    for (const arm of alternatives(host, (property as Ast.PropertyAssignment).initializer).nodes) {
+      const object = host.skipOuter(arm);
+      if (object.kind !== k.ObjectLiteralExpression) continue;
+      const types = Object.keys(nested.keys);
+      const typename = literalTypename(host, object as Ast.ObjectLiteralExpression) ?? (types.length === 1 ? types[0] : undefined);
+      if (typename && nested.keys[typename]?.length) writtenFields(host, object as Ast.ObjectLiteralExpression, typename, nested, writes);
+    }
+  }
+}
+
+/** The `__typename` an object literal writes as a string literal. */
+function literalTypename(host: OptimisticHost, literal: Ast.ObjectLiteralExpression): string | undefined {
+  const k = host.kind;
+  for (const property of literal.properties) {
+    if (property.kind !== k.PropertyAssignment || host.nameOfProperty((property as Ast.PropertyAssignment).name) !== '__typename') continue;
+    const value = host.skipOuter((property as Ast.PropertyAssignment).initializer);
+    if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) return (value as Ast.StringLiteral).text;
+  }
+  return undefined;
 }
 
 /**
