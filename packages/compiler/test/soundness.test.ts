@@ -18,6 +18,7 @@ import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
+import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 /**
@@ -125,117 +126,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
  * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
  * each helper run once as a module whose exports the imports name.
  */
-/**
- * JSX as calls of `$h(type, props, ...children)`, for `runProgram`: the tags its fixtures write (elements, fragments,
- * attributes written out or `{expression}`, spread attributes, text and `{expression}` children). Strings and comments are
- * copied as they are; a `<` starts a tag where an expression may start (after `(`, `,`, `=`, `?`, `:`, `{`, `[`, `=>`,
- * `&&`, `||`, `return`) and a letter or `>` follows it.
- */
-const jsxToCalls = (source: string): string => {
-  let out = '';
-  let i = 0;
-  const skipString = (at: number): number => {
-    const quote = source[at]!;
-    let j = at + 1;
-    while (j < source.length && source[j] !== quote) j += source[j] === '\\' ? 2 : 1;
-    return j + 1;
-  };
-  /** The end of the `{...}` that starts at `at` (after its `}`). */
-  const balanced = (at: number): number => {
-    let depth = 0;
-    let j = at;
-    while (j < source.length) {
-      const c = source[j]!;
-      if (c === "'" || c === '"' || c === '`') { j = skipString(j); continue; }
-      if (c === '{') depth++;
-      if (c === '}' && --depth === 0) return j + 1;
-      j++;
-    }
-    throw new Error(`unbalanced { at ${at}`);
-  };
-  const startsTag = (at: number): boolean => {
-    if (!/[A-Za-z>]/.test(source[at + 1] ?? '')) return false;
-    const before = source.slice(0, at).trimEnd();
-    // (Nothing before it: the value of an attribute, `pending={<Title todo={todo} />}`.)
-    return before === '' || (/(?:[(,=?:{[]|=>|&&|\|\||\breturn)$/.test(before) && !/[<>!=]=$/.test(before));
-  };
-  const element = (at: number): [string, number] => {
-    let j = at + 1;
-    let name = '';
-    while (/[\w$.]/.test(source[j]!)) name += source[j++];
-    const attributes: string[] = [];
-    const children: string[] = [];
-    let closed = false;
-    for (;;) {
-      while (/\s/.test(source[j]!)) j++;
-      if (source.startsWith('/>', j)) { j += 2; closed = true; break; }
-      if (source[j] === '>') { j++; break; }
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`...(${jsxToCalls(source.slice(j + 1, end - 1).trim().replace(/^\.\.\./, ''))})`);
-        j = end;
-        continue;
-      }
-      let attribute = '';
-      while (/[\w$-]/.test(source[j]!)) attribute += source[j++];
-      if (source[j] !== '=') { attributes.push(`${JSON.stringify(attribute)}: true`); continue; }
-      j++;
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`${JSON.stringify(attribute)}: (${jsxToCalls(source.slice(j + 1, end - 1))})`);
-        j = end;
-      } else {
-        const end = skipString(j);
-        attributes.push(`${JSON.stringify(attribute)}: ${source.slice(j, end)}`);
-        j = end;
-      }
-    }
-    if (!closed) {
-      for (;;) {
-        if (source.startsWith('</', j)) { j = source.indexOf('>', j) + 1; break; }
-        if (source[j] === '{') {
-          const end = balanced(j);
-          const inner = source.slice(j + 1, end - 1).trim();
-          if (inner && !inner.startsWith('/*')) children.push(`(${jsxToCalls(inner)})`);
-          j = end;
-        } else if (source[j] === '<') {
-          const [code, end] = element(j);
-          children.push(code);
-          j = end;
-        } else {
-          let text = '';
-          while (j < source.length && source[j] !== '{' && source[j] !== '<') text += source[j++];
-          const kept = text.replace(/\s+/g, ' ').trim();
-          if (kept) children.push(JSON.stringify(kept));
-        }
-      }
-    }
-    const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
-    // <Later>'s children render when their part of the response came: a function, see `JSX_RUNTIME`.
-    if (name === 'Later') return [`$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`, j];
-    return [`$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`, j];
-  };
-  while (i < source.length) {
-    const c = source[i]!;
-    if (c === "'" || c === '"' || c === '`') {
-      const end = skipString(i);
-      out += source.slice(i, end);
-      i = end;
-    } else if (source.startsWith('//', i)) {
-      const end = source.indexOf('\n', i);
-      out += source.slice(i, end < 0 ? source.length : end);
-      i = end < 0 ? source.length : end;
-    } else if (c === '<' && startsTag(i)) {
-      const [code, end] = element(i);
-      out += code;
-      i = end;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-};
+// JSX as calls of `$h(type, props, ...children)`, for `runProgram`: see jsxCalls.ts (the TypeScript parser finds it).
+afterAll(closeJsxParser);
 
 /**
  * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
