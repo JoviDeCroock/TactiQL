@@ -33,6 +33,7 @@
  * Tokens over-approximate (strings and comments count too), which only costs time.
  * Escaped identifiers and strings (`use\u0054`, `'\x75seT'`) are tokenized decoded as well.
  */
+import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
 
 /** A pseudo-token for files that read a property named `default`. */
@@ -109,7 +110,10 @@ export class CallerIndex {
    */
   private resolutions = new Map<string, Resolution>();
   private canonical = new Map<string, string | undefined>();
+  private globals: string[] | undefined;
   private programFiles = '';
+  private packagesReachProject: boolean | undefined;
+  private nonlocalReferences = new WeakMap<Ast.SourceFile, boolean>();
   /**
    * Package files (under `node_modules`) that project files import and that import
    * project files: a declaration there may re-export a project function under another
@@ -124,6 +128,7 @@ export class CallerIndex {
   /** Brings the index up to date with a program's project files. */
   refresh(program: Sync.Program, api: Sync.API): void {
     this.program = program;
+    this.globals = undefined;
     this.api = api;
     this.importers = undefined;
     const all = program.getSourceFileNames();
@@ -131,8 +136,7 @@ export class CallerIndex {
     if (programFiles !== this.programFiles) {
       // A file appearing or going away can change what any specifier resolves to.
       this.programFiles = programFiles;
-      this.resolutions.clear();
-      this.canonical.clear();
+      this.resetResolutions();
     }
     const names = all.filter((name) => !isPackageFile(name));
     const sources = api.batch(...names.map((name) => program.getSourceFile.gen(name))) as (Ast.SourceFile | undefined)[];
@@ -222,11 +226,99 @@ export class CallerIndex {
    * can change the types of any file.
    */
   globalFiles(): string[] {
-    const files: string[] = [];
-    for (const [file, { source }] of this.files) {
-      if (!source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length) files.push(file);
+    if (!this.globals) {
+      this.globals = [];
+      for (const [file, { source }] of this.files) {
+        if (!source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length) this.globals.push(file);
+      }
     }
-    return files;
+    return this.globals.slice();
+  }
+
+  /** Config, membership or a dependency outside the project changed. */
+  resetResolutions(): void {
+    this.resolutions.clear();
+    this.canonical.clear();
+    this.packagesReachProject = undefined;
+    this.nonlocalReferences = new WeakMap();
+    this.importers = undefined;
+  }
+
+  /**
+   * A package, even several re-exports away, can refer back into project source. Its
+   * consumers then see edits through an edge outside our project import graph. Check
+   * once per resolution change. Reference directives outside that graph also need a
+   * full refresh.
+   */
+  private hasPackageBoundary(): boolean {
+    if (this.packagesReachProject !== undefined) return this.packagesReachProject;
+    const program = this.program!;
+    const api = this.api!;
+    const packages = program.getSourceFileNames().filter(isPackageFile);
+    const metadata = api.batch(...packages.map((file) => program.getSourceFileMetadata.gen(file))) as (Sync.SourceFileMetadata | undefined)[];
+    const external = packages.filter((_, i) => !metadata[i]?.isDefaultLibrary);
+    // Keep only the boolean for transitive packages. A large project's declaration
+    // trees need not all be loaded in one batch or retained by the caller index.
+    for (let i = 0; i < external.length; i += 32) {
+      const chunk = external.slice(i, i + 32);
+      const sources = api.batch(...chunk.map((file) => program.getSourceFile.gen(file))) as (Ast.SourceFile | undefined)[];
+      if (sources.some((source) => !source || this.referencesProject(source))) return (this.packagesReachProject = true);
+      const loaded = sources.filter((source) => !!source);
+      const temporary = loaded.filter((source) => !this.resolutions.has(source.fileName));
+      this.resolve(loaded);
+      const reaches = loaded.some((source) => this.resolutions.get(source.fileName)!.targets.some((file) => file && this.files.has(file)));
+      for (const source of temporary) this.resolutions.delete(source.fileName);
+      if (reaches) return (this.packagesReachProject = true);
+    }
+    return (this.packagesReachProject = false);
+  }
+
+  /** Triple-slash references are outside the import graph; package-only ones cannot reach a project file directly. */
+  private referencesProject(source: Ast.SourceFile): boolean {
+    if (!source.referencedFiles.length && !source.typeReferenceDirectives.length) return false;
+    const known = this.nonlocalReferences.get(source);
+    if (known !== undefined) return known;
+    const program = this.program!;
+    const types = this.api!.batch(...source.typeReferenceDirectives.map((ref) =>
+      program.getResolvedTypeReferenceDirectiveFromTypeReferenceDirective.gen(ref, source.fileName))) as (Sync.ResolvedTypeReferenceDirective | undefined)[];
+    const paths = [...source.referencedFiles.map((ref) => resolve(dirname(source.fileName), ref.fileName)), ...types.map((type) => type?.resolvedFileName)];
+    const nonlocal = paths.some((path) => !path || !isPackageFile(program.getSourceFile(path)?.fileName ?? ''));
+    this.nonlocalReferences.set(source, nonlocal);
+    return nonlocal;
+  }
+
+  /**
+   * Files whose field reads an edit can change. Types and values flow to importers.
+   * In the other direction a hook sees the files that could call it under a name it
+   * searched for, and a registry sees its dynamic importers. Follow both to a fixed
+   * point, including new matches in the edited text. Merely importing two features
+   * from the same app entry does not make their field reads depend on each other.
+   */
+  selectionRegion(changes: readonly string[], generated: string, callerNames: ReadonlyMap<string, ReadonlySet<string>>, watchesImporters: ReadonlySet<string>): Set<string> | undefined {
+    const importers = this.resolveImporters();
+    if (!importers || this.bridges.size || changes.some((file) => !this.files.has(file) || file === generated)) return undefined;
+    try {
+      if (this.hasPackageBoundary()) return undefined;
+      for (const { source } of this.files.values()) if (this.referencesProject(source)) return undefined;
+    } catch {
+      return undefined;
+    }
+    const globals = new Set(this.globalFiles());
+    const reached = new Set(changes);
+    for (const file of reached) {
+      const indexed = this.files.get(file);
+      if (!indexed || globals.has(file) || file === generated) return undefined;
+      for (const importer of importers.byFile.get(file) ?? NONE) reached.add(importer);
+      for (const token of indexed.tokens) {
+        for (const origin of callerNames.get(token) ?? NONE) reached.add(origin);
+      }
+      const resolution = this.resolutions.get(file);
+      if (!resolution) return undefined;
+      for (const target of resolution.targets) {
+        if (target && watchesImporters.has(target)) reached.add(target);
+      }
+    }
+    return reached;
   }
 
   /** Every project file of the program. */

@@ -223,6 +223,8 @@ export function originsOf(document: DocumentNode, error: GraphQLError): Document
 }
 
 export interface LinkResult {
+  /** Project field reads used to fill the result of a mutation or subscription. */
+  sharedReads?: ReadonlyMap<string, readonly string[]> | undefined;
   /** Plain GraphQL with fragment arguments compiled away: what the client sends. */
   document: string;
   /** The document with fragment arguments in RFC syntax, when configured. */
@@ -1199,6 +1201,7 @@ export class Linker {
 }
 
 class OperationLink {
+  private sharedReads?: Map<string, readonly string[]>;
   private readonly linker: Linker;
   private readonly host: LinkHost;
   private readonly operation: OperationIR;
@@ -1311,6 +1314,7 @@ class OperationLink {
     }
 
     return {
+      sharedReads: this.sharedReads,
       document,
       native,
       variables,
@@ -1396,6 +1400,12 @@ class OperationLink {
     for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, concrete);
 
     if (!shared) return noted;
+    const sharedReads = this.sharedReads ??= new Map<string, readonly string[]>();
+    const readsOf = (type: string) => {
+      let reads = sharedReads.get(type);
+      if (!reads) sharedReads.set(type, (reads = shared(type)));
+      return reads;
+    };
     // The sets written now, before any is added to, with the set each inline one merges into.
     const sets: SelectionSet[] = [];
     const parents = new Map<SelectionSet, SelectionSet>();
@@ -1412,9 +1422,9 @@ class OperationLink {
       const type = schema.getType(set.type);
       if (!isObjectType(type) && !isInterfaceType(type)) continue;
       const fields = type.getFields();
-      const names = new Set(shared(set.type));
+      const names = new Set(readsOf(set.type));
       // What queries select on an interface the object implements is selected on it too.
-      if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of shared(parent.name)) names.add(name);
+      if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
       for (const name of [...names].sort()) {
         const definition = fields[name];
         if (!definition || definition.args.length || name.startsWith('__') || set.fields.has(name)) continue;

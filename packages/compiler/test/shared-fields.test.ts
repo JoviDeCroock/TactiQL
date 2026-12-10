@@ -1,0 +1,175 @@
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BuildSession, Compiler, resolveConfig } from '../src/index.ts';
+
+const fixture = fileURLToPath(new URL('./fixtures/app/', import.meta.url));
+
+describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s', (backend) => {
+  let root: string;
+  let session: BuildSession;
+  const path = (name: string) => join(root, 'src', name);
+  const write = (name: string, text: string) => {
+    mkdirSync(dirname(path(name)), { recursive: true });
+    writeFileSync(path(name), text);
+  };
+  const transform = (name: string) => session.transform(path(name), readFileSync(path(name), 'utf8'))!;
+  const changed = (name: string, event: 'update' | 'create' | 'delete' = 'update') => session.changed([{ file: path(name), event }]);
+  const start = async (files: Record<string, string>) => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-shared-fields-')));
+    mkdirSync(path(''));
+    for (const file of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, file), join(root, file));
+    copyFileSync(join(fixture, 'src/runtime.d.ts'), path('runtime.d.ts'));
+    for (const [file, text] of Object.entries(files)) write(file, text);
+    write('write.ts', "import { startMutation } from './graphql'; export function Write() { const m = startMutation(); const add = async () => { const todo = await m.addTodo({ text: 'new' }); return todo.id; }; return add; }");
+    session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+    await session.start(root, { serve: true, production: false });
+  };
+  afterEach(() => {
+    session?.close();
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+  const reader = (field: string) => `import type { Todo } from './graphql'; export function read(todo: Todo) { return todo.${field}; }`;
+
+  it('updates independent mutations on the first and last read, without analysing unrelated features on each edit', async () => {
+    await start({
+      'a.ts': reader('text'), 'b.ts': reader('text'), 'unrelated.ts': 'export const limit = 3;',
+      'app.test.ts': "import { startQuery } from './graphql'; export function fixture() { return startQuery().viewer?.name; }",
+      'feed.ts': "import { startSubscription } from './graphql'; export function Feed() { const s = startSubscription(); return s.todoAdded({})?.id; }",
+      'app.ts': "export { read as left } from './a'; export { read as right } from './b'; export { limit } from './unrelated';",
+    });
+    transform('app.test.ts');
+    const first = transform('write.ts');
+    const feed = transform('feed.ts');
+    expect(first.errors).toEqual([]);
+    expect(feed.errors).toEqual([]);
+    expect(first.operations[0]!.document).toMatch(/^\s*text\s*$/m);
+    const analyze = vi.spyOn(session.compiler!, 'analyze');
+    write('a.ts', reader('done'));
+    const later = new Date(Date.now() + 10_000);
+    utimesSync(path('a.ts'), later, later);
+    expect(session.rebuild()).toEqual(expect.arrayContaining([path('write.ts'), path('feed.ts')]));
+    expect(transform('feed.ts').operations[0]!.document).toMatch(/\bdone\b/);
+    const next = transform('write.ts').operations[0]!;
+    expect(next.document).toMatch(/\bdone\b/);
+    expect(next.id).not.toBe(first.operations[0]!.id);
+    expect(analyze.mock.calls.flat()).not.toContain(path('unrelated.ts'));
+
+    write('b.ts', reader('done'));
+    expect(changed('b.ts')).toContain(path('write.ts'));
+    expect(transform('write.ts').operations[0]!.document).not.toMatch(/^\s*text\s*$/m);
+    unlinkSync(path('b.ts'));
+    expect(changed('b.ts', 'delete')).not.toContain(path('write.ts'));
+    write('c.ts', reader('tags'));
+    expect(changed('c.ts', 'create')).toContain(path('write.ts'));
+    expect(transform('write.ts').operations[0]!.document).toMatch(/\btags\b/);
+  });
+
+  it('rechecks callers when a module starts implementing a member looked up by type', async () => {
+    await start({
+      'site.ts': "import { startQuery, type Todo } from './graphql'; interface Cell { render(t: Todo): unknown } " +
+        "export function Site(cell: Cell) { const query = startQuery(); return query.todos({ limit: 1 }).map(t => cell.render(t)); }",
+      'impl.ts': 'export const limit = 1;',
+    });
+    const compiler = session.compiler!;
+    compiler.sharedFields('Todo');
+    const analyze = vi.spyOn(compiler, 'analyze');
+    write('impl.ts', "import type { Todo } from './graphql'; export class CellImpl { render(todo: Todo) { return todo.done; } }");
+    compiler.update({ changed: [path('impl.ts')] });
+    expect(compiler.sharedFields('Todo')).toContain('done');
+    expect(analyze.mock.calls.flat()).toContain(path('site.ts'));
+    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      expect(compiler.check().manifest).toEqual(fresh.check().manifest);
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it('watches a newly imported file outside the tsconfig roots that an unbundled query reads', async () => {
+    await start({ 'reader.ts': reader('text') });
+    transform('write.ts');
+    const external = join(root, 'key.ts');
+    writeFileSync(external, "export type Key = 'done';");
+    write('reader.ts', "import type { Key } from '../key'; import type { Todo } from './graphql'; export function read(t: Todo, k: Key) { return t[k]; }");
+    expect(changed('reader.ts')).toContain(path('write.ts'));
+    expect(transform('write.ts').operations[0]!.document).toMatch(/\bdone\b/);
+    writeFileSync(external, "export type Key = 'tags';");
+    const later = new Date(Date.now() + 10_000);
+    utimesSync(external, later, later);
+    expect(session.rebuild()).toContain(path('write.ts'));
+    expect(transform('write.ts').operations[0]!.document).toMatch(/\btags\b/);
+  });
+
+  it('follows a type re-exported through two packages when its project source changes', async () => {
+    await start({ 'key.ts': "export type Key = 'text';" });
+    for (const [name, target] of [['first', 'second'], ['second', '../../src/key']] as const) {
+      const dir = join(root, 'node_modules', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'index.d.ts'), `export type { Key } from '${target}';`);
+    }
+    write('view.ts', "import type { Key } from 'first'; import type { Todo } from './graphql'; export function show(t: Todo, key: Key) { return t[key]; }");
+    const compiler = session.compiler!;
+    compiler.update({ created: [path('view.ts')] });
+    expect(compiler.sharedFields('Todo')).toEqual(['text']);
+    write('key.ts', "export type Key = 'done';");
+    compiler.update({ changed: [path('key.ts')] });
+    expect(compiler.sharedFields('Todo')).toEqual(['done']);
+  });
+
+  it('matches a fresh manifest as callers start, switch and stop reading a hook through an alias', async () => {
+    const hook = (name: string) => `import { startQuery } from './graphql'; export function ${name}() { return startQuery().todo({ id: 'one' })!; }`;
+    const caller = (field: string) => `import { load } from './barrel'; export function screen() { return load().${field}; }`;
+    await start({
+      'first.ts': hook('useFirst'), 'second.ts': hook('useSecond'),
+      'barrel.ts': "export { useFirst as load } from './first';",
+      'screen.ts': 'export const screen = 1;',
+    });
+    for (const id of session.compiler!.sourceFiles()) session.transform(id, readFileSync(id, 'utf8'));
+    for (const [file, text] of [
+      ['screen.ts', caller('done')],
+      ['barrel.ts', "export { useSecond as load } from './second';"],
+      ['screen.ts', caller('text')],
+      ['screen.ts', 'export const screen = 1;'],
+    ] as const) {
+      write(file, text);
+      for (const id of [path(file), ...changed(file)]) session.transform(id, readFileSync(id, 'utf8'));
+      const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        expect(session.compiler!.sharedFields('Todo')).toEqual(fresh.sharedFields('Todo'));
+        expect(JSON.parse(session.manifest())).toEqual(fresh.check().manifest);
+      } finally {
+        fresh.close();
+      }
+    }
+  });
+
+  it('recomputes through re-exports, import replacement, overlays, and global declarations', async () => {
+    await start({
+      'a.ts': "export const key = 'text' as const;",
+      'b.ts': "export const key = 'done' as const;",
+      'barrel.ts': "export { key } from './a';",
+      'view.ts': "import type { Todo } from './graphql'; import { key } from './barrel'; export function read(todo: Todo) { return todo[key]; }",
+      'ambient.d.ts': "type Column = 'id';",
+      'other.ts': "import type { Todo } from './graphql'; export function column(t: Todo, k: Column) { return t[k]; }",
+    });
+    const compiler = session.compiler!;
+    expect(compiler.sharedFields('Todo')).toEqual(['id', 'text']);
+    write('barrel.ts', "export { key } from './b';");
+    compiler.update({ changed: [path('barrel.ts')] });
+    compiler.update({ overlay: { [path('b.ts')]: "export const key = 'tags' as const;" } });
+    expect(compiler.sharedFields('Todo')).toEqual(['id', 'tags']);
+    write('b.ts', "export const key = 'done' as const;");
+    write('ambient.d.ts', "type Column = 'text';");
+    compiler.update({ changed: [path('b.ts'), path('ambient.d.ts')] });
+    const fresh = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      expect(compiler.sharedFields('Todo')).toEqual(['done', 'text']);
+      expect(compiler.sharedFields('Todo')).toEqual(fresh.sharedFields('Todo'));
+    } finally {
+      fresh.close();
+    }
+  });
+});
