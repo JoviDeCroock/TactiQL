@@ -48,6 +48,7 @@ import {
   type Watching,
   type Target,
   networkAnswer,
+  untilAborted,
 } from './client.ts';
 import type { ConnectOptions } from './hydration.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -517,7 +518,8 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       loading: (shownKey) => shownKey === key && watched.loading,
       // The request whose answer the live query shows next, in place of kept data or of nothing:
       // sent before a mutation that settles meanwhile, it may answer with data from before it.
-      replacing: () => (watched.raw === undefined ? [key] : []),
+      // One that failed is on its way no more (until a refetch, which loads again).
+      replacing: () => (watched.raw === undefined && (!answered || watched.loading) ? [key] : []),
       changed: () => {
         if (!current_()) return;
         const kept = watched.raw === undefined && state.stale ? watched.kept : undefined;
@@ -1042,16 +1044,6 @@ function untilSwitchStream<T>(clients: ReadonlySignal<Client | null>, client: Cl
 
 const NOT_A_TARGET =
   'takes what api.live() returned, or its data, and this is something else. Pass the live query itself: refetch(todo).';
-
-/** `promise`, or the signal's abort reason once it aborts first. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
 
 /** `refetch(live)` for a runtime without a view library: asks the network for the live query's current argument again. */
 export function refetch(target: unknown, options?: RefetchOptions): Promise<void> {
