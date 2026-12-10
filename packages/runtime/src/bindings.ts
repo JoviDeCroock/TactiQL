@@ -590,7 +590,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             // way: the answer may be older than that result, and the call site is no view yet
             // (it registers as it commits), so no overlay waits for newer data. The network
             // is asked once more before anything shows it, as `api.fetch` does.
-            if (!result.error && result.data != null && optimism.patches(client) !== patches && optimism.outdated(client, key, context.additionalTypenames)) {
+            if (!result.error && result.data != null && optimism.patches(client) !== patches && optimism.outdated(client, key, context.additionalTypenames, result.data)) {
               const newer = await because({ reason: 'stale', cause: { name: 'patch' } }, () =>
                 completeResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only'));
               if (newer) {
@@ -645,7 +645,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const asked = firstLoads.get(client)?.get(key);
     firstLoads.get(client)?.delete(key);
     return asked !== undefined && !result.error && fromNetwork(result) && optimism.patches(client) !== asked &&
-      optimism.outdated(client, key, context.additionalTypenames);
+      optimism.outdated(client, key, context.additionalTypenames, result.data);
   };
 
   /**

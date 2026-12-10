@@ -1872,7 +1872,11 @@ updates them.
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
-  call's or the client's) is `cache-only`. Data is as new as the moment its request went
+  call's or the client's) is `cache-only`. A type counts for the objects a result returns,
+  what `remove` and `insert` change and what `refetch: ['Type']` names; what `patch` writes
+  beside the result counts per field: a patch of `Ticket.commentCount` makes older a cached
+  query that reads a ticket's `commentCount`, not a ticket page that does not, and one of
+  `Query.openCount` every query that reads `openCount`. `nogql print <mutation>` says which. Data is as new as the moment its request went
   to the network: a preload sent before the patch, Graphcache's answers and data server
   rendering restored count as older. When that request fails, the next mount asks again.
   A query that is on screen while the patch happens shows the patch instead.

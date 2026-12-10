@@ -607,6 +607,41 @@ export function patchLines(field: string, reaches: readonly PatchReach[], call: 
   return lines;
 }
 
+/** What makes a cached result from before a mutation call older: a query that mounts later with one asks once. */
+export interface LaterMount {
+  /** Per type: the keyed objects the result returns, the objects `remove` takes out, the types `refetch` names. */
+  readonly types: readonly string[];
+  /** Per field: what `patch` writes beside the result (a query that holds the type but reads none of these keeps its cache). */
+  readonly fields: readonly string[];
+  /** The call inserts into a list: the queries that can hold what it inserts. */
+  readonly inserts?: true;
+}
+
+/**
+ * What the run time marks older when the call succeeds (`patched` in optimistic.ts): a query
+ * not mounted then, whose cached result is from before it, asks once on its next mount
+ * (request log: `stale: patch`). The result's objects count per type: the result may change
+ * what it does not carry, as the rule says of a query on screen. `patch` counts per field.
+ */
+export function laterMount(entities: ResultEntities | undefined, call: PatchCall, reaches: readonly PatchReach[]): LaterMount | undefined {
+  const types = new Set(Object.entries(entities ?? {}).filter(([type, entity]) => countsAsReturned(type, entity)).map(([type]) => type));
+  for (const type of call.removes ?? []) types.add(type);
+  if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
+  const fields = reaches.filter((reach) => reach.queries.length && !types.has(reach.field.split('.')[0]!)).map((reach) => reach.field);
+  return types.size || fields.length || call.inserts ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}) } : undefined;
+}
+
+/** `nogql print`'s line for `laterMount`. */
+export function laterMountLine(later: LaterMount | undefined): string[] {
+  if (!later) return [];
+  const what = [
+    ...(later.types.length ? [`can hold ${later.types.join(' or ')}`] : []),
+    ...(later.fields.length ? [`reads ${later.fields.join(' or ')}`] : []),
+    ...(later.inserts ? ['can hold what it inserts'] : []),
+  ].join(', or ');
+  return [`# a query not mounted when it succeeds that ${what} asks once when it next mounts with a cached result from before it (request log: 'stale: patch')`];
+}
+
 /** Whether a query is asked again once a mutation call succeeds, and each reason. */
 export interface MutationAsk {
   readonly query: string;

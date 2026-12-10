@@ -368,6 +368,11 @@ interface Store {
   /** Counts patches: when each typename was last patched, and when each key last had data from the network. */
   tick: number;
   readonly patchedAt: Map<string, number>;
+  /**
+   * When each field a `patch` wrote (`Ticket.commentCount`, the root's `Query.openCount`) was
+   * last written: a key is older than that only where its data shows the field (see `stale`).
+   */
+  readonly fieldsPatchedAt: Map<string, { readonly typename: string; readonly field: string; readonly root: boolean; tick: number }>;
   readonly freshAt: Map<number, number>;
   /** Mutations with a `refetch` option running: while there are, the cache's refetches wait a microtask (see `instrument`). */
   filtering: number;
@@ -531,6 +536,7 @@ function storeOf(client: Client): Store {
       notifying: false,
       tick: 0,
       patchedAt: new Map(),
+      fieldsPatchedAt: new Map(),
       freshAt: new Map(),
       decided: new Map(),
       checking: false,
@@ -1675,7 +1681,7 @@ export function watch(client: Client, view: View): () => void {
   const store = storeOf(client);
   store.views.add(view);
   store.decided.set(view, new Set());
-  if (store.patchedAt.size) checkSoon(store);
+  if (store.patchedAt.size || store.fieldsPatchedAt.size) checkSoon(store);
   return () => {
     store.views.delete(view);
     store.decided.delete(view);
@@ -1688,9 +1694,9 @@ export function watch(client: Client, view: View): () => void {
  * Whether the data a result of this key brought (recorded by `fetched`) is older than the
  * latest patch of a type its query can contain: the staleness rule, for a caller that is no view.
  */
-export function outdated(client: Client, key: number, typenames: readonly string[] | undefined): boolean {
+export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown): boolean {
   const store = stores.get(client);
-  return !!store && stale(store, key, typenames);
+  return !!store && stale(store, key, typenames, data);
 }
 
 /**
@@ -1701,10 +1707,28 @@ export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
 }
 
-/** Whether a key's data is older than the latest patch of a type its query can contain. */
-function stale(store: Store, key: number, typenames: readonly string[] | undefined): boolean {
+/**
+ * Whether a key's data is older than the latest patch of a type its query can contain (a
+ * mutation's result, `remove`, `insert`, `refetch: ['Type']`, an event), or of a field of
+ * `patch` its data shows: a patch that writes `Ticket.commentCount` makes older the data that
+ * shows a ticket's `commentCount`, not every query of tickets.
+ */
+function stale(store: Store, key: number, typenames: readonly string[] | undefined, data: unknown): boolean {
   const fresh = store.freshAt.get(key) ?? -1;
-  return !!typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh);
+  if (typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh)) return true;
+  for (const written of store.fieldsPatchedAt.values()) {
+    if (written.tick <= fresh) continue;
+    if (written.root ? isObject(data) && written.field in data : showsField(data, written.typename, written.field)) return true;
+  }
+  return false;
+}
+
+/** Whether data has an object of the type with the field (its response key: a patch writes fields without arguments). */
+function showsField(data: unknown, typename: string, field: string): boolean {
+  if (Array.isArray(data)) return data.some((item) => showsField(item, typename, field));
+  if (!isObject(data)) return false;
+  if (data.__typename === typename && field in data) return true;
+  return Object.values(data).some((value) => showsField(value, typename, field));
 }
 
 /** Checks the keys of every mounted view once the current task is done (see `watch`). */
@@ -1720,20 +1744,31 @@ function checkSoon(store: Store): void {
 function refreshStale(store: Store, view: View): void {
   const decided = store.decided.get(view);
   if (!decided) return;
-  for (const [key] of view.shown()) {
+  for (const [key, data] of view.shown()) {
     if (decided.has(key) || view.loading(key)) continue;
-    if (!stale(store, key, view.typenames) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
+    if (!stale(store, key, view.typenames, data) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
   }
 }
 
-/** A patch of these types: cached results of queries that can contain them are older now. */
-function patched(store: Store, types: Iterable<string>): void {
+/**
+ * A patch of these types, and of these fields of `patch`: cached results of queries that can
+ * contain the types, or that show the fields, are older now.
+ */
+function patched(store: Store, types: Iterable<string>, fields: Iterable<Entity> = []): void {
   // What views show now is left to the overlays, unless it was stale already.
   for (const [view, decided] of store.decided) {
-    for (const [key] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames)) decided.add(key);
+    for (const [key, data] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames, data)) decided.add(key);
   }
   const tick = ++store.tick;
   for (const type of types) store.patchedAt.set(type, tick);
+  for (const entity of fields) {
+    for (const field of entity.fields.keys()) {
+      const name = `${entity.typename}.${field}`;
+      const written = store.fieldsPatchedAt.get(name);
+      if (written) written.tick = tick;
+      else store.fieldsPatchedAt.set(name, { typename: entity.typename, field, root: isRoot(entity), tick });
+    }
+  }
   track(store);
 }
 
@@ -1911,7 +1946,7 @@ export function received(client: Client, key: number, result: Received): void {
   const store = storeOf(client);
   fresh(store, key, result);
   if (result.operation) store.policies.set(key, result.operation.context?.requestPolicy);
-  if (store.patchedAt.size) checkSoon(store);
+  if (store.patchedAt.size || store.fieldsPatchedAt.size) checkSoon(store);
   if (!store?.overlays.length || result.stale) return;
   const state = keyState(store, key);
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
@@ -2103,10 +2138,12 @@ function review(store: Store, key: number, data: unknown): void {
 
 /**
  * Rule 1: whether data from before lets the overlay go because it agrees with it. A
- * contested overlay needs data from after it wherever the data shows its objects.
+ * contested overlay needs data from after it wherever the data shows a field it writes: one
+ * that shows its objects and none of those fields shows nothing the order of the mutations
+ * decides (a ticket query that reads no `commentCount`, beside two patches of it).
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
-  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames)) &&
+  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && writesShown(data, overlay.entities, store.typenames) !== undefined) &&
   !(overlay.uncarried?.size && writesShown(data, overlay.uncarried, store.typenames) !== undefined);
 
 /**
@@ -2698,9 +2735,15 @@ function confirm(
       return next;
     });
   }
-  const types = new Set([...entities.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
+  // The objects the result returns are older as a whole (it may change what it does not carry,
+  // as the refetch rule says of a query on screen), and so are the lists `remove` and `insert`
+  // change; what `patch` (or a typed patch) writes beside the result, field by field.
+  const returned = new Map<string, Entity>();
+  if (artifact.entities) collectResult(data, artifact.entities, returned);
+  const types = new Set([...returned.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
-  if (types.size) patched(store, types);
+  const fields = [...entities].filter(([key]) => !returned.has(key)).map(([, entity]) => entity);
+  if (types.size || fields.length) patched(store, types, fields);
   if (!changes(overlay)) {
     if (pending) {
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);

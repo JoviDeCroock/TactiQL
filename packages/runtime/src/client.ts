@@ -941,7 +941,7 @@ export function connect(client: Client | ConnectOptions): Api {
     // answered with an older request's response (a normalized cache hands it to the latest
     // operation of the key): older than that result, so the network is asked once more, as a
     // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts).
-    if (!result.error && optimism.outdated(client, key, artifact.typenames)) {
+    if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data)) {
       result = carried(client, await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal));
       optimism.fetched(client, key, result);
     }
