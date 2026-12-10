@@ -4404,8 +4404,9 @@ export class ModuleAnalysis {
       if (refetch.kind !== 'none') operation.refetch = refetch;
       if (read.insert) operation.insertCall = true;
       const entities: NonNullable<OperationIR['entities']> = {};
-      const { removed } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      const { removed, fromFeed } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (removed.length) operation.removeCall = removed;
+      if (fromFeed.length) operation.removeFromFeed = fromFeed;
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;

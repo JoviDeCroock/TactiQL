@@ -23,14 +23,8 @@ query AllTodosQuery {
 mutation AllTodos_deleteTodoMutation($id: ID!) {
   deleteTodo(id: $id)
 }
-# after this mutation: AllTodos_feedPagesQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: SearchQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TeamQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TodoListQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: details_todoDetailsQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: report_allTexts_pageQuery: asked again: when it holds the todo the call removes: Todo removed
+# after this mutation: AllTodos_feedPagesQuery: asked again: when it is the feed the call removes from: Todo removed
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: when it is the feed the call removes from: Todo removed
 
 # AllTodos_feedPagesQuery · query · src/AllTodos.tsx › AllTodos · id 78ac8c3402ec
 query AllTodos_feedPagesQuery($after: String) {

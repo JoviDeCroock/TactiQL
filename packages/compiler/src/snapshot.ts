@@ -310,6 +310,10 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     for (const type of operation.removes ?? []) {
       for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
     }
+    // `remove: { from: feed }`: that feed alone.
+    for (const type of operation.removesFromFeed ?? []) {
+      for (const query of queries) if (query.pagedBy && query.typenames.includes(type)) add(query.name, `when it is the feed the call removes from: ${type} removed`);
+    }
   }
   if (refetch.kind === 'types') {
     for (const query of queries) {

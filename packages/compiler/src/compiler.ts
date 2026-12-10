@@ -33,7 +33,7 @@ import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, insertTargets, mutationResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -97,8 +97,12 @@ export interface LinkedOperation {
   refetch?: RefetchOption | undefined;
   /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
   inserts?: boolean | undefined;
+  /** The lists a mutation call inserts into (see `InsertTarget`): for `nogql print`, the queries that hold one are asked again. */
+  insertsInto?: readonly InsertTarget[] | undefined;
   /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
   removes?: readonly string[] | undefined;
+  /** A mutation call's `remove: { from: feed }`: the types it removes from that feed only; the feed is asked again, no other list. */
+  removesFromFeed?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -2441,7 +2445,9 @@ export class Compiler implements AnalysisHost {
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query') } : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
+      ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)

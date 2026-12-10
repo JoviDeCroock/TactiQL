@@ -406,7 +406,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         "11:52 NOGQL1071: The Todo in the patch of addTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
         "12:75 NOGQL1073: "todos" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
         "13:75 NOGQL1075: Query.viewer is an object: write a patch of the User itself, { __typename: 'User', id: …, ... }, or insert into the list (insert: { into, value }); the root takes fields whose values are not objects.",
-        "14:87 NOGQL1073: "note" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
+        "14:87 NOGQL1073: "note" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
       ]
     `);
     expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`

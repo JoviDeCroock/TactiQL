@@ -17,7 +17,8 @@ import { lineOf, requestLog } from '../src/testing.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
 
-const schema = buildSchema(`
+/** The server's schema: the compiler's fixture `print-scenarios` compiles against the same text. */
+export const optimisticSDL = `
   type Query {
     todos(limit: Int): [Todo!]!
     todo(id: ID!): Todo
@@ -46,7 +47,8 @@ const schema = buildSchema(`
   }
   type SavePayload { todo: Todo }
   type Subscription { todoChanged: Todo! }
-`);
+`;
+const schema = buildSchema(optimisticSDL);
 
 interface Request {
   operation: string;
