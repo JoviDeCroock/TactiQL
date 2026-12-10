@@ -994,6 +994,7 @@ describe('nogql agents', () => {
     auth: 130,
     pagination: 120,
     mutations: 115,
+    'client-state': 120,
     testing: 185,
     'later-parts': 105,
   };
@@ -1151,7 +1152,7 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
       const { json } = await check(dir, file, '--json');
       expect(json.topics, file).toEqual(topics);
     }
-    // The whole project: every topic once, in the guide's order.
+    // The whole project: each topic it uses once, in the guide's order (client-state has no syntax of its own: found by name only).
     expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
   });
 
