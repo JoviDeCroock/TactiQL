@@ -156,18 +156,18 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
  * ended without them (see parts.ts). While pending it listens to the responses in parts: what
  * ends one may change nothing its parent reads (see `onPartsChange`).
  */
-function PartsGate({ parts, pending, client, children }: { parts: readonly LaterPart[] | undefined; pending: ComponentChildren; client: unknown; children?: ComponentChildren }) {
-  const status = laterStatus(parts, client);
+function PartsGate({ parts, pending, left, children }: { parts: readonly LaterPart[] | undefined; pending: ComponentChildren; left: (client: Client) => boolean; children?: ComponentChildren }) {
+  const status = laterStatus(parts, left);
   const [, changed] = useState(0);
   useEffect(() => {
     if (status.status !== 'pending') return;
     const check = () => {
-      if (laterStatus(parts, client).status !== 'pending') changed((count) => count + 1);
+      if (laterStatus(parts, left).status !== 'pending') changed((count) => count + 1);
     };
     const stop = onPartsChange(check);
     check();
     return stop;
-  }, [parts, client, status.status]);
+  }, [parts, left, status.status]);
   if (status.status === 'failed') throw status.error;
   return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
 }
@@ -180,6 +180,9 @@ function PartsGate({ parts, pending, client, children }: { parts: readonly Later
  * asks the query again, and the children show once its response is complete.
  */
 export class Later extends QueryBoundary {
+  /** The clients that were above it (urql's `Provider`): a failure under data of one that left is not this client's (see `laterStatus`). */
+  private above = new WeakSet<object>();
+  private left = (client: Client) => client !== this.context && this.above.has(client);
   override retry = () => {
     retryParts((this.props as { $parts?: readonly LaterPart[] }).$parts);
     boundaryRetried();
@@ -189,9 +192,10 @@ export class Later extends QueryBoundary {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;
     // A part's failure under another client (the Provider's changed) goes, as a boundary's does: its children start over.
+    if (typeof this.context === 'object' && this.context) this.above.add(this.context);
     const moved = this.otherClients(error);
     if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
     const parts = (this.props as { $parts?: readonly LaterPart[] }).$parts;
-    return h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, h(PartsGate, { parts, pending, client: this.context }, children));
+    return h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, h(PartsGate, { parts, pending, left: this.left }, children));
   }
 }

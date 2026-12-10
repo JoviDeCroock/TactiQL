@@ -301,7 +301,7 @@ export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: '
  * fallback when that response ended without them (with the errors that came under the
  * object, or "the part ... did not arrive").
  */
-export function laterStatus(parts: readonly LaterPart[] | undefined, client?: unknown): LaterStatus {
+export function laterStatus(parts: readonly LaterPart[] | undefined, left?: (client: Client) => boolean): LaterStatus {
   if (!parts?.length) return { status: 'in' };
   let pending = false;
   for (const part of parts) {
@@ -320,10 +320,11 @@ export function laterStatus(parts: readonly LaterPart[] | undefined, client?: un
       const response = responses.get(place.client)?.get(place.key);
       // What came under this object, in the part's fields (any field when the part names none it can tell by).
       const errors = partErrors(place, part);
-      // The data of a client no longer above (the Provider's changed): its parent renders it once
-      // more before it reads this client's, and a failure of the other client's is not this one's.
+      // The data of a client that was above the <Later> and is no longer (the Provider's changed,
+      // `left`): its parent renders it once more before it reads this client's, and a failure of
+      // the other client's is not this one's.
       const fail = (error: Error) => {
-        if (client !== undefined && place.client !== client) pending = true;
+        if (left?.(place.client)) pending = true;
         else failed = error;
       };
       if (present && part.has.length) {
