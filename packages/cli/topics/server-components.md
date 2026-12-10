@@ -125,5 +125,5 @@ fragment Author_todo on Todo { author { id name } id }
 
 ## Signed-in pages
 
-The api above has no visitor. Cookies, a per-member api, the server's own token for public pages and
-prerendering: `nogql agents auth`. A part that may come later than the rest: `nogql agents later-parts`.
+The api above has no visitor. Cookies, a per-member api, the server's own token for public pages,
+prerendering and `'use cache'`: `nogql agents auth`. A part that may come later than the rest: `nogql agents later-parts`.

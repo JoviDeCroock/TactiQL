@@ -351,7 +351,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
       outcome: 'asked',
       why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
     });
-    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User'] });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
 
   it('print: comments why each field no read selected is there, which is never sent', async () => {

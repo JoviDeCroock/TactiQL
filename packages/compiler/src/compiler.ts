@@ -32,7 +32,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
-import { compactPlaces, mutationResultTypes, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -116,6 +116,8 @@ export interface LinkedOperation {
    * first page is selected in.
    */
   feed?: { type: string; via: string; parent: string } | undefined;
+  /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
+  pagedBy?: readonly string[] | undefined;
   /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
@@ -502,6 +504,7 @@ export class Compiler implements AnalysisHost {
   private providers = new Map<string, readonly string[]>();
   private contextFunctions = new Map<string, Passed>();
   private listWriters = new Map<string, Ast.Node | undefined>();
+  private mapUses = new Map<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
@@ -652,6 +655,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
+    this.mapUses.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
     this.writesByType.clear();
@@ -1382,6 +1386,16 @@ export class Compiler implements AnalysisHost {
         if (found) analyses.add(fileOf(found));
         return found;
       },
+      // A use of an exported const Map that is not a read: in any module that can name it, or
+      // that loads its module with import() or require() (importers of its module).
+      mapUse: (variable) => {
+        importers.add(fileOf(variable));
+        const found = compiler.mapUse(variable);
+        if (found && found !== 'unseen') analyses.add(fileOf(found.node));
+        return found;
+      },
+      // What an imported const holds, asked of its module (whose own lookups are recorded for it).
+      heldValues: (variable, name, depth) => (analyses.add(fileOf(variable)), compiler.heldValues(variable, name, depth)),
       contextFunctionsOf: (declaration, path) => {
         importers.add(fileOf(declaration));
         for (const provider of compiler.contextProvidersOf(declaration)) analyses.add(provider);
@@ -2107,6 +2121,31 @@ export class Compiler implements AnalysisHost {
     return writer;
   }
 
+  mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
+    const home = variable.getSourceFile().fileName;
+    const key = `${home}:${variable.pos}:${variable.end}`;
+    if (this.mapUses.has(key)) return this.mapUses.get(key);
+    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
+    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      use = this.analysisOf(file)?.mapUseIn(variable);
+      if (use) break;
+    }
+    if (!use) {
+      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+        if (file === home) continue;
+        const load = this.analysisOf(file)?.dynamicLoadOf(home);
+        if (load) {
+          use = { node: load, changed: true };
+          break;
+        }
+      }
+    }
+    this.mapUses.set(key, use);
+    return use;
+  }
+
   membersNamed(name: string): readonly Member[] {
     const cached = this.memberIndex.get(name);
     if (cached) return cached;
@@ -2125,6 +2164,10 @@ export class Compiler implements AnalysisHost {
 
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
+  }
+
+  heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
+    return this.analysisOf(variable.getSourceFile().fileName)?.heldValues(variable, name, depth);
   }
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
@@ -2836,6 +2879,9 @@ export class Compiler implements AnalysisHost {
         : undefined,
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
+        ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
+        : undefined,
       ...(test ? { test: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
@@ -2937,6 +2983,8 @@ export class Compiler implements AnalysisHost {
           // Where its lists are, for a page function whose value does not hold them as the data has them.
           const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
           if (lists.length) artifact.lists = lists;
+          // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
+          if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
       }
