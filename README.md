@@ -2211,8 +2211,8 @@ export async function firstAdded(client: Client): Promise<string> {
 There is no `@defer`. The part that may come later is a component with its own query, both
 preloaded together; a list that arrives in pieces is a feed ([Pagination](#pagination)).
 
-The header and the comments below are two definitions. One function preloads both, so both
-requests go out at once, before anything renders (on hover, on navigation, in a router's
+The header below runs the todo's definition (the details panel runs it too); the comments are a
+definition of their own. One function preloads both, so both requests go out at once, before anything renders (on hover, on navigation, in a router's
 loader). The header shows when its answer is in; the comments, a component with its own query
 under `<Suspense>`, show their fallback until theirs is. Without the preload the comments'
 request would start only once the header rendered. A slow field slows only its own part: keep it
@@ -2220,27 +2220,33 @@ out of the fast part's definition. In server components it is two `api.fetch` ca
 one awaited in a server component inside `<Suspense>`, which streams in later.
 
 ```tsx
+// src/details.ts
+import { defineQuery } from './graphql';
+
+/** One todo by id: the details panel and a page's header read it, a hover preloads it. */
+export const todoDetails = defineQuery((query, id: string) => query.todo({ id }));
+
 // src/pageQueries.ts
+import { todoDetails } from './details';
 import { defineQuery, type Api } from './graphql';
 
-/** The part shown at once: the todo's text. */
-export const todoHeader = defineQuery((query, id: string) => query.todo({ id }));
-/** The part that may come later: its comments, a query of its own. */
+/** The part that may come later: the todo's comments, a query of its own. */
 export const todoComments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null);
 
 /** Starts both requests together, before anything renders: on hover, on navigation, in a router's loader. */
 export function preloadTodoPage(api: Api, id: string) {
-  void api.preload(todoHeader, id);
+  void api.preload(todoDetails, id);
   void api.preload(todoComments, id);
 }
 
 // src/TodoPage.tsx
 import { Suspense } from 'react';
+import { todoDetails } from './details';
 import { startQuery } from './graphql';
-import { todoComments, todoHeader } from './pageQueries';
+import { todoComments } from './pageQueries';
 
 export function TodoPage({ id }: { id: string }) {
-  const todo = startQuery(todoHeader, id);
+  const todo = startQuery(todoDetails, id);
   if (!todo) return <p>Not found</p>;
   return (
     <article>
@@ -2276,9 +2282,10 @@ it('sends both requests together and shows the header before the slow part', asy
   const client = mockClient({
     query: {
       todo: ({ id }) => ({
-        id, text: 'Write the compiler',
-        // The slow part: its request is in flight until the test answers it.
-        comments: async () => (await slow, [{ id: 'c1', body: 'Ship it' }]),
+        id, text: 'Write the compiler', status: 'OPEN',
+        author: { id: 'u1', name: 'Ada', todoPages: { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } },
+        // The details read five comments; the slow part asks for twenty: in flight until the test answers.
+        comments: ({ first }) => (first === 20 ? slow.then(() => [{ id: 'c1', body: 'Ship it' }]) : []),
       }),
     },
   });
@@ -2287,7 +2294,7 @@ it('sends both requests together and shows the header before the slow part', asy
   // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
   const requests = () => log.filter((entry) => entry.outcome !== 'cache');
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', undefined],
+    ['query details_todoDetailsQuery', undefined],
     ['query pageQueries_todoCommentsQuery', undefined],
   ]);
 
@@ -2299,7 +2306,7 @@ it('sends both requests together and shows the header before the slow part', asy
   expect(container.textContent).toBe('Write the compilerShip it');
   // The render asked for nothing more: the two preloads answered it.
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', 'network'],
+    ['query details_todoDetailsQuery', 'network'],
     ['query pageQueries_todoCommentsQuery', 'network'],
   ]);
   await act(async () => root.unmount());

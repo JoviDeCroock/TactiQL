@@ -259,7 +259,7 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('later-parts shows the todos example as it is, which its own test runs', () => {
     const text = readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8');
     const { files } = snippets(text, '## A header at once, a slow panel later');
-    for (const file of ['src/pageQueries.ts', 'src/TodoPage.tsx']) expect(files.get(file), file).toBe(readFileSync(join(example, file), 'utf8') + '\n');
+    for (const file of ['src/details.ts', 'src/pageQueries.ts', 'src/TodoPage.tsx']) expect(files.get(file), file).toBe(readFileSync(join(example, file), 'utf8') + '\n');
     const test = readFileSync(join(example, 'test', 'TodoPage.test.tsx'), 'utf8');
     expect(files.get('src/TodoPage.test.tsx')).toBe(test.slice(test.indexOf('import ')).replaceAll("'../src/", "'./") + '\n');
   });

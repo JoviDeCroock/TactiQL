@@ -974,7 +974,8 @@ describe('nogql agents', () => {
     pagination: 120,
     mutations: 115,
     testing: 185,
-    'later-parts': 105,
+    // The header runs a definition the details panel shares: its file, and the fixture of what that panel reads.
+    'later-parts': 115,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {
