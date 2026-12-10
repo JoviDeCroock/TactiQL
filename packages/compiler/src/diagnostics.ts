@@ -144,6 +144,10 @@ export const codes = {
   snapshotMissing: 'NOGQL1341',
   guardDropped: 'NOGQL1342',
   wideKey: 'NOGQL1343',
+  laterRead: 'NOGQL1344',
+  laterDefersNothing: 'NOGQL1345',
+  laterNotBuilt: 'NOGQL1346',
+  laterNoDefer: 'NOGQL1347',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -3228,12 +3232,96 @@ const entries = {
       },
     ],
   },
+  NOGQL1344: {
+    topic: 'later-parts',
+    title: 'A read inside <Later> runs before the part arrives',
+    rule: 'Read it in a component rendered inside <Later>, given the object',
+    explanation:
+      '<Later> is a QueryBoundary whose children\'s data may arrive after the rest of the response: what the components ' +
+      'inside it read is one part of the response (@defer), and <Later> shows `pending` until that part is in. A read ' +
+      'written inside <Later> in the parent\'s own code (a child, `{todo.comments().length}`, or a prop, ' +
+      '`count={todo.comments().length}`) runs while the parent renders, before the part arrives: the field comes with the ' +
+      'first part and nothing waits for it. Reads of key fields (`key={todo.id}`) and the way to what a component is given ' +
+      '(`todo={todo.author}`, the list a `.map` inside it renders) are not said.',
+    recipes: [
+      {
+        id: 'component-inside',
+        title: 'Read it in a component inside <Later>: it is part of what comes later',
+        before: '<Later pending={<p>Loading…</p>}>{todo.comments({ first: 20 }).length} comments</Later>',
+        after: '<Later pending={<p>Loading…</p>}><CommentCount todo={todo} /></Later>',
+        setup: 'function CommentCount({ todo }: { todo: Todo }) {\n  return <>{todo.comments({ first: 20 }).length} comments</>;\n}\n' + 'export function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        reads: ['Todo.comments', 'Todo.text'],
+      },
+    ],
+  },
+  NOGQL1345: {
+    topic: 'later-parts',
+    title: '<Later> defers nothing',
+    rule: 'Put the component that reads the slow fields inside <Later>, or use QueryBoundary',
+    explanation:
+      'A part of the response is what the components rendered inside one <Later> read of the data they are given (a ' +
+      'fragment spread with @defer). A <Later> with no such component inside, or whose components read only what is read ' +
+      'outside it as well, defers nothing: it renders with the rest of the response, a QueryBoundary. The code works; the ' +
+      'warning says the part does not come later.',
+    recipes: [
+      {
+        id: 'component-inside',
+        title: 'Put the component that reads the slow fields inside <Later>',
+        before: '<Comments todo={todo} />\n    <Later pending={<p>Loading…</p>}><p>More</p></Later>',
+        after: '<Later pending={<p>Loading…</p>}><Comments todo={todo} /></Later>',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        reads: ['Comment.body', 'Todo.text'],
+      },
+    ],
+  },
+  NOGQL1346: {
+    topic: 'later-parts',
+    title: 'A part that comes later is not built here yet',
+    rule: 'Render it outside <Later>, or give the slow part a query of its own',
+    explanation:
+      'One response delivered in parts is built for queries a component starts (startQuery(), a definition it starts): ' +
+      'a part inside a mutation\'s or a subscription\'s result, inside a feed\'s rows (startPages), or in api.live() data ' +
+      'is not built yet, nor a component given a value computed inside <Later> that <Later> cannot be handed (an item of ' +
+      'a list found there). The error says what to write today: the component outside <Later> (it comes with the rest), ' +
+      'or the slow part given a query of its own by id, a second request.',
+    recipes: [
+      {
+        id: 'outside-later',
+        title: 'Render it outside <Later>: it comes with the rest (here, with each page of the feed)',
+        before: '<Later pending={<p>Loading…</p>}><Comments todo={edge.node} /></Later>',
+        after: '<Comments todo={edge.node} />',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Feed() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body'],
+      },
+    ],
+  },
+  NOGQL1347: {
+    topic: 'later-parts',
+    title: 'The schema does not declare @defer',
+    rule: "Say `later: 'defer'` in the config if the server answers @defer; else give the slow part its own query",
+    explanation:
+      '<Later> asks for its part with @defer, which the server must answer: the compiler reads that from the schema. An ' +
+      'SDL without `directive @defer` is a server that may not (graphql-js 17 with experimentalExecuteIncrementally, ' +
+      'GraphQL Yoga and Apollo Server do; many do not). A server that answers it while its SDL leaves the directive ' +
+      "out is said in the config, `later: 'defer'`, and the directive counts as declared (the documents are validated " +
+      'with it). Without it, the recipe for a slow part is a query of its own (nogql agents later-parts).',
+    recipes: [
+      {
+        id: 'config-later',
+        title: "The server answers @defer: say so in the config",
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\nlater: 'defer',",
+      },
+    ],
+  },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
     rule: 'Rename one of the functions or files',
     explanation:
       'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
-      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names.',
+      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names. So do the ' +
+      'labels of the parts of a response (`<Later>`: the function and the component inside it, after the module), which ' +
+      'a response tells its parts apart by.',
     recipes: [
       {
         id: 'rename',

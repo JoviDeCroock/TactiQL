@@ -55,6 +55,7 @@ import { guardData, liveMocks, markStale, sentVariables, type MockedState } from
 import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
+import { answeredSince, lastWrite } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason } from './reasons.ts';
 
 export { defineQuery, isDefinition } from './client.ts';
@@ -647,9 +648,11 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     const unfollowClient = isSignal(clients) && !active ? followClient(clients, client, () => letGo((each) => each === refetching)) : undefined;
     const signal = refetching.controller.signal;
     const why = currentReason() ?? { reason: 'refetch' as const, cause: { name: 'refetch' } };
-    const ask = () => abortableResult(because(why, () => client.query(query, variables, { ...base, requestPolicy })), signal);
-    // A request of the key on its way (a poll, the cache asking again, a fetch elsewhere) is
-    // shared: its answer, given after the call, and nothing sent (as `refetch(query)`).
+    // What it resolves with answers a request sent after this client's last write (see ledger.ts).
+    const since = lastWrite(client);
+    const ask = () => abortableResult(because(why, () => client.query(query, variables, { ...base, requestPolicy })), signal, (result) => answeredSince(client, result, since));
+    // A request of the key on its way (a poll, the cache asking again, a fetch elsewhere) sent
+    // after this client's last write is shared: its answer, and nothing sent (as `refetch(query)`).
     const onItsWay = requestPolicy === 'network-only' ? answerOnItsWay(client, key) : undefined;
     const answered = onItsWay ? untilAborted(onItsWay, signal).then((shared) => shared ?? ask()) : ask();
     return answered

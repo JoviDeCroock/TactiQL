@@ -19,7 +19,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
@@ -64,6 +64,7 @@ import {
   ambientBindingKey,
   ambientKey,
   KEYS_PROP,
+  LATER_PROP,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
@@ -932,6 +933,28 @@ function joinParts(parts: readonly (string | number)[]): (string | number)[] {
  * nothing. A plain object cannot answer the compiled read of a field with arguments
  * (`todo.comments_253c1bf9`); `mock()` can. The compiler checks the fragment once linked.
  */
+/**
+ * A fragment spread at a JSX site inside `<Later>`: a part of the response (`@defer`). The compiled
+ * `<Later>` is handed, for each, the objects the part arrives on (`$parts`, see `laterParts`).
+ */
+export interface LaterSite {
+  /** The `<Later>` element: its range, and where its attributes end. */
+  readonly later: { readonly start: number; readonly end: number; readonly attributes: number };
+  /** The `@defer(label:)`: `<Function>_<Component>`, `_2`, `_3` for further sites of the pair in one function. */
+  readonly label: string;
+  /** The fragment spread there, and the module that defines it. */
+  readonly fragment: string;
+  readonly file: string;
+  /** The JSX element that spreads it, and the expression it gives the fragment. */
+  readonly element: { readonly start: number; readonly end: number };
+  readonly value: { readonly start: number; readonly end: number };
+  /**
+   * What `$parts` gives as `of` (a range of this module, evaluated where `<Later>` is) and the
+   * path from it to the objects (`*`: every item); or why it cannot be written there.
+   */
+  readonly of: { readonly start: number; readonly end: number; readonly path: readonly string[] } | { readonly reason: string };
+}
+
 export interface FixtureSite {
   start: number;
   end: number;
@@ -1472,6 +1495,14 @@ export class ModuleAnalysis {
   readonly structural: StructuralSelection[] = [];
   /** Fixtures passed to fragment parameters (see `FixtureSite`). */
   readonly fixtures: FixtureSite[] = [];
+  /** Fragment spreads inside `<Later>` (see `LaterSite`). */
+  readonly laterSites: LaterSite[] = [];
+  /** The `<Later>` elements of the module, by the start of their opening tag. */
+  private laterElements = new Map<number, Ast.JsxElement>();
+  /** What sites inside `<Later>` that are refused (NOGQL1346) are given: no read of a part either. */
+  private laterWays: { start: number; end: number; later: number }[] = [];
+  /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
+  private laterLabels = new Map<string, string>();
   /** Argument expressions of the module and what each becomes, for `nogql why`. */
   readonly argumentSites: ArgumentSite[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
@@ -19469,11 +19500,16 @@ export class ModuleAnalysis {
       // Keyed by the module too: two modules can produce fragments of the same name,
       // which linking reports instead of one silently replacing the other.
       const id = `${entry.file}#${slot.fragment}`;
-      const key = passedId ? `${id}(${passedId})` : id;
-      const existing = target.set.spreads.get(key);
-      const { providers, writes } = this.renderedAround(site, target.root);
       // A JSX element can be handed a hidden prop after its attributes (see `KeyPlan` in link.ts).
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
+      // Inside `<Later>`: a part of the response, a spread of its own for each site.
+      const later = element !== undefined && this.schema.canDefer ? this.laterAround(call!) : undefined;
+      const refused = later && this.laterRefused(target.root, call!);
+      if (refused) this.laterWays.push({ start: site.getStart(this.sourceFile), end: site.end, later: later.getStart(this.sourceFile) });
+      const defer = later && !refused ? this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file) : undefined;
+      const key = (passedId ? `${id}(${passedId})` : id) + (defer ? ` @defer ${defer}` : '');
+      const existing = target.set.spreads.get(key);
+      const { providers, writes } = this.renderedAround(site, target.root);
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
         // Another place (`{a && <Details todo={todo} />}{b && <Details todo={todo} />}`): kept for what is said of its guards.
@@ -19491,10 +19527,270 @@ export class ModuleAnalysis {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
           ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
-          ...(through ? { through } : {}),
+          ...(through ? { through } : {}), ...(defer ? { defer } : {}),
         });
       }
     }
+  }
+
+  /** Whether a JSX opening tag names the generated module's `Later` (also through an alias or a re-export). */
+  private isLaterTag(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): boolean {
+    const name = this.nameNodeOf(element.tagName);
+    if (!name) return false;
+    let symbol = this.symbolAt(name);
+    if (!symbol) return false;
+    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+    return symbol.name === LATER && symbol.declarations.some((declaration) => declaration.path === this.host.generatedPath);
+  }
+
+  /**
+   * The `<Later>` element a JSX element is rendered inside of while the same function renders
+   * (through callbacks of array methods, which run right away): what it spreads is a part.
+   */
+  private laterAround(node: Ast.Node): Ast.JsxElement | undefined {
+    const k = this.kind;
+    for (let child: Ast.Node = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
+      if (this.isFunctionBoundary(parent)) {
+        if (!this.isArrayCallback(parent)) return undefined;
+        continue;
+      }
+      // Its own tag and attributes are not inside it: `<Later>` is not inside itself, and what
+      // `pending` or `fallback` renders shows while the part is on its way, so it comes with the first.
+      if (parent.kind === k.JsxElement && !same((parent as Ast.JsxElement).openingElement, child) && this.isLaterTag((parent as Ast.JsxElement).openingElement)) {
+        this.laterElements.set((parent as Ast.JsxElement).openingElement.getStart(this.sourceFile), parent as Ast.JsxElement);
+        return parent as Ast.JsxElement;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * NOGQL1346: a part where step 1 does not build one, said at the element: in a mutation's or a
+   * subscription's result, in a feed's rows, in `api.live` data. The spread is fetched with the rest.
+   */
+  private laterRefused(root: RootIR, element: Ast.Node): boolean {
+    const name = this.text((element as Ast.JsxOpeningElement).tagName);
+    let where: string | undefined;
+    let today: string | undefined;
+    if (root.kind === 'operation' && root.operation !== 'query') {
+      where = `in a ${root.operation}'s result`;
+      today = `render <${name}> outside <${LATER}> (it comes with the result), or start a query for it where it is shown (startQuery().todo({ id }))`;
+    } else if (root.kind === 'operation' && this.operationMeta.get(root)?.pages?.kind === 'pages') {
+      where = "in a feed's rows (startPages)";
+      today = `render <${name}> outside <${LATER}> (it comes with each page), or give the row's slow part a query of its own by id`;
+    } else if (root.kind === 'fragment' && this.liveReaders.has(root)) {
+      where = 'in api.live() data';
+      // A signals component's own words: the two-definition form (README "A part that may come later"), with live().
+      today = 'with signals, give the slow part a definition of its own and a live query of its own beside the fast one ' +
+        '(export const comments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null); ' +
+        `export const currentComments = connect(client).live(comments, selectedId)), read in <${name}> rendered without <${LATER}>: ` +
+        'each is sent when first read, and the slow one no longer holds up the fast one. Or render it outside <Later>: it comes with the live query';
+    }
+    if (!where) return false;
+    this.report('error', codes.laterNotBuilt, element,
+      `A part that comes later ${where} is not built yet, so <${LATER}> cannot defer <${name}>. Today, ${today}.`, { recipe: 'outside-later' });
+    return true;
+  }
+
+  /**
+   * The checks of `<Later>` once every spread is known: the schema has `@defer` (NOGQL1347); no read
+   * of schema data runs inside it in the parent's render (NOGQL1344); it defers something (NOGQL1345);
+   * what each site is given can be handed to it (NOGQL1346).
+   */
+  private checkLater(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const elements = calls.filter((call): call is Ast.JsxOpeningElement => call.kind === k.JsxOpeningElement && this.isLaterTag(call));
+    const selfClosing = calls.filter((call): call is Ast.JsxSelfClosingElement => call.kind === k.JsxSelfClosingElement && this.isLaterTag(call));
+    for (const element of selfClosing) {
+      this.report('warning', codes.laterDefersNothing, element,
+        `<${LATER} /> has no children: it defers nothing. Put the component that reads the slow fields inside it: <${LATER} pending={...}><Comments todo={todo} /></${LATER}>.`, { recipe: 'component-inside' });
+    }
+    if (!elements.length) return;
+    if (!this.schema.canDefer) {
+      for (const element of elements) {
+        this.report('error', codes.laterNoDefer, element.tagName,
+          `The schema does not declare @defer, so a response cannot come in parts and <${LATER}> cannot defer what is inside it. ` +
+          "If the server answers @defer although its SDL leaves the directive out, say so in the config: later: 'defer'. " +
+          `If it does not, use ${'QueryBoundary'} and give the slow part a query of its own.`, { recipe: 'config-later' });
+      }
+      return;
+    }
+    for (const element of elements) {
+      const later = element.parent as Ast.JsxElement;
+      const start = later.getStart(this.sourceFile);
+      const sites = this.laterSites.filter((site) => site.later.start === start);
+      for (const site of sites) {
+        if (!('reason' in site.of)) continue;
+        this.diagnostics.push(this.diagnostic('error', codes.laterNotBuilt, site.element.start, site.element.end,
+          `What <${this.sourceFile.text.slice(site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it'}> is given inside <${LATER}> cannot be handed to <${LATER}> yet: ${site.of.reason}. ` +
+          `Compute it before <${LATER}> (const first = ...; then <${LATER}>...<Comments todo={first} /></${LATER}>), or put <${LATER}> inside the component that computes it.`,
+          { recipe: 'outside-later' }));
+      }
+      const reads = this.laterReads(later, sites);
+      for (const read of reads) {
+        const text = this.text(read);
+        this.report('error', codes.laterRead, read,
+          `"${text}" is read inside <${LATER}> while ${this.laterOwner(later)} renders, before the part arrives: it is fetched with the first part, ` +
+          `and <${LATER}> does not wait for it. Read it in a component rendered inside <${LATER}> and give that component the object ` +
+          `(<CommentCount todo={todo} /> reading ${text.replace(/^[\w$]+/, 'todo')}), or read it outside <${LATER}>.`, { recipe: 'component-inside' });
+      }
+      if (!sites.length && !reads.length && !this.laterWays.some((way) => way.later === start)) {
+        this.report('warning', codes.laterDefersNothing, element.tagName,
+          `<${LATER}> defers nothing: no component inside it is given data of a query, so it renders what is inside it with the rest of the response, a QueryBoundary. ` +
+          `Put the component that reads the slow fields inside it (<${LATER} pending={...}><Comments todo={todo} /></${LATER}>), or use QueryBoundary.`, { recipe: 'component-inside' });
+      }
+    }
+  }
+
+  /** The function a `<Later>` element is in, for messages. */
+  private laterOwner(later: Ast.Node): string {
+    const fn = this.laterFunction(later);
+    return (fn && this.functionName(fn)) ?? 'the component';
+  }
+
+  /**
+   * Reads of schema data inside a `<Later>` element that run while its function renders (in it, or
+   * in callbacks of array methods), that are not on the way to what a site is given (`todo={todo.author}`,
+   * the list a `.map` inside it renders rows of), nor of key fields (`key={todo.id}`), which come first.
+   */
+  private laterReads(later: Ast.JsxElement, sites: readonly LaterSite[]): Ast.Node[] {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    // The way to what each site is given: the value itself, and the list an array method inside
+    // `<Later>` renders the site for (`todos.filter((todo) => todo.done)` in `.map((todo) => <Row todo={todo} />)`).
+    const ways: { start: number; end: number }[] = [...sites.map((site) => site.value), ...this.laterWays];
+    for (const site of sites) {
+      let node: Ast.Node | undefined = this.nodeAt(site.element.start, site.element.end);
+      for (; node && node.pos >= later.pos && node.end <= later.end; node = node.parent) {
+        if (!this.isFunctionBoundary(node) || !this.isArrayCallback(node)) continue;
+        const receiver = this.calleeMember((node.parent as Ast.CallExpression).expression)?.receiver;
+        if (receiver) ways.push({ start: receiver.getStart(this.sourceFile), end: receiver.end });
+      }
+    }
+    const onTheWay = (node: Ast.Node) => {
+      const start = node.getStart(this.sourceFile);
+      return ways.some((way) => way.start <= start && node.end <= way.end);
+    };
+    const visit = (node: Ast.Node): void => {
+      if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return;
+      const entry = this.provenance.get(keyOf(node));
+      if (entry?.field && entry.lands.some((land) => !land.structural)) {
+        const keys = entry.lands.flatMap((land) => this.host.identityOf(land.set.type));
+        if (entry.field !== '__typename' && !keys.includes(entry.field) && !onTheWay(node)) {
+          out.push(node);
+          return;
+        }
+      }
+      node.forEachChild(visit);
+    };
+    // (Not its attributes: `pending` and `fallback` render instead of the children, with the first part.)
+    for (const child of later.children) visit(child);
+    return out;
+  }
+
+  /** The function a `<Later>` element is written in, for its label: not a callback of an array method. */
+  private laterFunction(later: Ast.Node): FnNode | undefined {
+    for (let parent = later.parent; parent; parent = parent.parent) {
+      if (this.isFunctionBoundary(parent) && !this.isArrayCallback(parent)) return this.isFnNode(parent) ? parent : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * Records a fragment spread inside `<Later>` and returns its label: `<Function>_<Component>`, then
+   * `_2`, `_3` for further sites of the same pair in one function, in source order. A second fragment
+   * the same element spreads (a component with two data props) takes the next number.
+   */
+  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string): string {
+    const k = this.kind;
+    const start = element.getStart(this.sourceFile);
+    const id = `${start}#${file}#${fragment}`;
+    const known = this.laterLabels.get(id);
+    if (known) return known;
+    const fn = this.laterFunction(later);
+    // The function, after its module as a fragment's name has it (`Row` in Row.tsx, `list_Row` in
+    // list.tsx): a document's parts are told apart by their labels, and module names are as unique as
+    // fragment names are (NOGQL2001). The compiled `$parts` of this module holds the label, so it cannot
+    // depend on which other modules an operation spreads beside it.
+    const owner = this.qualifiedName((fn && this.functionName(fn)) ?? undefined);
+    const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
+    const name = component(element.tagName);
+    // Every element of that component inside a `<Later>` of the function, in source order.
+    const elements: number[] = [];
+    const visit = (node: Ast.Node, inside: boolean): void => {
+      if (this.isFunctionBoundary(node) && !same(node, fn) && !this.isArrayCallback(node)) return;
+      if (node.kind === k.JsxElement && this.isLaterTag((node as Ast.JsxElement).openingElement)) inside = true;
+      if ((node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) && inside &&
+          component((node as Ast.JsxOpeningElement).tagName) === name && !this.isLaterTag(node as Ast.JsxOpeningElement)) {
+        elements.push(node.getStart(this.sourceFile));
+      }
+      node.forEachChild((child) => visit(child, inside));
+    };
+    visit(fn ?? this.sourceFile, false);
+    const base = `${owner}_${name}`;
+    const index = elements.indexOf(start);
+    let label = index > 0 ? `${base}_${index + 1}` : base;
+    const taken = new Set(this.laterSites.map((other) => other.label));
+    for (let n = Math.max(index, 0) + elements.length + 1; taken.has(label); n++) label = `${base}_${n}`;
+    this.laterLabels.set(id, label);
+    const opening = later.openingElement;
+    this.laterSites.push({
+      later: { start: later.getStart(this.sourceFile), end: later.end, attributes: opening.attributes.end },
+      label, fragment, file,
+      element: { start, end: element.end },
+      value: { start: site.getStart(this.sourceFile), end: site.end },
+      of: this.laterOf(site, later),
+    });
+    return label;
+  }
+
+  /**
+   * What the compiled `<Later>` is handed for a site (see `LaterSite.of`): the value passed when
+   * everything it names is in scope at `<Later>`; for an item of a list mapped inside it
+   * (`{todos.map((todo) => <Row todo={todo} />)}`), the list and `*`.
+   */
+  private laterOf(site: Ast.Node, later: Ast.JsxElement): LaterSite['of'] {
+    const k = this.kind;
+    const node = this.skipOuter(site);
+    const inScope = (expression: Ast.Node): boolean => {
+      let ok = true;
+      const visit = (child: Ast.Node): void => {
+        if (!ok) return;
+        if (child.kind === k.Identifier) {
+          const parent = child.parent;
+          // (A property's name is no binding.)
+          if (parent && parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, child)) return;
+          if (parent && parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, child)) return;
+          const declaration = this.declarationOf(child);
+          // (Declared in the expression itself, a callback's parameter: evaluated again with it.)
+          const own = declaration && declaration.pos >= expression.pos && declaration.end <= expression.end;
+          if (declaration && !own && declaration.getSourceFile().fileName === this.file && declaration.pos >= later.pos && declaration.end <= later.end) ok = false;
+          return;
+        }
+        child.forEachChild(visit);
+      };
+      visit(expression);
+      return ok;
+    };
+    if (inScope(node)) return { start: node.getStart(this.sourceFile), end: node.end, path: [] };
+    // An item of a list an array method inside `<Later>` is given: the list, every item.
+    const path: string[] = [];
+    let at: Ast.Node = node;
+    while (at.kind === k.PropertyAccessExpression) {
+      path.unshift(this.nameOfProperty((at as Ast.PropertyAccessExpression).name) ?? '?');
+      at = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
+    }
+    const declaration = at.kind === k.Identifier ? this.declarationOf(at) : undefined;
+    const fn = declaration?.kind === k.Parameter ? declaration.parent : undefined;
+    if (fn && this.isArrayCallback(fn) && same((fn as Ast.ArrowFunction).parameters[0], declaration)) {
+      const member = this.calleeMember((fn.parent as Ast.CallExpression).expression);
+      const receiver = member?.receiver;
+      if (receiver) {
+        const outer = this.laterOf(receiver, later);
+        if (!('reason' in outer)) return { ...outer, path: [...outer.path, '*', ...path] };
+      }
+    }
+    return { reason: `"${this.text(site)}" is computed inside <${LATER}>` };
   }
 
   /**
@@ -24144,6 +24440,7 @@ export class ModuleAnalysis {
     for (const operation of this.operations) this.checkPages(operation);
     this.checkDefinitionUses(calls);
     this.checkSignalSites();
+    this.checkLater(calls);
 
     // Every fragment a caller may spread has to exist, even when nothing is read.
     for (const fn of this.functions) {
@@ -24397,6 +24694,29 @@ export class ModuleAnalysis {
       edits.push({ start: element, end: element, text: ` ${KEYS_PROP}={${value}}` });
     }
     return { edits, lookups };
+  }
+
+  /**
+   * The `$parts` prop of each `<Later>` element with fragment sites inside it (see `LaterSite`): for
+   * each, its label, the value it is reached from, evaluated as compiled code evaluates it (`edits`:
+   * what `rewrites()` returned), the path from there, and the response keys that tell it arrived.
+   */
+  laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly (readonly string[])[]): Edit[] {
+    const byElement = new Map<number, LaterSite[]>();
+    for (const site of this.laterSites) {
+      if ('reason' in site.of) continue;
+      byElement.set(site.later.attributes, [...(byElement.get(site.later.attributes) ?? []), site]);
+    }
+    const out: Edit[] = [];
+    for (const [at, sites] of byElement) {
+      const entries = sites.map((site) => {
+        const of = site.of as Exclude<LaterSite['of'], { reason: string }>;
+        const path = of.path.length ? `, path: ${JSON.stringify(of.path)}` : '';
+        return `{ label: ${JSON.stringify(site.label)}, of: ${this.textWithEdits(of.start, of.end, edits)}${path}, has: ${JSON.stringify(keysOf(site))} }`;
+      });
+      out.push({ start: at, end: at, text: ` ${LATER_PROP}={[${entries.join(', ')}]}` });
+    }
+    return out;
   }
 
   /** The reads `rewrites(..., true)` checks: those with hoisted arguments that compile to a response key. */

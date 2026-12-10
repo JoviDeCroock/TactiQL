@@ -1,0 +1,417 @@
+/**
+ * `<Later>`: one response delivered in parts (`@defer`).
+ *
+ * An operation with parts (`artifact.parts`, one per deferred fragment spread) is answered
+ * by a first payload with `hasNext: true` and the fields outside the parts, then a payload
+ * per part, until `hasNext: false`. urql merges each part into new objects along its path.
+ *
+ * A call site that hands out a result of such an operation places the objects each part
+ * arrives on (`place`): the objects reached by the part's path in the data handed out. A
+ * `<Later>` element is compiled with the objects its children are passed (`$parts`: `of`,
+ * `path`) and the fields only the part brings (`has`); `laterStatus` tells it whether those
+ * are in, still on their way (the request of that data is), or not coming (the response
+ * ended without them, or with errors under that object).
+ */
+import { CombinedError, type Client, type Operation, type OperationResult } from '@urql/core';
+import { Kind, type DocumentNode, type GraphQLError, type SelectionSetNode } from 'graphql';
+import { pipe, subscribe } from 'wonka';
+import { queryError } from './errors.ts';
+import { notePartKeys, unguarded } from './guard.ts';
+import { toDocument, type OperationArtifact } from './index.ts';
+import { letGo } from './ledger.ts';
+import { isPartError, listen } from './reasons.ts';
+
+/** One part of an operation, as the compiler describes it (`artifact.parts`). */
+export interface OperationPart {
+  /** The `@defer(label:)` of the spread. */
+  label: string;
+  /** The fragment deferred. */
+  fragment: string;
+  /** Response keys from the root to the object the fragment is spread on; `"*"` for every item of a list. */
+  path: readonly string[];
+}
+
+/** One entry of the `$parts` prop the compiler gives a `<Later>` element. */
+export interface LaterPart {
+  label: string;
+  /** The value the site's objects are reached from, in the parent's render. */
+  of: unknown;
+  /** From `of` to the objects: response keys, `"*"` for every item of a list. */
+  path?: readonly string[];
+  /**
+   * What the part brings on each object: paths of response keys from the object to each leaf
+   * the part selects (`"*"` for every item of a list). All there means it arrived there. `[]`:
+   * nothing tells, it is in once the response is complete.
+   */
+  has: readonly (readonly string[])[];
+}
+
+/** Where an object a part arrives on is: its request, and its path in the response. */
+interface Place {
+  client: Client;
+  key: number;
+  artifact: OperationArtifact;
+  label: string;
+  path: readonly (string | number)[];
+  /** Asks the request again (`network-only`), as `refetch` does: a `<Later>` retrying. */
+  retry: () => void;
+  /** The call site shows partial data (`partial: true`): a nullable field of a part that failed is null there, not a failure. */
+  partial: boolean;
+}
+
+const places_ = new WeakMap<object, Place[]>();
+
+/**
+ * Each request with parts, by client and key: its latest result (its errors say which parts
+ * failed), and whether its response may still bring parts: urql holds it open (someone
+ * reads it) and that result has `hasNext`, or it was asked again and no result came yet.
+ */
+interface Response {
+  result: OperationResult | undefined;
+  open: boolean;
+  /**
+   * Whether its response from the network still streams, as its payloads say (see payloads.ts):
+   * false once one said `hasNext: false`, or the stream ended after one that said more (cut).
+   * A normalized cache (Graphcache) says `hasNext` of a result for as long as its cache lacks a
+   * deferred field, also once nothing more comes: this says whether something may.
+   */
+  streaming?: boolean;
+  /** The payloads its stream brought, and the results urql made of them (one each; payloads are told ahead of urql). */
+  payloads?: number;
+  results?: number;
+  /** Its stream ended and urql made a result of each payload: whatever a result says of `hasNext`, nothing more comes. */
+  settled?: boolean;
+  /** What the cache said of its latest result (`cacheOutcome`): Graphcache reads one lacking a part's fields as `partial`. */
+  read?: string | undefined;
+}
+const responses = new WeakMap<Client, Map<number, Response>>();
+
+/** Follows the client's responses in parts from now on: before a request with parts is sent, so its first payload is seen. */
+export function followParts(client: Client): void {
+  follow(client);
+}
+
+function follow(client: Client): Map<number, Response> {
+  let byKey = responses.get(client);
+  if (!byKey) {
+    responses.set(client, (byKey = new Map()));
+    const known = byKey;
+    listen(client, {
+      result: (result) => {
+        const response = result.operation.kind === 'query' && !result.stale ? known.get(result.operation.key) : undefined;
+        if (!response) return;
+        // A normalized cache (Graphcache) reads the data again without the errors its parts came
+        // with: those stay until the network answers again (urql's document cache keeps them).
+        const read = result.operation.context.meta?.cacheOutcome;
+        const lost = (read === 'hit' || read === 'partial') && !result.error && response.result?.error;
+        response.result = lost ? { ...result, error: response.result!.error } : result;
+        response.open = true;
+        response.read = read;
+        // Each reader of the request hears the same result: counted once.
+        if (read !== 'hit' && read !== 'partial' && response.payloads !== undefined && !counted.has(result)) {
+          counted.add(result);
+          response.results = (response.results ?? 0) + 1;
+        }
+        settle(response);
+      },
+      payload: (operation, payload) => {
+        if (operation.kind !== 'query') return;
+        let response = known.get(operation.key);
+        if (!response) known.set(operation.key, (response = { result: undefined, open: true }));
+        // A first payload (it has `data`) starts a response; the last one, or the end of a cut stream, ends it.
+        if ('data' in payload) Object.assign(response, { streaming: !!payload.hasNext, settled: false, payloads: 1, results: 0 });
+        else if (payload.ended) response.streaming = false;
+        else {
+          response.payloads = (response.payloads ?? 0) + 1;
+          if (payload.hasNext === false) response.streaming = false;
+        }
+        settle(response);
+      },
+    });
+    // urql lets go of a request when its last reader leaves: no part of it comes after that. A
+    // response that ended before stays ended (a reader that subscribes again between renders
+    // lets go of it too); one left midway is no answer to what it lacks (see `partsMissing`).
+    pipe(client.operations$, subscribe((operation: Operation) => {
+      const response = operation.kind === 'teardown' ? known.get(operation.key) : undefined;
+      if (response) Object.assign(response, response.settled ? { open: false } : { open: false, streaming: undefined });
+    }));
+  }
+  return byKey;
+}
+
+/** Results counted for `Response.results`. */
+const counted = new WeakSet<OperationResult>();
+
+const settle = (response: Response) => {
+  response.settled = response.streaming === false && (response.results ?? 0) >= (response.payloads ?? 0);
+};
+
+/** Whether a part of this request may still come. */
+const coming = (response: Response | undefined) => !!response?.open && !response.settled && (!response.result || !!response.result.hasNext);
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** Each object reached by `path` from `value` (every item of a list at `"*"`, nulls skipped), with its path. */
+function walk(value: unknown, path: readonly string[], at: readonly (string | number)[], visit: (object: Record<string, unknown>, at: readonly (string | number)[]) => void): void {
+  const own = unguarded(value);
+  if (!isObject(own)) return;
+  if (!path.length) {
+    if (!Array.isArray(own)) visit(own, at);
+    return;
+  }
+  const [step, ...rest] = path;
+  if (step === '*') {
+    if (Array.isArray(own)) own.forEach((item, index) => walk(item, rest, [...at, index], visit));
+    return;
+  }
+  if (Array.isArray(own)) return;
+  walk(own[step!], rest, [...at, step!], visit);
+}
+
+/**
+ * Whether `path` is there from `value`: a missing key is not; `null` or an empty list on the way
+ * is (nothing below it to wait for); `"*"` is every item. Read with `in`, never by reading a
+ * missing key (the development guard's proxies throw on that).
+ */
+function there(value: unknown, path: readonly string[]): boolean {
+  const own = unguarded(value);
+  if (!path.length || !isObject(own)) return true;
+  const [step, ...rest] = path;
+  if (step === '*') return !Array.isArray(own) || own.every((item) => there(item, rest));
+  if (Array.isArray(own)) return own.every((item) => there(item, path));
+  return step! in own && there(own[step!], rest);
+}
+
+/** Whether every path of `has` is there on the object. */
+const arrived = (object: Record<string, unknown>, has: readonly (readonly string[])[]) => has.every((path) => there(object, path));
+
+/** The response keys of the object the paths of `has` start with. */
+const firstKeys = (has: readonly (readonly string[])[]) => [...new Set(has.map((path) => path[0]!))];
+
+/**
+ * A call site hands out `data` of an operation with parts: the objects each part arrives on
+ * are placed, with the request (by client and key) and how to ask it again. `result` is the
+ * result the data came from, when it is complete: what its errors say about the parts.
+ */
+export function place(client: Client, key: number, artifact: OperationArtifact, data: unknown, retry: () => void, partial: boolean, result?: OperationResult): void {
+  const parts = artifact.parts;
+  if (!parts?.length) return;
+  const known = follow(client);
+  // From then on the client's results keep it current (see `follow`).
+  if (!known.has(key)) known.set(key, { result: result && !result.stale ? result : undefined, open: !!result?.hasNext });
+  for (const part of parts) {
+    walk(data, part.path, [], (object, at) => {
+      const list = places_.get(object) ?? [];
+      const known = list.find((place) => place.client === client && place.key === key && place.label === part.label);
+      if (known) {
+        known.path = at;
+        known.retry = retry;
+        known.partial = partial;
+        return;
+      }
+      list.push({ client, key, artifact, label: part.label, path: at, retry, partial });
+      places_.set(object, list);
+    });
+  }
+}
+
+/** Whether `path` runs through the object at `at`, and then into one of `keys` (any key when there are none). */
+const under = (path: readonly (string | number)[] | undefined, at: readonly (string | number)[], keys: readonly string[]) =>
+  !!path && path.length > at.length && at.every((step, index) => path[index] === step) && (!keys.length || keys.includes(String(path[at.length])));
+
+/** The error a `<Later>` shows for a part that failed: the errors that came under its object. */
+const partFailed = (place: Place, errors: readonly unknown[]): Error =>
+  queryError(place.artifact, toDocument(place.artifact), new CombinedError({ graphQLErrors: errors as GraphQLError[] }));
+
+/** What urql gives a call site with partial data: the errors the response's parts brought, which a `<Later>` shows. */
+const pageErrors = new WeakMap<CombinedError, CombinedError | null>();
+
+/**
+ * The error of a result of an operation with parts that is the page's, not a part's: without
+ * the errors its parts brought (a `<Later>` shows those). `undefined` when only parts failed.
+ */
+export function pageError(error: CombinedError | undefined): CombinedError | undefined {
+  if (!error || !error.graphQLErrors.some(isPartError)) return error;
+  let own = pageErrors.get(error);
+  if (own === undefined) {
+    const graphQLErrors = error.graphQLErrors.filter((each) => !isPartError(each));
+    own = graphQLErrors.length || error.networkError ? new CombinedError({ graphQLErrors, networkError: error.networkError, response: error.response }) : null;
+    pageErrors.set(error, own);
+  }
+  return own ?? undefined;
+}
+
+/** The errors of the place's response that came under its object, in the part's fields (any field when the part names none). */
+function partErrors(place: Place, part: LaterPart): GraphQLError[] {
+  const response = responses.get(place.client)?.get(place.key);
+  return (response?.result?.error?.graphQLErrors ?? []).filter((error) => isPartError(error) && under(error.path, place.path, firstKeys(part.has)));
+}
+
+export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: 'failed'; error: Error };
+
+/**
+ * What a `<Later>` shows for its parts: its children when every object has the part's fields,
+ * `pending` while the request of an object without them is still on its way, and its
+ * fallback when that response ended without them (with the errors that came under the
+ * object, or "the part ... did not arrive").
+ */
+export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatus {
+  if (!parts?.length) return { status: 'in' };
+  let pending = false;
+  for (const part of parts) {
+    let failed: Error | undefined;
+    walk(part.of, part.path ?? [], [], (object) => {
+      if (failed) return;
+      const present = arrived(object, part.has);
+      const places = places_.get(object);
+      // Within one operation a label names one part; objects reached from more than one operation's data have a place each.
+      const place = places?.find((candidate) => candidate.label === part.label) ?? places?.[0];
+      // Data no query with parts handed out (a fixture, a copy): it has what it has.
+      if (!place) {
+        if (!present) failed = new Error(`nogql: the part ${part.label} did not arrive: the object <Later> was given has no ${part.has.filter((path) => !there(object, path)).map((path) => `"${path.join('.')}"`).join(', ')}, and no request of it is on its way.`);
+        return;
+      }
+      const response = responses.get(place.client)?.get(place.key);
+      // What came under this object, in the part's fields (any field when the part names none it can tell by).
+      const errors = partErrors(place, part);
+      if (present && part.has.length) {
+        // In: a nullable field that failed is null, and fails the part unless the call site shows partial data.
+        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        return;
+      }
+      if (coming(response)) {
+        pending = true;
+        return;
+      }
+      // An entry that can tell nothing by its fields (`has: []`) is in once the response is complete, unless it failed.
+      if (!part.has.length) {
+        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        return;
+      }
+      failed = errors.length ? partFailed(place, errors) : new Error(`the part ${part.label} did not arrive`);
+    });
+    if (failed) return { status: 'failed', error: failed };
+  }
+  return pending ? { status: 'pending' } : { status: 'in' };
+}
+
+/** A `<Later>` retrying: the requests of its objects without their parts are asked again. */
+export function retryParts(parts: readonly LaterPart[] | undefined): void {
+  const asked = new Set<() => void>();
+  const held = new Set<Response>();
+  for (const part of parts ?? []) {
+    walk(part.of, part.path ?? [], [], (object) => {
+      const places = places_.get(object) ?? [];
+      // In, and without errors under it: nothing to ask again for this object.
+      if (part.has.length && arrived(object, part.has) && !places.some((place) => partErrors(place, part).length)) return;
+      for (const place of places) {
+        const response = responses.get(place.client)?.get(place.key);
+        // Its latest result says more comes and nothing of it streams: a read of Graphcache's cache
+        // lacking the part. urql holds the key then and would drop the retry (see `letGo`).
+        if (response?.result?.hasNext && response.streaming !== true && !held.has(response)) {
+          held.add(response);
+          letGo(place.client, response.result.operation);
+        }
+        asked.add(place.retry);
+        // Asked again: pending until its first answer.
+        if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined });
+      }
+    });
+  }
+  for (const retry of asked) retry();
+}
+
+/**
+ * The response keys each part brings on its object, by artifact and label: from the document's
+ * deferred fragment (`all`), and those no `@include` or `@skip` makes optional (`certain`).
+ */
+const partKeys = new WeakMap<OperationArtifact, Map<string, { all: Set<string>; certain: Set<string> }>>();
+
+const conditional = (selection: { directives?: readonly { name: { value: string } }[] | undefined }) =>
+  !!selection.directives?.some((directive) => directive.name.value === 'include' || directive.name.value === 'skip');
+
+function keysOf(artifact: OperationArtifact, part: OperationPart): Set<string> {
+  return partKeysOf(artifact, part).all;
+}
+
+function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Set<string>; certain: Set<string> } {
+  let byLabel = partKeys.get(artifact);
+  if (!byLabel) partKeys.set(artifact, (byLabel = new Map()));
+  let keys = byLabel.get(part.label);
+  if (!keys) {
+    const found = (keys = { all: new Set<string>(), certain: new Set<string>() });
+    const document = artifact.document ? (toDocument(artifact) as DocumentNode) : undefined;
+    const fragments = new Map<string, SelectionSetNode>();
+    for (const definition of document?.definitions ?? []) {
+      if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition.selectionSet);
+    }
+    const seen = new Set<string>();
+    const collect = (selections: SelectionSetNode | undefined, optional: boolean) => {
+      for (const selection of selections?.selections ?? []) {
+        const maybe = optional || conditional(selection);
+        if (selection.kind === Kind.FIELD) {
+          const key = selection.alias?.value ?? selection.name.value;
+          found.all.add(key);
+          if (!maybe) found.certain.add(key);
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) collect(selection.selectionSet, maybe);
+        else if (!seen.has(selection.name.value)) {
+          // A fragment the deferred one spreads on the same object comes with it.
+          seen.add(selection.name.value);
+          collect(fragments.get(selection.name.value), maybe);
+        }
+      }
+    };
+    seen.add(part.fragment);
+    collect(fragments.get(part.fragment), false);
+    byLabel.set(part.label, keys);
+  }
+  return keys;
+}
+
+/**
+ * Whether a reader mounting a request with parts asks the network for it (`stale`, `parts`):
+ * what the cache hands out lacks a part, and no response of the request ended here without it
+ * (that one's `<Later>` shows its fallback, whose retry asks). urql's document cache keeps the
+ * first payloads of a response torn down midway, as still coming (`hasNext`); Graphcache reads
+ * what its cache has, lacking the part's fields (a response left midway, or data other queries
+ * wrote), and its own ask of the network is dropped by urql (see `letGo` in ledger.ts).
+ */
+export function partsMissing(client: Client, key: number, artifact: OperationArtifact, cached: OperationResult | null | undefined): boolean {
+  if (!cached || cached.data == null) return false;
+  if (cached.hasNext) return true;
+  if (responses.get(client)?.get(key)?.settled) return false;
+  return (artifact.parts ?? []).some((part) => {
+    const { certain } = partKeysOf(artifact, part);
+    let missing = false;
+    walk(cached.data, part.path, [], (object) => {
+      for (const key of certain) if (!(key in object)) missing = true;
+    });
+    return missing;
+  });
+}
+
+/** Whether the response path (list positions as numbers) is the part's (`"*"` for every item). */
+const onPath = (path: readonly string[], partPath: readonly string[]) =>
+  path.length === partPath.length && partPath.every((step, index) => (step === '*' ? /^\d+$/.test(String(path[index])) : step === path[index]));
+
+// The development guard reads a key missing from an object a part arrives on as a part not come
+// yet (or that did not come), not as a field the operation does not select.
+notePartKeys((object, path, artifact, key) => {
+  for (const part of artifact.parts ?? []) {
+    if (!onPath(path, part.path) || !keysOf(artifact, part).has(key)) continue;
+    const place = places_.get(object)?.find((candidate) => candidate.label === part.label);
+    const response = place ? responses.get(place.client)?.get(place.key) : undefined;
+    const where = path.length ? ` at ${path.join('.')}` : '';
+    if (!place || coming(response)) {
+      return (
+        `nogql: "${key}" was read from the data of ${artifact.name}${where} before it came: it arrives with the part ${part.label}, ` +
+        'which has not come yet. Read it in a component rendered inside <Later>, which renders it once the part is in.'
+      );
+    }
+    return (
+      `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the part ${part.label} that brings it did not come ` +
+      '(it failed, or the response ended without it). Read it in a component rendered inside <Later>, which shows its fallback then.'
+    );
+  }
+  return undefined;
+});
