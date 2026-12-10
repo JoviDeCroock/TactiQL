@@ -2049,7 +2049,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
   Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
-  resolves only on answers to requests sent since it started (never on what a cache had),
+  resolves only on answers to requests sent since it started, or on their way when it started
+  (shared, as by `refetch(query)`), never on what a cache had,
   whenever it is called, a layout effect right after mount included. A `loadMore()` started
   meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
   when it came from before the refresh): a list on screen never mixes pages from before and
@@ -2493,7 +2494,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
-  answer is in and rejects when it fails. What it learns shows in the signals whether or
+  answer is in and rejects when it fails. A request of the same data on its way is shared, as
+  by `refetch(query)` ([Refetching](#refetching)). What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
   with `partial`), until an answer without errors. One request is one result: every live
   query of the same request on the client shows that failure too, watched or not, as does a

@@ -409,6 +409,11 @@ function settleOnItsWay(state: Tagging, key: number, result: OperationResult | u
  * already shows one). `undefined` (now, or as the promise's value) when none is, or when
  * urql let go of it before its answer: then the caller asks itself.
  */
+/** Whether a `network-only` request of the key is on its way (see `answerOnItsWay`). */
+export function requestOnItsWay(client: Client, key: number): boolean {
+  return !!tagging.get(client)?.onItsWay.has(key);
+}
+
 export function answerOnItsWay(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
   const waiting = tagging.get(client)?.onItsWay.get(key);
   return waiting && new Promise((resolve) => waiting.add(resolve));

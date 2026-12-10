@@ -5,9 +5,10 @@
  * returned, hydration, polling, `api.watch`, `useAction`, and how many requests each takes.
  * The same scenarios run in React and Preact (`react-matrix.test.ts`, `preact-matrix.test.ts`).
  */
-import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
+import { Client, cacheExchange, createRequest, fetchExchange, ssrExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
+import { pipe, subscribe } from 'wonka';
 import { connect, toDocument, type OperationArtifact } from '../src/index.ts';
 import { type View, gate, until } from './scenarios.ts';
 
@@ -404,6 +405,48 @@ export function matrixScenarios(view: View, bindings: any) {
         expect(operations).toEqual([asked, 'MovedQuery', asked]);
       },
     );
+
+    // Forced: refetch(feed) while a request for its page is on its way (a fetch elsewhere, the
+    // cache asking again): the refresh shares it, as refetch(query) does, and sends nothing.
+    // With the page's subscription open (urql handed its result out again as stale: the page
+    // waits for that request), and before it opens (Preact opens it after a frame: the refresh
+    // waits for it, then finds the request on its way).
+    it.skipIf(cache === 'none').each([['open', true], ['not open yet', false]])('refetch(feed) while a request for its page is on its way shares it (subscription %s)', async (_, opened) => {
+      const { client, responses, requests } = server();
+      // Operations open by key (urql tears a key's down when its last reader leaves).
+      const open = new Set<number>();
+      const watching = pipe(client.operations$, subscribe((operation) => void (operation.kind === 'teardown' ? open.delete(operation.key) : open.add(operation.key))));
+      const frames = opened ? undefined : view.frames?.();
+      const key = createRequest(toDocument(feedQuery), { id: 'A' }).key;
+      const held = gate();
+      let other: { unsubscribe(): void } | undefined;
+      try {
+        view.render(bounded(client, h(Feed, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('A:ok::false'));
+        // The feed is active once its page's subscription holds the page's operation open: at
+        // mount in React, after a frame in Preact (a `refetch(feed)` before waits for it).
+        if (opened || !frames) await until(() => expect(open.has(key)).toBe(true));
+        else expect(open.has(key)).toBe(false);
+        const feed = last;
+        responses.A = async (id) => (await held.promise, healthy(id, 'held'));
+        const sent = requests.length;
+        other = pipe(client.query(toDocument(feedQuery), { id: 'A' }, { requestPolicy: 'network-only' }), subscribe(() => {}));
+        await until(() => expect(requests.length).toBe(sent + 1));
+        const refreshed = bindings.refetch(feed);
+        // Preact runs the feed's effects as the frame is painted: the feed is active now.
+        frames?.release();
+        await wait(0);
+        held.release();
+        await refreshed;
+        await until(() => expect(view.text()).toBe('A:held::false'));
+        expect(requests.length).toBe(sent + 1);
+      } finally {
+        frames?.release();
+        held.release();
+        other?.unsubscribe();
+        watching.unsubscribe();
+      }
+    });
 
     // Forced: a refetch answered with neither data nor errors is no longer on its way: the
     // next refetch asks, and does not wait for it.
