@@ -18,6 +18,7 @@ import {
   type ReadIndex,
 } from '../src/index.ts';
 import type { BackendName } from '../src/backend.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -73,7 +74,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
     index = readIndex(compiler);
-  }, 300_000);
+  }, compileLimit(30));
   afterAll(() => compiler.close());
 
   const fields = (name: string) => {
@@ -88,7 +89,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
       for (const row of operationFields(compiler, operation, index).rows) for (const entry of row.because) kinds.add(entry.kind);
     }
     expect([...kinds].sort()).toEqual([...BECAUSE_KINDS].sort());
-  }, 300_000);
+  }, compileLimit(30));
 
   it('joins why --brief rows on operation, path and when', () => {
     for (const name of ['conditions.tsx', 'TodoItem.tsx', 'variables.ts', 'policy.tsx', 'ArgEdge.tsx']) {
@@ -135,7 +136,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
         for (const guard of guarded(row) ?? []) expect(guard.text).not.toMatch(/__typename/);
       }
     }
-  }, 300_000);
+  }, compileLimit(30));
 
   /** The guards reported on an operation's fields, `text @line: why` by path, and how many fields have one. */
   const ignored = (name: string) => {
@@ -207,5 +208,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field of the exampl
     } finally {
       compiler.close();
     }
-  }, 120_000);
+  }, compileLimit(12));
 });
