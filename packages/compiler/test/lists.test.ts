@@ -422,6 +422,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('reads the refetch a mutation call gives, for what print says is asked again after it (QA #19)', () => {
+    const { operations, diagnostics } = transform('patches/PatchRefetch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.refetch)).toEqual([
+      { kind: 'false' },
+      { kind: 'types', types: [] },
+      { kind: 'types', types: ['Todo'] },
+      { kind: 'unknown', text: 'refetch' },
+    ]);
+  });
+
   it('counts the fields of a patch\'s nested objects with key fields as theirs, as deep as they go (QA #18)', () => {
     const { operations, diagnostics } = transform('patches/NestedPatch.tsx', values);
     expect(diagnostics).toEqual([]);

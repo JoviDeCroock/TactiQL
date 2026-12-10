@@ -371,16 +371,19 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
     expect(stdout).toContain(
       '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
-        "#   Todo.done: read by ChoicesQuery (the result carries it: where the patch names the object the mutation returns, the result's value shows and nothing is asked for it)\n" +
-        '#   Query.openCount: read by PatchOptionQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
+        '#   Todo.done: read by ChoicesQuery (may be asked again: not when the patched Todo is the one the result returns: the result carries done, ' +
+        'and its value shows; another Todo is asked)\n' +
+        '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
     expect(mutation.patch).toEqual([
-      { field: 'Todo.done', queries: ['ChoicesQuery'], carried: true },
-      { field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false },
+      expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
+      expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
     ]);
+    // Each reader, and whether it is asked again: the carried field only the data decides.
+    expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['may'], ['yes', 'yes', 'yes', 'yes']]);
   });
 
   it('print <mutation>: a patch\'s nested object with key fields reaches the queries that read it (QA #18)', async () => {
@@ -399,6 +402,37 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(Object.keys(reaches('NestedPatch_updateTodoMutation2'))).toEqual(['Todo.related', 'Todo.author', 'User.name']);
     expect(reaches('NestedPatch_updateTodoMutation2')['User.name']).toContain('NestedPatchQuery');
     expect(Object.keys(reaches('NestedPatch_updateTodoMutation3'))).toEqual(['Todo.done', 'Todo.author', 'User.email']);
+  });
+
+  it('print <mutation>: what refetch says is asked again after a patch, false, [], a type, or a variable (QA #19)', async () => {
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'PatchRefetch_clearCompleted', '--config', own];
+    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const readers = 'PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery';
+    // refetch: false: nothing, and the patch stays until a later request answers.
+    expect(stdout).toContain(
+      '# after clearCompleted: refetch: false, so no query is asked again\n' +
+        '# patch of clearCompleted: shown while it runs, taken back if it fails; refetch: false, so none is asked again: what it writes shows ' +
+        'until a request sent after the mutation answers for each query (refetch(query), a poll, new variables)\n' +
+        `#   Query.openCount: read by ${readers}\n`,
+    );
+    expect(stdout).toContain('# after clearCompleted: refetch: [], so no query is asked again\n');
+    // A type: the queries that can hold one, each reader by what it holds.
+    expect(stdout).toContain(
+      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo, which it can hold), " +
+        "PatchRefetchQuery (not asked again: it holds none of the types refetch: ['Todo'] names), ",
+    );
+    // A variable: may be, and on what it depends.
+    expect(stdout).toContain(
+      `#   Query.openCount: read by ${readers} (may be asked again: refetch is \`refetch\`, decided when the call runs: ` +
+        'asked unless it is false or a list of types the query cannot hold)\n',
+    );
+    const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
+    const first = json.operations.find((operation: { name: string }) => operation.name === 'PatchRefetch_clearCompletedMutation');
+    expect(first.refetch).toEqual({ kind: 'false' });
+    expect(first.patch[0].asks.map((ask: { asked: string }) => ask.asked)).toEqual(['no', 'no', 'no', 'no']);
   });
 
   it('print: comments why each field no read selected is there, which is never sent', async () => {

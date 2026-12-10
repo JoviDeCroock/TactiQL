@@ -251,6 +251,50 @@ function optionEntries(host: OptimisticHost, literal: Ast.ObjectLiteralExpressio
 }
 
 
+/**
+ * The `refetch` a mutation call gives, as far as the compiler can tell: none, `false`, a
+ * list of type names, or `unknown` (a variable, a spread that may hold one) with what it is.
+ */
+export type RefetchOption =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'false' }
+  | { readonly kind: 'types'; readonly types: readonly string[] }
+  | { readonly kind: 'unknown'; readonly text: string };
+
+export function refetchOption(host: OptimisticHost, options: Ast.Node | undefined): RefetchOption {
+  const k = host.kind;
+  if (!options) return { kind: 'none' };
+  const node = host.skipOuter(options);
+  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return { kind: 'none' };
+  if (node.kind !== k.ObjectLiteralExpression) {
+    return mayHold(host, [node], ['refetch'])[0]!.length ? { kind: 'unknown', text: host.text(options) } : { kind: 'none' };
+  }
+  const entries = optionEntries(host, node as Ast.ObjectLiteralExpression);
+  const spreads = entries.filter((entry): entry is SpreadEntry => entry.kind === 'spread');
+  const carrying = mayHold(host, spreads.map((entry) => host.skipOuter(entry.spread.expression)), ['refetch']);
+  let found: RefetchOption = { kind: 'none' };
+  for (const entry of entries) {
+    if (entry.kind === 'spread') {
+      if (carrying[spreads.indexOf(entry)]!.length) found = { kind: 'unknown', text: host.text(entry.spread.expression) };
+      continue;
+    }
+    if (entry.kind === 'computed') continue;
+    if (entry.name !== 'refetch') continue;
+    if (entry.property.kind !== k.PropertyAssignment) {
+      found = { kind: 'unknown', text: 'refetch' };
+      continue;
+    }
+    const value = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    if (value.kind === k.FalseKeyword) found = { kind: 'false' };
+    else if (value.kind === k.Identifier && host.text(value) === 'undefined') found = { kind: 'none' };
+    else if (value.kind === k.ArrayLiteralExpression && (value as Ast.ArrayLiteralExpression).elements.every((element) =>
+      host.skipOuter(element).kind === k.StringLiteral || host.skipOuter(element).kind === k.NoSubstitutionTemplateLiteral)) {
+      found = { kind: 'types', types: (value as Ast.ArrayLiteralExpression).elements.map((element) => (host.skipOuter(element) as Ast.StringLiteral).text) };
+    } else found = { kind: 'unknown', text: host.text((entry.property as Ast.PropertyAssignment).initializer) };
+  }
+  return found;
+}
+
 /** The members of a type, unions taken apart, without `null` and `undefined`. */
 function members(host: OptimisticHost, type: Sync.Type): Sync.Type[] {
   const { TypeFlags } = host.sync;

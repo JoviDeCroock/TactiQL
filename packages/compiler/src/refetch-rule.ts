@@ -27,6 +27,7 @@
  *
  * Read from the document, so it costs no type checker work.
  */
+import type { RefetchOption } from './optimistic.ts';
 import {
   getNamedType,
   getNullableType,
@@ -517,15 +518,119 @@ export function patchReaches(
   });
 }
 
+/** What a mutation call says about what is asked again after it: its `refetch`, and whether it inserts into a list. */
+export interface PatchCall {
+  readonly refetch?: RefetchOption | undefined;
+  readonly inserts?: boolean | undefined;
+}
+
+/** Whether a query that shows a field of the patch is asked again once the mutation succeeds, and why. */
+export interface PatchAsk {
+  readonly query: string;
+  readonly asked: 'yes' | 'no' | 'may';
+  readonly why: string;
+}
+
+const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
+
+/**
+ * Per query that reads a field the patch writes: whether the runtime asks it again once the
+ * mutation succeeds. As the runtime decides: an insert in the call asks whatever `refetch`
+ * says; `refetch: false` asks none; a list of types asks the queries that can hold one of
+ * them; without `refetch` each is asked. Where the result carries the field, only the data
+ * says (the patched object may be the one it returns); a `refetch` the compiler cannot read
+ * is decided when the call runs.
+ */
+export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (query: string) => readonly string[]): PatchAsk[] {
+  const refetch = call.refetch ?? { kind: 'none' as const };
+  return reach.queries.map((query) => {
+    let ask: PatchAsk;
+    if (call.inserts) ask = { query, asked: 'yes', why: 'the call inserts into a list, which asks again whatever refetch says' };
+    else if (refetch.kind === 'false') ask = { query, asked: 'no', why: 'refetch: false' };
+    else if (refetch.kind === 'types' && !refetch.types.length) ask = { query, asked: 'no', why: 'refetch: [] names no type' };
+    else if (refetch.kind === 'types') {
+      const held = typenamesOf(query).filter((type) => refetch.types.includes(type));
+      ask = held.length
+        ? { query, asked: 'yes', why: `refetch: ${typesText(refetch.types)} names ${held.join(', ')}, which it can hold` }
+        : { query, asked: 'no', why: `it holds none of the types refetch: ${typesText(refetch.types)} names` };
+    } else if (refetch.kind === 'unknown') {
+      ask = { query, asked: 'may', why: `refetch is \`${refetch.text}\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold` };
+    } else ask = { query, asked: 'yes', why: `patch writes ${reach.field}` };
+    if (ask.asked === 'yes' && reach.carried) {
+      const [type, name] = reach.field.split('.');
+      ask = {
+        query,
+        asked: 'may',
+        why: `not when the patched ${type} is the one the result returns: the result carries ${name}, and its value shows; another ${type} is asked`,
+      };
+    }
+    return ask;
+  });
+}
+
 /** `nogql print`'s lines for a mutation call's `patch`. */
-export function patchLines(field: string, reaches: readonly PatchReach[]): string[] {
+export function patchLines(field: string, reaches: readonly PatchReach[], call: PatchCall = {}, typenamesOf: (query: string) => readonly string[] = () => []): string[] {
   if (!reaches.length) return [];
-  const lines = [`# patch of ${field}: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again`];
+  const refetch = call.refetch ?? { kind: 'none' as const };
+  const then = call.inserts && refetch.kind !== 'none'
+    ? `refetch: ${refetchText(refetch)}, but the call inserts into a list, so on success the queries that show a field it writes are asked again`
+    : refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)
+      ? `refetch: ${refetchText(refetch)}, so none is asked again: what it writes shows until a request sent after the mutation answers for each query (refetch(query), a poll, new variables)`
+      : refetch.kind === 'types'
+        ? `on success the queries that show a field it writes and can hold a type refetch: ${typesText(refetch.types)} names are asked again`
+        : refetch.kind === 'unknown'
+          ? `refetch is \`${refetch.text}\`, decided when the call runs: on success the queries that show a field it writes may be asked again`
+          : 'on success the queries that show a field it writes are asked again';
+  const lines = [`# patch of ${field}: shown while it runs, taken back if it fails; ${then}`];
   for (const reach of reaches) {
-    const carried = reach.carried ? ' (the result carries it: where the patch names the object the mutation returns, the result\'s value shows and nothing is asked for it)' : '';
-    lines.push(reach.queries.length
-      ? `#   ${reach.field}: read by ${reach.queries.join(', ')}${carried}`
-      : `#   ${reach.field}: read by no query, so it changes nothing on screen${carried}`);
+    if (!reach.queries.length) {
+      lines.push(`#   ${reach.field}: read by no query, so it changes nothing on screen`);
+      continue;
+    }
+    const asks = patchAsks(reach, call, typenamesOf);
+    const said = (ask: PatchAsk) => ask.asked === 'yes' ? `asked again: ${ask.why}` : ask.asked === 'no' ? `not asked again: ${ask.why}` : `may be asked again: ${ask.why}`;
+    // What the header says already goes without saying; otherwise each query says what happens to it.
+    const plain = (ask: PatchAsk) => (ask.asked === 'yes' && (refetch.kind === 'none' || call.inserts)) ||
+      (ask.asked === 'no' && !call.inserts && (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)));
+    const first = asks[0]!;
+    if (asks.every(plain)) lines.push(`#   ${reach.field}: read by ${reach.queries.join(', ')}`);
+    else if (asks.every((ask) => ask.asked === first.asked && ask.why === first.why)) lines.push(`#   ${reach.field}: read by ${reach.queries.join(', ')} (${said(first)})`);
+    else lines.push(`#   ${reach.field}: read by ${asks.map((ask) => (plain(ask) ? ask.query : `${ask.query} (${said(ask)})`)).join(', ')}`);
   }
+  return lines;
+}
+
+const refetchText = (refetch: RefetchOption) =>
+  refetch.kind === 'false' ? 'false' : refetch.kind === 'types' ? typesText(refetch.types) : refetch.kind === 'unknown' ? `\`${refetch.text}\`` : 'none';
+
+/**
+ * `nogql print`'s lines for what is asked again after a mutation call that gives `refetch`,
+ * in place of the cache's rule (`afterMutationLines`), which applies only without it: `false`
+ * asks nothing (an insert's list still is), a list of types the queries that can hold one of
+ * them, and one the compiler cannot read is decided when the call runs.
+ */
+export function refetchLines(
+  field: string,
+  call: PatchCall,
+  queries: readonly { readonly name: string; readonly typenames: readonly string[] }[],
+  rows: readonly AfterMutation[],
+): string[] | undefined {
+  const refetch = call.refetch;
+  if (!refetch || refetch.kind === 'none') return undefined;
+  if (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)) {
+    return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${call.inserts ? ' but the list the call inserts into' : ''}`];
+  }
+  if (refetch.kind === 'types') {
+    const asked = queries.filter((query) => query.typenames.some((type) => refetch.types.includes(type))).map((query) => query.name);
+    const lines = [`# after ${field}: refetch: ${typesText(refetch.types)}, so the queries that can hold one of them are asked again${call.inserts ? ', and the list the call inserts into' : ''}:`];
+    for (const name of asked) lines.push(`#   ${name}`);
+    const others = queries.length - asked.length;
+    if (others) lines.push(`#   (${others} other ${others === 1 ? 'query holds' : 'queries hold'} none of them: not asked again)`);
+    return lines;
+  }
+  const asked = rows.filter((row) => row.outcome === 'asked');
+  const lines = [`# after ${field}: refetch is \`${refetch.text}\`, decided when the call runs: false asks no query again, a list of types the queries that can hold one of them` +
+    (asked.length ? ", and undefined what urql's document cache asks again:" : '')];
+  for (const row of asked) lines.push(`#   ${row.query}: may be asked again`);
   return lines;
 }
