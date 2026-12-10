@@ -52,7 +52,7 @@ import {
 } from './client.ts';
 import { isRestored } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -1252,6 +1252,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
     const own = (failed: { error?: CombinedError | undefined }) => (parts ? pageError(failed.error) : failed.error);
     const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
+    /** Errors under a part: its `<Later>`'s on a first load, a failure of any later answer (see below). */
+    const partsFailed = (failed: { error?: CombinedError | undefined }) => !!failed.error?.graphQLErrors.some(isPartError);
     let good: Snapshot;
     let stale = false;
     const snapshot = (from: { error?: CombinedError | undefined; hasNext?: boolean }, data: object): Snapshot => ({
@@ -1313,9 +1315,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         }
         good = snapshot(awaitedResult, data);
       }
-    } else if (own(result) && had && (result.data == null || !partial || result.data === had.data)) {
+    } else if ((own(result) || (parts && !had?.open && partsFailed(result))) && had && (result.data == null || !partial || result.data === had.data)) {
       // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
-      // on screen; with `partial`, only one without data does.
+      // on screen; with `partial`, only one without data does. A part that failed fails a
+      // refresh too (a refetch, a poll, a re-ask): the part on screen came complete, and an
+      // answer never replaces it with less. Its `<Later>` falls back only for a part that was
+      // never in: on a first load, while what is on screen is still that response's (`open`).
       good = had;
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.
@@ -1425,7 +1430,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its
       // loop guard can drop that ask).
       const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => {});
-      place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined);
+      place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined, good);
     }
     const state = stale || good.errors.length ? { errors: good.errors, stale } : NOT_STALE;
     handed.set(value as object, state);

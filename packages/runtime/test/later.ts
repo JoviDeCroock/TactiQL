@@ -62,14 +62,14 @@ const task = () => new Promise((resolve) => setTimeout(resolve, 0));
 export function laterScenarios(view: View, bindings: any, memo: (component: any) => any) {
   const { h } = view;
   afterEach(() => view.unmount());
-  const renders = { page: 0, sibling: 0, comments: 0, pending: 0 };
+  const renders = { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0 };
   /**
    * What each render of a todo (the page's, a feed's row) and of its comments showed: a check that
    * something never showed counts renders instead of waiting a while.
    */
   const shownTexts: string[] = [];
   const reset = () => {
-    Object.assign(renders, { page: 0, sibling: 0, comments: 0, pending: 0 });
+    Object.assign(renders, { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0 });
     shownTexts.length = 0;
   };
   const noteTodo = (todo: object & { text: string }) => shownTexts.push(`${todo.text}${'comments' in todo ? '' : ' (no comments yet)'}`);
@@ -110,7 +110,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         bindings.Later,
         {
           pending: h(Pending, null),
-          fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
+          fallback: (error: Error, retry: () => void) => (renders.failed++, h('button', { onClick: retry }, `failed: ${error.message}`)),
           $parts: [{ label: 'TodoPage_Comments', of: todo, has: options?.has ?? [['comments', '*', 'body'], ['comments', '*', 'id']] }],
         },
         h(Comments, { todo }),
@@ -154,6 +154,52 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   }
   const feedPage = (client: unknown) =>
     h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading feed'), fallback: (error: Error) => `feed failed: ${error.message}` }, h(TodoFeed, null)));
+
+  /**
+   * A refetch and a poll whose part fails (QA11 #1): an answer never replaces data on screen with
+   * less, so the comments on screen stay, and the `<Later>` never falls back (its fallback is for a
+   * part that was never in); the refetch rejects. The next answer that is complete shows.
+   */
+  const failedRefresh = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
+    it('a refetch whose part fails rejects and keeps the comments on screen, never the fallback; the next refetch shows', async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 1;
+      view.render(page(clientOf(server)));
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      const rendered = renders.page;
+      const outcome = await shown.refetch!().then(() => 'resolved', (error: Error) => `rejected: ${error.message}`);
+      expect(outcome).toMatch(/^rejected: .*the comments of t1 failed/);
+      // The page rendered with the failed answer in: what it shows then is what stays.
+      await until(() => expect(renders.page).toBeGreaterThan(rendered));
+      expect(view.text()).toBe('first;viewer me;hello');
+      server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+      await shown.refetch!();
+      await until(() => expect(view.text()).toBe('first;viewer me;new'));
+      // Every render of the comments between: the ones on screen, then the new ones.
+      expect(renders.failed).toBe(0);
+      expect(shownTexts.filter((text) => text.startsWith('comments'))).toEqual(expect.arrayContaining(['comments hello', 'comments new']));
+      expect(shownTexts.filter((text) => text.startsWith('comments') && text !== 'comments hello' && text !== 'comments new')).toEqual([]);
+    });
+
+    it('a poll whose part fails keeps the comments on screen, never the fallback; the next poll shows', async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 1;
+      const polled = gate();
+      // The poll after the failed one waits for the test: the comments change before it is answered.
+      server.hold = (request) => (request === 2 ? polled.promise : undefined);
+      view.render(page(clientOf(server), 't1', { query: { pollInterval: 30 } }));
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      // The failed poll's response is complete (its part's errors in), and the next poll is sent.
+      await until(() => expect(server.requests.length).toBeGreaterThanOrEqual(3));
+      expect(view.text()).toBe('first;viewer me;hello');
+      server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+      polled.release();
+      await until(() => expect(view.text()).toBe('first;viewer me;new'));
+      expect(renders.failed).toBe(0);
+    });
+  };
 
   describe.each(CACHES)('%s', (cache) => {
     /** The server's client behind the cache of this run. */
@@ -296,6 +342,8 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
 
     describe('after the first load', () => {
+      failedRefresh(clientOf);
+
       it('a poll shows what it brings once complete: the comments on screen stay, no pending', async () => {
         reset();
         const server = createDeferServer();
@@ -568,6 +616,8 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
    */
   describe('Graphcache', () => {
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()]));
+
+    failedRefresh(clientOf);
 
     it('a first load shows its first part, then the part: one request (memoized siblings render again: Graphcache builds each result anew)', async () => {
       reset();

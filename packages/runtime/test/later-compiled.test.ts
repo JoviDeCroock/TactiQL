@@ -484,3 +484,63 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
     }, 60_000);
   });
 });
+
+/** A page with a refetch the test calls, its comments in a `<Later>` that counts its fallback's renders. */
+const refetching = `import { Later, refetch, startQuery, type Todo } from './graphql';
+
+export const handles: { refetch?: () => Promise<void>; failed: number; renders: number } = { failed: 0, renders: 0 };
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+export function Refetched({ id }: { id: string }) {
+  const query = startQuery();
+  const todo = query.todo({ id });
+  handles.refetch = () => refetch(query);
+  handles.renders++;
+  if (!todo) return <p>Not found</p>;
+  return (
+    <article>
+      {todo.text};
+      <Later pending="…" fallback={(error: Error) => (handles.failed++, <b>failed: {error.message}</b>)}>
+        <Comments todo={todo} />
+      </Later>
+    </article>
+  );
+}
+`;
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose part fails (%s)', (framework) => {
+  let built: Awaited<ReturnType<typeof build>>;
+  beforeAll(async () => {
+    built = await build(framework, refetching, 'Refetching');
+  }, 300_000);
+
+  it.each(Object.keys(CACHES) as Cache[])('rejects and keeps the comments on screen, never the fallback; the next refetch shows (%s)', async (cache) => {
+    const handles = built.page.handles as unknown as { refetch: () => Promise<void>; failed: number; renders: number };
+    handles.failed = 0;
+    const server = createDeferServer({ format: cache === 'event-stream' ? 'event-stream' : 'incremental' });
+    server.failComments = (request) => request === 1;
+    const client = CACHES[cache](server);
+    const view = await viewOf(framework);
+    const { Provider, QueryBoundary } = view.bindings;
+    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, view.h(built.page.Refetched!, { id: 't1' }))));
+    try {
+      await until(() => expect(view.text()).toBe('first;hello'));
+      const rendered = handles.renders;
+      const outcome = await handles.refetch().then(() => 'resolved', (error: Error) => `rejected: ${error.message}`);
+      expect(outcome).toMatch(/^rejected: .*the comments of t1 failed/);
+      // The page rendered with the failed answer in: what it shows then is what stays.
+      await until(() => expect(handles.renders).toBeGreaterThan(rendered));
+      expect(view.text()).toBe('first;hello');
+      server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+      await handles.refetch();
+      await until(() => expect(view.text()).toBe('first;new'));
+      expect(handles.failed).toBe(0);
+      expect(server.requests).toHaveLength(3);
+    } finally {
+      view.unmount();
+    }
+  }, 60_000);
+});

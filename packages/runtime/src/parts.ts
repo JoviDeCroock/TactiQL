@@ -59,6 +59,18 @@ interface Place {
   retry: () => void;
   /** The call site shows partial data (`partial: true`): a nullable field of a part that failed is null there, not a failure. */
   partial: boolean;
+  /**
+   * The result the data handed out came from, when the call site says (see `place`): a later
+   * result of the request that is not on screen (a refetch or a poll that failed, the data before
+   * it kept) says nothing of the parts of this data.
+   */
+  from?: Shown | undefined;
+}
+
+/** The data a call site handed out, and the error of the result it came from. */
+export interface Shown {
+  data: unknown;
+  error?: CombinedError | undefined;
 }
 
 const places_ = new WeakMap<object, Place[]>();
@@ -215,9 +227,11 @@ const firstKeys = (has: readonly (readonly string[])[]) => [...new Set(has.map((
 /**
  * A call site hands out `data` of an operation with parts: the objects each part arrives on
  * are placed, with the request (by client and key) and how to ask it again. `result` is the
- * result the data came from, when it is complete: what its errors say about the parts.
+ * request's latest result, when it is complete: what its errors say about the parts. `from` is
+ * the result (or the call site's copy of it) the data came from, which may be an earlier one
+ * than `result`: a refetch whose part failed keeps the data on screen.
  */
-export function place(client: Client, key: number, artifact: OperationArtifact, data: unknown, retry: () => void, partial: boolean, result?: OperationResult): void {
+export function place(client: Client, key: number, artifact: OperationArtifact, data: unknown, retry: () => void, partial: boolean, result?: OperationResult, from?: Shown): void {
   const parts = artifact.parts;
   if (!parts?.length) return;
   const known = follow(client);
@@ -231,9 +245,10 @@ export function place(client: Client, key: number, artifact: OperationArtifact, 
         known.path = at;
         known.retry = retry;
         known.partial = partial;
+        known.from = from;
         return;
       }
-      list.push({ client, key, artifact, label: part.label, path: at, retry, partial });
+      list.push({ client, key, artifact, label: part.label, path: at, retry, partial, from });
       places_.set(object, list);
     });
   }
@@ -265,10 +280,17 @@ export function pageError(error: CombinedError | undefined): CombinedError | und
   return own ?? undefined;
 }
 
-/** The errors of the place's response that came under its object, in the part's fields (any field when the part names none). */
+/**
+ * The errors that came under the place's object, in the part's fields (any field when the part
+ * names none): of the request's latest result when the object is its data, else of the result
+ * the object came from. A refetch or a poll whose part failed, its data not shown, fails nothing
+ * on screen: the comments there came complete (README: an answer never replaces data on screen with less).
+ */
 function partErrors(place: Place, part: LaterPart): GraphQLError[] {
-  const response = responses.get(place.client)?.get(place.key);
-  return (response?.result?.error?.graphQLErrors ?? []).filter((error) => isPartError(error) && under(error.path, place.path, firstKeys(part.has)));
+  const latest = responses.get(place.client)?.get(place.key)?.result;
+  // Graphcache's read of its cache is the latest result, without the errors the network's came with (kept, see `follow`).
+  const error = !place.from || latest?.data === place.from.data ? latest?.error : place.from.error;
+  return (error?.graphQLErrors ?? []).filter((each) => isPartError(each) && under(each.path, place.path, firstKeys(part.has)));
 }
 
 export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: 'failed'; error: Error };
