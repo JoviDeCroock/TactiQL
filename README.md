@@ -2987,6 +2987,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   and shows its answer once complete. With `partial: true`, a nullable field that failed is
   `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
   shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
+  The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
+  refresh like any other, so the part on screen stays, `refetch()` rejects, the request log says
+  so, and `isStale` and `errorsOf` speak of the data on screen and the result it came from.
 - **Leaving the page midway** ends the response with its last reader; coming back asks once
   (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
   midway, which is no answer.

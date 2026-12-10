@@ -237,6 +237,8 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       // The page rendered with the failed answer in: what it shows then is what stays.
       await until(() => expect(renders.page).toBeGreaterThan(rendered));
       expect(view.text()).toBe('first;viewer me;hello');
+      // As after every failed refresh: the data on screen is the answer it came from, not stale.
+      expect(bindings.isStale(shown.data)).toBe(false);
       server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
       await shown.refetch!();
       await until(() => expect(view.text()).toBe('first;viewer me;new'));
