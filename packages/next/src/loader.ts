@@ -4,6 +4,7 @@
  * one compiler per project; every compiler sees the whole project, so all of them write
  * the same documents for the server graph and the client graph.
  */
+import { createHash } from 'node:crypto';
 import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
@@ -18,6 +19,36 @@ export interface LoaderOptions {
   next?: NextOptions;
   /** False: `next dev` leaves the operations snapshot alone (see `BuildOptions.snapshot`). */
   snapshot?: boolean;
+  /**
+   * `withNogql`'s hash of these options and of `@nogql/next` itself: part of the options, so of
+   * the key Turbopack caches a module's output by, which a change of either makes new.
+   */
+  stamp?: string;
+}
+
+/**
+ * Where `withNogql` puts the project's current loader options for the loader (in the environment
+ * of the process that loads next.config, which Turbopack's worker processes inherit). The
+ * loader takes them over the options it is called with: Turbopack's persistent dev cache runs
+ * cached loader tasks again with the options of the config they were cached under (see
+ * examples/next/e2e/upstream/turbopack-stale-loader-options), after that config changed.
+ */
+export function optionsVariable(root: string, distDir = '.next'): string {
+  return `NOGQL_NEXT_LOADER_${createHash('sha256').update(`${root}\0${distDir}`).digest('hex').slice(0, 16).toUpperCase()}`;
+}
+
+/**
+ * The options to run with: `withNogql`'s current ones for the project (`current`), else the
+ * ones given (the loader used without `withNogql`).
+ */
+export function currentOptions(given: LoaderOptions): { options: LoaderOptions; current: boolean } {
+  const value = process.env[optionsVariable(given.root, given.next?.distDir)];
+  if (value) {
+    try {
+      return { options: JSON.parse(value) as LoaderOptions, current: true };
+    } catch {}
+  }
+  return { options: given, current: false };
 }
 
 /** The part of webpack's loader context the loader uses; Turbopack implements it. */
@@ -39,7 +70,13 @@ interface Running {
   manifest: string | undefined;
 }
 
-const sessions = new Map<string, Promise<Running>>();
+/** One session per project and mode in a worker, with the options it was made with. */
+const sessions = new Map<string, { options: string; running: Promise<Running> }>();
+
+/** How many sessions this worker holds for a project (one per mode, whatever options it was called with). */
+export function sessionCount(root: string): number {
+  return [...sessions.keys()].filter((id) => (JSON.parse(id) as unknown[])[0] === root).length;
+}
 
 function mtime(file: string): number | undefined {
   try {
@@ -49,11 +86,20 @@ function mtime(file: string): number | undefined {
   }
 }
 
-async function runningFor(options: LoaderOptions, production: boolean): Promise<Running> {
-  const id = JSON.stringify([options, production]);
-  let running = sessions.get(id);
-  if (!running) {
-    running = (async () => {
+/**
+ * The project's session. Called with other options than it was made with, it stays when those
+ * are only what a call carries (the first ones win: a worker never runs two sessions of a
+ * project side by side, each with its own idea of the project), and is made again with
+ * `withNogql`'s current ones when they changed.
+ */
+async function runningFor({ options, current }: { options: LoaderOptions; current: boolean }, production: boolean): Promise<Running> {
+  const id = JSON.stringify([options.root, options.next?.distDir, production]);
+  const key = JSON.stringify(options);
+  const known = sessions.get(id);
+  if (known && (known.options === key || !current)) return known.running;
+  if (known) void known.running.then(({ session }) => session.close(), () => {});
+  {
+    const running = (async () => {
       const session = new BuildSession({
         ...(options.config !== undefined ? { config: options.config } : {}),
         ...(options.verify !== undefined ? { verify: options.verify } : {}),
@@ -68,9 +114,9 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
       for (const file of session.schemaFiles) times.set(file, mtime(file));
       return { session, times, manifest: undefined };
     })();
-    sessions.set(id, running);
+    sessions.set(id, { options: key, running });
+    return running;
   }
-  return running;
 }
 
 /**
@@ -120,9 +166,9 @@ function writeManifest(running: Running): void {
 
 export default function nogqlLoader(this: LoaderContext, code: string): void {
   const callback = this.async();
-  const options = this.getOptions();
+  const resolved = currentOptions(this.getOptions());
   const production = this.mode === 'production';
-  runningFor(options, production).then(
+  runningFor(resolved, production).then(
     (running) => {
       const { session } = running;
       catchUp(running);
