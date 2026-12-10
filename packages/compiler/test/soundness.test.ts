@@ -2445,6 +2445,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('summarizes a ring of functions that call each other and hand on a callback once per function, not per path through it', async () => {
+    // 16 functions, each calling two others of the ring with the callback: 2^16 paths, of which
+    // each summary used to walk every one (a feed's request -> answer -> retry closures did the same).
+    const { value, sent } = await run('fieldWritesRing.ts', 'Ringed', { n: 1 });
+    expect([value, Object.values(sent[0]!.variables!)]).toEqual([[1, 8], [1]]);
+  });
+
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
     // The review's false rejections, its snippets that compiled already, and more of the
     // same kind. Each runs with the development check on, which compares every argument at
