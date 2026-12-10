@@ -38,7 +38,7 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
     <ViewerContext value={query.viewer}>
     <section>
       <p>
-        Signed in as {query.viewer.name}, {todos.length} todos{' '}
+        Signed in as {query.viewer.name}, {todos.length} todos, {query.openCount} open{' '}
         <button onClick={() => refetch(query)}>Refresh</button>{' '}
         <img src={query.viewer.avatar({ size: 24 })} alt="" width={24} height={24} />
       </p>
@@ -62,15 +62,23 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
           </li>
         ))}
       </ul>
-      {/* markDone returns a Boolean: the typed patch names every todo it changes. The callback's
-          literal is the shape of each; the list is the open ones the screen shows now. */}
+      {/* markDone returns a Boolean: its patch names every object it changes, typed. Each todo the
+          screen shows open is done, and the open count, which no todo carries, is as many fewer
+          (the list shows `limit` todos: others may be open). On success the queries that show
+          them are asked again for the server's values (nogql print TodoList_markDoneMutation). */}
       <button
-        onClick={() =>
+        onClick={() => {
+          const open = todos.filter((todo) => todo.status === 'OPEN');
           void mutation.markDone(
-            { ids: todos.filter((todo) => todo.status === 'OPEN').map((todo) => todo.id) },
-            { optimistic: todos.filter((todo) => todo.status === 'OPEN').map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' as const })) },
-          )
-        }
+            { ids: open.map((todo) => todo.id) },
+            {
+              patch: [
+                ...open.map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' as const })),
+                { __typename: 'Query', openCount: query.openCount - open.length },
+              ],
+            },
+          );
+        }}
       >
         Mark all done
       </button>

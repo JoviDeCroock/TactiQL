@@ -84,7 +84,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   });
 
   it('an interface by key is anchored per type it can be; a union in a list is open per type', () => {
-    expect(places('places_FoundQuery')).toEqual({ open: ['[Customer]', '[Ticket]'], reads: { Member: ['name'], Ticket: ['subject'] } });
+    // A Customer by key is read for nothing but its key: anchored all the same (`Customer: []`), not unknown.
+    expect(places('places_FoundQuery')).toEqual({ open: ['[Customer]', '[Ticket]'], reads: { Customer: [], Member: ['name'], Ticket: ['subject'] } });
   });
 
   it('writes the lists into the artifact, next to typenames, and nothing for a mutation', () => {
@@ -264,6 +265,15 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     const keyOnly = afterMutation({ Todo: { keys: ['id'], fields: [] } }, ['Todo'], [feed('AllPagesQuery', 'first: 2', ['after', 'first'])], ['Todo']);
     expect(keyOnly[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
     expect(keyOnly[0]!.feed).toBeUndefined();
+  });
+
+  it("only the result's own types count as returned: an insert's parent object, which the call's options add, does not", () => {
+    // `setDone(...) { id done }` beside `insert: { into: user.todos, ... }`: User is in the call's entities as the
+    // insert's parent; the result names none (its typenames say Todo), so no link to one can move.
+    const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
+    authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { todoPages(first: 2) { __typename edges { __typename cursor node { __typename id done author { __typename id name } } } } }', keyFields);
+    const rows = afterMutation({ Todo: { keys: ['id'], fields: ['done'] }, User: { keys: ['id'], fields: [] } }, ['Todo'], [authors]);
+    expect(rows[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
   });
 });
 

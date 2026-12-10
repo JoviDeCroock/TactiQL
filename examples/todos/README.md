@@ -8,13 +8,15 @@ public-API examples: this is where mutations are.
 
 ## Read these first
 
-1. [`src/TodoList.tsx`](src/TodoList.tsx#L9-L89): the main screen. One query
-   (`query.todos({ limit })` and `query.viewer`), and its mutations: an
+1. [`src/TodoList.tsx`](src/TodoList.tsx#L9-L97): the main screen. One query
+   (`query.todos({ limit })`, `query.viewer` and `query.openCount`), and its mutations: an
    [insert](src/TodoList.tsx#L28-L31) shown at once with every field the list's rows read (no
    comments yet, `[]`, and the viewer as author), a [delete](src/TodoList.tsx#L52) that hides
-   the row while it runs (`remove: todo`), and ["Mark all done"](src/TodoList.tsx#L65-L76):
-   `markDone(ids)` returns a Boolean, so the optimistic value is a typed patch of every open todo,
-   `todos.filter(…).map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' }))`.
+   the row while it runs (`remove: todo`), and ["Mark all done"](src/TodoList.tsx#L65-L84):
+   `markDone(ids)` returns a Boolean, so what it changes is one typed `patch`: every open todo,
+   `open.map((todo) => ({ __typename: 'Todo' as const, id: todo.id, status: 'DONE' }))`, and the
+   open count no todo carries, `{ __typename: 'Query', openCount: query.openCount - open.length }`,
+   shown while it runs and asked again from the server once it succeeds.
    It also provides the viewer to the rows through [a context](src/TodoList.tsx#L38) and preloads
    a todo's details [on hover](src/TodoList.tsx#L48).
 2. [`src/TodoItem.tsx`](src/TodoItem.tsx#L11-L31): the row, a fragment component rendered by
@@ -33,7 +35,7 @@ The main screen's query, from the list, the row, the avatar and both context rea
 <!-- $ nogql print TodoListQuery -->
 ```graphql
 # TodoListQuery (query) in src/TodoList.tsx
-# id: 6b5e6908aeb0f90bb8d60cb88fdf5a1e9f08e8da8f0e1b53be1404b5c89ce15e
+# id: f2ae7f8a8ff890fcde9ce817fd78dfe197a5097d054bb2ae33c3c83b0fee8667
 # $limit: Int = limit
 # $showComments: Boolean! = !!(showComments)
 # typenames: Comment, Todo, User
@@ -43,6 +45,7 @@ The main screen's query, from the list, the row, the avatar and both context rea
 # includes TodoItem_todo from src/TodoItem.tsx (TodoItem)
 # merges TodoList_onToggle_t from src/TodoList.tsx (TodoList, what TodoItem passes to onToggle) into TodoItem_todo
 query TodoListQuery($limit: Int, $showComments: Boolean!) {
+  openCount
   todos_10fafee0: todos(limit: $limit) {
     __typename
     comments_f42f3e5c: comments(first: 2) @include(if: $showComments) {
