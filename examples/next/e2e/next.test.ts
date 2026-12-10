@@ -1986,6 +1986,85 @@ async function hydratesLater(server: Server, browser: Browser): Promise<void> {
   }
 }
 
+/** Next's router state tree for a route under /e2e, as it sends it with a request for a payload. */
+function routerTree(...segments: string[]): string {
+  let tree: unknown[] = ['__PAGE__', {}];
+  for (const segment of [...segments].reverse()) tree = [segment, { children: tree }];
+  return encodeURIComponent(JSON.stringify(['', { children: ['e2e', { children: tree }] }, null, 'refetch']));
+}
+
+/**
+ * What Next's prefetches of a `<Later>` page hold. The prefetch of a dynamic route (`<Link>`'s
+ * default, `next-router-prefetch: 1`) renders only up to its loading boundary: it asks nothing
+ * and holds nothing of the data. A full prefetch (`prefetch={true}`) is the navigation's request
+ * made ahead: it ends once the part came, and holds it.
+ */
+async function prefetchesLater(server: Server): Promise<void> {
+  const later = LATER_PAGES[0];
+  const headers = { rsc: '1', 'next-router-state-tree': routerTree('later', 'server') };
+  await clear(server);
+  const partial = await (await fetch(server.url + later.path, { headers: { ...headers, 'next-router-prefetch': '1' } })).text();
+  expect(partial).toMatch(/^\d+:/m);
+  expect(partial).not.toContain('Looks good');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(await log(server)).toEqual([]);
+  await holdParts(server);
+  let full: ReturnType<typeof streaming> | undefined;
+  try {
+    full = streaming(server.url + later.path, { headers });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === later.operation && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  expect(await full.done).toContain('Looks good');
+  expect(names(await log(server))).toEqual([later.operation]);
+}
+
+/**
+ * Cache Components around a fetch in parts. A shared `'use cache'` stores the result once the
+ * part came: the part held, the entry waits for it, and the next request is answered from the
+ * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
+ * `'use cache: private'` waits for the part and holds it.
+ */
+async function cachesLater(server: Server): Promise<void> {
+  const html = (path: string) => fetch(server.url + path).then((response) => response.text());
+  // The shared cache: filled while the part is held, then a request it answers.
+  await clear(server);
+  await holdParts(server);
+  let filled: Promise<string> | undefined;
+  try {
+    filled = html('/e2e/later-cached');
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  expect(await filled).toContain('<ul id="comments"><li>Looks good</li><li>Ship it</li></ul>');
+  await clear(server);
+  await holdParts(server);
+  try {
+    const cached = await html('/e2e/later-cached');
+    expect(cached).toContain('<ul id="comments"><li>Looks good</li><li>Ship it</li></ul>');
+    expect(cached).not.toContain('id="pending"');
+    expect(await log(server)).toEqual([]);
+  } finally {
+    await releaseParts(server);
+  }
+  // The private cache in a runtime prefetch, the part held: the prefetch ends once it came, and holds it.
+  await clear(server);
+  await holdParts(server);
+  let prefetched: ReturnType<typeof streaming> | undefined;
+  try {
+    prefetched = streaming(`${server.url}/e2e/later-private`, { headers: { rsc: '1', 'next-router-state-tree': routerTree('later-private'), 'next-router-prefetch': '2' } });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  const body = await prefetched.done;
+  expect(body).toMatch(/^\d+:/m);
+  expect(body).toContain('Looks good');
+  expect(names(await log(server))).toEqual(['queries_laterTodoQuery']);
+}
+
 // A test that timed out leaves its server running, and `next dev` refuses a second server in
 // the same directory: stop it before the next test starts.
 afterEach(async () => {
@@ -2096,7 +2175,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
       'actions_addKept_addTodoMutation',
@@ -2106,6 +2185,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'e2e_nested_page_Later_toggleTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
+      'queries_laterLiveQuery',
+      'queries_laterTodoQuery',
       'queries_searchForQuery',
       'queries_slowOpenTodosQuery',
       'queries_todoByIdQuery',
@@ -2128,6 +2209,20 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it("puts nothing of the server's connect() options in any page, HTML or Flight", async () => {
     await nothingOfTheServersOptions(server);
+  });
+
+  // AR-1: on the server (api.fetch, the HTML pass) a result is used only complete (packages/runtime/later-rules.md), so the HTML waits for the part.
+  it.fails('<Later>: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+    await streamsTheFirstPartFirst(server);
+  });
+
+  it('<Later>: once the stream has finished, the browser hydrates the part without a request or an error; a soft navigation renders it from the payload, or without a preload the browser asks and shows the part when it comes', async () => {
+    await laterInPayloads(server);
+    await hydratesLater(server, browser);
+  });
+
+  it('<Later>: a prefetch of a dynamic route holds nothing of the data; a full prefetch ends once the part came, and holds it', async () => {
+    await prefetchesLater(server);
   });
 
   it('serves two users at once each their own data; a route rendered once and served from the cache holds no credentials', async () => {
@@ -2584,6 +2679,17 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
       expect(server.output()).not.toMatch(/nogql:/);
     } finally {
       await browser.close();
+      await server.stop();
+    }
+  });
+
+  it("<Later> under Cache Components: a shared 'use cache' around a fetch in parts stores it once the part came, never half; a runtime prefetch of a 'use cache: private' holds the part", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    try {
+      await cachesLater(server);
+      expect(server.output()).not.toMatch(/nogql:/);
+    } finally {
       await server.stop();
     }
   });
