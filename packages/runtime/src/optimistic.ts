@@ -56,10 +56,11 @@
  * mounts later with such a result asks the network once (see `watch`).
  */
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
+import { pipe, subscribe } from 'wonka';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince, stamp } from './ledger.ts';
+import { now, passedSince, passedTick, stamp } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -581,6 +582,11 @@ function storeOf(client: Client): Store {
       dropped: new Set(),
     };
     stores.set(client, store);
+    const wire = store.wire;
+    // A key torn down: urql let go of its requests, and of their answers (see `mark`).
+    pipe(client.operations$, subscribe((operation: Operation) => {
+      if (operation.kind === 'teardown') wire.delete(operation.key);
+    }));
   }
   return store;
 }
@@ -645,13 +651,12 @@ function mark(store: Store, operation: Operation): Operation {
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
       const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
-      // Off the wire once its answer was delivered (see `fresh`), or soon after its body was
-      // read to the end: an answer urql drops (a teardown) never is.
-      const off = () => {
+      // Off the wire once its answer was delivered (see `fresh`), or once urql let go of the key
+      // (a teardown, see `storeOf`): an exchange between the cache and the network may hand the
+      // answer on later than its body was read (an auth, retry or persisted-queries exchange).
+      return readThrough(response, args[1]?.signal, () => {
         sent.settled = true;
-        setTimeout(() => unwire(store, key, sent), 0);
-      };
-      return readThrough(response, args[1]?.signal, off);
+      });
     }) as typeof globalThis.fetch;
   }
   return makeOperation(operation.kind, operation, context);
@@ -2094,15 +2099,23 @@ function fresh(store: Store, key: number, result: Received): void {
   let sent = operation?.context?.nogqlSent as Sent | undefined;
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit || result.stale) return;
-  // A normalized cache (Graphcache) hands an answer out with the latest operation it saw
-  // for the key, which may not be the one whose response it is: one that never went to the
-  // network, or one still on its way (sent after a patch the answer predates). The answer is
-  // then counted for the oldest request of the key that got its response, and for none
-  // when none did.
   const answers = [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
-  if (sent && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
   for (const answer of answers) unwire(store, key, answer);
-  if (!sent || sent.at < 0 || result.error || result.data == null) return;
+  if (result.error || result.data == null) return;
+  // With `afterCacheExchange()`, which sees each answer with the operation that was sent: as
+  // new as the request whose answer the cache holds (a tick of the same clock as the patches').
+  const passed = passedTick(store.client, key);
+  if (passed !== undefined) {
+    store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, passed));
+    return;
+  }
+  // Without it, a normalized cache (Graphcache) hands an answer out with the latest operation
+  // it saw for the key, which may not be the one whose response it is: one that never went to
+  // the network, or one still on its way (sent after a patch the answer predates). The answer
+  // is then counted for the oldest request of the key that got its response, and for none when
+  // none did. An operation whose own response came answers for itself, on the wire or not.
+  if (sent && !(sent.settled && sent.at >= 0) && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
+  if (!sent || sent.at < 0) return;
   store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, sent.at));
 }
 

@@ -4,9 +4,10 @@
  * cache and Graphcache. The same scenarios run in React and Preact (`react-cache.test.ts`,
  * `preact-cache.test.ts`).
  */
-import { cacheExchange, ssrExchange, subscriptionExchange, type Client } from '@urql/core';
+import { cacheExchange, ssrExchange, subscriptionExchange, type Client, type Exchange, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fromPromise, mergeMap, pipe } from 'wonka';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -704,6 +705,41 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
           }
         });
       }
+    }
+
+    // An exchange between the cache and the network that hands each answer on a task later, as
+    // an auth, retry or persisted-queries exchange can: the answer still counts for its request,
+    // sent after the mutation, and the list is not asked again (it was, once its body had been
+    // read a task before the answer came out).
+    for (const phase of ['unmounted', 'never mounted'] as const) {
+      it(`one request for a ${phase} list after a mutation, its answer handed on a task late (${label})`, async () => {
+        run++;
+        seen.mutate = undefined as unknown as Mutate;
+        const server = createServer();
+        const late: Exchange = ({ forward }) => (operations$) =>
+          pipe(forward(operations$), mergeMap((result) => fromPromise(new Promise<OperationResult>((resolve) => setTimeout(() => resolve(result), 0)))));
+        const client = server.client(exchange(), late);
+        const render = (showList: boolean) => view.render(h(view.StrictMode, null, app(client, [
+          h(Mutator, { key: 'mutator' }),
+          ...(showList ? [h(Todos, { key: 'todos' })] : []),
+        ])));
+        render(phase === 'unmounted');
+        await until(() => expect(seen.mutate).toBeTypeOf('function'));
+        if (phase === 'unmounted') {
+          await until(() => expect(text()).toBe(ALL));
+          render(false);
+          await until(() => expect(text()).toBe(''));
+        }
+        await seen.mutate(setDone, 'setDone', { id: 't1', done: true });
+        const requests = () => server.requests.filter(({ operation }) => operation === 'TodosQuery').map(({ after }) => after);
+        const expected = phase === 'unmounted' ? [0, 1] : [1];
+        await sleep(45);
+        render(true);
+        await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
+        await until(() => expect(requests()).toEqual(expected));
+        await sleep(45);
+        expect(requests()).toEqual(expected);
+      });
     }
 
     it(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {

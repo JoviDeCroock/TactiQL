@@ -455,6 +455,16 @@ export function passedSince(client: Client, key: number, since: number): boolean
   return tick === undefined ? undefined : tick > since;
 }
 
+/**
+ * With `afterCacheExchange()` where it sees what the cache stores: the tick of the request whose
+ * answer the cache holds for the key (the newest it passed), which a network answer the cache
+ * hands out now is. `undefined` without the exchange, or before an answer of the key.
+ */
+export function passedTick(client: Client, key: number): number | undefined {
+  const ledger = ledgers.get(client);
+  return ledger?.observes() ? ledger.passed.get(key) : undefined;
+}
+
 /** Whether a `network-only` request of the key sent after this client's last write is on its way. */
 export function onItsWaySince(client: Client, key: number): boolean {
   const ledger = ledgers.get(client);
