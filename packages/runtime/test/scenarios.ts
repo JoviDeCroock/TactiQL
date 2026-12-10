@@ -633,9 +633,10 @@ export function scenarios(view: View, bindings: Bindings): void {
     const server = createServer();
     const client = start(server, h(Todos, { limit: 2, policy: 'network-only' }));
     await until(() => expect(view.text()).toBe('t1,t2'));
-    // The request a component suspends on and urql's hook subscribing when it mounts
-    // both go to the network with network-only (README, Refetching).
+    // A mount sends the request once, network-only too: the component mounts with the result
+    // its render waited for (README, Request policies).
     await quiet();
+    expect(server.requests).toHaveLength(1);
     const requests = server.requests.length;
     // Rendering again with the same policy does not start the query over.
     view.render(app(client, h(Todos, { limit: 2, policy: 'network-only' })));

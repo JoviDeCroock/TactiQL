@@ -427,12 +427,21 @@ export function matrixScenarios(view: View, bindings: any) {
       const held = gate();
       let other: { unsubscribe(): void } | undefined;
       try {
+        if (frames) {
+          // A frame asked for before the hold (the test before this one) is painted by Preact's
+          // fallback timer, 35 ms and then a task (preact/hooks), and runs the effects queued
+          // with it, this feed's too: past these none is left that the test did not ask.
+          await wait(40);
+          await wait(0);
+        }
         view.render(bounded(client, h(Feed, { id: 'A' })));
         await until(() => expect(view.text()).toBe('A:ok::false'));
         // The feed is active once its page's subscription holds the page's operation open: at
-        // mount in React, after a frame in Preact (a `refetch(feed)` before waits for it).
+        // mount in React, after a frame in Preact (a `refetch(feed)` before waits for it). The
+        // first load's own operation has that key too, until its teardown, which may come after
+        // its answer shows; with the frames held nothing opens it again.
         if (opened || !frames) await until(() => expect(open.has(key)).toBe(true));
-        else expect(open.has(key)).toBe(false);
+        else await until(() => expect(open.has(key)).toBe(false));
         const feed = last;
         responses.A = async (id) => (await held.promise, healthy(id, 'held'));
         const sent = requests.length;
