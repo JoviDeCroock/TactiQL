@@ -1158,10 +1158,11 @@ const runningDev = new Set<Server>();
  */
 /**
  * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
- * or the built @nogql/next changed since it was made: Turbopack ran cached loader tasks again with
- * the options they were cached with, so a dev server after a change of withNogql's options ran
- * the loader with both (two sessions in one worker, one of them keeping the committed snapshot
- * current although next.config.ts said `snapshot: false`).
+ * or the built @nogql/next changed since it was made, so that each test starts from what it
+ * means to test. Turbopack runs cached loader tasks again with the options they were cached with
+ * (e2e/upstream/turbopack-stale-loader-options); the loader no longer runs with those (see
+ * `optionsVariable` in @nogql/next), which the test of a change of withNogql's options checks
+ * over one cache (`keepCache`).
  */
 function freshCacheOf(distDir: string): void {
   const hash = createHash('sha256');
@@ -1176,13 +1177,13 @@ function freshCacheOf(distDir: string): void {
   writeFileSync(file, stamp);
 }
 
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean } = {}, attempt = 1): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
   if (command === 'dev') {
     includeTypesOf(distDir);
-    freshCacheOf(distDir);
+    if (!options.keepCache) freshCacheOf(distDir);
   }
   const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir, options) });
   // In the journal while it runs: a run killed before it stops this server stops it next time.
@@ -1622,7 +1623,52 @@ describe('the operations snapshot the example commits', () => {
       writeFixtures();
     }
   });
+
+  it("next dev after withNogql's options changed, over the same persistent cache (Turbopack): the loader runs with the new ones", async () => {
+    // Turbopack runs cached loader tasks again with the options of the config they were cached
+    // under (e2e/upstream/turbopack-stale-loader-options): without the loader's own way to the
+    // current options, the second run below kept the snapshot current as the first one did.
+    const file = 'nogql.operations.graphql';
+    const committed = readFileSync(join(root, file), 'utf8');
+    const distDir = '.next-e2e-options-turbopack';
+    rmSync(join(root, distDir), { recursive: true, force: true });
+    const paths = ['/', '/todos/t1', '/search?q=a', '/e2e/faces', '/e2e/policy?policy=network-only', '/e2e/member-meta'];
+    const visit = async (server: Server) => {
+      for (const path of paths) await (await fetch(server.url + path)).text();
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+    };
+    journal(file);
+    try {
+      // The example's config as a developer has it: next dev keeps the snapshot current.
+      const first = await serve('dev', 'turbopack', distDir, { plain: true, keepCache: true });
+      try {
+        await visit(first);
+      } finally {
+        await first.stop();
+      }
+      writeFileSync(join(root, file), committed);
+      // Then snapshot: false (the tests' config), and a module every route imports changed.
+      const queries = readFileSync(join(root, QUERIES), 'utf8');
+      const change = edit(QUERIES, queries, `${queries}\n// Changed between two runs of next dev.\n`);
+      try {
+        const second = await serve('dev', 'turbopack', distDir, { keepCache: true });
+        try {
+          await visit(second);
+        } finally {
+          await second.stop();
+        }
+      } finally {
+        change.restore();
+      }
+      expect(readFileSync(join(root, file), 'utf8')).toBe(committed);
+    } finally {
+      unjournal(file);
+    }
+  });
 });
+
+/** A module every route imports (through the definitions it holds). */
+const QUERIES = 'src/queries.ts';
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
   const distDir = `.next-e2e-${bundler}`;
