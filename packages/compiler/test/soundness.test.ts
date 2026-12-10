@@ -646,6 +646,14 @@ const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
     ]);
   });
 
+  it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
+    // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
+    // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
+    expect(compile('deepFactories.ts').diagnostics).toEqual([]);
+    for (const fn of ['Call3', 'Call8', 'Call9', 'Call12', 'Call30']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false0']);
+    for (const fn of ['Hops8', 'Hops12']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false']);
+  });
+
   it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
     // A list changed after it is made is refused at the call (NOGQL1055, as main has it: compiler.test's tableErrors.ts);
     // the function pushed was NOGQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.

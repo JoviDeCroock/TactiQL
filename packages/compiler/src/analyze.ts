@@ -2246,11 +2246,12 @@ export class ModuleAnalysis {
    * (`pick_1`, `pick_2`), and with `_returned` where a parameter of the factory has the name of
    * one of its own (`wrap(todo)` returning `(todo) => ...`), whose fragment the factory's is.
    */
-  private returnedName(fn: FnNode, depth = 0): string | undefined {
+  private returnedName(fn: FnNode): string | undefined {
     const k = this.kind;
     const factory = this.isFunctionLiteral(fn) ? this.factoryOf(fn) : undefined;
-    if (!factory || depth > 8) return undefined;
-    const base = this.functionName(factory) ?? this.returnedName(factory, depth + 1);
+    if (!factory) return undefined;
+    // (Up the functions written around it, as deep as the source nests them: no cycle, and one step per level.)
+    const base = this.functionName(factory) ?? this.returnedName(factory);
     if (!base) return undefined;
     const returned = this.returnedExpressions(factory);
     const literals = returned ? this.returnedLeaves(returned).map((value) => this.skipOuter(value)).filter((value) => this.isFunctionLiteral(value)) : [];
@@ -21220,8 +21221,13 @@ export class ModuleAnalysis {
         }
       }
     }
-    if (depth < CALLS_DEEP && node.kind === k.CallExpression && !this.transparentlyWrapped(node as Ast.CallExpression)) {
-      const returned = this.returnedFunctions(node as Ast.CallExpression, depth);
+    // What a call returns: 8 calls deep, and on through calls of functions not already being followed (`hop1()` returning
+    // `hop2()` ... returning a function: as many as the source writes, each once), each with the steps of its own. A call
+    // of one already followed (`deep(n - 1)` in `deep`) stops at 8.
+    const hop = node.kind !== k.CallExpression || this.transparentlyWrapped(node as Ast.CallExpression) ? undefined
+      : depth < CALLS_DEEP ? depth : this.newOnChain(node as Ast.CallExpression) ? 0 : undefined;
+    if (hop !== undefined) {
+      const returned = this.returnedFunctions(node as Ast.CallExpression, hop);
       if (returned) {
         out.fns.push(...returned.fns);
         out.params.push(...returned.params);
@@ -21237,6 +21243,51 @@ export class ModuleAnalysis {
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
     if (this.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /** The functions of the project being followed into for what they return (see `returnedFunctions`), outermost first. */
+  private returnChain: FnNode[] = [];
+
+  /**
+   * Whether `callbacksIn` follows what a call returns past `CALLS_DEEP`: a call of functions of the project none of which
+   * is already being followed (`returnChain`), so the chain is as long as the source writes it and has no cycle. (A
+   * thousand functions deep is taken for generated code: not followed, and the call is named as one that is not.)
+   */
+  private newOnChain(call: Ast.CallExpression): boolean {
+    if (this.returnChain.length >= 1024 || this.isExternalCall(call)) return false;
+    const bodies = this.calleeBodies(call);
+    return bodies.length > 0 && bodies.every((body) => !this.returnChain.some((other) => same(other, body)));
+  }
+
+  /** What one function a call runs returns, for `returnedFunctions`. */
+  private returnedOf(call: Ast.CallExpression, body: FnNode, out: Passed & { unknown?: Ast.Node }, depth: number): void {
+    const returned = this.returnedExpressions(body);
+    if (!returned) {
+      out.unknown ??= call;
+      return;
+    }
+    for (const value of this.returnedLeaves(returned)) {
+      const inner = this.skipOuter(value);
+      if (this.isFunctionLiteral(inner)) {
+        // `return (todo) => todo.text`: a function with fragments of its own, named after the function returning it (see `returnedName`).
+        if (this.returnedName(inner as FnNode)) out.fns.push(inner as FnNode);
+        else out.unknown ??= call;
+        continue;
+      }
+      // `return x` of a parameter (`identity(DoneWidget)`, also of a function of another module): what this call passes for it.
+      const passed = this.passedFor(call, body, inner);
+      if (passed !== undefined) {
+        if (passed === 'unknown') out.unknown ??= call;
+        else if (passed) this.callbacksIn(passed, out, depth + 1);
+        continue;
+      }
+      const before = out.fns.length + out.params.length;
+      this.callbacksIn(value, out, depth + 1);
+      // A value whose type says nothing of calls (a type parameter, `any`) the compiler follows to no function: not none.
+      const { TypeFlags } = this.host.backend.sync;
+      if (!out.unknown && out.fns.length + out.params.length === before &&
+          this.typeAt(inner).flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) out.unknown = call;
+    }
   }
 
   /**
@@ -21255,32 +21306,11 @@ export class ModuleAnalysis {
       const bodies = this.calleeBodies(call);
       if (!bodies.length) return undefined;
       for (const body of bodies) {
-        const returned = this.returnedExpressions(body);
-        if (!returned) {
-          out.unknown ??= call;
-          continue;
-        }
-        for (const value of this.returnedLeaves(returned)) {
-          const inner = this.skipOuter(value);
-          if (this.isFunctionLiteral(inner)) {
-            // `return (todo) => todo.text`: a function with fragments of its own, named after the function returning it (see `returnedName`).
-            if (this.returnedName(inner as FnNode)) out.fns.push(inner as FnNode);
-            else out.unknown ??= call;
-            continue;
-          }
-          // `return x` of a parameter (`identity(DoneWidget)`, also of a function of another module): what this call passes for it.
-          const passed = this.passedFor(call, body, inner);
-          if (passed !== undefined) {
-            if (passed === 'unknown') out.unknown ??= call;
-            else if (passed) this.callbacksIn(passed, out, depth + 1);
-            continue;
-          }
-          const before = out.fns.length + out.params.length;
-          this.callbacksIn(value, out, depth + 1);
-          // A value whose type says nothing of calls (a type parameter, `any`) the compiler follows to no function: not none.
-          const { TypeFlags } = this.host.backend.sync;
-          if (!out.unknown && out.fns.length + out.params.length === before &&
-              this.typeAt(inner).flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) out.unknown = call;
+        this.returnChain.push(body);
+        try {
+          this.returnedOf(call, body, out, depth);
+        } finally {
+          this.returnChain.pop();
         }
       }
       return out;
