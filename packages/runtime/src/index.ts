@@ -119,10 +119,17 @@ export interface OperationArtifact {
    * are the lists the feed shows each object of once.
    */
   lists?: readonly (readonly string[])[];
+  /**
+   * Set on a query whose document defers fragment spreads (`<Later>`, `@defer`): one entry per
+   * spread, in document order. The response arrives in parts: the first with every field
+   * outside them, then one per spread (see parts.ts).
+   */
+  parts?: readonly { label: string; fragment: string; path: readonly string[] }[];
 }
 
 export type { NullableShape, OptimisticShape };
 
+import { TEMPORARY_KEY } from './again.ts';
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 export { connect, defineQuery, isDefinition } from './client.ts';
 export { afterCacheExchange } from './reasons.ts';
@@ -132,6 +139,8 @@ export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
 export type { RequestCause, RequestReason, RequestTag } from './reasons.ts';
 export { guardSnapshot } from './snapshot.ts';
+// `startQuery(todo)`: the same object again, by its key (see again.ts; `again` is each view library's, bound to its client).
+export { isTemporaryKey } from './again.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -214,7 +223,7 @@ let temporaryIds = 0;
  * given it one: unique in this page, and never one the server gives (it starts with `nogql:`).
  */
 export function temporaryId(): string {
-  return `nogql:temporary:${++temporaryIds}`;
+  return `${TEMPORARY_KEY}${++temporaryIds}`;
 }
 
 /** An object of the schema, as `remove` takes it: query data, or its typename and key fields. */

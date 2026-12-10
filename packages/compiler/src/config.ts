@@ -107,6 +107,11 @@ export interface NogqlConfig {
    */
   snapshot?: boolean | string;
   /**
+   * `'defer'`: the server answers `@defer` (one response in parts, for `<Later>`) although its SDL
+   * does not declare the directive. With the directive in the SDL, nothing to set.
+   */
+  later?: 'defer';
+  /**
    * Diagnostics to leave out, by code: `{ NOGQL1342: 'off' }`. Only notes and warnings can be
    * turned off (an error means the code does not do what it reads as). For one place, write
    * `// nogql-ignore NOGQL1342` (in JSX, `{/* nogql-ignore NOGQL1342 *\/}`) on the line before it.
@@ -160,6 +165,8 @@ export interface ResolvedConfig {
    * undefined with `snapshot: false`. Not asked for: kept only when the file exists.
    */
   snapshot: { file: string; explicit: boolean } | undefined;
+  /** `'defer'`: `@defer` counts as declared (see `NogqlConfig.later`). */
+  later: 'defer' | undefined;
   /** The notes and warnings left out, by code (see `NogqlConfig.diagnostics`). */
   off: ReadonlySet<string>;
   /** The file loadConfig read the config from. */
@@ -231,8 +238,14 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     snapshot: config.snapshot === false
       ? undefined
       : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
+    later: laterOf(config.later),
     off: offCodes(config.diagnostics),
   };
+}
+
+function laterOf(later: unknown): 'defer' | undefined {
+  if (later === undefined || later === 'defer') return later;
+  throw new Error(`nogql: "later" is ${JSON.stringify(later)}. The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
 }
 
 /** The codes `diagnostics` turns off; a value other than `'off'`, or a key that is not a code, is a config error. */
@@ -265,9 +278,7 @@ const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs',
  * `nogql check` sees the routes where the build does.
  */
 export async function loadConfig(cwd: string = process.cwd(), file?: string, next?: NextOptions): Promise<ResolvedConfig> {
-  const path = file
-    ? resolve(cwd, file)
-    : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
+  const path = findConfigFile(cwd, file);
   if (!path || !existsSync(path)) {
     throw new Error(`nogql: no config found in ${cwd}. Create a nogql.config.ts that exports { schema: "schema.graphql" }.`);
   }
@@ -291,6 +302,11 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
 }
 
 /** The config file of a project: the one it was loaded from, else the first of the names loadConfig looks for in its root. */
+/** The config file of the project in `cwd` (`file`, resolved, else the first of nogql.config.* there), before it is loaded. */
+export function findConfigFile(cwd: string, file?: string): string | undefined {
+  return file ? resolve(cwd, file) : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
+}
+
 export function configFileOf(config: ResolvedConfig): string | undefined {
   return config.configFile ?? CONFIG_FILES.map((name) => resolve(config.root, name)).find((candidate) => existsSync(candidate));
 }

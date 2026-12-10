@@ -63,6 +63,11 @@ interface Ledger {
   readonly reexecute: (operation: Operation) => void;
   /** A superseded answer was dropped: the request log marks its entry. */
   readonly superseded: Set<(operation: Operation, by: number) => void>;
+  /**
+   * Whether the key's response in parts ended on the network while its results still say
+   * `hasNext` (Graphcache, while its cache lacks a deferred field): its latest result answers.
+   */
+  readonly partsEnded: (key: number) => boolean;
 }
 
 const ledgers = new WeakMap<Client, Ledger>();
@@ -107,18 +112,23 @@ function withPromise(source: Source<OperationResult>): ReturnType<Client['execut
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
 }
 
-/**
- * Keeps the client's ledger (see the module comment). Once per client, before any other
- * wrapper. `observes`: whether `afterCacheExchange()` is on the client.
- */
-export function keepLedger(client: Client, observes: () => boolean = () => false): LedgerOf {
+/** What `keepLedger` is told of the client by `tagRequests`. */
+export interface LedgerOptions {
+  /** Whether `afterCacheExchange()` is on the client (it tells which request each answer answers). */
+  readonly observes?: () => boolean;
+  /** Whether the key's response in parts ended on the network while its results still say `hasNext`. */
+  readonly partsEnded?: (key: number) => boolean;
+}
+
+/** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
+export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = { onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key) };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
     tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), waiting: new Map(), passed: new Map(),
-    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(),
+    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded,
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
   ledgers.set(client, ledger);
@@ -158,7 +168,7 @@ export function keepLedger(client: Client, observes: () => boolean = () => false
     return withPromise(pipe(
       source,
       onPush((result) => {
-        if (result.hasNext || result.stale || result.operation.key !== operation.key || !networkAnswer(result) || ledger.counted.has(result)) return;
+        if ((result.hasNext && !ledger.partsEnded(operation.key)) || result.stale || result.operation.key !== operation.key || !networkAnswer(result) || ledger.counted.has(result)) return;
         ledger.counted.add(result);
         arrived(ledger, result);
       }),
@@ -200,6 +210,28 @@ function forward(ledger: Ledger, operation: Operation): void {
 }
 
 /**
+ * Lets urql go of a query's key it holds. urql forwards no request of a key from its request
+ * until a result of it says it is complete (urql 6.0.4); Graphcache (9.0.3) hands a read of
+ * its cache that lacks a deferred part out as still coming (`hasNext`), also when nothing of it
+ * is on its way (the part failed, the stream was cut), so every later ask of the key, its own
+ * included, is dropped. urql lets a key go when it is asked for it with another policy while
+ * it holds it, and forwards nothing for that ask: the next ask is forwarded. Only for a key
+ * urql holds (its latest result says `hasNext`): otherwise that ask would be forwarded.
+ *
+ * Nothing of the key is on its way then (parts.ts lets go only of a response that streams
+ * nothing more): the ledger forgets its requests of the key, as at a teardown, and what
+ * waited for one of them asks itself.
+ */
+export function letGo(client: Client, operation: Operation): void {
+  const ledger = ledgers.get(client);
+  if (!ledger) return void client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+  ledger.latest.delete(operation.key);
+  ledger.onItsWay.delete(operation.key);
+  settle(ledger, operation.key, undefined, undefined);
+  ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+}
+
+/**
  * A network answer of a query came out of the exchanges (once per answer): the request it
  * answers is no longer on its way, and what waits for the key hears.
  *
@@ -210,12 +242,14 @@ function forward(ledger: Ledger, operation: Operation): void {
  * oldest on its way is counted as answered then (one answer per request), and the
  * operation's tick stays what the answer is taken for: two requests of a key on their way
  * at once and no exchange, an older answer that comes first is taken for the newer one's
- * (see `rewritten`).
+ * (see `rewritten`). A response in parts whose stream ended answers with a result that still
+ * says `hasNext`, which `afterCacheExchange()` does not pass as an answer: it answers its own
+ * request, as its operation says.
  */
 function arrived(ledger: Ledger, result: OperationResult): void {
   const { key } = result.operation;
   const id = idOf(result.operation);
-  const tick = answerTick(ledger, result);
+  const tick = result.hasNext ? ledger.sent.get(id) : answerTick(ledger, result);
   const ways = ledger.onItsWay.get(key);
   const answers = (ledger.answered.get(id) ?? 0) + 1;
   ledger.answered.set(id, answers);

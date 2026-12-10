@@ -40,7 +40,11 @@ export const TOPICS = {
   },
   'later-parts': {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
-    task: 'A part of a page that may come later (`@defer` elsewhere): there is none; a component with its own query, both preloaded together, or the slow part waits for the fast one',
+    task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one; `startQuery(todo)` reads an object again by its key, a request when its component mounts',
+  },
+  again: {
+    aliases: ['same-object', 'refetch-by-key', 'by-key', 'keyed', 'startquery-object', 'per-row', 'on-demand'],
+    task: 'A part fetched only where it is shown: `startQuery(todo)` reads an object again by its key, a request of its own when the component mounts; behind a guard a row asks only when it shows it, in every row it is a request per row (NOGQL1349)',
   },
   costs: {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
@@ -203,6 +207,12 @@ export function topicsOf(host: TopicHost, sourceFile: Ast.SourceFile): Set<Topic
     }
     if ((node.kind === k.JsxElement) && tagName((node as Ast.JsxElement).openingElement) === 'Suspense' && !found.has('later-parts')) {
       if (defersQuery(node)) found.add('later-parts');
+    }
+    // <Later> of the generated module: one response in parts.
+    if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
+      const opening = node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node;
+      const name = (opening as Ast.JsxOpeningElement).tagName.kind === k.Identifier ? tagName(opening) : undefined;
+      if (name && isOurs(name, 'Later')) found.add('later-parts');
     }
     node.forEachChild(visit);
   };

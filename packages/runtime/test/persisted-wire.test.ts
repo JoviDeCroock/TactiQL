@@ -15,6 +15,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type LinkedOperation } from '../../compiler/src/index.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { persistedHash, toDocument } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -86,7 +87,8 @@ describe.each(['typescript', 'tsrs'] as const)('persisted operations on the wire
       compilers.push(compiler);
       operations.set(name, compiler.check().operations);
     }
-  });
+    // Compiles the projects: about 10 s alone on a quiet machine, both backends.
+  }, compileLimit(10));
   afterAll(() => compilers.forEach((compiler) => compiler.close()));
 
   describe.each(Object.keys(PROJECTS))('%s', (project) => {

@@ -15,6 +15,7 @@
  */
 import { makeOperation, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { answerSince, answersNetwork, keepLedger, onItsWaySince, superseded, type LedgerOf } from './ledger.ts';
+import { inParts, type Payload } from './payloads.ts';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -141,6 +142,8 @@ interface Tagging {
   restored: Set<number>;
   /** Readers subscribed now, by key: when none is left, urql lets go of the key's requests. */
   reading: Map<number, number>;
+  /** What waits for another reader of a key to start (see `whenRead`). */
+  readWaiters: Map<number, Set<() => void>>;
   /** The refresh of restored data on its way, by key, until its answer (see `Tagging.restored`). */
   refreshing: Set<number>;
   /**
@@ -157,6 +160,12 @@ interface Tagging {
    * and is on its way, until a fresh answer from the network or the key's teardown.
    */
   ledger: LedgerOf;
+  /**
+   * Keys whose response in parts ended on the network (its last payload, or its stream cut) while
+   * the results of it still say `hasNext`: Graphcache does, for as long as its cache lacks a deferred
+   * field (a part that failed, or did not come). Their latest result is the answer.
+   */
+  partsEnded: Set<number>;
   /**
    * What the cache forwarded, as `afterCacheExchange()` saw it: by tag; and the keys of
    * queries forwarded, until a fresh answer from the network or their teardown. Empty for
@@ -187,6 +196,8 @@ export interface Listener {
   result?(result: OperationResult): void;
   /** A refetch the cache asked for was found to be a mutation's, after it was tagged (and maybe dispatched): see `attribute`. */
   attributed?(tag: RequestTag): void;
+  /** A payload of a response in parts, as the server sent it (`operation`: the query it answers). */
+  payload?(operation: Operation, payload: Payload): void;
   /** The cache dropped its own ask (tag), and nogql did not ask it: two queries undo each other's data (see `dropped`). */
   loop?(tag: RequestTag): void;
   /** A query the cache would have asked again after a mutation, left alone (see refetch-rule.ts): `mutation` is the mutation's tag id. */
@@ -202,13 +213,14 @@ const tagging = new WeakMap<Client, Tagging>();
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
   // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
-  const ledger = keepLedger(client, () => observing.has(client));
+  // A response in parts whose stream ended answers with its latest result, which may still say `hasNext` (see `partsEnded`).
+  const ledger = keepLedger(client, { observes: () => observing.has(client), partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key) });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
     next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
-    reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
-    ledger, forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
+    reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
+    ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false,
   };
   tagging.set(client, state);
@@ -395,12 +407,63 @@ function again(state: Tagging, prior: Tag): Why {
   return { reason: 'cache', detail, page: prior.page };
 }
 
+/**
+ * GraphQL errors a response's parts brought: those after the errors of its first payload
+ * (urql adds each part's errors to the result after the ones before). A `<Later>` shows them;
+ * the page does not (see parts.ts `pageError`). Kept by the error objects: a cache that
+ * hands the result out again hands them out with it.
+ */
+const partErrors = new WeakSet<object>();
+/** How many errors the first payload of a response in parts brought, by tag. */
+const firstErrors = new WeakMap<object, number>();
+
+/** Whether a GraphQL error came with a part of a response, after its first payload. */
+export function isPartError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && partErrors.has(error);
+}
+
+function markPartErrors(state: Tagging, own: object, result: OperationResult): void {
+  const errors = result.error?.graphQLErrors ?? [];
+  let first = firstErrors.get(own);
+  if (first === undefined && result.hasNext && !state.resulted.has(own)) firstErrors.set(own, (first = errors.length));
+  if (first !== undefined) for (const error of errors.slice(first)) partErrors.add(error);
+}
+
+/** Whether a node of a document has `@defer` anywhere below it. */
+function defers(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(defers);
+  if (typeof node !== 'object' || node === null) return false;
+  const record = node as { kind?: string; name?: { value?: string }; directives?: unknown; selectionSet?: { selections?: unknown } };
+  if (record.kind === 'Directive') return record.name?.value === 'defer';
+  return defers(record.directives) || defers(record.selectionSet?.selections);
+}
+
+/** Whether a document may be answered in parts: it defers a fragment, or it was stripped (persisted: nothing tells). */
+const mayDefer = new WeakMap<object, boolean>();
+function inPartsMaybe(document: Operation['query']): boolean {
+  let known = mayDefer.get(document);
+  if (known === undefined) {
+    known = !document.definitions.length || defers(document.definitions);
+    mayDefer.set(document, known);
+  }
+  return known;
+}
+
 /** The operation with a new tag. */
 function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
   const context: Operation['context'] = { ...operation.context, nogql: tagged };
+  // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
+  if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
+    const own = operation.context.fetch;
+    context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => {
+      if ('data' in payload) state.partsEnded.delete(result.key);
+      else if (payload.hasNext === false || payload.ended) state.partsEnded.add(result.key);
+      for (const listener of state.listeners) listener.payload?.(result, payload);
+    });
+  }
   const result = makeOperation(operation.kind, operation, context);
   for (const listener of state.listeners) listener.tagged?.(result);
   return result;
@@ -457,6 +520,14 @@ export function operationOf(source: unknown): Operation | undefined {
  * Whether a `network-only` request of the key is on its way that was sent after this
  * client's last write (a mutation sent or settled): what a refresh may share (see ledger.ts).
  */
+/**
+ * Whether someone reads the key now: urql holds its request open (a response in parts keeps
+ * coming) until the last reader leaves, and tears it down then.
+ */
+export function readingNow(client: Client, key: number): boolean {
+  return (tagging.get(client)?.reading.get(key) ?? 0) > 0;
+}
+
 export function requestOnItsWay(client: Client, key: number): boolean {
   return onItsWaySince(client, key);
 }
@@ -480,11 +551,12 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     if (seen.has(result)) return;
     seen.add(result);
     const answering = tagOf(result.operation);
+    if (answering && result.operation.kind === 'query') markPartErrors(state, answering, result);
     if (answering) state.resulted.add(answering);
     if (answering && !result.stale) state.answered.add(answering);
     const { key } = result.operation;
     if (operation.kind === 'mutation' && !result.hasNext) state.mutating.delete(tagOf(operation)?.id ?? -1);
-    if (!result.stale && !result.hasNext && result.operation.kind === 'query' && answersNetwork(result)) {
+    if (!result.stale && (!result.hasNext || state.partsEnded.has(key)) && result.operation.kind === 'query' && answersNetwork(result)) {
       state.sending.delete(key);
       // The answer of an ask for a dropped one (Graphcache hands it to the newest operation of the
       // key). One without data changed nothing in the cache: it cannot have undone anything.
@@ -544,6 +616,12 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
 function reads(state: Tagging, operation: Operation): void {
   const { key } = operation;
   state.reading.set(key, (state.reading.get(key) ?? 0) + 1);
+  const waiters = operation.context.requestPolicy === 'cache-only' ? undefined : state.readWaiters.get(key);
+  if (waiters) {
+    state.readWaiters.delete(key);
+    // A microtask later: urql counts the reader as it starts reading, which is after this.
+    queueMicrotask(() => waiters.forEach((waiter) => waiter()));
+  }
   if (!state.owed.has(key) || operation.context.requestPolicy === 'cache-only') return;
   queueMicrotask(() => {
     if (!state.owed.has(key) || !state.reading.get(key)) return;
@@ -553,6 +631,20 @@ function reads(state: Tagging, operation: Operation): void {
     state.refreshing.add(key);
     state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id } : {}) }));
   });
+}
+
+/**
+ * Runs `callback` once a reader of the key other than the caller's own is reading it (now, or
+ * when one starts that is not a `cache-only` read): a reader that lets go then leaves the
+ * request on its way (urql shares one per key, and tears it down when no one reads it).
+ */
+export function whenRead(client: Client, key: number, callback: () => void): void {
+  const state = tagging.get(client);
+  if (!state || (state.reading.get(key) ?? 0) > 1) return callback();
+  let waiters = state.readWaiters.get(key);
+  if (!waiters) state.readWaiters.set(key, (waiters = new Set()));
+  const waiter = () => ((state.reading.get(key) ?? 0) > 1 ? callback() : whenRead(client, key, callback));
+  waiters.add(waiter);
 }
 
 /** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */

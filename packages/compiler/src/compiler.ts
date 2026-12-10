@@ -15,6 +15,7 @@ import {
   type FnNode,
   type FieldWrites,
   type KeySites,
+  type LaterSite,
   type LiveQuery,
   type Member,
   type OpaqueRun,
@@ -27,7 +28,8 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
-import { guardNotes } from './guard-notes.ts';
+import { guardNotes, keyedNotes } from './guard-notes.ts';
+import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -54,6 +56,7 @@ import {
 } from './ir.ts';
 import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
 import { testReadProblems } from './test-reads.ts';
+import { MIN_PREFETCHABLE_STALE } from './next.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
@@ -110,6 +113,8 @@ export interface LinkedOperation {
   skip?: SkipInfo | undefined;
   /** The variables of the document's `@include` conditions. */
   guards: readonly string[];
+  /** The parts of its response (`@defer` of a fragment spread inside `<Later>`), in document order (see later.ts). */
+  parts?: readonly OperationPart[] | undefined;
   /**
    * A mutation or subscription: the objects with key fields its result can hold, by
    * typename: their key fields, and the fields it writes on the same objects on screen.
@@ -275,7 +280,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
  * The files `nogql codegen` writes for a config: the schema module, and next to it
  * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
  */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): { path: string; code: string }[] {
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
   const files = [{
     path: config.output,
     code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
@@ -298,14 +303,14 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): string[] {
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): string[] {
   return generatedFiles(config, schema)
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
 }
 
 /** Generates the schema module (and its companions) for a config; returns whether a file changed. */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): boolean {
   let changed = false;
   for (const { path, code } of generatedFiles(config, schema)) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
@@ -510,7 +515,7 @@ export class Compiler implements AnalysisHost {
 
   static async create(config: ResolvedConfig): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema));
+    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema, config.later));
   }
 
   /** Writes the generated schema module; returns whether its contents changed. */
@@ -1176,7 +1181,7 @@ export class Compiler implements AnalysisHost {
 
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
-    this.schema = SchemaModel.fromFiles(this.config.schema);
+    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
@@ -2381,7 +2386,9 @@ export class Compiler implements AnalysisHost {
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
     const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
       .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
-    const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
+    // Two parts with one label (`<Later>`): said below at each site, not as a document the compiler got wrong.
+    const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
+    const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
     const diagnostics = problems.map((problem) => {
       if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
         const traced = this.traceInvalid(operation, result, problem);
@@ -2397,6 +2404,58 @@ export class Compiler implements AnalysisHost {
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
       return diagnostic;
     });
+    // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
+    let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    if (parts.length) {
+      const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
+      const siteOf = (label: string) => {
+        for (const file of new Set(files)) {
+          const analysis = this.analysisOf(file);
+          const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+          if (analysis && site) return { analysis, site };
+        }
+        return undefined;
+      };
+      const where = operation.operation !== 'query' ? `in a ${operation.operation}'s result`
+        : owner.isPages(operation) || operation.feed ? "in a feed's rows (startPages)" : undefined;
+      if (where) {
+        for (const part of parts) {
+          const found = siteOf(part.label);
+          if (!found) continue;
+          const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
+          diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
+            `A part that comes later ${where} is not built yet, so <Later> cannot defer <${name}>: ${operation.name} renders it there. ` +
+            `Today, render <${name}> outside <Later> (it comes with the rest), or give the slow part a query of its own by id.`, { recipe: 'outside-later' }));
+        }
+        parts = [];
+      } else {
+        // One label on two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        const twice = labelsTwice(result.document);
+        const seen = new Set<string>();
+        for (const part of parts) {
+          if (twice.has(part.label) && seen.has(part.label)) {
+            const sites = [...new Set(files)].flatMap((file) => {
+              const analysis = this.analysisOf(file);
+              return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));
+            });
+            for (const [index, { analysis, site }] of sites.entries()) {
+              const others = sites.filter((_, other) => other !== index).map((other) => relative(this.config.root, other.site.file));
+              diagnostics.push(analysis.diagnostic('error', codes.duplicateName, site.element.start, site.element.end,
+                `The part "${part.label}" of ${operation.name} is also deferred by ${[...new Set(others)].join(', ')}: a response's parts are told apart by their labels. ` +
+                'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.'));
+            }
+          }
+          seen.add(part.label);
+        }
+        for (const label of emptyParts(result.document)) {
+          const found = siteOf(label);
+          if (!found) continue;
+          diagnostics.push(found.analysis.diagnostic('warning', codes.laterDefersNothing, found.site.element.start, found.site.element.end,
+            `<Later> defers nothing for this site in ${operation.name}: every field ${found.site.fragment} selects is also read outside <Later>, ` +
+            'so it comes with the first part. Read the slow fields only inside <Later>, or render the component without <Later>.', { recipe: 'component-inside' }));
+        }
+      }
+    }
     // What tests read of an app operation's data: only what its document has (see test-reads.ts).
     if (!test && this.config.tests.length && !result.problems.length) diagnostics.push(...testReadProblems(this, operation, result.document));
     // What the inserts of a mutation write, against what their lists' items read.
@@ -2434,6 +2493,7 @@ export class Compiler implements AnalysisHost {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
+      ...(parts.length ? { parts } : {}),
       entities,
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
@@ -2490,7 +2550,7 @@ export class Compiler implements AnalysisHost {
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed) {
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !analysis.laterSites.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics, ...watching };
     }
 
@@ -2538,16 +2598,22 @@ export class Compiler implements AnalysisHost {
           if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
+        // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
+        if (linked.parts?.length) artifact.parts = linked.parts;
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
+    // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.
+    edits.push(...analysis.laterEdits(edits, (site) => this.laterKeys(site)));
     edits.push(...imports, ...snapshots);
     // The check's helper comes from the framework-free core where there is one: a module of
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
     declarations = analysis.ambientImports() + declarations;
+    // `again` is the view library's (it reads the client of the Provider above): the configured runtime's.
+    declarations = analysis.againDeclarations(this.config.runtime) + declarations;
     if (snapshots.length) declarations = `import { guardSnapshot as ${SNAPSHOT_BINDING} } from ${JSON.stringify(coreRuntimeOf(this.config.runtime) ?? this.config.runtime)};` + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
@@ -2589,6 +2655,13 @@ export class Compiler implements AnalysisHost {
     };
   }
 
+  /** The paths to what a part brings on an object, which tell it is in (see `partKeys`). */
+  laterKeys(site: LaterSite): readonly (readonly string[])[] {
+    const fragment = this.analyze(site.file)?.fragments.get(site.fragment);
+    if (!fragment) return [];
+    return partKeys(fragment, (name, file) => this.analyze(file)?.fragments.get(name), (type) => this.identityOf(type), (type, field) => this.schema.field(type, field)?.type);
+  }
+
   /** The source file of a module of the project. */
   sourceFileOf(file: string): Ast.SourceFile | undefined {
     return this.program.getSourceFile(file);
@@ -2626,6 +2699,102 @@ export class Compiler implements AnalysisHost {
 
   private server(): ServerGraph {
     return (this.serverGraph ??= new ServerGraph(this));
+  }
+
+  /**
+   * NOGQL1271, a note of a dev server: a function whose body starts with 'use cache: private'
+   * runs a definition (api.fetch, api.preload) and keeps its entry for a `stale` under 30 s,
+   * which Next.js leaves out of every prefetch. The `stale` is what its `cacheLife()` call
+   * says where the compiler can read it (a number written in the call, a profile of Next.js
+   * or of next.config), else the `default` profile's; a value it cannot read says nothing.
+   */
+  cacheLifeNotes(file: string): Diagnostic[] {
+    const next = this.config.next;
+    const analysis = this.analyze(file);
+    const sourceFile = analysis && this.sourceFileOf(analysis.file);
+    if (!this.config.serverComponents || !next || !analysis || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
+    const k = this.backend.ast.SyntaxKind;
+    // The local names of next/cache's cacheLife.
+    const cacheLifeNames = new Set<string>();
+    for (const statement of sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      if ((declaration.moduleSpecifier as Ast.StringLiteral).text !== 'next/cache') continue;
+      const named = declaration.importClause?.namedBindings;
+      if (named?.kind !== k.NamedImports) continue;
+      for (const element of (named as Ast.NamedImports).elements) {
+        const imported = (element.propertyName ?? element.name).text;
+        if (imported === 'cacheLife' || imported === 'unstable_cacheLife') cacheLifeNames.add(element.name.text);
+      }
+    }
+    const directiveOf = (node: Ast.Node): string | undefined => {
+      const body = (node as Ast.FunctionLikeDeclaration).body;
+      if (!body || body.kind !== k.Block) return undefined;
+      for (const statement of (body as Ast.Block).statements) {
+        const expression = (statement as Ast.ExpressionStatement).expression;
+        if (statement.kind !== k.ExpressionStatement || expression.kind !== k.StringLiteral) break;
+        const text = (expression as Ast.StringLiteral).text;
+        if (text === 'use cache' || text.startsWith('use cache:')) return text;
+      }
+      return undefined;
+    };
+    const isFunction = (node: Ast.Node) =>
+      node.kind === k.FunctionDeclaration || node.kind === k.FunctionExpression || node.kind === k.ArrowFunction || node.kind === k.MethodDeclaration;
+    const out: Diagnostic[] = [];
+    const visit = (node: Ast.Node) => {
+      if (isFunction(node) && directiveOf(node) === 'use cache: private') check(node);
+      node.forEachChild(visit);
+    };
+    // One private cache: the definitions it runs, and the stale its cacheLife() calls give (none: the default profile).
+    const check = (fn: Ast.Node) => {
+      const runs: Ast.CallExpression[] = [];
+      const lives: { call: Ast.CallExpression; stale: number | undefined; said: string }[] = [];
+      const inside = (node: Ast.Node) => {
+        // A function of its own with a cache directive is another entry.
+        if (node !== fn && isFunction(node) && directiveOf(node)) return;
+        if (node.kind === k.CallExpression) {
+          const call = node as Ast.CallExpression;
+          const use = analysis.definitionUse(call);
+          if (use && (use.kind === 'fetch' || use.kind === 'preload')) runs.push(call);
+          const callee = call.expression;
+          if (callee.kind === k.Identifier && cacheLifeNames.has((callee as Ast.Identifier).text)) {
+            const arg = call.arguments[0];
+            if (arg?.kind === k.StringLiteral) {
+              const name = (arg as Ast.StringLiteral).text;
+              lives.push({ call, stale: next.staleOf[name], said: `cacheLife('${name}')` });
+            } else if (arg?.kind === k.ObjectLiteralExpression) {
+              const property = (arg as Ast.ObjectLiteralExpression).properties.find((each) =>
+                each.kind === k.PropertyAssignment && (each.name as Ast.Identifier).text === 'stale') as Ast.PropertyAssignment | undefined;
+              const value = property?.initializer;
+              if (!property) lives.push({ call, stale: next.staleOf['default'], said: 'cacheLife() without a stale' });
+              else if (value?.kind === k.NumericLiteral) lives.push({ call, stale: Number((value as Ast.NumericLiteral).text), said: `cacheLife({ stale: ${(value as Ast.NumericLiteral).text} })` });
+              else lives.push({ call, stale: undefined, said: '' });
+            } else {
+              lives.push({ call, stale: undefined, said: '' });
+            }
+          }
+        }
+        node.forEachChild(inside);
+      };
+      inside(fn);
+      if (!runs.length) return;
+      const entries = lives.length ? lives : [{ call: undefined, stale: next.staleOf['default'], said: "Next.js's default profile (experimental.staleTimes.static)" }];
+      for (const { call, stale, said } of entries) {
+        if (stale === undefined || stale >= MIN_PREFETCHABLE_STALE) continue;
+        const at = call ?? fn;
+        const start = at.getStart(sourceFile);
+        const run = runs[0]!;
+        const { line } = sourceFile.getLineAndCharacterOfPosition(run.getStart(sourceFile));
+        out.push(analysis.diagnostic('note', codes.privateCacheNotPrefetched, start, call ? call.end : start + 1,
+          `This 'use cache: private' entry is stale after ${stale} s (${said}), and Next.js leaves an entry whose stale is under ` +
+          `${MIN_PREFETCHABLE_STALE} s out of every prefetch: a <Link prefetch> to the route (a runtime prefetch) holds no data of ` +
+          `${sourceFile.text.slice(run.expression.getStart(sourceFile), run.expression.end)}(...) at line ${line + 1}, which the visitor's navigation then waits for. ` +
+          `Give it ${MIN_PREFETCHABLE_STALE} s or more (cacheLife({ stale: ${MIN_PREFETCHABLE_STALE} })) to have it prefetched; or keep it fresher on purpose with ` +
+          `// nogql-ignore ${codes.privateCacheNotPrefetched} on the line before.`));
+      }
+    };
+    visit(sourceFile);
+    return this.shown(out);
   }
 
   /** With `serverComponents`: hooks in a server module (NOGQL1185), a client made at its top level (NOGQL1186). */
@@ -2817,7 +2986,7 @@ export class Compiler implements AnalysisHost {
       const ir = this.noted.get(operation);
       if (!ir) continue;
       let notes = this.notesOf.get(operation);
-      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      if (!notes) this.notesOf.set(operation, notes = [...guardNotes(this, ir, operation), ...keyedNotes(this, ir, operation)]);
       out.push(...notes);
     }
     return this.shown(unique(out));
