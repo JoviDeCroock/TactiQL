@@ -175,7 +175,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
           (this.getNativeBuildContext?.() as { loaderContext?: LoaderLike } | undefined)?.loaderContext?.cacheable(false);
         }
         if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
-        for (const diagnostic of result.diagnostics) report(this, diagnostic, id, code);
+        // A note once, on the compile that introduces it (see `SessionResult.notes`).
+        for (const diagnostic of result.diagnostics) if (diagnostic.severity !== 'note' || result.notes.includes(diagnostic)) report(this, diagnostic, id, code);
         if (result.code === undefined) return;
         return { code: result.code, map: result.map as never };
       },

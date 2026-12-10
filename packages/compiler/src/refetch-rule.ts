@@ -36,6 +36,9 @@ import {
   isObjectType,
   Kind,
   parse,
+  TypeInfo,
+  visit,
+  visitWithTypeInfo,
   type FieldNode,
   type FragmentDefinitionNode,
   type GraphQLField,
@@ -470,6 +473,59 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
       // The words of the run time's `cause.rule` for such a request.
       lines.push(`#   ${row.query}: ${types.join(', ')} only named by the result`);
     }
+  }
+  return lines;
+}
+
+/** A field a mutation call's `patch` writes, and the queries that read it (for `nogql print`). */
+export interface PatchReach {
+  /** `Todo.commentCount`; `Query.openCount` for the root's own values. */
+  readonly field: string;
+  readonly queries: readonly string[];
+  /** The mutation's result carries the field on objects of the type it returns: where the patch names one, the result's value wins. */
+  readonly carried: boolean;
+}
+
+/**
+ * The queries that read each field `patch` writes: at run time those that show a patched
+ * object (the root: every one of them) are asked again once the mutation succeeds, unless
+ * the result carries the field. A field no query reads changes nothing on screen.
+ */
+export function patchReaches(
+  schema: SchemaModel,
+  writes: Readonly<Record<string, readonly string[]>>,
+  entities: ResultEntities | undefined,
+  queries: readonly { readonly name: string; readonly document: string }[],
+): PatchReach[] {
+  const wanted = new Set(Object.entries(writes).flatMap(([type, fields]) => fields.map((field) => `${type}.${field}`)));
+  const readers = new Map<string, Set<string>>([...wanted].map((field) => [field, new Set<string>()]));
+  for (const query of queries) {
+    const info = new TypeInfo(schema.schema);
+    visit(parse(query.document), visitWithTypeInfo(info, {
+      Field(node) {
+        const parent = info.getParentType();
+        if (!parent) return;
+        // A field read on an interface or union is read on each of its object types.
+        const owners = isAbstractType(parent) ? schema.schema.getPossibleTypes(parent).map((type) => type.name) : [parent.name];
+        for (const owner of owners) readers.get(`${owner}.${node.name.value}`)?.add(query.name);
+      },
+    }));
+  }
+  return [...wanted].map((field) => {
+    const [type, name] = field.split('.') as [string, string];
+    return { field, queries: [...readers.get(field)!].sort(), carried: !!entities?.[type]?.fields.includes(name) };
+  });
+}
+
+/** `nogql print`'s lines for a mutation call's `patch`. */
+export function patchLines(field: string, reaches: readonly PatchReach[]): string[] {
+  if (!reaches.length) return [];
+  const lines = [`# patch of ${field}: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again`];
+  for (const reach of reaches) {
+    const carried = reach.carried ? ' (the result carries it: where the patch names the object the mutation returns, the result\'s value shows and nothing is asked for it)' : '';
+    lines.push(reach.queries.length
+      ? `#   ${reach.field}: read by ${reach.queries.join(', ')}${carried}`
+      : `#   ${reach.field}: read by no query, so it changes nothing on screen${carried}`);
   }
   return lines;
 }

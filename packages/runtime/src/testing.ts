@@ -19,6 +19,7 @@ import type { Client, Operation, OperationResult } from '@urql/core';
 import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
+import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
@@ -153,7 +154,10 @@ const onTestFinished = env?.VITEST
 const globalAfterEach = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
 if (!onTestFinished && typeof globalAfterEach === 'function') {
   try {
-    globalAfterEach(restoreLive);
+    globalAfterEach(() => {
+      restoreLive();
+      resetHydration();
+    });
   } catch {
     // Loaded where hooks cannot be added: `restoreLive()` by hand.
   }
@@ -196,6 +200,27 @@ export function restoreLive(): void {
 export { networkError };
 export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
+/**
+ * Each test is a new page for `<Hydrate>`: the browser remembers the client of a tab's last
+ * boundary, and a boundary under another client later is a switch to another account (what
+ * the server sent is not restored into it, see the README's Server components). Forgets it:
+ * done when a test that made a `mockClient()` finishes (in Vitest), or after each test (in a
+ * runner with a global `afterEach`, Jest). A test that mounts `<Hydrate>` with clients of
+ * its own, one test after another in a file, calls it in an `afterEach`.
+ */
+export function resetHydration(): void {
+  forgetBoundaries();
+}
+
+/** A test made a mockClient: the page of `<Hydrate>` ends with it (see `resetHydration`). */
+function newPage(): void {
+  try {
+    onTestFinished?.(resetHydration);
+  } catch {
+    // Not in a test (a `beforeAll`, a `describe` body): `resetHydration()` by hand.
+  }
+}
+
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
   /**
@@ -215,13 +240,17 @@ export interface MockClient<F> {
 export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
   const bound = (fixture: F | string, options?: MockClientOptions) => {
     if (typeof fixture !== 'object' || fixture === null) throw new TypeError('nogql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
+    newPage();
     return $mockClient(table, fixture, options);
   };
   return Object.assign(bound, { networkError });
 }
 
 /** The unbound form: `mockClient(table, fixture, options)`. */
-export { $mockClient as mockClientOf };
+export function mockClientOf(...args: Parameters<typeof $mockClient>): Client {
+  newPage();
+  return $mockClient(...args);
+}
 // ---------------------------------------------------------------------------
 // Why did it fetch?
 // ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { guardNotes } from './guard-notes.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -90,6 +91,8 @@ export interface LinkedOperation {
   places?: QueryPlaces | undefined;
   /** First keyed types a mutation returns through its selected payload fields and lists. */
   directResultTypes?: readonly string[] | undefined;
+  /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
+  patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -758,9 +761,20 @@ export class Compiler implements AnalysisHost {
       for (const source of sources) readers.add(source.root.file);
       const reported = new Set<string>();
       /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
-      /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
+      /**
+       * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
+       * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
+       * variable by its expression, a fragment's argument by its name.
+       */
+      const writtenAs = (reader: Source, name: string): string => {
+        const root = reader.root;
+        const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+        if (ambient) return ambient.text;
+        const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+        return variable?.expr ?? name;
+      };
       const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
-        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
+        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
       /**
        * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
        * interface or union, each member the data may be is checked: `member` is the one at the deepest such
@@ -1820,6 +1834,10 @@ export class Compiler implements AnalysisHost {
     return writer;
   }
 
+  exportsNamed(file: string, name: string): readonly Ast.Node[] {
+    return this.exportsOf(file).filter((entry) => entry.name === name && entry.module === undefined).map((entry) => entry.declaration);
+  }
+
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}`;
@@ -2412,6 +2430,7 @@ export class Compiler implements AnalysisHost {
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
         : undefined,
+      ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
@@ -2424,6 +2443,8 @@ export class Compiler implements AnalysisHost {
     if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
+    // What a guard the query cannot keep covers (NOGQL1342) is made when asked (`notes`), from the linked document.
+    if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
   }
 
@@ -2448,7 +2469,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]));
     const dependencies = this.dependenciesOf(file, operations);
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     // What compiled code needs of the generated module's runtime comes from the core where it
@@ -2487,6 +2508,7 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
+      if (operation.patch) artifact.patch = operation.patch;
       // A nested feed's pages operation: how the runtime finds the entity in its data.
       if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
       if (linked.entities) artifact.entities = linked.entities;
@@ -2765,7 +2787,47 @@ export class Compiler implements AnalysisHost {
 
     const manifest: Record<string, string> = {};
     for (const operation of operations) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest };
+  }
+
+  /** The operation each linked query was linked from, for its notes. */
+  private noted = new WeakMap<LinkedOperation, OperationIR>();
+  private notesOf = new WeakMap<LinkedOperation, Diagnostic[]>();
+
+  /**
+   * The notes of operations (NOGQL1342: what a guard the query cannot keep covers is fetched
+   * whatever it says), as the project shows them. Not in `transform` or `check`'s diagnostics:
+   * the code is right as it is, and they cost a walk of every spread, so they are made only for
+   * who asks (`nogql check`, a dev server's save).
+   */
+  notes(operations: readonly LinkedOperation[]): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const operation of operations) {
+      const ir = this.noted.get(operation);
+      if (!ir) continue;
+      let notes = this.notesOf.get(operation);
+      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      out.push(...notes);
+    }
+    return this.shown(unique(out));
+  }
+
+  /**
+   * The diagnostics the project shows: without the notes and warnings its config turns off
+   * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
+   * the line before (or at the end of their line). Errors are always shown.
+   */
+  shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+    const off = this.config.off ?? new Set<string>();
+    return diagnostics.filter((diagnostic) => {
+      if (diagnostic.severity === 'error') return true;
+      if (off.has(diagnostic.code)) return false;
+      const text = this.analysisOf(diagnostic.file)?.sourceText;
+      if (!text || !text.includes('nogql-ignore')) return true;
+      const lines = text.split('\n');
+      const ignores = (line: string | undefined) => !!line && new RegExp(`nogql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
+      return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
+    });
   }
 
   /**

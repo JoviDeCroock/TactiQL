@@ -103,9 +103,15 @@ export interface NogqlConfig {
    * request's diff shows what a change costs (`nogql diff` says it in words). `nogql codegen`
    * and the dev plugins keep it current; `nogql check` fails when it is stale. A path: the
    * file (relative to the root). `false`: none. Not set: kept when the file exists
-   * (`nogql codegen --snapshot` writes it the first time; `nogql init` does).
+   * (`nogql codegen --snapshot` writes it the first time).
    */
   snapshot?: boolean | string;
+  /**
+   * Diagnostics to leave out, by code: `{ NOGQL1342: 'off' }`. Only notes and warnings can be
+   * turned off (an error means the code does not do what it reads as). For one place, write
+   * `// nogql-ignore NOGQL1342` (in JSX, `{/* nogql-ignore NOGQL1342 *\/}`) on the line before it.
+   */
+  diagnostics?: Record<string, 'off'>;
 }
 
 /**
@@ -154,6 +160,8 @@ export interface ResolvedConfig {
    * undefined with `snapshot: false`. Not asked for: kept only when the file exists.
    */
   snapshot: { file: string; explicit: boolean } | undefined;
+  /** The notes and warnings left out, by code (see `NogqlConfig.diagnostics`). */
+  off: ReadonlySet<string>;
   /** The file loadConfig read the config from. */
   configFile?: string | undefined;
 }
@@ -223,7 +231,19 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     snapshot: config.snapshot === false
       ? undefined
       : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
+    off: offCodes(config.diagnostics),
   };
+}
+
+/** The codes `diagnostics` turns off; a value other than `'off'`, or a key that is not a code, is a config error. */
+function offCodes(diagnostics: NogqlConfig['diagnostics']): ReadonlySet<string> {
+  const off = new Set<string>();
+  for (const [code, value] of Object.entries(diagnostics ?? {})) {
+    if (!/^NOGQL\d{4}$/.test(code)) throw new Error(`nogql: "diagnostics" has "${code}", which is not a code. Name one as nogql prints it: { NOGQL1342: 'off' }.`);
+    if (value !== 'off') throw new Error(`nogql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
+    off.add(code);
+  }
+  return off;
 }
 
 /**

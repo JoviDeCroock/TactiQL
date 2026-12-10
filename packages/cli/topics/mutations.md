@@ -55,6 +55,8 @@ export function TodoRow({ todo }: { todo: Todo }) {
   condition is a choice between literals: `member ? { id: member.id, name: member.name } : null`, `c && {...}`.
 - An object needs its key fields (NOGQL1071); an interface or union result `__typename: 'Todo'` (NOGQL1072). No
   field with arguments (NOGQL1073); lists of objects change with `insert`/`remove`, never in the value (NOGQL1074).
+- Objects the result does not return (a count on the viewer, the root's `openCount`): `patch: [{ __typename:
+  'User', id, todoCount }, { __typename: 'Query', openCount }]` beside any mutation; its queries are asked again.
 - A mutation returning a scalar names the objects it changes: `{ __typename: 'Todo', id, status }`, or many:
   `unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true }))` (NOGQL1125).
 - It shows at once everywhere the object is; taken back when the mutation fails (the call rejects); the server's

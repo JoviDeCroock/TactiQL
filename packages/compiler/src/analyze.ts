@@ -20,10 +20,11 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { loadedBy, loaderArgument, loadsModule, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -255,6 +256,8 @@ export interface AnalysisHost {
   returnedUse(fn: FnNode): Ast.Node | undefined;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
+  /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
+  exportsNamed(file: string, name: string): readonly Ast.Node[];
   /**
    * The first use of an exported `const` Map that is not a read, in any module that can name it (`ModuleAnalysis.mapUseIn`),
    * or a load of its module with `import()` / `require()`, which may change it under any name.
@@ -396,6 +399,11 @@ const PROTOTYPE = '__proto__';
 const ANY_MEMBER = '\0any';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 const CALLS_DEEP = 8;
+/**
+ * The most fields a key typed as a union of them may name before it is said (NOGQL1343): a union written by
+ * hand names the two or three fields a column or a sort reads; past five it is most often `keyof` the type.
+ */
+const WIDE_KEY = 5;
 /** The built-ins that write members onto their first argument (see `builtinMemberWrites`). */
 const BUILTIN_WRITES = new Set(['defineProperty', 'defineProperties', 'assign', 'setPrototypeOf']);
 
@@ -760,6 +768,15 @@ interface HoistedGuard {
   expression: Ast.Node;
   positive: boolean;
   nullish?: true;
+}
+
+/**
+ * What `nogql print --fields` and `why` say of a read or a spread's place: the function it is
+ * in, and the guards around it the query may not keep (see `ModuleAnalysis.readContext`).
+ */
+export interface GuardContext {
+  function: string | undefined;
+  guards: { start: number; end: number; text: string; why: string; positive: boolean; argument?: true }[];
 }
 
 interface OperationMeta {
@@ -3096,43 +3113,143 @@ export class ModuleAnalysis {
     return names;
   }
 
-  readContext(offset: number): { function: string | undefined; guards: { start: number; end: number; text: string; why: string; positive: boolean }[] } {
-    const k = this.kind;
+  readContext(offset: number, arguments_ = false): GuardContext {
     const read = this.readAt(offset);
     if (!read) return { function: undefined, guards: [] };
-    let access: Ast.Node | undefined;
+    const access = this.nodeAt(read.start, read.end);
+    if (!access) return { function: undefined, guards: [] };
+    return this.guardContext(access, read.lands.map((land) => land.root), arguments_);
+  }
+
+  /**
+   * The guards around the place a root spreads a fragment (`open && <Details todo={todo} />`,
+   * a hook or function given the data), as `readContext` says them of a read: what is in
+   * them is selected whatever they say, unless the document keeps them. A guard that is a
+   * parameter of a fragment's function is in the list with `argument` (the fragment keeps it
+   * as an argument; whether an operation does depends on what its caller passes).
+   */
+  siteContext(root: RootIR, start: number, end: number): GuardContext {
+    const site = this.nodeAt(start, end);
+    if (!site) return { function: undefined, guards: [] };
+    return this.guardContext(site, [root], true);
+  }
+
+  /**
+   * Why a guard (or a value passed for one) cannot be computed where a query starts: `query
+   * data`, a local declared after the call that starts it, `a call`, a fragment's own state
+   * (`start` undefined: in a fragment's function, where nothing is computed before).
+   */
+  /**
+   * A literal, or a module-level `const` (or a member of one, `SETTINGS.detailed`) of this module that
+   * nothing assigns: a guard on it is the same in every query, never a guard the query drops.
+   */
+  private moduleConstant(node: Ast.Node): boolean {
+    const k = this.kind;
+    node = this.skipOuter(node);
+    if (node.kind === k.StringLiteral || node.kind === k.NumericLiteral || node.kind === k.TrueKeyword || node.kind === k.FalseKeyword ||
+        node.kind === k.NullKeyword || node.kind === k.NoSubstitutionTemplateLiteral) return true;
+    while (node.kind === k.PropertyAccessExpression) node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile) return false;
+    const list = declaration.parent;
+    if (!list || !(list.flags & this.host.backend.ast.NodeFlags.Const) || list.parent?.parent?.kind !== k.SourceFile) return false;
+    // An object it holds that a write may change (`SETTINGS.detailed = false`) is not constant.
+    const name = (declaration as Ast.VariableDeclaration).name;
+    if (name.kind !== k.Identifier) return false;
+    const text = (name as Ast.Identifier).text.replace(/\$/g, '\\$');
+    return !new RegExp(`\\b${text}(\\.[\\w$]+)+\\s*(=[^=]|\\+\\+|--|[-+*/%&|^]=)`).test(this.sourceFile.text);
+  }
+
+  private guardReason(guard: Ast.Node, scope: Ast.Node | undefined, start: number | undefined): string {
+    const k = this.kind;
+    let data = false;
+    let call = false;
+    let late: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (this.readAt(node.getStart(this.sourceFile))) data = true;
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        // (A parameter is not state declared later: a definition's argument, an item's index.)
+        if (declaration && scope && declaration.kind !== k.Parameter && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
+          late ??= declaration;
+        }
+      }
+      if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+    };
+    visit(guard);
+    if (data) return 'query data';
+    if (late) return start === undefined ? 'local state' : `declared at line ${this.lineOf(late)}, after ${this.startCallee(start)}`;
+    if (call) return 'a call';
+    return start === undefined ? 'not a parameter or a value every query computes' : 'a value the query cannot compute where it starts';
+  }
+
+  /**
+   * Why a value a root passes at a range (a fragment's guard argument, `detailed={todo.done}`)
+   * cannot be computed where the query starts, as `guardReason` says it.
+   */
+  passedReason(root: RootIR, start: number, end: number): string | undefined {
+    const node = this.nodeAt(start, end);
+    if (!node) return undefined;
+    if (root.kind === 'operation') {
+      const meta = this.operationMeta.get(root);
+      return meta ? this.guardReason(node, meta.boundary, meta.callStart) : undefined;
+    }
+    return this.guardReason(node, this.fragmentFns.get(root), undefined);
+  }
+
+  /** The call that starts a query at an offset, as written: `startQuery()`. */
+  private startCallee(start: number): string {
+    for (const meta of this.operationMeta.values()) if (meta.callStart === start) return `${this.text(meta.call.expression)}()`;
+    return 'the query starts';
+  }
+
+  /**
+   * Where a spread's data is handed over, as a reader would name the place: the JSX element
+   * whose attribute it is (its opening tag), the call it is an argument of, or itself.
+   */
+  handedAt(start: number, end: number): { start: number; end: number } {
+    const k = this.kind;
+    const node = this.nodeAt(start, end);
+    if (!node) return { start, end };
+    let up = node.parent;
+    while (up && (up.kind === k.ParenthesizedExpression || up.kind === k.AsExpression || up.kind === k.NonNullExpression)) up = up.parent;
+    if (up?.kind === k.JsxExpression) up = up.parent;
+    if (up?.kind === k.JsxAttribute || up?.kind === k.JsxSpreadAttribute) {
+      const element = up.parent?.parent;
+      if (element && (element.kind === k.JsxSelfClosingElement || element.kind === k.JsxOpeningElement)) return { start: element.getStart(this.sourceFile), end: element.end };
+    }
+    if (up?.kind === k.CallExpression && (up as Ast.CallExpression).arguments.some((argument) => this.skipOuter(argument) === this.skipOuter(node))) {
+      return { start: up.getStart(this.sourceFile), end: up.end };
+    }
+    return { start, end };
+  }
+
+  /** The outermost node with exactly this range. */
+  private nodeAt(start: number, end: number): Ast.Node | undefined {
+    let found: Ast.Node | undefined;
     const find = (node: Ast.Node): void => {
-      if (read.start < node.pos || read.end > node.end) return;
-      if (node.getStart(this.sourceFile) === read.start && node.end === read.end) access = node;
+      if (found || start < node.pos || end > node.end) return;
+      if (node.getStart(this.sourceFile) === start && node.end === end) {
+        found = node;
+        return;
+      }
       node.forEachChild(find);
     };
     find(this.sourceFile);
-    if (!access) return { function: undefined, guards: [] };
+    return found;
+  }
+
+  private guardContext(access: Ast.Node, roots: readonly RootIR[], arguments_ = false): GuardContext {
+    const k = this.kind;
     let fn: FnNode | undefined;
     for (let node = access.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
     const name = fn && this.functionName(fn);
     // The function local state is looked for in: where the walk stops (see below).
     let scope: Ast.Node | undefined = fn;
     // Why a guard cannot be computed where the query starts, as the compiler tells them apart.
-    const reason = (guard: Ast.Node, start: number | undefined): string => {
-      let data = false;
-      let call = false;
-      let local = false;
-      const visit = (node: Ast.Node) => {
-        if (this.readAt(node.getStart(this.sourceFile))) data = true;
-        if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
-        if (node.kind === k.Identifier) {
-          const declaration = this.declarationOf(node);
-          if (declaration && scope && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) local = true;
-        }
-        if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
-      };
-      visit(guard);
-      if (data) return 'query data';
-      if (local) return start === undefined ? 'local state' : 'computed after the query starts';
-      if (call) return 'a call';
-      return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
-    };
+    const reason = (guard: Ast.Node, start: number | undefined): string => this.guardReason(guard, scope, start);
     // A guard on whether an object is there, or which type it is, is none the query could
     // have kept: `if (!pokemon) return`, `todo.author && todo.author.name`, and narrowings
     // the document has as a type condition (`result.__typename === 'Todo'`, `'text' in result`).
@@ -3151,10 +3268,20 @@ export class ModuleAnalysis {
         if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.BarBarToken) return onItself(left) && onItself(right);
         if (operatorToken.kind === k.InKeyword || operatorToken.kind === k.InstanceOfKeyword) return true;
         const sides = [this.skipOuter(left), this.skipOuter(right)];
+        // A module constant compared (`MODE === 'full'`): the same in every query, nothing to keep.
+        if (sides.every((side) => this.moduleConstant(side))) return true;
         if (sides.some((side) => side.kind === k.PropertyAccessExpression && (side as Ast.PropertyAccessExpression).name.text === '__typename')) return true;
         const empty = sides.findIndex((side) => side.kind === k.NullKeyword || (side.kind === k.Identifier && (side as Ast.Identifier).text === 'undefined'));
         return empty >= 0 && isObject(sides[1 - empty]!);
       }
+      // A type predicate (`isUser(result)`): the document's type condition (`... on User`).
+      if (test.kind === k.CallExpression) {
+        const signature = this.signatureOf(test as Ast.CallExpression);
+        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve() as Ast.SignatureDeclaration | undefined;
+        if (declaration?.type?.kind === k.TypePredicate) return true;
+      }
+      // A module constant (`SETTINGS.detailed`): the same in every query, nothing to keep.
+      if (this.moduleConstant(test)) return true;
       return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
     };
     // Where the walk stops: the function that starts the query (or a definition's or page's
@@ -3165,8 +3292,7 @@ export class ModuleAnalysis {
     const owners: FnNode[] = [];
     let start: number | undefined;
     let guarded = false;
-    for (const land of read.lands) {
-      const root = land.root;
+    for (const root of roots) {
       if (root.kind === 'operation') {
         const meta = this.operationMeta.get(root);
         if (root.operation !== 'query' || !meta) continue;
@@ -3200,9 +3326,19 @@ export class ModuleAnalysis {
       const own = this.isFnNode(fnNode) ? this.functionName(fnNode as FnNode) : undefined;
       return own ? `${own}()` : 'a callback';
     };
-    const guards: { start: number; end: number; text: string; why: string; positive: boolean }[] = [];
+    const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
-    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node) => {
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node): void => {
+      // `user && user.handle === 'ada'` holding is each part holding: the test of whether the object is there is none.
+      const inner = this.skipOuter(guard);
+      if (inner.kind === k.BinaryExpression) {
+        const operator = (inner as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === (positive ? k.AmpersandAmpersandToken : k.BarBarToken)) {
+          add((inner as Ast.BinaryExpression).left, positive, at);
+          add((inner as Ast.BinaryExpression).right, positive, at);
+          return;
+        }
+      }
       if (onItself(guard)) return;
       const range = { start: guard.getStart(this.sourceFile), end: guard.end };
       if (kept.some((expression) => expression.getStart(this.sourceFile) >= range.start && expression.end <= range.end)) return;
@@ -3213,7 +3349,12 @@ export class ModuleAnalysis {
         let test = this.skipOuter(guard);
         while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
         const owner = owners.find((each) => within(at, each));
-        if (owner && test.kind !== k.BinaryExpression && (this.slotOf(test, owner) || this.ambientOf(test))) return;
+        if (owner && test.kind !== k.BinaryExpression && this.ambientOf(test)) return;
+        const slot = owner && test.kind !== k.BinaryExpression ? this.slotOf(test, owner) : undefined;
+        if (slot) {
+          if (arguments_) guards.push({ ...range, text: this.text(guard), why: 'an argument of the fragment', positive, argument: true });
+          return;
+        }
       }
       const why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
       guards.push({ ...range, text: this.text(guard), why, positive });
@@ -4139,7 +4280,18 @@ export class ModuleAnalysis {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
-      if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
+      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both.
+      if (read.optimistic && read.patch && !this.schema.compositeFieldType(field)) {
+        this.report('error', codes.optimisticPatch, read.patch,
+          `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
+          'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
+          "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });
+      } else if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
+      if (read.patch) {
+        const writes: Record<string, string[]> = {};
+        operation.patch = patchShape(host, field, read.patch, writes);
+        if (operation.patch) operation.patchWrites = writes;
+      }
       const entities: NonNullable<OperationIR['entities']> = {};
       listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (Object.keys(entities).length) operation.entities = entities;
@@ -4992,6 +5144,19 @@ export class ModuleAnalysis {
     // A guard on query data, or on values computed after the query starts, cannot move before it;
     // one that is written after the start must not (its value at the read is what counts). What
     // can move is a call of values that exist when the query starts.
+    if (!this.movableCall(blocked, meta)) return;
+    const guard = this.text(blocked);
+    const fix = meta.pages?.kind === 'definition'
+      ? `Make it part of the definition's argument, (query, { ok }) => (ok ? ... : ...), and compute it where "${meta.pages.name ?? DEFINE_QUERY}" is run ` +
+        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so the query sends nothing when no root field is read.`
+      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so the query sends nothing when no root field is read.`;
+    this.report('warning', codes.rootGuardNotDecided, blocked,
+      `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
+      `it is false. ${fix}`);
+  }
+
+  /** Whether a guard is a call of values that exist when the query starts: one that could move before it (see `checkRootGuard`). */
+  private movableCall(guard: Ast.Node, meta: OperationMeta): boolean {
     let movable = true;
     let call = false;
     const visit = (node: Ast.Node) => {
@@ -5004,16 +5169,23 @@ export class ModuleAnalysis {
       }
       if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
     };
-    visit(blocked);
-    if (!movable || !call) return;
-    const guard = this.text(blocked);
-    const fix = meta.pages?.kind === 'definition'
+    visit(guard);
+    return movable && call;
+  }
+
+  /**
+   * NOGQL1101's advice for a guard at a range of an operation's function: undefined unless it
+   * is a call that could move before the query starts; else how to write it (see `checkRootGuard`).
+   */
+  movableGuardFix(operation: OperationIR, start: number, end: number): string | undefined {
+    const meta = this.operationMeta.get(operation);
+    const node = this.nodeAt(start, end);
+    if (!meta || !node || !this.movableCall(node, meta)) return undefined;
+    const guard = this.text(node);
+    return meta.pages?.kind === 'definition'
       ? `Make it part of the definition's argument, (query, { ok }) => (ok ? ... : ...), and compute it where "${meta.pages.name ?? DEFINE_QUERY}" is run ` +
-        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so the query sends nothing when no root field is read.`
-      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so the query sends nothing when no root field is read.`;
-    this.report('warning', codes.rootGuardNotDecided, blocked,
-      `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
-      `it is false. ${fix}`);
+        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so it is @include.`
+      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so it is @include: fetched only while it holds.`;
   }
 
   /**
@@ -13863,6 +14035,43 @@ export class ModuleAnalysis {
   private keysOf(expression: Ast.Node, at: Ast.Node, report = true): string[] | undefined {
     const literal = this.literalKey(expression);
     if (literal !== undefined) return [literal];
+    const keys = this.keysOfType(expression, at, report);
+    // A key whose type names many fields, or one that brings a selection or a list: see `reportWideKey`.
+    if (report && keys && !this.typeDispatchedBy.has(expression)) this.reportWideKey(expression, at, keys);
+    return keys;
+  }
+
+  /** Keys `keysOfType` took from the calls of a function (`keysPassed`), not from the key's type. */
+  private typeDispatchedBy = new WeakSet<Ast.Node>();
+
+  /**
+   * A key typed so that it can name an object or list field, or more than `WIDE_KEY` fields (`k: keyof Todo`):
+   * each is selected, lists whole, for every read. A warning, not a refusal: what is followed does not change.
+   */
+  private reportWideKey(expression: Ast.Node, at: Ast.Node, keys: readonly string[]): void {
+    const k = this.kind;
+    const receiver = at.kind === k.ElementAccessExpression ? (at as Ast.ElementAccessExpression).expression : at.parent;
+    if (!receiver) return;
+    const typenames = this.facts.direct(this.typeAt(receiver));
+    if (!typenames.length) return;
+    const fields = [...new Set(keys)].filter((key) => key !== '__typename' && typenames.some((typename) => this.schema.field(typename, key)));
+    const heavy = fields.filter((key) => typenames.some((typename) => {
+      const field = this.schema.field(typename, key);
+      if (!field) return false;
+      const type = getNullableType(field.type);
+      return isListType(type) || this.schema.isComposite(getNamedType(type).name);
+    }));
+    if (!heavy.length && fields.length <= WIDE_KEY) return;
+    const light = fields.filter((key) => !heavy.includes(key));
+    const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
+    this.report('warning', codes.wideKey, at,
+      `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
+      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} whole selection${heavy.length === 1 ? '' : 's'}` : '') +
+      `. Type the key as the fields it reads (${narrow}), or read each field by name.`,
+      { recipe: 'narrow-key' });
+  }
+
+  private keysOfType(expression: Ast.Node, at: Ast.Node, report: boolean): string[] | undefined {
     const { TypeFlags } = this.host.backend.sync;
     const type = this.typeAt(expression);
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
@@ -13889,6 +14098,7 @@ export class ModuleAnalysis {
       passed ??= this.keysPassed(expression) ?? null;
       if (passed) {
         this.typeDispatched = true;
+        this.typeDispatchedBy.add(expression);
         return passed;
       }
       // `<K extends 'text' | 'id'>(key: K)` passed what the compiler cannot tell: what its constraint allows.
@@ -17274,6 +17484,8 @@ export class ModuleAnalysis {
       const initializer = (node as Ast.VariableDeclaration).initializer;
       return initializer ? this.functionFromExpression(initializer, depth + 1) : undefined;
     }
+    // `export default memo(Details)`.
+    if (node.kind === k.ExportAssignment) return this.functionFromExpression((node as Ast.ExportAssignment).expression, depth + 1);
     // `const [run, pending] = useAction(fn)`: calling `run` runs `fn`, and resolves to what it returns.
     if (node.kind === k.BindingElement && node.parent?.kind === k.ArrayBindingPattern && (node.parent as Ast.ArrayBindingPattern).elements[0] === node) {
       const declaration = node.parent.parent;
@@ -17566,6 +17778,9 @@ export class ModuleAnalysis {
       const wrapped = this.transparentlyWrapped(node as Ast.CallExpression);
       if (wrapped) return this.functionFromExpression(wrapped, depth + 1);
       if (!this.isExternalCall(node as Ast.CallExpression)) return undefined;
+      // `lazy(() => import('./Details'))`: the component the loader loads.
+      const lazy = this.lazyComponent(node as Ast.CallExpression);
+      if (lazy) return lazy === 'unread' ? undefined : lazy.fn;
       for (const arg of (node as Ast.CallExpression).arguments) {
         // `useMemo(() => pick(kind))`: its value is what the function returns, not the function;
         // `lazy(() => import('./Item'))`: not the loader.
@@ -18581,6 +18796,9 @@ export class ModuleAnalysis {
           if (this.writtenAt(outer)) return this.writtenAt(outer);
           return plain(parent) ? undefined : next(parent);
         }
+        // `fns[0](todo)`, `fns[index]?.(todo)`: an item called, as `for (const fn of fns) fn(todo)` calls each. (Its key is a number.)
+        if (parent.kind === k.ElementAccessExpression && this.facts.isList(this.withoutNullish(this.typeAt(node))) &&
+            this.typeAt((parent as Ast.ElementAccessExpression).argumentExpression).flags & this.host.backend.sync.TypeFlags.NumberLike) return undefined;
         // `list.push.call(...)`, `list[key](x)`: what the method does with the list is out of sight.
         if (name === undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) return call;
         if (name !== undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) {
@@ -18872,6 +19090,8 @@ export class ModuleAnalysis {
    */
   private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false): void {
     const possible = this.schema.possibleTypes(slot.on);
+    // (A component loaded lazily: the call it is loaded through, for `nogql why`.)
+    const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
     for (const target of this.compatible(targets, possible)) {
       // A callback runs whenever it is called, not where it is passed: fetched regardless.
       const cond = target.late || merge ? null : this.conditionOf(site, target.root);
@@ -18889,6 +19109,7 @@ export class ModuleAnalysis {
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
+        existing.through ??= through;
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
@@ -18900,6 +19121,7 @@ export class ModuleAnalysis {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
           ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
+          ...(through ? { through } : {}),
         });
       }
     }
@@ -20046,8 +20268,20 @@ export class ModuleAnalysis {
       const text = this.text(node.tagName);
       const local = unknown.getSourceFile().fileName === this.file;
       const made = this.skipOuter(unknown);
+      if (made.kind === k.CallExpression && this.unreadLoader(made as Ast.CallExpression)) {
+        // `lazy(() => import(path))`: a loader the compiler cannot read (one it reads is followed, see `lazyComponent`).
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
+          `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" loads it with a loader the compiler cannot read: ` +
+          `${this.unreadLoaderWhy(made as Ast.CallExpression)}. The compiler reads a loader written in the call or in a \`const\`, ` +
+          "`() => import('./Details')` (its default export), `.then((module) => module.Details)` or `({ default: module.Details })`, " +
+          'and selects what the component reads in this query, as for a static import; the code still loads later. Write the loader ' +
+          'that way with the path written out, or pass the component an id and start its own query there (`startQuery().todo({ id })`).',
+          { recipe: 'write-loader-in-place' });
+        return { fixed: [0], tagged: true };
+      }
       if (made.kind === k.CallExpression && this.isExternalCall(made as Ast.CallExpression)) {
-        // `lazy(() => import('./Item'))`: the component is found when it runs.
+        // A library function made it from a function that does not take the props.
         this.report('error', codes.callbackUnbound, node.tagName,
           `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
           `query, but "${local ? this.codeLine(unknown) : this.foreignText(unknown)}" is made by a library function from a function that does not take ` +
@@ -21205,7 +21439,9 @@ export class ModuleAnalysis {
     // `handlers.onSelect`, `handlers['onSelect']`: what the object written out here holds there.
     // `cellByKey[key]`, `columns[i]`, `columns.find(...)`: each one it may pick.
     const member = depth < 8 ? this.calleeMember(node) : undefined;
-    const found = member?.name !== undefined ? this.propertyValues(member.receiver, member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
+    // `fns[0]`: an item of a list, any of them.
+    const index = member?.name !== undefined && /^\d+$/.test(member.name) && member.receiver && this.facts.isList(this.withoutNullish(this.typeAt(member.receiver)));
+    const found = member?.name !== undefined ? this.propertyValues(member.receiver, index ? ELEMENT : member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
     if (found) {
       // (What a Map or a ref keeps that is lost says why: see `lostKept`.)
       if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {
@@ -21268,6 +21504,12 @@ export class ModuleAnalysis {
     // What a call returns: 8 calls deep, and on through calls of functions not already being followed (`hop1()` returning
     // `hop2()` ... returning a function: as many as the source writes, each once), each with the steps of its own. A call
     // of one already followed (`deep(n - 1)` in `deep`) stops at 8.
+    // `lazy(() => import('./Details'))`, `dynamic(...)`: the component its loader loads, as a static import gives it.
+    const lazy = node.kind === k.CallExpression ? this.lazyComponent(node as Ast.CallExpression) : undefined;
+    if (lazy && lazy !== 'unread') {
+      out.fns.push(lazy.fn);
+      return out;
+    }
     const hop = node.kind !== k.CallExpression || this.transparentlyWrapped(node as Ast.CallExpression) ? undefined
       : depth < CALLS_DEEP ? depth : this.newOnChain(node as Ast.CallExpression) ? 0 : undefined;
     if (hop !== undefined) {
@@ -21287,6 +21529,134 @@ export class ModuleAnalysis {
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
     if (this.facts.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
     return out;
+  }
+
+  /**
+   * The component a library call made from a loader renders (`lazy(() => import('./Details'))`, `memo` of one,
+   * `dynamic(...)` of `next/dynamic`): the export of the module the loader loads (`loadedBy`), the loader written in
+   * the call or held in a `const` (of this module or one it imports). The code comes later; the data does not: what
+   * the component reads is selected where it is rendered, as for a static import. `unread` for a loader the compiler
+   * cannot read (a specifier not written out, a loader handed in, a module outside the project); undefined for a call
+   * handed no loader.
+   */
+  lazyComponent(call: Ast.CallExpression): { fn: FnNode; loaded: Loaded } | 'unread' | undefined {
+    // Asked of every call a value may come from, several times each: the syntax first, the checker only for a loader.
+    if (this.lazyComponents.has(call)) return this.lazyComponents.get(call);
+    const found = this.readLazyComponent(call);
+    this.lazyComponents.set(call, found);
+    return found;
+  }
+
+  private readonly lazyComponents = new Map<Ast.CallExpression, { fn: FnNode; loaded: Loaded } | 'unread' | undefined>();
+
+  private readLazyComponent(call: Ast.CallExpression): { fn: FnNode; loaded: Loaded } | 'unread' | undefined {
+    const k = this.kind;
+    const first = loaderArgument(k, call);
+    if (!first) return undefined;
+    // A function written in the call that loads no module (`useMemo(() => ...)`, `map((todo) => ...)`): no loader.
+    if (this.isFunctionLiteral(this.skipOuter(first)) && !loadsModule(k, this.skipOuter(first))) return undefined;
+    const loader = this.constLoader(first);
+    if (!loader) return undefined;
+    const loaded = loadedBy(k, loader);
+    // A loader handed in (a prop, a parameter) is told by its type where the error needs it: see `unreadLoader`.
+    if (!loaded) return this.isFunctionLiteral(loader) && loadsModule(k, loader) && this.isExternalCall(call) ? 'unread' : undefined;
+    if (!this.isExternalCall(call)) return undefined;
+    const target = this.symbolAt(loaded.specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
+    if (!target || isExternalPath(target)) return 'unread';
+    for (const declaration of this.host.exportsNamed(target, loaded.name)) {
+      const fn = this.functionFromDeclaration(declaration);
+      if (fn) return { fn, loaded };
+    }
+    return 'unread';
+  }
+
+  /** The loader a `lazy()` / `dynamic()` argument is: itself, or what the `const` it names holds (of this module or one it imports). */
+  private constLoader(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let loader = this.skipOuter(node);
+    for (let depth = 0; depth < 8 && loader.kind === k.Identifier; depth++) {
+      const declaration = this.declarationOf(loader);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) break;
+      loader = this.skipOuter(initializer);
+    }
+    return loader;
+  }
+
+  /** Whether a library call is made from a loader the compiler cannot read (`lazyComponent`'s `unread`, or a loader handed in by its type). */
+  private unreadLoader(call: Ast.CallExpression): boolean {
+    const lazy = this.lazyComponent(call);
+    if (lazy) return lazy === 'unread';
+    const first = loaderArgument(this.kind, call);
+    const loader = first && this.constLoader(first);
+    return !!loader && !this.isFunctionLiteral(loader) && this.isExternalCall(call) && this.isLoader(loader);
+  }
+
+  /**
+   * The `lazy()` / `dynamic()` call a JSX tag renders the function of `entry` through (`const Details = lazy(() => import('./Details'))`,
+   * `memo(lazy(...))`), as written, for `nogql why`; undefined when it renders it some other way.
+   */
+  private lazyThrough(tag: Ast.Node, entry: Entry): string | undefined {
+    const k = this.kind;
+    const visit = (expression: Ast.Node, depth: number): Ast.CallExpression | undefined => {
+      if (depth > 6) return undefined;
+      const node = this.skipOuter(expression);
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        return initializer ? visit(initializer, depth + 1) : undefined;
+      }
+      if (node.kind !== k.CallExpression || !this.isExternalCall(node as Ast.CallExpression)) return undefined;
+      const lazy = this.lazyComponent(node as Ast.CallExpression);
+      if (lazy && lazy !== 'unread') {
+        const loaded = this.host.entryFor(lazy.fn);
+        return loaded?.file === entry.file && loaded.name === entry.name ? node as Ast.CallExpression : undefined;
+      }
+      for (const argument of (node as Ast.CallExpression).arguments) {
+        const found = visit(argument, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const call = visit(tag, 0);
+    return call && (call.getSourceFile().fileName === this.file ? this.text(call) : this.foreignText(call)).replace(/\s+/g, ' ');
+  }
+
+  /** Why the loader of a `lazy()` / `dynamic()` call is not read (see `lazyComponent`), for its error. */
+  private unreadLoaderWhy(call: Ast.CallExpression): string {
+    const k = this.kind;
+    let loader = loaderArgument(k, call);
+    for (let depth = 0; loader && depth < 8 && loader.kind === k.Identifier; depth++) {
+      const declaration = this.declarationOf(loader);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) return `"${this.text(loader)}" is handed in, not written where the component is made`;
+      loader = this.skipOuter(initializer);
+    }
+    if (!loader || !this.isFunctionLiteral(loader)) return `"${loader ? this.text(loader) : 'its loader'}" is not a function written out`;
+    let load: Ast.CallExpression | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (load) return;
+      if (node.kind === k.CallExpression && (node as Ast.CallExpression).expression.kind === k.ImportKeyword) load = node as Ast.CallExpression;
+      else node.forEachChild(visit);
+    };
+    visit(loader);
+    const specifier = load?.arguments[0] && this.skipOuter(load.arguments[0]);
+    if (!specifier) return `"${this.text(loader)}" loads no module with \`import()\``;
+    if (specifier.kind !== k.StringLiteral && specifier.kind !== k.NoSubstitutionTemplateLiteral) return `the path it loads, "${this.text(specifier)}", is not written out`;
+    const target = this.symbolAt(specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
+    if (!target || isExternalPath(target)) return `it loads "${(specifier as Ast.StringLiteral).text}", which is not a module of the project`;
+    return `"${this.text(loader)}" takes the component some other way`;
+  }
+
+  /** Whether a library call's argument is a loader: a function that loads a module (`import()`), or a value of a type taking nothing and returning a promise. */
+  private isLoader(node: Ast.Node): boolean {
+    const k = this.kind;
+    const value = this.skipOuter(node);
+    if (this.isFunctionLiteral(value) && loadsModule(k, value)) return true;
+    return this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).some((signature) => signature.parameters.length === 0 &&
+      !!this.checker.getPropertyOfType(this.withoutNullish(this.checker.getReturnTypeOfSignature(signature)), 'then'));
   }
 
   /** The functions of the project being followed into for what they return (see `returnedFunctions`), outermost first. */

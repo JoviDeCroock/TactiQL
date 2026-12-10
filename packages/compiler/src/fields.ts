@@ -24,7 +24,7 @@
  */
 import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { Compiler, LinkedOperation } from './compiler.ts';
-import { conditionsAt, formatConditions, structuralSites, whyFile, type WhyOptions } from './why.ts';
+import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
 
 export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
 export type BecauseKind = (typeof BECAUSE_KINDS)[number];
@@ -46,6 +46,12 @@ export interface IgnoredGuard {
   column: number;
   /** Why the query cannot compute it where it starts: `local state`, `query data`, `a call`, ... */
   why: string;
+  /** The place that spreads the fragment the read is in, when the guard is around it rather than the read (`<Details todo={todo} />`). */
+  site?: { text: string; file: string; line: number; column: number; fragment: string };
+  /** A fragment's prop: what its caller passes for it, and where (`todo.done`). */
+  passed?: { text: string; file: string; line: number; column: number };
+  /** The outermost list above it (`todos`): the field is fetched for every item of it. */
+  list?: string;
 }
 
 /** A read of the field, or data handed to a structural type that names it: where, and through which fragments. */
@@ -100,16 +106,9 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
       if (result.kind !== 'read' && result.kind !== 'structural') continue;
       const context = result.read ? analysis.readContext(result.read.start) : { function: undefined, guards: [] };
       for (const inclusion of result.operations) {
-        // A guard that is where a condition of the field comes from is kept (`@include`), whatever
-        // the walk thought of it: the innermost one left is reported.
-        const sources = inclusion.conditions.flat().flatMap((condition) => condition.sources).filter((source) => source.file === file);
-        const dropped = context.guards.find((guard) => !sources.some((source) => source.start < guard.end && guard.start < source.end));
-        let ignored: IgnoredGuard | undefined;
-        if (dropped) {
-          const at = analysis.diagnostic('error', '', dropped.start, dropped.end, '');
-          ignored = { text: dropped.text, file, line: at.line, column: at.column, why: dropped.why };
-          branchOf.set(ignored, dropped.positive);
-        }
+        // The innermost guard the operation drops: around the read, else around the last place on the way that spreads its fragment.
+        const reads = inclusion.dropped?.filter((guard) => guard.around.spread === undefined) ?? [];
+        const dropped = reads[0] ?? inclusion.dropped?.at(-1);
         const because: FieldBecause = {
           kind: result.kind,
           file,
@@ -118,7 +117,7 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
           text: result.read?.text ?? '',
           ...(context.function ? { function: context.function } : {}),
           via: inclusion.via,
-          ...(ignored ? { ignoredGuard: ignored } : {}),
+          ...(dropped ? { ignoredGuard: ignoredOf(dropped) } : {}),
         };
         record(index, inclusion.operation.name, inclusion.path, because);
       }
@@ -135,11 +134,28 @@ export function readIndex(compiler: Compiler, files: readonly string[] = compile
           text: site.text,
           ...(context.function ? { function: context.function } : {}),
           via: inclusion.via,
+          ...(inclusion.dropped?.length ? { ignoredGuard: ignoredOf(inclusion.dropped.at(-1)!) } : {}),
         });
       }
     }
   }
   return index;
+}
+
+/** A guard `why` says an operation drops, as a row has it. */
+function ignoredOf(dropped: WhyDroppedGuard): IgnoredGuard {
+  const ignored: IgnoredGuard = {
+    text: dropped.text,
+    file: dropped.file,
+    line: dropped.line,
+    column: dropped.column,
+    why: dropped.why,
+    ...(dropped.around.spread !== undefined ? { site: { text: dropped.around.text, file: dropped.around.file, line: dropped.around.line, column: dropped.around.column, fragment: dropped.around.spread } } : {}),
+    ...(dropped.passed ? { passed: dropped.passed } : {}),
+    ...(dropped.list ? { list: dropped.list } : {}),
+  };
+  branchOf.set(ignored, dropped.positive);
+  return ignored;
 }
 
 /** The modules whose reads can land in these operations: theirs, and those of the fragments they include or merge. */
@@ -224,6 +240,8 @@ export interface OperationFields {
   annotated: string;
   /** How many fields are fetched whatever the guard around their reads says. */
   ignoredGuards: number;
+  /** Those guards, each with the paths of the fields it does not decide, in the order of the rows. */
+  guards: { guard: IgnoredGuard; paths: string[] }[];
 }
 
 /** Why each field of an operation's document is there (see the module's comment). */
@@ -306,7 +324,22 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
     })
     .join('\n');
   const all = [...rows.values()].map(({ row }) => row);
-  return { rows: all, annotated, ignoredGuards: all.filter((row) => row.because.some((entry) => (entry.kind === 'read' || entry.kind === 'structural') && !!entry.ignoredGuard)).length };
+  const guards = new Map<string, { guard: IgnoredGuard; paths: string[] }>();
+  for (const row of all) {
+    for (const entry of row.because) {
+      if ((entry.kind !== 'read' && entry.kind !== 'structural') || !entry.ignoredGuard) continue;
+      const guard = entry.ignoredGuard;
+      const at = `${guard.file}:${guard.line}:${guard.column}`;
+      const group = guards.get(at) ?? guards.set(at, { guard, paths: [] }).get(at)!;
+      if (!group.paths.includes(row.path)) group.paths.push(row.path);
+    }
+  }
+  return {
+    rows: all,
+    annotated,
+    ignoredGuards: all.filter((row) => row.because.some((entry) => (entry.kind === 'read' || entry.kind === 'structural') && !!entry.ignoredGuard)).length,
+    guards: [...guards.values()],
+  };
 }
 
 /** A field no read selected, as `nogql print` comments it. */
@@ -333,3 +366,28 @@ function labelOf(entry: FieldBecause): string | undefined {
   }
 }
 
+
+/**
+ * `guardedAt` as `print --fields` counts it: only the fields the guard decides nothing
+ * about that would otherwise not be fetched (not a key, not one another read or the cache
+ * needs anyway, not one read in both of its branches).
+ */
+export function guardedFields(compiler: Compiler, file: string, line: number, column?: number): WhyGuarded[] {
+  const guarded = guardedAt(compiler, file, line, column);
+  if (!guarded.length) return guarded;
+  const operations = compiler.check().operations.filter((operation) => guarded.some((entry) => entry.operation === operation.name));
+  const index = readIndex(compiler, fieldModules(operations), { operations });
+  const out: WhyGuarded[] = [];
+  for (const entry of guarded) {
+    const operation = operations.find((each) => each.name === entry.operation);
+    if (!operation) continue;
+    const rows = operationFields(compiler, operation, index).rows;
+    const decided = new Set(rows
+      .filter((row) => row.because.some((because) => (because.kind === 'read' || because.kind === 'structural') && because.ignoredGuard?.file === entry.guard.file &&
+        because.ignoredGuard.line === entry.guard.line && because.ignoredGuard.column === entry.guard.column))
+      .map((row) => row.path));
+    const fields = entry.fields.filter((field) => decided.has(field.path));
+    if (fields.length) out.push({ ...entry, fields });
+  }
+  return out;
+}
