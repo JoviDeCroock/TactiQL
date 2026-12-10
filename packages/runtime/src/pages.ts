@@ -8,7 +8,7 @@
  * page ahead of it.
  */
 import { createRequest, stringifyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { answerOf, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
+import { answerOf, cachePartial, cachelessFrom, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
@@ -45,6 +45,11 @@ export interface PagesHost {
   awaitResult(client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, parts?: OperationArtifact): OperationResult;
   /** A mounted call site received a result of the request itself: what `awaitResult` holds for it is let go. */
   release(client: Client, key: number): void;
+  /**
+   * Holds what `awaitResult` read for the request, without subscribing to it (a client without a
+   * cache sends a request each time something subscribes): its latest result, and each later one.
+   */
+  held(client: Client, key: number, listener: (result: OperationResult) => void): { latest: OperationResult | undefined; stop(): void };
   /** Every piece of data handed out passes here. */
   handOut(data: unknown, artifact: OperationArtifact, variables: Record<string, unknown>): unknown;
   queryContext(client: Client, artifact: OperationArtifact): Partial<OperationContext>;
@@ -102,6 +107,8 @@ interface Page {
   /** When the subscription was opened: what a page's first result was sent at. */
   opened: number;
   subscription: { unsubscribe(): void } | undefined;
+  /** Page one held on a client without a cache (see `open`): subscribed to once asked again. */
+  held?: boolean;
   /** The page `loadMore()` asked for, until it is in or failed. */
   more: Deferred | undefined;
   /** What the first callback made of `good` (with any optimistic overlays applied: `data`), and with which callback. */
@@ -848,7 +855,22 @@ export function createPages(host: PagesHost) {
     // is asked (`stale`, `parts`), as `startQuery` does (Graphcache's own ask of it is dropped).
     const missing = !page.good && feed.parts && partsMissing(feed.client, page.key, feed.artifact, readCache(feed.client, feed.query, page.variables, feed.context));
     if (missing) why ??= { reason: 'stale', cause: { name: 'parts' } };
-    asking(feed, why, () => subscribe(feed, page, feed.failedKeys.delete(page.key) || missing ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
+    const again = feed.failedKeys.delete(page.key) || missing;
+    // Without a cache urql sends a request each time something subscribes to it: page one, which
+    // the first render received (`awaitResult`), would be asked again once its request ended. It
+    // is held as a query's call site holds its result, and subscribed to once asked again (`request`).
+    // A request of it on its way (a `<Later>` retried before this) is shared by subscribing.
+    if (!again && page === feed.pages[0] && page.good && page.running === undefined && cachelessFrom(feed.client) && requestPolicyOf(feed.client, createRequest(feed.query, page.variables), feed.context.requestPolicy) === 'cache-first') {
+      const heard = (answer: OperationResult) => {
+        if (feed.active && feed.pages.includes(page) && page.held) receive(feed, page, answer);
+      };
+      const held = host.held(feed.client, page.key, heard);
+      page.held = true;
+      page.subscription = { unsubscribe: held.stop };
+      if (held.latest && held.latest !== page.good) heard(held.latest);
+      return;
+    }
+    asking(feed, why, () => subscribe(feed, page, again ? { ...feed.context, requestPolicy: 'network-only' as const } : feed.context));
   };
 
   const subscribe = (feed: Feed, page: Page, context: Partial<OperationContext>) => {
@@ -871,6 +893,13 @@ export function createPages(host: PagesHost) {
   const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy, why?: Why) => {
     page.running ??= clock;
     asking(feed, why, () => {
+      if (page.held) {
+        // Held page one (see `open`): from now on its own subscription gets what it asks.
+        close(page);
+        page.held = false;
+        if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
+        return;
+      }
       if (page.given && !page.subscription) {
         // Page one of a nested feed, asked for through the pages operation (`refetch(feed)`):
         // from now on it shows what that request gets, until the parent hands over a newer one.
@@ -1335,6 +1364,9 @@ export function createPages(host: PagesHost) {
         ...(keptFor(feed)?.shown.sources.flatMap((source) => (source.page.given ? [] : [[source.page.key, source.good.data] as const])) ?? []),
       ],
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
+      // A later page on its way (`loadMore()`): its answer may predate a mutation that settles
+      // meanwhile, whose patch then holds it too (it shows nothing of the feed yet).
+      replacing: () => feed.pages.flatMap((page) => (!page.good && !page.given ? [page.key] : [])),
       // A page's new result waits until the chain is consistent: the list on screen shows the one before.
       holds: (key) => !!feed.shown?.sources.some((source) => source.page.key === key && !source.page.given && source.good !== source.page.good),
       changed: () => {

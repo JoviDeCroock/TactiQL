@@ -1,0 +1,30 @@
+# The schema of the runtime's optimistic scenarios (packages/runtime/test/optimistic.ts):
+# print-scenarios.test.ts runs what this compiles against that server.
+type Query {
+  todos(limit: Int): [Todo!]!
+  todo(id: ID!): Todo
+  todoPages(first: Int!, after: String): TodoConnection!
+  mentions(first: Int): [Related!]!
+  maybeTodos(limit: Int): [Todo]!
+}
+type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
+type User { id: ID! name: String! }
+type Team { id: ID! size: Int! }
+union Related = User | Team
+type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
+type TodoEdge { cursor: String! node: Todo! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+type Mutation {
+  toggleTodo(id: ID!): Todo
+  setDone(id: ID!, done: Boolean!): Todo
+  assign(id: ID!, author: ID): Todo
+  rename(id: ID!, text: String!): Todo
+  saveTodo(id: ID!, done: Boolean!, other: ID): SavePayload
+  archive(id: ID!): Boolean!
+  deleteTodo(id: ID!): Boolean!
+  addTodo(text: String!): Todo!
+  relate(id: ID!, to: ID): Todo
+  setAll(done: Boolean!): [Todo!]!
+}
+type SavePayload { todo: Todo }
+type Subscription { todoChanged: Todo! }

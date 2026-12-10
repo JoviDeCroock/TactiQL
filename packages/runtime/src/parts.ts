@@ -1,5 +1,6 @@
 /**
- * `<Later>`: one response delivered in parts (`@defer`).
+ * `<Later>`: one response delivered in parts (`@defer`). The rules, one per line with the test
+ * that holds each, are in `packages/runtime/later-rules.md`: change them together.
  *
  * An operation with parts (`artifact.parts`, one per deferred fragment spread) is answered
  * by a first payload with `hasNext: true` and the fields outside the parts, then a payload

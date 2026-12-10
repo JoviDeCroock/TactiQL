@@ -823,6 +823,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useLayoutEffect,
     awaitResult: (client, query, variables, key, context, parts) => awaitResult(client, query, variables, key, context, false, parts),
     release,
+    held: (client, key, listener) => {
+      const latest = awaited.get(client)?.get(key)?.result;
+      const stopAnswers = onAnswer(client, key, listener);
+      const stopParts = hearParts(client, key, listener);
+      return { latest, stop: () => { stopParts(); stopAnswers(); } };
+    },
     handOut,
     queryContext: (client, artifact) => queryContext(client, artifact),
     toDocument: (artifact) => toDocument(artifact),
@@ -1317,13 +1323,28 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       throw queryError(artifact, query, own(result) ?? result.error!);
     } else if (!had && renewing(client, key, result as OperationResult, context)) {
       // A first load answered with data from before a mutation that settled meanwhile.
-      const newer = renew(client, query, variables, key, context, result.data);
-      const data = dataOf(newer);
-      if (fails(newer) || !data) {
-        thrown(client, key, newer);
-        throw queryError(artifact, query, own(newer) ?? newer.error!);
+      // With `keepPrevious`, the previous variables' data stays on screen while it is asked
+      // again: the call site renders once the renewed answer is in, and never falls back.
+      const previous = site.good ?? site.shown;
+      const keeping = keep && previous && sameShape(artifact, previous.variables, variables) ? previous : undefined;
+      let newer: OperationResult | undefined;
+      try {
+        newer = renew(client, query, variables, key, context, result.data);
+      } catch (waiting) {
+        if (!keeping || !(waiting instanceof Promise)) throw waiting;
+        void waiting.then(site.update, site.update);
       }
-      good = snapshot(newer, data);
+      if (!newer) {
+        good = keeping!;
+        stale = true;
+      } else {
+        const data = dataOf(newer);
+        if (fails(newer) || !data) {
+          thrown(client, key, newer);
+          throw queryError(artifact, query, own(newer) ?? newer.error!);
+        }
+        good = snapshot(newer, data);
+      }
     } else {
       const data = dataOf(result)!;
       good = had && had.data === data && !!had.open === !!result.hasNext ? had : snapshot(result, data);

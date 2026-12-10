@@ -8,10 +8,10 @@ Next.js wrap `next.config.*` in `withNogql()`. Preact has no server components a
 1. **A definition** is the query both sides run: `defineQuery((query, id: string) => query.todo({ id }))`, a
    module-level `const` with an inline callback and one argument (NOGQL1090 to NOGQL1095). Its document holds
    what every reader reads, on the server and in client components.
-2. **One api per request**: `cache(() => connect({ url, fetchOptions }))` (React's `cache()`). `connect()` at a
-   module's top level serves every request from one cache (NOGQL1186, a warning; `nogql check --fix` wraps it).
-   `fetchOptions`, `fetch` and `exchanges` stay on the server: the browser's client gets `url`,
-   `preferGetMethod` and `requestPolicy` only.
+2. **One api per request**: `cache(() => connect({ url, fetchOptions, session }))`; at a module's top level one cache
+   serves every request (NOGQL1186, `nogql check --fix` wraps it). `fetchOptions`, `fetch`, `exchanges` stay on the server.
+   `session` (signed-in apps): the session's random id, never the token, also in its browser client's `connect({ url,
+   session })`; without it what arrives after a sign-in or sign-out cannot say whose it is, and is asked again.
 3. **A server component awaits the definition**: `await getApi().fetch(definition, arg)`, and passes the data
    on as props. Props are a snapshot: what a client component reads of them is in the server's operation and
    never changes after the page rendered.
