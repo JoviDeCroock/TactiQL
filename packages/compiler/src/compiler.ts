@@ -28,7 +28,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
-import { guardNotes } from './guard-notes.ts';
+import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
@@ -2611,6 +2611,8 @@ export class Compiler implements AnalysisHost {
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
     declarations = analysis.ambientImports() + declarations;
+    // `again` is the view library's (it reads the client of the Provider above): the configured runtime's.
+    declarations = analysis.againDeclarations(this.config.runtime) + declarations;
     if (snapshots.length) declarations = `import { guardSnapshot as ${SNAPSHOT_BINDING} } from ${JSON.stringify(coreRuntimeOf(this.config.runtime) ?? this.config.runtime)};` + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
@@ -2887,7 +2889,7 @@ export class Compiler implements AnalysisHost {
       const ir = this.noted.get(operation);
       if (!ir) continue;
       let notes = this.notesOf.get(operation);
-      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      if (!notes) this.notesOf.set(operation, notes = [...guardNotes(this, ir, operation), ...keyedNotes(this, ir, operation)]);
       out.push(...notes);
     }
     return this.shown(unique(out));

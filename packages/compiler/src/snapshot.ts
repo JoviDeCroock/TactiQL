@@ -48,7 +48,8 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation, patchReaches } from './refetch-rule.ts';
-import { droppedGuard } from './guard-notes.ts';
+import { askedOnce, droppedGuard } from './guard-notes.ts';
+import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 
@@ -101,6 +102,8 @@ export interface SnapshotOperation {
   fields: SnapshotField[];
   /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`), and the queries a call's `patch` makes asked again. */
   after: string[];
+  /** `startQuery(todo)`: how often it is asked, from where its object is handed (`asked once per item of todos that renders Details`). */
+  asked?: string[];
 }
 
 export interface Snapshot {
@@ -248,12 +251,19 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
     }
   }
   const queries = parts.filter((part) => part.operation.kind === 'query').map((part) => part.operation);
+  // How often each `startQuery(todo)` is asked: from where every other query hands it its object. Not kept with
+  // the section: it changes with the modules that render the component, not with its own.
+  const asked = askedLines(compiler, queries);
+  const withAsked = (section: SnapshotOperation): SnapshotOperation => {
+    const lines = asked.get(section.name);
+    return lines?.length ? { ...section, asked: lines } : section;
+  };
 
   return {
     operations: parts.map((part) => {
       const { operation } = part;
       const kept = operation.kind === 'mutation' ? undefined : sections?.get(part);
-      if (kept) return kept;
+      if (kept) return withAsked(kept);
       const byId = new Map(part.rows.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
         spreads: part.spreads,
@@ -276,9 +286,27 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
         after,
       };
       sections?.set(part, section);
-      return section;
+      return withAsked(section);
     }),
   };
+}
+
+/** The `# asked once per ...` lines of each `startQuery(todo)` operation, by name (none: a project without one). */
+function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const files = [...new Set(queries.map((query) => query.file))];
+  if (!files.some((file) => compiler.analyze(file)?.keyedQueries().length)) return out;
+  const sites = new Map<string, KeyedSite[]>();
+  for (const query of queries) {
+    const ir = compiler.analyze(query.file)?.operations.find((each) => each.name === query.name);
+    if (!ir || ir.definition) continue;
+    for (const site of keyedSitesIn(compiler, ir)) {
+      const name = site.query.operation.name;
+      sites.set(name, [...(sites.get(name) ?? []), site]);
+    }
+  }
+  for (const [name, each] of sites) out.set(name, askedOnce(each));
+  return out;
 }
 
 /**
@@ -715,6 +743,7 @@ export function renderSnapshot(snapshot: Snapshot): string {
     while (closing.length) lines.push(`${'  '.repeat(closing.pop()!)}}`);
     lines.push('}');
     for (const after of operation.after) lines.push(`# after this mutation: ${after}`);
+    for (const asked of operation.asked ?? []) lines.push(`# ${asked}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -740,6 +769,11 @@ export function parseSnapshot(text: string): Snapshot {
     const after = /^# after this mutation: (.*)$/.exec(line);
     if (after) {
       current.after.push(after[1]!);
+      continue;
+    }
+    const asked = /^# (asked (?:once|\d+ times \([^)]*\)) per .*)$/.exec(line);
+    if (asked) {
+      (current.asked ??= []).push(asked[1]!);
       continue;
     }
     const provenance = /^\s*#@ (.*)$/.exec(line);
@@ -775,6 +809,7 @@ export function readSnapshot(file: string): string | undefined {
 export const CHANGE_KINDS = [
   'new-operation',
   'list-field',
+  'asked',
   'unconditional',
   'first-part',
   'refetch',
@@ -809,6 +844,8 @@ export interface Change {
   query?: string;
   /** A field that came inside a part of the response (`<Later>`): its label. */
   part?: string;
+  /** `new-operation` and `asked`: how often a `startQuery(todo)` is asked (the snapshot's `# asked once per ...`). */
+  asked?: string[];
 }
 
 export interface OperationDiff {
@@ -882,7 +919,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
   for (const operation of after.operations) {
     const previous = old.get(operation.name);
     if (!previous) {
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(operation.asked?.length ? { asked: operation.asked } : {}) }] });
       continue;
     }
     const changes = diffOperation(previous, operation);
@@ -1013,6 +1050,10 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
     const index = line.indexOf(': ');
     return [line.slice(0, index), line.slice(index + 2)] as const;
   }));
+  // How often a `startQuery(todo)` is asked: where its component is rendered changed.
+  const askedBefore = (before.asked ?? []).join('; ');
+  const askedAfter = (after.asked ?? []).join('; ');
+  if (askedBefore !== askedAfter && askedAfter) changes.push({ kind: 'asked', asked: after.asked!, ...(askedBefore ? { before: askedBefore } : {}) });
   const was = outcome(before.after);
   for (const [query, is] of outcome(after.after)) {
     const previous = was.get(query);
@@ -1042,7 +1083,9 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 function headline(change: Change): string {
   switch (change.kind) {
     case 'new-operation':
-      return `new request: ${change.field}`;
+      return `new request: ${change.field}${change.asked ? `, ${change.asked.join('; ')}` : ''}`;
+    case 'asked':
+      return `~ ${change.asked!.join('; ')} now${change.before ? ` (was ${change.before})` : ''}`;
     case 'removed-operation':
       return `request removed: ${change.field}`;
     case 'list-field':

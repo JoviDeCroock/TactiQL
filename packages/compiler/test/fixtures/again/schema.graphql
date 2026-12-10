@@ -1,0 +1,27 @@
+type Query {
+  node(id: ID!): Node
+  todo(id: ID!): Todo
+  todos: [Todo!]!
+  board(name: String!): Board
+  stats: Stats!
+  todoPages(first: Int!, after: String): TodoConnection!
+}
+interface Node { id: ID! }
+type TodoConnection { edges: [TodoEdge!]!, pageInfo: PageInfo! }
+type TodoEdge { cursor: String!, node: Todo! }
+type PageInfo { endCursor: String, hasNextPage: Boolean! }
+type Todo implements Node {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User!
+  board: Board!
+  stats: Stats!
+  comments(first: Int!): [Comment!]!
+  parent: Todo!
+}
+type Comment implements Node { id: ID!, body: String! }
+type User implements Node { id: ID!, name: String!, todoPages(first: Int!, after: String): TodoConnection! }
+type Board { name: String!, title: String! }
+type Stats { count: Int! }
+type Mutation { toggleTodo(id: ID!): Todo! }
