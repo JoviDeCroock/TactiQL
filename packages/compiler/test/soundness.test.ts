@@ -257,6 +257,55 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
     return runCode(linked, fn, ...args);
   };
+  /**
+   * Runs a program of several modules as a bundler would: each module compiled (with no errors), run once, in the
+   * order its imports load it, starting from `entry`; `fn` is taken from `module`. Named, namespace and side-effect
+   * imports and re-exports are linked to the one instance of each module. What the code reads that the query does
+   * not fetch throws at the read (`guardData`): a read compiled and not fetched cannot pass.
+   */
+  const runProgram = async (entry: string, module: string, fn: string, ...args: unknown[]): Promise<Run> => {
+    const factories: string[] = [];
+    const seen = new Set<string>();
+    const link = (name: string) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      const { code, diagnostics } = compile(`${name}.ts`, true);
+      expect([name, failures(diagnostics).map((d) => `${d.line}:${d.column} ${d.code}`)]).toEqual([name, []]);
+      const exported: string[] = [];
+      // (A module the compiler leaves as it is has no code of its own: its source runs.)
+      const body = stripTypeScriptTypes(code ?? readFileSync(file(`${name}.ts`), 'utf8'))
+        .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/g, (_, local: string) => `const ${local} = $verifyAll;`)
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        .replace(/import\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)';?/g, (_, names: string, from: string) => {
+          link(from);
+          return `const { ${names.replace(/\bas\b/g, ':')} } = $require('${from}');`;
+        })
+        .replace(/import\s*\*\s*as\s+([\w$]+)\s+from\s*'\.\/(\w+)';?/g, (_, local: string, from: string) => (link(from), `const ${local} = $require('${from}');`))
+        .replace(/import\s*'\.\/(\w+)';?/g, (_, from: string) => (link(from), `$require('${from}');`))
+        .replace(/export\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)';?/g, (_, names: string, from: string) => {
+          link(from);
+          return names.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+            const [inner, outer = inner] = part.split(/\s+as\s+/);
+            return `Object.defineProperty($exports, '${outer}', { get: () => $require('${from}').${inner}, enumerable: true });`;
+          }).join('\n');
+        })
+        .replace(/\bexport\s+((?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/g, (_, kind: string, local: string) => (exported.push(local), `${kind} ${local}`));
+      const getters = exported.map((local) => `Object.defineProperty($exports, '${local}', { get: () => ${local}, enumerable: true });`).join('\n');
+      factories.push(`'${name}': ($exports) => {\n${getters}\n${body}\n}`);
+    };
+    link(entry.replace(/\.ts$/, ''));
+    link(module.replace(/\.ts$/, ''));
+    const program = `import { verifyArguments as $verifyAll } from "verify";
+const $factories = { ${factories.join(',\n')} };
+const $modules = {};
+const $require = (name) => {
+  if (!$modules[name]) { $modules[name] = {}; $factories[name]($modules[name]); }
+  return $modules[name];
+};
+$require('${entry.replace(/\.ts$/, '')}');
+const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
+    return runCode(program, fn, ...args);
+  };
   /** `run` for a module already compiled. */
   const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
@@ -555,6 +604,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const alone = compiler.check([file('chosenActionHook.ts')]).diagnostics;
     expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 NOGQL1001']);
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
+  });
+
+  it('follows a prototype another module sets on a value, or a method it writes there, as a bundle runs it', async () => {
+    // Was (main at e329c37): SetProto, ReflectProto, Dunder, Reexported, Namespaced and Unimported compiled with no
+    // diagnostic and a query without done; each threw at the read of done (silent at build time).
+    expect(compile('xprotoReaders.ts').diagnostics).toEqual([]);
+    const done = { SetProto: false, ReflectProto: false, Dunder: false, Reexported: false, Namespaced: false, Unimported: false };
+    const author = Object.fromEntries(['Define', 'Defines', 'Assign', 'Upgraded', 'Prepared', 'UpgradedElsewhere', 'ProtoDefine', 'ProtoDefines', 'ProtoAssign']
+      .map((fn) => [fn, 'user 1']));
+    for (const [fn, value] of Object.entries({ ...done, ...author })) {
+      // The oracle: the program runs with what the document fetched; a read it does not fetch throws.
+      expect([fn, (await runProgram('xprotoEntry.ts', 'xprotoReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+    // A prototype the compiler cannot tell, set in another module: NOGQL1055 naming that write.
+    expect(compile('xprotoUnknownReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '6:10 NOGQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
+        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:7:3) sets the prototype ' +
+        'of a value it may be called on to one the compiler does not follow. Declare the method in a class and make an instance of it ' +
+        '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).',
+    ]);
+    expect((await run('xprotoUnknownAdvice.ts', 'Unknown')).value).toBe(false);
   });
 
   it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {

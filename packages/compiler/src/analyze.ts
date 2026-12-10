@@ -255,6 +255,8 @@ export interface AnalysisHost {
   returnedUse(fn: FnNode): Ast.Node | undefined;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
+  /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
+  heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType: Map<string, Passed | undefined>;
   readonly writesByType: Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>;
@@ -17704,22 +17706,19 @@ export class ModuleAnalysis {
     }
     const param = this.paramPathOf(node);
     if (param) return { ...none, params: [{ ...param, path: [...param.path, name] }] };
+    // `instances.shared` of `import * as instances`: the `const` of that module it names.
+    if (node.kind === k.PropertyAccessExpression && this.isNamespaceImport(this.skipOuter((node as Ast.PropertyAccessExpression).expression))) {
+      const foreign = this.foreignHeld(this.declarationOf((node as Ast.PropertyAccessExpression).name), node, name, depth);
+      if (foreign) return foreign;
+    }
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
-        const variable = declaration as Ast.VariableDeclaration;
-        if (variable.initializer && this.isConstName(variable.name)) {
-          // `ref.current` of `const ref = useRef(renderDone)`: what it is made with, and what is assigned to it.
-          const held = name === 'current' ? this.refValues(variable) : undefined;
-          if (held) return held;
-          // An object this module writes into (`cells.done = ...`), or another module may (`registry.cell = ...` there):
-          // see `importedRegistry`. What it holds is not all written in its literal.
-          // (Not a write onto an instance made here that `writtenMembers` follows: `const r = new Base(); r.render = f`.)
-          if (this.assignedWrite(variable, this.skipOuter(variable.initializer).kind === this.kind.NewExpression) ||
-            (variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable))) return { ...none, unknown: node };
-          return this.propertyValues(variable.initializer, name, depth + 1, variable);
-        }
+        const held = this.heldValues(declaration as Ast.VariableDeclaration, name, depth);
+        if (held) return held.unknown && same(held.unknown, (declaration as Ast.VariableDeclaration).name) ? { ...held, unknown: node } : held;
       }
+      const foreign = this.foreignHeld(declaration, node, name, depth);
+      if (foreign) return foreign;
       const registry = declaration && this.importedRegistry(declaration);
       if (registry) return this.propertyValues(registry, name, depth + 1);
       // The state of `useState`, a computed key in a pattern: what it may hold.
@@ -17749,6 +17748,52 @@ export class ModuleAnalysis {
     const type = this.withoutNullish(this.typeAt(node));
     const loose = !!(type.flags & (this.host.backend.sync.TypeFlags.Any | this.host.backend.sync.TypeFlags.Unknown));
     return loose || this.checker.getPropertyOfType(type, name) ? { ...none, unknown: node } : none;
+  }
+
+  /**
+   * What a `const` another module declares holds at a name (`export const shared = new Base()`, imported, re-exported
+   * or read through a namespace), asked of that module (`heldValues`), for `propertyValues`. Writes onto it may be in any
+   * module, also one this module does not reach through imports (`Object.setPrototypeOf(shared, Done.prototype)` there):
+   * the result depends on all of them. Undefined for any other declaration.
+   */
+  private foreignHeld(declaration: Ast.Node | undefined, node: Ast.Node, name: string, depth: number): PropertyValues | undefined {
+    if (declaration?.kind !== this.kind.VariableDeclaration) return undefined;
+    const file = declaration.getSourceFile().fileName;
+    if (file === this.file || isExternalPath(file)) return undefined;
+    const held = this.host.heldValues(declaration as Ast.VariableDeclaration, name, depth);
+    if (!held) return undefined;
+    this.typeDispatched = true;
+    return held.unknown && same(held.unknown, (declaration as Ast.VariableDeclaration).name) ? { ...held, unknown: node } : held;
+  }
+
+  /** Whether an expression is the name of a namespace import (`import * as instances from './instances'`). */
+  private isNamespaceImport(node: Ast.Node): boolean {
+    if (node.kind !== this.kind.Identifier) return false;
+    const symbol = this.symbolAt(node);
+    return !!symbol?.declarations.some((handle) => handle.resolve()?.kind === this.kind.NamespaceImport);
+  }
+
+  /**
+   * What a `const` of this module holds at a name, for `propertyValues` here and in modules that import it: what
+   * its initializer holds (a ref's: what it is made with and what is assigned to it). Unknown (its name) where this
+   * module writes into it, or another module may (an exported registry another module fills). Undefined for any
+   * other declaration.
+   */
+  heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
+    if (!variable.initializer || !this.isConstName(variable.name)) return undefined;
+    // `ref.current` of `const ref = useRef(renderDone)`: what it is made with, and what is assigned to it.
+    const ref = name === 'current' ? this.refValues(variable) : undefined;
+    if (ref) return ref;
+    // An object this module writes into (`cells.done = ...`), or another module may (`registry.cell = ...` there):
+    // see `importedRegistry`. What it holds is not all written in its literal.
+    // (Not a write onto an instance made here that `writtenMembers` follows: `const r = new Base(); r.render = f`, in any
+    // module and through any name of its type, also a function it is handed to that sets its prototype.)
+    const made = this.skipOuter(variable.initializer).kind === this.kind.NewExpression;
+    if (this.assignedWrite(variable, made) ||
+      (!made && variable.name.kind === this.kind.Identifier && this.exportedAs(variable) !== undefined && this.host.listWriter(variable))) {
+      return { values: [], params: [], unknown: variable.name, definite: false };
+    }
+    return this.propertyValues(variable.initializer, name, depth + 1, variable);
   }
 
   /**
@@ -20134,6 +20179,27 @@ export class ModuleAnalysis {
       out.params.push(...found.params);
       out.unknown ??= found.unknown;
     }
+    // A prototype set on a value of the receiver's type, in any module (`Object.setPrototypeOf(shared, Done.prototype)` of an
+    // instance another module exports, `r.__proto__ = proto` in a function given one): what it holds under the name runs too.
+    // (A value whose type says nothing, `any`, is any value: not taken for one of this type.)
+    const prototypes = this.host.membersNamed(PROTOTYPE).filter((candidate) =>
+      (candidate.member.kind !== k.CallExpression || candidate.builtin?.() !== false) &&
+      (inTest || !this.host.testOnly(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
+    if (prototypes.length) {
+      const set = prototypes.map((candidate) => this.withoutNullish(this.typeAt(this.skipOuter(candidate.holder))));
+      const onType = this.host.batch(set.map((holder) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
+      for (const [index, candidate] of prototypes.entries()) {
+        if (!onType[index] || this.isLoose(set[index]!)) continue;
+        const held = this.prototypeHolds(candidate, member.name, 0);
+        for (const value of held.values) {
+          const found = this.callbacksIn(value);
+          for (const fn of found.fns) add(fn);
+          out.params.push(...found.params);
+          out.unknown ??= found.unknown;
+        }
+        out.unknown ??= held.unknown;
+      }
+    }
     // Nothing of the project implements it: what runs is out of sight. (An interface of props
     // nothing implements in an object or class is followed where elements pass them.)
     if (!out.fns.length && !out.params.length) {
@@ -20443,20 +20509,28 @@ export class ModuleAnalysis {
         else out.unknown ??= entry.member;
         continue;
       }
-      // `Derived.prototype`: what an instance of Derived holds there; an object written out: what it holds; anything else: unknown.
-      const proto = entry.value && this.skipOuter(entry.value);
-      if (!proto || proto.kind === k.NullKeyword) continue;
-      const access = this.calleeMember(proto);
-      const held = access?.name === 'prototype' ? this.classMember(this.classesOf(this.skipOuter(access.receiver)), name) : undefined;
-      if (held === 'unknown') out.unknown ??= entry.member;
-      else if (held) out.values.push(...(Array.isArray(held) ? held : [held as Ast.Node]));
-      else {
-        const found = this.propertyValues(proto, name, depth + 1);
-        out.values.push(...found.values);
-        if (found.unknown || found.params.length || !found.values.length) out.unknown ??= entry.member;
-      }
+      const held = this.prototypeHolds(entry, name, depth);
+      out.values.push(...held.values);
+      if (held.unknown) out.unknown ??= held.unknown;
     }
     return out;
+  }
+
+  /**
+   * What a prototype set on a value (`Object.setPrototypeOf(r, P)`, `Reflect.setPrototypeOf`, `r.__proto__ = P`)
+   * holds under a member name: of `Derived.prototype`, what an instance of Derived holds there; of an object written
+   * out, what it holds; of `null`, nothing. `unknown` (the write) for anything else.
+   */
+  private prototypeHolds(entry: Member, name: string, depth: number): { values: Ast.Node[]; unknown?: Ast.Node } {
+    const k = this.kind;
+    const proto = entry.value && this.skipOuter(entry.value);
+    if (!proto || proto.kind === k.NullKeyword) return { values: [] };
+    const access = this.calleeMember(proto);
+    const held = access?.name === 'prototype' ? this.classMember(this.classesOf(this.skipOuter(access.receiver)), name) : undefined;
+    if (held === 'unknown') return { values: [], unknown: entry.member };
+    if (held) return { values: Array.isArray(held) ? [...held] : [held as Ast.Node] };
+    const found = this.propertyValues(proto, name, depth + 1);
+    return { values: [...found.values], unknown: found.unknown || found.params.length || !found.values.length ? entry.member : undefined };
   }
 
   /** The functions a member of the index holds: a method; what a field, property or assignment holds (`callbacksIn`); an accessor or parameter property is something unknown. */

@@ -1777,6 +1777,10 @@ export class Compiler implements AnalysisHost {
     return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
   }
 
+  heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
+    return this.analysisOf(variable.getSourceFile().fileName)?.heldValues(variable, name, depth);
+  }
+
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
     const cached = this.binders.get(key);
