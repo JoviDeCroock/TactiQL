@@ -100,7 +100,7 @@ export const errorsOf: typeof bindings.errorsOf = (target) => bindings.errorsOf(
 export const isStale: typeof bindings.isStale = (target) => bindings.isStale(againTarget(target));
 
 /** `startQuery(todo)` as compiled: the object again by its key, waiting on this client's overlays while its key is temporary (see again.ts). */
-export const again = createAgain(useClient);
+export const again = createAgain(useClient, { useState, useLayoutEffect });
 
 export interface QueryBoundaryProps {
   children?: ComponentChildren;

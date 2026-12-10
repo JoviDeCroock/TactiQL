@@ -1755,8 +1755,9 @@ $ nogql print DoneButton_done_toggleTodoMutation
 - With `refetch: false` nothing is asked: the patch is what the server holds, as far as the
   screen knows, until a request sent after the mutation answers for that query (a
   `refetch(query)`, a poll, new variables, the next mutation's refetch). Graphcache (9.0.3)
-  asks one kind of query itself all the same: one with a list of the result's type, when the
-  result is an object it has not seen (an added comment asks the comments again). Use it when the
+  asks one kind of query itself all the same, without an updater for the mutation: every query
+  that reads an object of the result's type, a list or not, when the result is an object it has
+  not seen (an added comment asks the comments again, and each comment shown). Use it when the
   value written is the server's for sure; otherwise the refetch is one request per query.
 - Mutations that overlap stack as optimistic values do: a later patch of the same field wins
   while both run, and each is taken back or kept on its own.
@@ -1953,7 +1954,10 @@ updates them.
   `Query.openCount` every query that reads `openCount`. `nogql print <mutation>` says which. Data is as new as the moment its request went
   to the network: a preload sent before the patch, Graphcache's answers and data server
   rendering restored count as older. When that request fails, the next mount asks again.
-  A query that is on screen while the patch happens shows the patch instead.
+  A query that is on screen while the patch happens shows the patch instead. A mutation's
+  result (with the default `refetch`) makes older only what the refetch rule would ask again
+  on screen: a query that holds none of its objects, or whose data shows the values it
+  returns, mounts without a request, as it stays when it is on screen.
 - **A failure.** A mutation that fails, with no data, refetches nothing (urql would
   otherwise refetch every query of its types, every loaded page of a feed included). One
   that rejects with partial data (a field's resolver threw) still refetches the queries
@@ -3061,9 +3065,9 @@ fragment Details_todo on Todo { id text }
   type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
   Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
   fits; a type with no key at all is NOGQL1348 too: read it from the object itself.
-- One request per mounted component. Behind a guard (`{todo.done && <Details todo={todo} />}`,
-  even on query data) a row asks only when it shows the part: this is the way to fetch a part only
-  where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
+- One request per object shown: two components mounted with the same object share it. Behind a
+  guard (`{todo.done && <Details todo={todo} />}`, even on query data) a row asks only when it
+  shows the part: this is the way to fetch a part only where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
   notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
   read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
@@ -3074,11 +3078,20 @@ fragment Details_todo on Todo { id text }
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
   those of the component's own query. The object may come from either side of `??` or `?:`,
   in parentheses or with `!` (`startQuery(primary ?? secondary)`).
+- `startQuery(todo, { keepPrevious: true })` keeps the previous data of the same object only.
+  Handed another object, the component suspends until that one is in (or shows what the cache
+  has of it), as without the option: one object's data never shows under another.
 - While `todo` is an optimistic object not yet on the server (its key from `temporaryId()`),
   nothing is sent and the component suspends until the mutation's answer gives it its key; it
   waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away
   and the component with it; a component unmounted before then asks nothing. A mutation whose
-  result is this todo updates both queries, as it does any query holding it.
+  result is this todo updates both queries, as it does any query holding it. Once the insert
+  settles, Graphcache (9.0.3) asks every row's query again, one request per row shown: the
+  result is a todo it has not seen, and it drops every other todo it holds. A todo the list
+  showed only while the insert was on its way counts as not seen too (an upstream hole), so the
+  new row asks once more as well. An updater for the mutation, even an empty one
+  (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; nogql's own refetch rule still
+  asks the list. urql's document cache asks nothing more.
 - More, for coding agents: `nogql agents again`.
 
 ## A part that may come later
