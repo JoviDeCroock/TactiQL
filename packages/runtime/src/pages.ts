@@ -1036,21 +1036,28 @@ export function createPages(host: PagesHost) {
   const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy, why?: Why) => {
     page.running ??= clock;
     asking(feed, why, () => {
-      if (page.held) {
-        // Held page one (see `open`): from now on its own subscription gets what it asks.
+      if (page.held && feed.parts) {
+        // Held page one (see `open`) of a feed with parts: from now on its own subscription gets
+        // what it asks, parts and all (a held page hears only of the parts `awaitResult` read).
         close(page);
         page.held = false;
         if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
         return;
       }
+      // Held page one without parts stays held: the answer reaches it as every answer to its request
+      // does (`onAnswer`), and no subscription of it outlives the feed. A subscription would: a call
+      // site rendered before the feed's cleanup ran (Preact, after an unmount) would read its last
+      // answer as if a cache had it, and ask nothing.
       if (page.given && !page.subscription) {
         // Page one of a nested feed, asked for through the pages operation (`refetch(feed)`):
         // from now on it shows what that request gets, until the parent hands over a newer one.
         if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
         return;
       }
-      // The subscription gets the result too; urql shares a request that is in flight.
-      void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      // The subscription gets the result too; urql shares a request that is in flight. A held page
+      // hears of it as it reaches the runtime (`carried` tells `onAnswer`'s listeners).
+      const sent = feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      if (page.held) void sent.then((result) => void carried(feed.client, result), () => {});
     });
   };
 
