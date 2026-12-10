@@ -129,8 +129,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     }
     expect(result.code).toContain('<Later pending="…" $parts={[{ label: "tagParam_EitherTag_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }, { label: "tagParam_EitherTag_Done", of: todo, has: [["done"]] }]}><Read todo={todo} /></Later>');
     // A parameter (`readers.map((Read) => ...)`): each component it is followed to, by its name, not the parameter's.
-    expect(parts('EachReader')).toContainEqual({ label: 'tagParam_EachReader_Comments', fragment: 'tagParam_Comments_todo', path: ['todo_ddac779b'] });
-    expect(parts('EachReader')!.every((part) => !part.label.endsWith('_Read'))).toBe(true);
+    expect(parts('EachReader')).toEqual([
+      { label: 'tagParam_EachReader_Comments', fragment: 'tagParam_Comments_todo', path: ['todo_ddac779b'] },
+      { label: 'tagParam_EachReader_Done', fragment: 'tagParam_Done_todo', path: ['todo_ddac779b'] },
+    ]);
   });
 
   it('<Later> around a tag the compiler cannot tell the component of says so in NOGQL1345', () => {

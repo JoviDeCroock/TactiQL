@@ -951,13 +951,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(text.operations.map((inclusion) => inclusion.dropped?.length ?? 0)).toEqual(text.operations.map(() => 0));
   });
 
-  // For AP-b (failing, so skipped): a component a parameter names inside <Later> is followed (both reads fetched) but its
-  // <Later> is said to defer nothing (NOGQL1345) and nothing is deferred; by name, both are deferred.
-  it.skip('defers a component a parameter names inside <Later> as one rendered by name', () => {
+  // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name
+  // (was, on AN's tree alone: both reads fetched with the first part and NOGQL1345).
+  it('defers a component a parameter names inside <Later> as one rendered by name', () => {
     const result = compile('laterParameterTag.tsx');
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
     const each = result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.document ?? '';
     expect((each.match(/@defer/g) ?? []).length).toBe(2);
+    // A part per component the parameter may be, labelled after it (AP-b afbd0d4f with AN's following).
+    expect(result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.parts?.map((part) => part.label)).toEqual([
+      'laterParameterTag_EachLater_ReadDone', 'laterParameterTag_EachLater_ReadText',
+    ]);
   });
 
   it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
