@@ -398,4 +398,40 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       expect(asked(log)).toEqual(['CommentCountQuery: patch writes Ticket.commentCount']);
     });
   }
+
+  it('[Graphcache] its own updates config keeps working beside a patch: the updater adds the comment to the list, the patch writes the count', async () => {
+    const server = helpdeskServer();
+    const updated: string[] = [];
+    const cache = graphcache({
+      updates: {
+        Mutation: {
+          addComment(result, args, store) {
+            const ticket = { __typename: 'Ticket', id: (args as { ticket: string }).ticket };
+            const comments = (store.resolve(ticket, 'comments') as string[] | null) ?? [];
+            const comment = store.keyOfEntity((result as { addComment: { __typename: string; id: string } }).addComment)!;
+            updated.push(comment);
+            store.link(ticket, 'comments', [...comments, comment]);
+          },
+        },
+      },
+    });
+    const log = start(server.client(cache), h(Comments, { key: 'l', id: 't1' }), h(CommentCount, { key: 'c', id: 't1' }));
+    await shown('comments: first;count: t1 1;');
+    log.clear();
+    const held = holding(server, 'AddComment');
+    const done = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
+    // 1. The patch shows; the list waits for the result (Graphcache's updater runs on it).
+    await until(() => expect(text()).toBe('comments: first;count: t1 2;'));
+    expect(updated).toEqual([]);
+    // 2. The result arrives: the updater links the comment into the list, from Graphcache's own data.
+    held.release();
+    await done;
+    await until(() => expect(text()).toBe('comments: first/second;count: t1 2;'));
+    expect(updated).toEqual(['Comment:c2']);
+    // 3. The count's query is asked for the patch; the list is not: the updater wrote it.
+    await until(() => expect(server.after('CommentCountQuery')).toHaveLength(1));
+    await settle();
+    expect(asked(log)).toEqual(['CommentCountQuery: patch writes Ticket.commentCount']);
+    expect(text()).toBe('comments: first/second;count: t1 2;');
+  });
 }
