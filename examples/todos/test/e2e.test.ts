@@ -144,8 +144,8 @@ describe('example app, compiled by the vite plugin', () => {
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
-    // Every operation of the project, as nogql persist writes it: TodoPage's two queries
-    // too, though no entry of this build renders it.
+    // Every operation of the project, as nogql persist writes it: TodoPage's comments query
+    // too, though no entry of this build renders it (its header runs details' todoDetails).
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
       'mutation AllTodos_deleteTodoMutation',
       'mutation AllTodos_onSubmit_addTodoMutation',
@@ -161,7 +161,6 @@ describe('example app, compiled by the vite plugin', () => {
       'query TodoListQuery',
       'query details_todoDetailsQuery',
       'query pageQueries_todoCommentsQuery',
-      'query pageQueries_todoHeaderQuery',
       'query report_allTexts_pageQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
