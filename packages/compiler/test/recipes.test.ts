@@ -31,6 +31,7 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
+  'NOGQL1271/stale-30': "a dev server's note on a 'use cache: private' of a Next.js project (next/cache, next.config's profiles): test/private-cache.test.ts reports it and not the after",
   'NOGQL1276/provide': 'a feed read from a context nothing provides, across modules: test/feeds.test.ts (AddUnprovided) reports it, and a provided one (AddContext) is checked',
   'NOGQL1276/hand-down': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one handed down (AddProp) is checked',
   'NOGQL1276/start-in-hook': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one started in a hook (AddHook) is checked',

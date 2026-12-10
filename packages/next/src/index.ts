@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
+import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
@@ -68,6 +68,7 @@ function watchProject(session: () => BuildSession) {
 
 interface WebpackConfigLike {
   plugins?: unknown[];
+  cache?: boolean | { version?: string; [key: string]: unknown };
   resolve?: { alias?: Record<string, unknown> | unknown[]; [key: string]: unknown };
   [key: string]: unknown;
 }
@@ -91,12 +92,18 @@ const INSERT_HTML = '@nogql/runtime/insert-html';
  */
 const REQUEST = '@nogql/runtime/request';
 
-/** `@nogql/next` as it is installed: its version and its loader's code, for the loader's `stamp`. */
-function installed(): string {
+/**
+ * What a module's output depends on beside its own files and withNogql's options, for the
+ * loader's `stamp`: `@nogql/next` as it is installed (its version, its loader's code) and the
+ * project's config file, which no module's output names as a dependency.
+ */
+function inputs(root: string, config: NogqlNextOptions['config']): string {
   const parts: string[] = [];
-  for (const path of ['../package.json', './loader.js']) {
+  const configFile = typeof config === 'object' ? undefined : findConfigFile(root, config);
+  for (const path of [fileURLToPath(new URL('../package.json', import.meta.url)), fileURLToPath(new URL('./loader.js', import.meta.url)), configFile]) {
+    if (!path) continue;
     try {
-      parts.push(readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8'));
+      parts.push(readFileSync(path, 'utf8'));
     } catch {}
   }
   return parts.join('\0');
@@ -126,7 +133,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   if (options.snapshot !== undefined) loader.snapshot = options.snapshot;
-  loader.stamp = createHash('sha256').update(JSON.stringify(loader)).update('\0').update(installed()).digest('hex').slice(0, 16);
+  loader.stamp = createHash('sha256').update(JSON.stringify(loader)).update('\0').update(inputs(root, options.config)).digest('hex').slice(0, 16);
   // The loader runs with these whatever options a task of Turbopack's persistent cache carries
   // (see `optionsVariable`): Turbopack's workers start from this process's environment.
   process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
@@ -144,6 +151,10 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
       },
     },
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
+      // Webpack's persistent cache keeps a module's output until its files change or Next.js's
+      // own keys of the config do: withNogql's options (an environment variable of next.config)
+      // and the project's config file are neither.
+      if (config.cache && typeof config.cache === 'object') config.cache.version = `${config.cache.version ?? ''}|nogql:${loader.stamp}`;
       config.plugins ??= [];
       config.resolve ??= {};
       const aliases: [string, string][] = [

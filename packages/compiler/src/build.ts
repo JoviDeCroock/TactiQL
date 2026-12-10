@@ -457,8 +457,12 @@ export class BuildSession {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
-      // Made for a dev server or a watched build only: a one-off build prints no notes.
-      notes: this.mode.serve || this.watchBuild ? this.compiler!.notes(result.operations) : [],
+      // Made for a dev server or a watched build only: a one-off build prints no notes. A cache
+      // life's note is a dev server's alone.
+      notes:
+        this.mode.serve || this.watchBuild
+          ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])]
+          : [],
     };
   }
 

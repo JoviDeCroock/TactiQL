@@ -729,6 +729,70 @@ export default function MemberPrefetched() {
   return <main><Suspense fallback={<p id="hole">Loading</p>}><Kind /><Private /></Suspense></main>;
 }
 `,
+  // A client component's query in a runtime prefetch (Cache Components builds): the server only
+  // preloads it, in 'use cache: private', and <Hydrate> sends its result with the payload.
+  'member-client-prefetched/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { me } from '../private/viewer';
+
+export const prefetch = 'partial';
+
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const api = await getMemberApi(true);
+  void api.preload(me);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberClientPrefetched() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Private /></Suspense></main>;
+}
+`,
+  // The same without the preload: the client component asks in the browser.
+  'member-client-unloaded/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+
+export const prefetch = 'partial';
+
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const api = await getMemberApi(true);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberClientUnloaded() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Private /></Suspense></main>;
+}
+`,
+  'member-client-start/page.cc.tsx': `import Link from 'next/link';
+
+export default function MemberClientStart() {
+  return (
+    <main>
+      <Link id="to-prefetched" href="/e2e/member-client-prefetched">prefetched</Link>
+      <Link id="to-unloaded" href="/e2e/member-client-unloaded">unloaded</Link>
+    </main>
+  );
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -1649,13 +1713,15 @@ describe('the operations snapshot the example commits', () => {
     }
   });
 
-  it("next dev after withNogql's options changed, over the same persistent cache (Turbopack): the loader runs with the new ones", async () => {
+  it.each(['turbopack', 'webpack'] as const)("next dev after withNogql's options changed, over the same persistent cache (%s): the build runs with the new ones", async (bundler) => {
     // Turbopack runs cached loader tasks again with the options of the config they were cached
     // under (e2e/upstream/turbopack-stale-loader-options): without the loader's own way to the
     // current options, the second run below kept the snapshot current as the first one did.
+    // Webpack runs its loader in the process, with the plugin of the current config, and keeps
+    // only outputs in its cache (keyed by withNogql's stamp too).
     const file = 'nogql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
-    const distDir = '.next-e2e-options-turbopack';
+    const distDir = `.next-e2e-options-${bundler}`;
     rmSync(join(root, distDir), { recursive: true, force: true });
     const paths = ['/', '/todos/t1', '/search?q=a', '/e2e/faces', '/e2e/policy?policy=network-only', '/e2e/member-meta'];
     const visit = async (server: Server) => {
@@ -1665,7 +1731,7 @@ describe('the operations snapshot the example commits', () => {
     journal(file);
     try {
       // The example's config as a developer has it: next dev keeps the snapshot current.
-      const first = await serve('dev', 'turbopack', distDir, { plain: true, keepCache: true });
+      const first = await serve('dev', bundler, distDir, { plain: true, keepCache: true });
       try {
         await visit(first);
       } finally {
@@ -1676,7 +1742,7 @@ describe('the operations snapshot the example commits', () => {
       const queries = readFileSync(join(root, QUERIES), 'utf8');
       const change = edit(QUERIES, queries, `${queries}\n// Changed between two runs of next dev.\n`);
       try {
-        const second = await serve('dev', 'turbopack', distDir, { keepCache: true });
+        const second = await serve('dev', bundler, distDir, { keepCache: true });
         try {
           await visit(second);
         } finally {
@@ -2146,6 +2212,55 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
       for (const file of kept(join(root, distDir, 'cache'))) expect(readFileSync(file, 'latin1'), file).not.toMatch(/"name":"(alice|bob)"/);
       expect(server.output()).not.toMatch(/nogql:/);
     } finally {
+      await server.stop();
+    }
+  });
+
+  it("a client component's query in a runtime prefetch: preloaded in 'use cache: private', <Hydrate> sends each visitor's result with the payload, and the navigation asks nothing in the browser; without the preload, the browser asks", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    const browser = newBrowser();
+    const prefetch = async (route: string, member: string) => {
+      const tree = ['', { children: ['e2e', { children: [route, { children: ['__PAGE__', {}] }] }] }, null, 'refetch'];
+      const response = await fetch(`${server.url}/e2e/${route}`, {
+        headers: { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': encodeURIComponent(JSON.stringify(tree)), 'next-router-prefetch': '2' },
+      });
+      return { status: response.status, body: await response.text() };
+    };
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        const other = member === 'alice' ? 'bob' : 'alice';
+        // The prefetch holds the result <Hydrate> sends: the member's, asked as them, once.
+        await clear(server);
+        const prefetched = await prefetch('member-client-prefetched', member);
+        expect(prefetched.status, member).toBe(200);
+        expect(prefetched.body, member).toMatch(new RegExp(`name\\\\?":\\\\?"${member}`));
+        expect(prefetched.body, member).not.toContain(other);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+        // Without the preload, nothing of it: the server asked nothing.
+        await clear(server);
+        const unloaded = await prefetch('member-client-unloaded', member);
+        expect(unloaded.status, member).toBe(200);
+        expect(unloaded.body, member).not.toMatch(/alice|bob/);
+        expect(await log(server), member).toEqual([]);
+      }
+      for (const member of ['alice', 'bob']) {
+        browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: member, originURL: new URL(server.url), path: '/' }]);
+        for (const [link, asked] of [['#to-prefetched', []], ['#to-unloaded', ['viewer_meQuery']]] as const) {
+          const { page } = await load(server, browser, '/e2e/member-client-start', (page) => isHydrated($(page, link)));
+          browserRequests.length = 0;
+          click(page, link);
+          await until(() => text(page, '#member') === member, 15_000, () => `${member} ${link}: ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          expect(browserRequests, `${member} ${link}`).toEqual(asked);
+          expect(visibleText(page), `${member} ${link}`).not.toContain(member === 'alice' ? 'bob' : 'alice');
+          await page.close();
+        }
+      }
+      expect(server.output()).not.toMatch(/nogql:/);
+    } finally {
+      await browser.close();
       await server.stop();
     }
   });
