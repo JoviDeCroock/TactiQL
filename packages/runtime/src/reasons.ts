@@ -427,7 +427,10 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   if (matching.length !== 1) return;
   const mutation = matching[0]!;
   own.reason = 'mutation';
-  own.cause = { name: mutation.name, types: types.filter((type) => mutation.types.has(type)) };
+  const held = types.filter((type) => mutation.types.has(type));
+  // The cache asked by the types of the result, with no rule of nogql's deciding (Graphcache's
+  // own lists, a query without the rule's lists): `nogql print`'s words for it.
+  own.cause = { name: mutation.name, types: held, rule: `it can hold ${held.join(', ')}` };
   own.after = mutation.id;
   // urql may have dispatched it already (Graphcache asks again while it writes a mutation's
   // result, and the client dispatches at once when it is not dispatching): a log that saw it says so too.
