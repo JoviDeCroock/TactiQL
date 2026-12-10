@@ -123,7 +123,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('on %s', (backend) => {
     for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', 'app', 'qa', name), text);
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }));
     diagnostics = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/qa/'));
-  }, 240_000);
+  });
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
