@@ -5460,6 +5460,25 @@ export class ModuleAnalysis {
     return throws;
   }
 
+  /**
+   * For `callMayThrow`: the functions, with their code, a call whose callee is a value may run (see `valueCallees`; a
+   * name bound to a value: a parameter, a `let`, a binding of a pattern, a `const` of an expression), `unknown` where
+   * the compiler cannot follow the value to each. Undefined where the callee names its function.
+   */
+  private valueCandidates(call: Ast.CallExpression): readonly FnNode[] | 'unknown' | undefined {
+    const k = this.kind;
+    const bodies = (fns: readonly FnNode[]) => fns.map((fn) => this.implementationOf(fn) ?? fn);
+    const valued = this.valueCallees(call);
+    if (valued) return valued.unknown ? 'unknown' : bodies(valued.fns);
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(callee);
+    if (!declaration || this.isFnNode(declaration) || declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause) return undefined;
+    if (!this.mayBeProjectFunction(callee)) return undefined;
+    const found = this.functionsCalled(callee);
+    return found.unknown || found.params.length ? 'unknown' : bodies(found.fns);
+  }
+
   private callMayThrow(call: Ast.CallExpression, depth: number): boolean {
     const k = this.kind;
     const key = keyOf(call);
@@ -5474,8 +5493,16 @@ export class ModuleAnalysis {
     const predicate = declaration?.type;
     if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) throws = true;
     else if (declaration && handle && !isExternalPath(handle.path) && depth < 4) {
-      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
-      throws = !!fn?.body && this.bodyMayThrow(fn.body, depth);
+      // A value that may be any of several functions (`run(n)` of `run = flag ? quiet : check`, a parameter, a `let`
+      // written elsewhere): each of them, not the one the checker names; one the compiler cannot follow may throw.
+      // (The generated schema module's functions are what the runtime has: as declared.)
+      const values = call.kind === k.CallExpression && handle.path !== this.host.generatedPath ? this.valueCandidates(call) : undefined;
+      if (values === 'unknown') throws = true;
+      else if (values) throws = values.some((fn) => !!fn.body && this.bodyMayThrow(fn.body, depth));
+      else {
+        const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
+        throws = !!fn?.body && this.bodyMayThrow(fn.body, depth);
+      }
     }
     this.throwingCalls.set(key, throws);
     return throws;

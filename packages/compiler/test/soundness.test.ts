@@ -949,6 +949,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2']) expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
   });
 
+  it('keeps a hoisted value that can throw behind a call of a value that may be a function that throws (QA9)', () => {
+    // Was (main at 65e8e9c7): Reassigned and Passed hoisted `1n / n` to the query start, silently: the checker names qaQuiet
+    // for the `let`, a function type for the parameter, neither of which throws; Passed(0n) threw a RangeError, not 'zero input'.
+    expect(errors('qa9Throwing.ts')).toEqual(['23:27 NOGQL1015', '30:27 NOGQL1015']);
+    // Either of two functions that cannot throw: the value is a variable of the query, as before.
+    const either = compile('qa9Throwing.ts').operations.find((operation) => operation.name === 'qa9Throwing_EitherQuietQuery');
+    expect(either?.document).toContain('$limit');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
