@@ -61,6 +61,11 @@ export interface OptimisticHost {
   text(node: Ast.Node): string;
   /** The schema typenames the value of an expression holds (lists too): what query data it is. */
   carriedAt(node: Ast.Node): readonly string[];
+  /**
+   * The object literal a name holds when the module declares it as a `const` literal and only
+   * spreads it (nothing changes it or hands it on): its properties are known where it is spread.
+   */
+  knownObject?(node: Ast.Node): Ast.ObjectLiteralExpression | undefined;
   /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
   report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
@@ -144,36 +149,17 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
     }
     return {};
   }
+  const entries = optionEntries(host, node as Ast.ObjectLiteralExpression);
   const read: ReadOptions = {};
   const hidden = new Set<string>();
-  const spreads: Ast.SpreadAssignment[] = [];
-  const computed: Ast.ComputedPropertyName[] = [];
-  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind === k.SpreadAssignment) {
-      spreads.push(property as Ast.SpreadAssignment);
-      continue;
-    }
-    const nameNode = (property as Ast.PropertyAssignment).name as Ast.Node | undefined;
-    const name = host.nameOfProperty(nameNode);
-    if (name === undefined) {
-      if (nameNode?.kind === k.ComputedPropertyName) computed.push(nameNode as Ast.ComputedPropertyName);
-      continue;
-    }
-    if (!(READ_OPTIONS as readonly string[]).includes(name)) continue;
-    const option = name as ReadOption;
-    if (property.kind === k.PropertyAssignment) {
-      read[option] = (property as Ast.PropertyAssignment).initializer;
-      hidden.delete(option);
-      continue;
-    }
+  for (const entry of entries) {
+    if (entry.kind !== 'named' || !(READ_OPTIONS as readonly string[]).includes(entry.name)) continue;
+    const option = entry.name as ReadOption;
+    const property = entry.property;
+    if (property.kind === k.PropertyAssignment) continue;
     // `remove` names objects read from query data, so `{ remove }` is read like `{ remove: remove }`.
     const literal = option === 'optimistic' || option === 'patch';
-    if (property.kind === k.ShorthandPropertyAssignment && !literal) {
-      read[option] = (property as Ast.ShorthandPropertyAssignment).name;
-      hidden.delete(option);
-      continue;
-    }
-    hidden.add(option);
+    if (property.kind === k.ShorthandPropertyAssignment && !literal) continue;
     host.report(codes.optimisticLiteral, property,
       option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment
         ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
@@ -183,32 +169,130 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
               'not as a variable: the compiler checks every object and field written in it, so it has to see them.'
           : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`, literal && property.kind === k.ShorthandPropertyAssignment ? 'variable' : 'options');
   }
-  const carrying = mayHold(host, spreads.map((spread) => host.skipOuter(spread.expression)), READ_OPTIONS);
-  spreads.forEach((spread, index) => {
-    const held = carrying[index]!;
+  // What a spread or a computed name may set, by its type: only what nothing written after it sets again.
+  const spreads = entries.filter((entry): entry is SpreadEntry => entry.kind === 'spread');
+  const computed = entries.filter((entry): entry is ComputedEntry => entry.kind === 'computed');
+  const carrying = mayHold(host, spreads.map((entry) => host.skipOuter(entry.spread.expression)), READ_OPTIONS);
+  const naming = mayName(host, computed.map((entry) => host.skipOuter(entry.name.expression)), READ_OPTIONS);
+  const may = new Map<OptionEntry, readonly string[]>([
+    ...spreads.map((entry, index) => [entry, carrying[index]!] as const),
+    ...computed.map((entry, index) => [entry, naming[index]!] as const),
+  ]);
+  /** The options an entry may set that no entry after it sets for sure. */
+  const last = (at: number, names: readonly string[]) => names.filter((name) =>
+    !entries.slice(at + 1).some((later) => later.kind === 'named' && later.name === name));
+  entries.forEach((entry, at) => {
+    if (entry.kind === 'named') {
+      if (!(READ_OPTIONS as readonly string[]).includes(entry.name)) return;
+      const option = entry.name as ReadOption;
+      const property = entry.property;
+      const value = property.kind === k.PropertyAssignment
+        ? (property as Ast.PropertyAssignment).initializer
+        : property.kind === k.ShorthandPropertyAssignment && option !== 'optimistic' && option !== 'patch'
+          ? (property as Ast.ShorthandPropertyAssignment).name
+          : undefined;
+      if (value) {
+        read[option] = value;
+        hidden.delete(option);
+      } else hidden.add(option);
+      return;
+    }
+    const held = last(at, may.get(entry) ?? []);
     if (!held.length) return;
     for (const option of held) hidden.add(option);
-    const replaced = held.filter((option) => read[option as ReadOption]);
-    host.report(codes.optimisticLiteral, spread,
-      `"${host.text(spread.expression)}" may hold ${whats(held)}, which would ` +
-      `${replaced.length ? `replace the ${replaced.length > 1 ? `${listed(replaced, 'and')} options` : 'one'} written here` : 'be hidden'} ` +
-      `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
-      `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
-      `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), and write ` +
-      `${held.length > 1 ? 'them' : 'it'} in the call: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`, 'spread-options');
-  });
-  const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), READ_OPTIONS);
-  computed.forEach((name, index) => {
-    const may = named[index]!;
-    if (!may.length) return;
-    for (const option of may) hidden.add(option);
-    host.report(codes.optimisticLiteral, name,
-      `Write the options of ${where} with plain names, like ${examples(may)}: "${host.text(name)}" may be ` +
-      `${listed(may.map((option) => `"${option}"`))}, and the compiler has to see ${whats(may)}: ${whys(may)}.`, 'options');
+    if (entry.kind === 'spread') {
+      const spread = entry.spread;
+      const replaced = held.filter((option) => read[option as ReadOption]);
+      host.report(codes.optimisticLiteral, spread,
+        `"${host.text(spread.expression)}" may hold ${whats(held)}, which would ` +
+        `${replaced.length ? `replace the ${replaced.length > 1 ? `${listed(replaced, 'and')} options` : 'one'} written here` : 'be hidden'} ` +
+        `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
+        `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
+        `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), or write ` +
+        `${held.length > 1 ? 'them' : 'it'} in the call after the spread, where ${held.length > 1 ? 'they win' : 'it wins'}: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`, 'spread-options');
+    } else {
+      host.report(codes.optimisticLiteral, entry.name,
+        `Write the options of ${where} with plain names, like ${examples(held)}: "${host.text(entry.name)}" may be ` +
+        `${listed(held.map((option) => `"${option}"`))}, and the compiler has to see ${whats(held)}: ${whys(held)}.`, 'options');
+    }
   });
   // Written before a spread that may replace it, or next to a name that may be it: not what runs.
   for (const option of hidden) delete read[option as ReadOption];
   return read;
+}
+
+interface NamedEntry { readonly kind: 'named'; readonly name: string; readonly property: Ast.ObjectLiteralElementLike }
+interface SpreadEntry { readonly kind: 'spread'; readonly spread: Ast.SpreadAssignment }
+interface ComputedEntry { readonly kind: 'computed'; readonly name: Ast.ComputedPropertyName }
+type OptionEntry = NamedEntry | SpreadEntry | ComputedEntry;
+
+/**
+ * The properties of an options literal in the order they apply: a spread of an object the
+ * module declares as a `const` literal and only spreads (`const options = { refetch: false }`)
+ * is its properties, read where it is spread; any other spread is what its type may hold.
+ */
+function optionEntries(host: OptimisticHost, literal: Ast.ObjectLiteralExpression, seen = new Set<Ast.Node>()): OptionEntry[] {
+  const k = host.kind;
+  const out: OptionEntry[] = [];
+  for (const property of literal.properties) {
+    if (property.kind === k.SpreadAssignment) {
+      const spread = property as Ast.SpreadAssignment;
+      const known = host.knownObject?.(host.skipOuter(spread.expression));
+      if (known && !seen.has(known)) out.push(...optionEntries(host, known, new Set([...seen, known])));
+      else out.push({ kind: 'spread', spread });
+      continue;
+    }
+    const nameNode = (property as Ast.PropertyAssignment).name as Ast.Node | undefined;
+    const name = host.nameOfProperty(nameNode);
+    if (name !== undefined) out.push({ kind: 'named', name, property });
+    else if (nameNode?.kind === k.ComputedPropertyName) out.push({ kind: 'computed', name: nameNode as Ast.ComputedPropertyName });
+  }
+  return out;
+}
+
+
+/**
+ * The `refetch` a mutation call gives, as far as the compiler can tell: none, `false`, a
+ * list of type names, or `unknown` (a variable, a spread that may hold one) with what it is.
+ */
+export type RefetchOption =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'false' }
+  | { readonly kind: 'types'; readonly types: readonly string[] }
+  | { readonly kind: 'unknown'; readonly text: string };
+
+export function refetchOption(host: OptimisticHost, options: Ast.Node | undefined): RefetchOption {
+  const k = host.kind;
+  if (!options) return { kind: 'none' };
+  const node = host.skipOuter(options);
+  if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'undefined') return { kind: 'none' };
+  if (node.kind !== k.ObjectLiteralExpression) {
+    return mayHold(host, [node], ['refetch'])[0]!.length ? { kind: 'unknown', text: host.text(options) } : { kind: 'none' };
+  }
+  const entries = optionEntries(host, node as Ast.ObjectLiteralExpression);
+  const spreads = entries.filter((entry): entry is SpreadEntry => entry.kind === 'spread');
+  const carrying = mayHold(host, spreads.map((entry) => host.skipOuter(entry.spread.expression)), ['refetch']);
+  let found: RefetchOption = { kind: 'none' };
+  for (const entry of entries) {
+    if (entry.kind === 'spread') {
+      if (carrying[spreads.indexOf(entry)]!.length) found = { kind: 'unknown', text: host.text(entry.spread.expression) };
+      continue;
+    }
+    if (entry.kind === 'computed') continue;
+    if (entry.name !== 'refetch') continue;
+    if (entry.property.kind !== k.PropertyAssignment) {
+      found = { kind: 'unknown', text: 'refetch' };
+      continue;
+    }
+    const value = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    if (value.kind === k.FalseKeyword) found = { kind: 'false' };
+    else if (value.kind === k.Identifier && host.text(value) === 'undefined') found = { kind: 'none' };
+    else if (value.kind === k.ArrayLiteralExpression && (value as Ast.ArrayLiteralExpression).elements.every((element) =>
+      host.skipOuter(element).kind === k.StringLiteral || host.skipOuter(element).kind === k.NoSubstitutionTemplateLiteral)) {
+      found = { kind: 'types', types: (value as Ast.ArrayLiteralExpression).elements.map((element) => (host.skipOuter(element) as Ast.StringLiteral).text) };
+    } else found = { kind: 'unknown', text: host.text((entry.property as Ast.PropertyAssignment).initializer) };
+  }
+  return found;
 }
 
 /** The members of a type, unions taken apart, without `null` and `undefined`. */
@@ -385,21 +469,49 @@ function typedPatch(
       ok = false;
       continue;
     }
-    if (writes) {
-      const keys = shape.keys[type.name] ?? [];
-      const names = (literal as Ast.ObjectLiteralExpression).properties.flatMap((property) => {
-        const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
-          ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
-          : undefined;
-        return name === undefined || name === '__typename' || keys.includes(name) ? [] : [name];
-      });
-      writes[type.name] = [...new Set([...(writes[type.name] ?? []), ...names])];
-    }
+    if (writes) writtenFields(host, literal as Ast.ObjectLiteralExpression, type.name, shape, writes);
     const before = typed[type.name];
     // The same type twice (or an object named twice): one shape with the nested objects of both.
     typed[type.name] = before?.fields || shape.fields ? { ...shape, fields: { ...before?.fields, ...shape.fields } } : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
+}
+
+/**
+ * The fields a patch's object literal writes, by type, key fields left out; a nested object with
+ * key fields is an object of its own, as the runtime patches it (`author: { id, name }` writes
+ * `Todo.author` and `User.name`), each arm of a condition alike.
+ */
+function writtenFields(host: OptimisticHost, literal: Ast.ObjectLiteralExpression, type: string, shape: OptimisticShape, writes: Record<string, string[]>): void {
+  const k = host.kind;
+  const keys = shape.keys[type] ?? [];
+  for (const property of literal.properties) {
+    const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+      ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
+      : undefined;
+    if (name === undefined || name === '__typename' || keys.includes(name)) continue;
+    if (!writes[type]?.includes(name)) writes[type] = [...(writes[type] ?? []), name];
+    const nested = shape.fields?.[name];
+    if (!nested || property.kind !== k.PropertyAssignment) continue;
+    for (const arm of alternatives(host, (property as Ast.PropertyAssignment).initializer).nodes) {
+      const object = host.skipOuter(arm);
+      if (object.kind !== k.ObjectLiteralExpression) continue;
+      const types = Object.keys(nested.keys);
+      const typename = literalTypename(host, object as Ast.ObjectLiteralExpression) ?? (types.length === 1 ? types[0] : undefined);
+      if (typename && nested.keys[typename]?.length) writtenFields(host, object as Ast.ObjectLiteralExpression, typename, nested, writes);
+    }
+  }
+}
+
+/** The `__typename` an object literal writes as a string literal. */
+function literalTypename(host: OptimisticHost, literal: Ast.ObjectLiteralExpression): string | undefined {
+  const k = host.kind;
+  for (const property of literal.properties) {
+    if (property.kind !== k.PropertyAssignment || host.nameOfProperty((property as Ast.PropertyAssignment).name) !== '__typename') continue;
+    const value = host.skipOuter((property as Ast.PropertyAssignment).initializer);
+    if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) return (value as Ast.StringLiteral).text;
+  }
+  return undefined;
 }
 
 /**
@@ -987,10 +1099,12 @@ export function listOptions(
   field: GraphQLField<unknown, unknown>,
   options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
-): void {
+): { removed: string[] } {
   const where = `${field.name}()`;
-  if (options.remove) removeTypes(host, options.remove, where, entities);
+  const removed: string[] = [];
+  if (options.remove) removeTypes(host, options.remove, where, entities, removed);
   if (options.insert) insertTarget(host, options.insert, where, entities);
+  return { removed };
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -1001,16 +1115,16 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
 }
 
 /** `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields. */
-function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
+function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
   const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
   if (from) {
-    const removed = propertyOf(host, node, 'value');
+    const objects = propertyOf(host, node, 'value');
     host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
-    if (removed) removeTypes(host, removed, where, entities);
+    if (objects) removeTypes(host, objects, where, entities, removed);
     return;
   }
   const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];
@@ -1045,6 +1159,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       continue;
     }
     const keyless = types.filter((type) => !keyed(host, entities, type));
+    for (const type of types) if (!keyless.includes(type) && !removed.includes(type)) removed.push(type);
     if (keyless.length) {
       host.report(codes.removeTarget, item,
         `${keyless.join(', ')} ${keyless.length > 1 ? 'have' : 'has'} no key fields (the keyFields config, \`id\` by default), so ` +

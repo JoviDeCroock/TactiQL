@@ -2,7 +2,7 @@
  * Every operation nogql starts carries `operation.context.nogql` (why it was started), in
  * a production build too: an exchange can read it (a header for server logs, devtools).
  */
-import { Client, cacheExchange, composeExchanges, createRequest, fetchExchange, gql, mapExchange, type Operation } from '@urql/core';
+import { Client, cacheExchange, composeExchanges, createRequest, fetchExchange, gql, makeOperation, mapExchange, type Operation } from '@urql/core';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { because } from '../src/reasons.ts';
@@ -154,6 +154,25 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount)']);
+    log.stop();
+  });
+
+  // urql's teardown of a key carries the operation it holds for it (the reader's): the cache's
+  // own ask of the key that went out meanwhile (a refetch after a mutation) is let go of with it.
+  it('a request of the key that went out under another operation is a request when urql lets go of the key', async () => {
+    const { client, log, sent, release } = setup();
+    const operation = client.createRequestOperation('query', createRequest(document, {}));
+    const reader = client.executeRequestOperation(operation).subscribe(() => {});
+    await settle();
+    release();
+    await settle();
+    client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }));
+    await settle();
+    expect(sent).toHaveLength(2);
+    reader.unsubscribe();
+    release();
+    await settle();
+    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'network']);
     log.stop();
   });
 });

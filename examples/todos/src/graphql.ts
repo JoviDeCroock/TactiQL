@@ -54,6 +54,8 @@ export interface Query {
   /** Any object with an id: how a list that belongs to it reads it again. */
   node(args: { id: string }): Node | null;
   readonly viewer: User;
+  /** How many todos are open: a count no mutation returns, which a call's `patch` writes while it runs. */
+  readonly openCount: number;
 }
 
 export type SearchResult = Todo | User;
@@ -247,7 +249,7 @@ export interface $Mutation {
 /** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */
 type $OptimisticPatch = ($OptimisticComment & { readonly __typename: 'Comment' }) | ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
 /** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
-type $Patch = $OptimisticPatch;
+type $Patch = $OptimisticPatch | { readonly __typename: 'Query'; readonly openCount?: number };
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string; readonly status?: string | null };
 type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };

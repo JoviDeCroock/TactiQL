@@ -1,6 +1,6 @@
 /**
- * Screens on the fixture client, no server: "Mark all done" (a typed patch of many objects,
- * shown at once), a toggle (a value between two literals), and the feed of every todo, which
+ * Screens on the fixture client, no server: "Mark all done" (a typed patch of many objects and
+ * of the open count no todo carries, shown at once), a toggle (a value between two literals), and the feed of every todo, which
  * polls, and adds and removes in itself at once. The fixture began as `nogql print --fixture TodoList` (and AllTodos), trimmed by hand;
  * its fields are functions over one list of todos, so a mutation changes what a refetch reads.
  * requestLog(client) says what each step sends and why.
@@ -32,6 +32,7 @@ function setup() {
     query: {
       viewer,
       todos: ({ limit }) => todos.slice(0, limit ?? todos.length),
+      openCount: () => todos.filter((todo) => todo.status === 'OPEN').length,
       todoPages: ({ first, after }) => {
         if (offline.now) throw networkError('offline');
         const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
@@ -86,23 +87,30 @@ async function until(done: () => boolean) {
 
 afterEach(() => void vi.useRealTimers());
 
-it('marks every open todo done at once, then asks the list again', async () => {
+it('marks every open todo done at once, and the open count with them, then asks the list again', async () => {
   const screen = setup();
+  // A fourth todo, open, past the list's limit: the server's count has it, the patch cannot know.
+  screen.todos.push({ id: 't4', text: 'Ship it', status: 'OPEN', author: viewer, comments: [] });
+  const count = () => /(\d+) open/.exec(screen.container.textContent ?? '')?.[1];
   await screen.render(<TodoList limit={3} showComments={false} />);
   await until(() => screen.checked().length === 3);
   expect(screen.checked()).toEqual([false, true, false]);
+  expect(count()).toBe('3');
   screen.log.clear();
 
   const button = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Mark all done')!;
   await act(async () => button.click());
-  // The patch shows while the mutation runs: both open todos, checked.
+  // The patch shows while the mutation runs: both open todos, checked, and two fewer open.
   expect(screen.checked()).toEqual([true, true, true]);
+  expect(count()).toBe('1');
   expect(screen.log.filter((entry) => entry.kind === 'mutation').map((entry) => entry.variables)).toEqual([{ ids: ['t1', 't3'] }]);
   await screen.release();
   await until(() => screen.sent().length === 2);
   // markDone returns a Boolean: the queries the patch matched are asked again, after it.
   expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 4']);
   expect(screen.checked()).toEqual([true, true, true]);
+  // The server's count: the todo past the limit is still open.
+  expect(count()).toBe('1');
   screen.log.stop();
   await screen.unmount();
 });

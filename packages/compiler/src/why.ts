@@ -350,13 +350,41 @@ function inclusions(
     const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
     // Through a test module's fragment: what it (and what it renders) reads adds nothing to an app operation.
     const inTest = test || compiler.testOnly(fragment.file);
-    const links = [...chain, { root, spread, path }];
     const hops = spread.through ? [...through, { fragment: fragment.name, call: spread.through }] : through;
-    if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
+    for (const place of spreadPlaces(spread)) {
+      const links = [...chain, { root, spread: place, path }];
+      if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
+      else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
+    }
   }
   for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, chain, through);
   for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, chain, through);
+}
+
+/** Each place a spread comes from, as a spread of its own (the first is the spread itself): its guards are each place's. */
+const placesOf = new WeakMap<SpreadNode, readonly SpreadNode[]>();
+export function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
+  if (!spread.sites?.length) return [spread];
+  let places = placesOf.get(spread);
+  if (!places) placesOf.set(spread, places = [spread, ...spread.sites.map((site) => ({ ...spread, start: site.start, end: site.end, sites: undefined }))]);
+  return places;
+}
+
+/**
+ * Two ways an operation reaches the same field, one with a guard it drops and one without
+ * (`{todo.done && <Details todo={todo} />}<Details todo={todo} />`): the guard saves nothing,
+ * since the other way fetches the field whatever it says. The ways that drop one are left out,
+ * as `operationFields` leaves out a dropped guard when another read needs the field.
+ */
+function clean(inclusions: WhyInclusion[]): WhyInclusion[] {
+  const free = new Set(inclusions.filter((inclusion) => !inclusion.dropped?.length).map((inclusion) => `${inclusion.operation.name}\0${inclusion.path.join('.')}`));
+  // (Two places of one spread that say the same, `<Details todo={todo} />` twice: one way in.)
+  const seen = new Set<string>();
+  return inclusions.filter((inclusion) => {
+    if (inclusion.dropped?.length && free.has(`${inclusion.operation.name}\0${inclusion.path.join('.')}`)) return false;
+    const key = JSON.stringify(inclusion);
+    return !seen.has(key) && !!seen.add(key);
+  });
 }
 
 /** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
@@ -381,9 +409,11 @@ function reachable(compiler: Compiler, set: SelectionSet, path: string[], via: s
     if (via.includes(spread.name)) continue;
     const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
     if (!fragment) continue;
-    const links = [...chain, { root, spread, path }];
-    out.push({ via: [...via, fragment.name], path, chain: links });
-    reachable(compiler, fragment.set, path, [...via, fragment.name], out, fragment, links);
+    for (const place of spreadPlaces(spread)) {
+      const links = [...chain, { root, spread: place, path }];
+      out.push({ via: [...via, fragment.name], path, chain: links });
+      reachable(compiler, fragment.set, path, [...via, fragment.name], out, fragment, links);
+    }
   }
   for (const [key, field] of set.fields) if (field.set) reachable(compiler, field.set, [...path, key], via, out, root, chain);
   for (const inline of set.inline.values()) reachable(compiler, inline, path, via, out, root, chain);
@@ -881,7 +911,7 @@ class Why {
         out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
       }
     }
-    return out;
+    return clean(out);
   }
 
   /**
@@ -1000,6 +1030,13 @@ class Why {
       if (fragment) places.push({ root: fragment, chain: inclusion.chain, path: inclusion.path });
     }
     const contexts = new Map<number, GuardContext>();
+    // What each way in drops, by what it reaches: a way that drops nothing there makes the others' guards save nothing (see `clean`).
+    const pending: { at: string; guard: WhyDroppedGuard; fields: readonly string[]; path: readonly string[] }[] = [];
+    const free = new Set<string>();
+    const consider = (at: string, guards: readonly WhyDroppedGuard[], fields: readonly string[], path: readonly string[]) => {
+      if (!guards.length) free.add(at);
+      for (const guard of guards) pending.push({ at, guard, fields, path });
+    };
     for (const place of places) {
       if (place.chain.length) {
         // A field the fragment selects through this spread: its conditions have the spread's.
@@ -1007,9 +1044,9 @@ class Why {
         const key = firstKey(this.compiler, fragment.set, new Set());
         if (key !== undefined) {
           const at = [...place.path, key];
-          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, at), at, undefined, place.chain.length - 1)) {
-            add(guard, fieldNames(this.compiler, fragment.set, new Set()), place.path);
-          }
+          consider(`${place.chain.at(-1)!.spread.name}\0${place.path.join('.')}`,
+            this.droppedAlong(operation, place.chain, this.conditions(operation, at), at, undefined, place.chain.length - 1),
+            fieldNames(this.compiler, fragment.set, new Set()), place.path);
         }
       }
       const analysis = this.compiler.analyze(place.root.file);
@@ -1028,12 +1065,11 @@ class Why {
           const full = [...place.path, ...rootPath];
           const around = { text: analysis.sourceText.slice(read.start, read.end), file: analysis.file, ...this.position(read.start, analysis) };
           const guarded = { file: analysis.file, root: place.root, context, around, path: rootPath };
-          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length)) {
-            add(guard, [land.field], full.slice(0, -1));
-          }
+          consider(full.join('.'), this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length), [land.field], full.slice(0, -1));
         }
       }
     }
+    for (const { at, guard, fields, path } of pending) if (!free.has(at)) add(guard, fields, path);
     return [...out.values()];
   }
 

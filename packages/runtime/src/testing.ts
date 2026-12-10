@@ -21,6 +21,7 @@ import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
+import { onSuperseded } from './ledger.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
@@ -290,9 +291,11 @@ export interface RequestEntry {
    * cache asked by itself and then sent nothing (Graphcache's loop guard): nogql asked instead,
    * in an entry of its own (`stale`, cause `dropped`, `after` this one). An operation
    * dispatched again after its teardown (a reader subscribing again to the source it had) is
-   * another entry once its request goes out.
+   * another entry once its request goes out. `superseded` when it went to the network and its
+   * answer came after the answer to a request of the same query and variables sent later:
+   * dropped, it showed nowhere (see ledger.ts).
    */
-  outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
+  outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
   /**
@@ -469,6 +472,16 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (print) settle(entry);
       }
     },
+    // Seen as the ask passes, before the log heard of it (nogql looks first): its entry is there a microtask later.
+    loop(tag) {
+      queueMicrotask(() => {
+        const entry = byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined;
+        if (!entry || entry.outcome) return;
+        entry.outcome = 'cancelled';
+        entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
+        if (print) settle(entry as RequestEntry);
+      });
+    },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
     attributed(tag) {
       const entry = byId.get(tag.id) as { -readonly [K in keyof RequestEntry]: RequestEntry[K] } | undefined;
@@ -497,24 +510,27 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (!tag || cleared.has(tag.id)) return;
     if (operation.kind === 'teardown') {
-      const entry = byId.get(tag.id);
-      // Let go of after its request went out, the answer is dropped, not the request: the server saw it.
-      if (entry && !entry.outcome) {
-        entry.outcome = wentOut.has(tag.id) ? 'network' : 'cancelled';
+      // urql lets go of the key: every request of it still open is done (it drops their answers).
+      // The teardown carries the tag of the operation urql holds for the key; the cache's own
+      // asks of the key (a refetch after a mutation) are let go of with it. Let go of after its
+      // request went out, the answer is dropped, not the request: the server saw it.
+      for (const [id, entry] of byId) {
+        if (entry.outcome || (id !== tag?.id && keyOf.get(entry) !== operation.key)) continue;
+        entry.outcome = wentOut.has(id) ? 'network' : 'cancelled';
+        wentOut.delete(id);
         if (print) settle(entry);
       }
+      if (!tag || cleared.has(tag.id)) return;
+      wentOut.delete(tag.id);
       tornDown.add(tag.id);
       again.delete(tag.id);
       return;
     }
+    if (!tag || cleared.has(tag.id)) return;
     if (byId.has(tag.id)) {
       // Dispatched again after its teardown: another entry once its request goes out (see `sent`).
-      if (tornDown.delete(tag.id)) {
-        wentOut.delete(tag.id);
-        again.set(tag.id, operation);
-      }
+      if (tornDown.delete(tag.id)) again.set(tag.id, operation);
       return;
     }
     enter(operation, tag);
@@ -556,6 +572,15 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       else queueMicrotask(() => settle(entry));
     }
   }
+  // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
+  const stopSuperseded = onSuperseded(client, (operation) => {
+    const tag = tagOf(operation);
+    const entry = tag && !cleared.has(tag.id) ? (byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined) : undefined;
+    if (!entry) return;
+    entry.outcome = 'superseded';
+    entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
+    if (print) settle(entry as RequestEntry);
+  });
   Object.defineProperties(log, {
     clear: { value: () => {
       log.splice(0);
@@ -568,12 +593,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
+      stopSuperseded();
       // What was seen is printed as it is now.
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
     sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
-    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }

@@ -314,7 +314,7 @@ export function firstResult(source: ResultSource, signal: AbortSignal | undefine
  * without one (another reader tore the request down). When `signal` aborts first it rejects
  * with the signal's reason and lets go of the request, as `firstResult` does.
  */
-export function abortableResult(source: ResultSource, signal: AbortSignal): Promise<OperationResult | undefined> {
+export function abortableResult(source: ResultSource, signal: AbortSignal, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult | undefined> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(abortReason(signal));
     let done = false;
@@ -335,7 +335,7 @@ export function abortableResult(source: ResultSource, signal: AbortSignal): Prom
     const own = operationOf(source);
     subscription = pipe(
       source as unknown as Source<OperationResult>,
-      filter((result) => finalAnswer(result) && !othersCacheHit(result, own)),
+      filter((result) => finalAnswer(result) && !othersCacheHit(result, own) && accept(result)),
       map(answerOf),
       take(1),
       onEnd(() => settle(undefined)),

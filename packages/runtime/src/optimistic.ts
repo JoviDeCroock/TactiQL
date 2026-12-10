@@ -394,7 +394,7 @@ interface Store {
   idle: (() => void)[];
   /** Query keys a request went to the network for while a mutation ran, until an answer with data or a teardown (see `emptyAnswer`). */
   readonly during: Set<number>;
-  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers (or a teardown). */
+  /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
   /**
    * Query keys whose refetch after a mutation was left out: the result patched them (see
@@ -570,18 +570,17 @@ function storeOf(client: Client): Store {
  * (`client.mutation`) runs too: Graphcache answers the queries sent meanwhile as it does
  * during one of nogql's. Counted from when urql dispatches it until its results end (after
  * its result, or when the app lets go of it: urql tears no mutation down). nogql's own are
- * counted by `start` (their context says so). A query torn down ends what waited for its answer.
+ * counted by `start` (their context says so). A query torn down was not sent during one any more.
  */
 function observeOperations(store: Store): void {
   const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.nogqlMutation;
   const running = new Map<number, number>();
   pipe(store.client.operations$, subscribe((operation: Operation) => {
-    // A request urql lets go of answers nothing any more (it drops the answer): what waited
-    // for its answer goes (see `emptyAnswer`). The next request of the key starts afresh.
-    if (operation.kind === 'teardown') {
-      store.during.delete(operation.key);
-      store.reasked.delete(operation.key);
-    }
+    // A request urql lets go of answers nothing any more (it drops the answer): it was sent
+    // while a mutation ran, the next one of the key may not be (see `emptyAnswer`). An empty
+    // answer asked again stays asked: a reader that suspends lets go of the key and
+    // subscribes again before the ask goes out (React's Suspense).
+    if (operation.kind === 'teardown') store.during.delete(operation.key);
     if (!raw(operation)) return;
     track(store);
     store.mutations++;

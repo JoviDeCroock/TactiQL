@@ -32,7 +32,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
-import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
+import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
 import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
@@ -93,6 +93,12 @@ export interface LinkedOperation {
   directResultTypes?: readonly string[] | undefined;
   /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
   patch?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** A mutation call's `refetch` (see `refetchOption`): what is asked again after it. */
+  refetch?: RefetchOption | undefined;
+  /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
+  inserts?: boolean | undefined;
+  /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
+  removes?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -463,7 +469,7 @@ export class Compiler implements AnalysisHost {
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
   /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
-  readonly writesByType = new Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>();
+  readonly writesByType = new Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>();
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
@@ -1994,6 +2000,8 @@ export class Compiler implements AnalysisHost {
       if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
         passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
       }
+      // `(read = (todo) => todo.text) => ...`: a call that passes nothing there runs the default.
+      if (!into.length) passes.push(this.analysisOf(callee.getSourceFile().fileName)?.parameterDefault(callee, at));
       for (const passed of passes) {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
@@ -2520,6 +2528,9 @@ export class Compiler implements AnalysisHost {
         ? mutationResultTypes(this.schema, result.document, entities)
         : undefined,
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
+      ...(operation.refetch ? { refetch: operation.refetch } : {}),
+      ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.removeCall ? { removes: operation.removeCall } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent, path: operation.route?.path },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)

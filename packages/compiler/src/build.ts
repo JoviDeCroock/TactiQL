@@ -28,6 +28,13 @@ export interface BuildOptions {
    * Without it, `next.config.*` is read for them.
    */
   next?: NextOptions;
+  /**
+   * Whether a dev server or a watch build keeps the operations snapshot current (on by
+   * default, when the project keeps one). A one-off build writes none either way; `false`
+   * leaves the file alone in development too: a test harness whose fixture modules must not
+   * reach the committed snapshot.
+   */
+  snapshot?: boolean;
 }
 
 export interface BuildMode {
@@ -385,7 +392,7 @@ export class BuildSession {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     const compiler = this.compiler;
-    const file = snapshotFile(this.config);
+    const file = this.options.snapshot === false ? undefined : snapshotFile(this.config);
     if (!compiler || !file) return false;
     let snapshot;
     if (this.snapshotTracker?.ready) {
@@ -401,7 +408,7 @@ export class BuildSession {
 
   /** `writeSnapshot` after changes settle: one write for a burst of saves. */
   scheduleSnapshot(delay = 300): void {
-    if (!this.compiler || !snapshotFile(this.config)) return;
+    if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return;
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = setTimeout(() => {
       try {

@@ -422,6 +422,50 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('reads the refetch a mutation call gives, for what print says is asked again after it (QA #19)', () => {
+    const { operations, diagnostics } = transform('patches/PatchRefetch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.refetch)).toEqual([
+      { kind: 'false' },
+      { kind: 'types', types: [] },
+      { kind: 'types', types: ['Todo'] },
+      { kind: 'unknown', text: 'refetch' },
+    ]);
+  });
+
+  it('counts the fields of a patch\'s nested objects with key fields as theirs, as deep as they go (QA #18)', () => {
+    const { operations, diagnostics } = transform('patches/NestedPatch.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch)).toEqual([
+      { Todo: ['author'], User: ['name'] },
+      { Todo: ['related', 'author'], User: ['name'] },
+      { Todo: ['done', 'author'], User: ['email'] },
+    ]);
+  });
+
+  it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
+    const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
+    // Both from variables: each is a variable the compiler cannot see, not both given.
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['20 NOGQL1125 literal', '20 NOGQL1125 literal']);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.slice(diagnostic.message.lastIndexOf('not "')))).toEqual([
+      'not "first", so the compiler sees which type each is and which fields it writes.',
+      'not "second", so the compiler sees which type each is and which fields it writes.',
+    ]);
+    const mutations = operations.filter((operation) => operation.kind === 'mutation');
+    expect(mutations.map((operation) => operation.patch)).toEqual([{ Query: ['openCount'] }, { Query: ['openCount'] }, undefined, undefined]);
+  });
+
+  it('reads a patch written after a spread of the options, and refuses a spread that may replace it (QA #24)', () => {
+    const { operations, diagnostics } = transform('patches/PatchSpread.tsx', values);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['23:90 NOGQL1070', '25:102 NOGQL1070']);
+    expect(diagnostics[0]!.message).toContain('"options" may hold a patch, which would replace the one written here');
+    expect(diagnostics[1]!.message).toContain('"more" may hold a patch, which would replace the one written here');
+    expect(diagnostics[1]!.message).toContain('or write it in the call after the spread, where it wins');
+    // The patch after one spread, after two, after a known object, and a known object's own: read.
+    const patches = operations.filter((operation) => operation.kind === 'mutation').map((operation) => operation.patch);
+    expect(patches).toEqual([{ Query: ['openCount'] }, { Query: ['openCount'] }, { Query: ['openCount'] }, { Query: ['openCount'] }, undefined, undefined]);
+  });
+
   it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
     const { code, diagnostics } = transform('choices/Choices.tsx', values);
     expect(diagnostics).toEqual([]);
@@ -465,7 +509,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
           "16:55 NOGQL1127: "todos.filter((todo) => !todo.done)" is not a list the compiler can find on screen, so addTodo() cannot insert into it: it is not read from query data where it is named, and no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), of the query root (into: query.todos({ limit: 10 })), what startPages() returned (into: feed), or a list a definition returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline, where timeline = startQuery(timelineQuery, id); into: data.messages; into: current.data.value).",
           "17:39 NOGQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
           "18:37 NOGQL1070: Write the options of addTodo() as an object literal in the call, like { insert: { into: query.todos(), value: { id: temporaryId(), text } } }, not "props.options": its type allows an insert, and the compiler has to see that: it resolves the list insert.into names.",
-          "19:39 NOGQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), and write it in the call: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
+          "19:39 NOGQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
           "20:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
           "21:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
           "23:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",

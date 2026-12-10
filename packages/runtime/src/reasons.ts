@@ -13,7 +13,8 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
+import { makeOperation, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
+import { answerSince, answersNetwork, keepLedger, onItsWaySince, superseded, type LedgerOf } from './ledger.ts';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { noteRoutes } from './routes.ts';
 
@@ -162,29 +163,34 @@ interface Tagging {
   /** The client's own `reexecuteOperation`. */
   reexecute: (operation: Operation) => void;
   /**
-   * Query keys whose `network-only` request went out (a refetch, a poll, the cache asking
-   * again, another reader's fetch) and is on its way: until a fresh answer from the network
-   * for the key, or until urql lets go of the key (its teardown). With what waits for that
-   * answer (see `answerOnItsWay`): `undefined` when it will not come.
+   * The client's ledger (see ledger.ts): `onItsWay(key)`, whether a `network-only` request
+   * of the key went out (a refetch, a poll, the cache asking again, another reader's fetch)
+   * and is on its way, until a fresh answer from the network or the key's teardown.
    */
-  onItsWay: Map<number, Set<(result: OperationResult | undefined) => void>>;
+  ledger: LedgerOf;
   /**
-   * What left the cache for the network: urql's fetch exchange reads an operation's
-   * `fetchOptions` as it takes it, in the same dispatch (see `tag`). By tag; and the keys of
-   * queries sent, until a fresh answer from the network or their teardown.
+   * What the cache forwarded, as `afterCacheExchange()` saw it: by tag; and the keys of
+   * queries forwarded, until a fresh answer from the network or their teardown. Empty for
+   * a client without that exchange (see `observing`).
    */
-  sent: WeakSet<object>;
+  forwarded: WeakSet<object>;
   sending: Set<number>;
-  /** Whether this client sends through urql's fetch exchange: one operation reached it. */
-  fetches: boolean;
+  /** Whether the client has `afterCacheExchange()`: what the cache forwards is seen. */
+  observes: boolean;
   /** Tags any result came for (stale ones too): the cache answered them as they passed. */
   resulted: WeakSet<object>;
   /** Mutations on their way: Graphcache holds back a miss its optimistic data blocks until they settle. */
   mutating: Set<number>;
   /** Keys asked for because the cache dropped its own ask (see `dropped`), until their answer. */
   droppedAsked: Set<number>;
-  /** Keys whose latest answer came from such an ask: a drop again in its wake is not asked again. */
+  /** Keys whose latest answer from the network came from such an ask (with data). */
   droppedAnswered: Set<number>;
+  /**
+   * An answer to such an ask, with data, is passing: what the cache drops in the dispatch it
+   * causes follows from it. A drop of a key in `droppedAnswered` then is two queries undoing
+   * each other's data (see `dropped`). Over a microtask later.
+   */
+  inWake: boolean;
 }
 
 export interface Listener {
@@ -196,6 +202,8 @@ export interface Listener {
   ended?(operation: Operation): void;
   /** A refetch the cache asked for was found to be a mutation's, after it was tagged (and maybe dispatched): see `attribute`. */
   attributed?(tag: RequestTag): void;
+  /** The cache dropped its own ask (tag), and nogql did not ask it: two queries undo each other's data (see `dropped`). */
+  loop?(tag: RequestTag): void;
   /** A query the cache would have asked again after a mutation, left alone (see refetch-rule.ts): `mutation` is the mutation's tag id. */
   skipped?(mutation: number | undefined, operation: string, variables: Readonly<Record<string, unknown>>, rule: string): void;
 }
@@ -208,13 +216,15 @@ const tagging = new WeakMap<Client, Tagging>();
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
+  // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
+  const ledger = keepLedger(client);
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
     next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
-    onItsWay: new Map(), sent: new WeakSet(), sending: new Set(), fetches: false, resulted: new WeakSet(), mutating: new Set(),
-    droppedAsked: new Set(), droppedAnswered: new Set(), carried: new Map(),
+    ledger, forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
+    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(),
   };
   tagging.set(client, state);
   // What goes out: urql passes on an operation of a key it has on its way already only when
@@ -226,7 +236,6 @@ export function tagRequests(client: Client): void {
   pipe(client.operations$, subscribe((operation: Operation) => {
     if (operation.kind === 'teardown' || operation.context.requestPolicy !== 'cache-only') state.carried.delete(operation.key);
     if (operation.kind === 'teardown') {
-      settleOnItsWay(state, operation.key, undefined);
       state.sending.delete(operation.key);
       state.droppedAsked.delete(operation.key);
       return;
@@ -237,7 +246,6 @@ export function tagRequests(client: Client): void {
       return;
     }
     if (operation.kind !== 'query') return;
-    if (operation.context.requestPolicy === 'network-only' && !state.onItsWay.has(operation.key)) state.onItsWay.set(operation.key, new Set());
     dropped(state, operation);
   }));
   client.executeRequestOperation = ((operation: Operation) => {
@@ -286,34 +294,90 @@ function carry(state: Tagging, operation: Operation, why: Why): Why {
 /** The fetch each of `tag`'s wraps calls: an operation tagged again wraps the one it wrapped. */
 const unwrapped = new WeakMap<typeof globalThis.fetch, typeof globalThis.fetch | undefined>();
 
-/** The client's own `fetchOptions` behind the function `tag` puts in their place. */
-const fetchOptionsOf = new WeakMap<object, Operation['context']['fetchOptions']>();
+/** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
+const observing = new WeakSet<Client>();
+/** The exchange's mark, so that `connect(options)` does not add a second one. */
+const AFTER_CACHE = Symbol.for('nogql.afterCache');
+
+/**
+ * An exchange of nogql's own, right after the cache: it sees exactly what the cache forwards
+ * (`exchanges: [cacheExchange(...), afterCacheExchange(), fetchExchange]`). nogql needs it
+ * with Graphcache, to see the cache drop its own ask of a query (see `dropped`).
+ * `connect(options)` puts it there by itself; a client the app makes takes this line. It
+ * changes nothing of what passes.
+ */
+export function afterCacheExchange(): Exchange {
+  const exchange: Exchange = ({ client, forward }) => {
+    observing.add(client);
+    const known = tagging.get(client);
+    if (known) known.observes = true;
+    const forwarding = (operation: Operation) => {
+      const state = tagging.get(client);
+      if (!state) return;
+      if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
+      const own = tagOf(operation);
+      if (own) state.forwarded.add(own);
+      if (operation.kind === 'query') state.sending.add(operation.key);
+    };
+    // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
+    const answered = (result: OperationResult) => {
+      if (result.operation.kind === 'query' && !result.hasNext) tagging.get(client)?.sending.delete(result.operation.key);
+    };
+    // An answer older than one passed already is dropped here, before the cache stores it (see ledger.ts).
+    return (operations$) => pipe(forward(pipe(operations$, onPush(forwarding))), filter((result) => !superseded(client, result)), onPush(answered));
+  };
+  return Object.assign(exchange, { [AFTER_CACHE]: true });
+}
+
+/** Whether an exchange is `afterCacheExchange()`'s. */
+export function isAfterCache(exchange: Exchange): boolean {
+  return !!(exchange as unknown as Record<symbol, unknown>)[AFTER_CACHE];
+}
+
+/** How long a reader waits on a cache's ask with no result before development says why (see `dropped`). */
+let unobservedAfter = 3000;
+/** Tests: a shorter wait before that message. */
+export function droppedWarningAfter(ms: number): void {
+  unobservedAfter = ms;
+}
+/** Clients told once that their drops cannot be seen. */
+const toldUnobserved = new WeakSet<Tagging>();
 
 /**
  * Graphcache (9.0.3) asks a query again by itself when an answer changes what it reads. When
  * that read misses inside its loop guard (the keys it asks while a query's answer passes) it
  * sends nothing and answers nothing, and urql has handed the query's last result out again
  * as stale to its readers when the ask passed: they wait for good (`loading`). Seen as the
- * ask leaves the exchanges: no result came for it, it did not reach the network, and nothing
- * of its key is on its way. The query is then asked once, `network-only`: the request the
- * cache meant to send (`stale`, cause `dropped`). Not while a mutation is on its way (the
- * cache sends what its optimistic data holds back once it settles), nor for a key whose
- * latest answer came from such an ask (two queries whose answers undo each other's data), nor
- * for a client that does not send through urql's fetch exchange (where leaving is not seen).
+ * ask leaves the exchanges: no result came for it, `afterCacheExchange()` did not see the
+ * cache forward it, and nothing of its key is on its way. The query is then asked once,
+ * `network-only`: the request the cache meant to send (`stale`, cause `dropped`). Not while
+ * a mutation is on its way (the cache sends what its optimistic data holds back once it
+ * settles). Not for two queries whose answers undo each other's data: a drop in the dispatch
+ * the answer to such an ask causes, of a key whose latest answer came from one too.
+ *
+ * Without `afterCacheExchange()` what the cache forwarded is not seen: nothing is asked (the
+ * readers wait, as on urql alone), and development says which line to add once a reader
+ * still waits on such an ask a few seconds later.
  */
 function dropped(state: Tagging, operation: Operation): void {
   const own = tagOf(operation) as Tag | undefined;
   const { key } = operation;
   const policy = operation.context.requestPolicy;
   if (!own?.reasked || policy === 'network-only' || policy === 'cache-only') return;
-  if (state.resulted.has(own) || state.sent.has(own) || state.sending.has(key) || state.onItsWay.has(key) || state.droppedAsked.has(key)) return;
-  if (!state.fetches || state.mutating.size || !state.reading.get(key)) return;
-  if (state.droppedAnswered.has(key)) {
+  if (state.resulted.has(own) || state.forwarded.has(own) || state.sending.has(key) || state.ledger.onItsWay(key) || state.droppedAsked.has(key)) return;
+  if (state.mutating.size || !state.reading.get(key)) return;
+  if (!state.observes) {
+    if (process.env.NODE_ENV !== 'production' && !toldUnobserved.has(state)) unobserved(state, operation, own);
+    return;
+  }
+  if (state.inWake && state.droppedAnswered.has(key)) {
+    for (const listener of state.listeners) listener.loop?.(own as RequestTag);
     if (process.env.NODE_ENV !== 'production') {
       console.warn(
-        `nogql: the cache dropped its own ask of ${nameOf(operation)} again, in the wake of the answer nogql asked for it: ` +
-          'its readers keep what they show, as loading. Two queries whose answers change what the other reads (an object ' +
-          'the server returns differently to each) ask each other again for good: give them the same object.',
+        `nogql: the cache dropped its own ask of ${nameOf(operation)} again, in the wake of the answer nogql asked for the ` +
+          'other query whose answer made it ask: two queries whose answers change what the other reads (an object the server ' +
+          'returns differently to each) would ask each other again for good. Its readers keep what they show, as loading: ' +
+          'give the two queries the same object.',
       );
     }
     return;
@@ -321,6 +385,21 @@ function dropped(state: Tagging, operation: Operation): void {
   state.droppedAsked.add(key);
   const ask = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
   state.reexecute(tag(state, ask, { reason: 'stale', cause: { name: 'dropped' }, after: own.id, detail: `the cache dropped #${own.id}`, page: own.page }));
+}
+
+/** Development: a reader waits on the cache's ask, and nothing can tell whether the cache sent it. Said once per client. */
+function unobserved(state: Tagging, operation: Operation, own: Tag): void {
+  setTimeout(() => {
+    if (toldUnobserved.has(state) || state.resulted.has(own) || !state.reading.get(operation.key) || state.ledger.onItsWay(operation.key)) return;
+    toldUnobserved.add(state);
+    console.warn(
+      `nogql: ${nameOf(operation)} waits on the cache's own ask of it (#${own.id}), with no answer after ${unobservedAfter / 1000} s. ` +
+        'Graphcache drops such an ask when it misses while another query\'s answer passes, and then nothing is sent: its readers ' +
+        'wait for good. nogql asks it once when it can see what the cache forwards: add afterCacheExchange() from ' +
+        "'@nogql/runtime' right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] " +
+        '(connect(options) does it by itself).',
+    );
+  }, unobservedAfter);
 }
 
 /** A refetch whose cause is known a microtask later (see `attribute`). */
@@ -352,25 +431,10 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
   const context: Operation['context'] = { ...operation.context, nogql: tagged };
-  // urql's fetch exchange reads `fetchOptions` as it takes the operation (a function is
-  // called): the operation left the cache for the network, now.
-  let result!: Operation;
-  if (operation.kind === 'query') {
-    const own = fetchOptionsOf.get(operation.context.fetchOptions as object) ?? operation.context.fetchOptions;
-    const sending = () => {
-      state.sent.add(tagged);
-      state.sending.add(operation.key);
-      state.fetches = true;
-      // As urql reads it (`|| {}`): an exchange before fetch (urql's auth exchange) reads it too.
-      return (typeof own === 'function' ? own() : own) ?? {};
-    };
-    fetchOptionsOf.set(sending, own);
-    context.fetchOptions = sending as Operation['context']['fetchOptions'];
-  }
   // A listener that hears requests sent (the request log): the fetch the operation carries
-  // tells it when it is called, later than `fetchOptions` is read (the fetch exchange reads
-  // those as it takes the operation; a teardown before the fetch sends nothing), and after the
-  // log saw the operation dispatched.
+  // tells it when it is called, later than the cache forwards it (a teardown before the fetch
+  // sends nothing), and after the log saw the operation dispatched.
+  let result!: Operation;
   if (operation.kind !== 'teardown' && [...state.listeners].some((listener) => listener.sent)) {
     const inner = unwrapped.get(operation.context.fetch as typeof globalThis.fetch) ?? operation.context.fetch;
     const fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
@@ -384,7 +448,6 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   for (const listener of state.listeners) listener.tagged?.(result);
   return result;
 }
-
 
 /**
  * A refetch the cache asked for: the refresh of restored data (see `Tagging.restored`), or
@@ -429,41 +492,26 @@ export function operationOf(source: unknown): Operation | undefined {
 }
 
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
-/**
- * A result the network gave, not a read of the cache: an answer with neither data nor errors
- * too. A `cache-only` read gives one only when Graphcache hands it a network answer (the
- * newest operation of the key): with data or an error, not a miss.
- */
-function answersNetwork(result: OperationResult): boolean {
-  const read = result.operation.context.meta?.cacheOutcome;
-  if (read === 'hit' || read === 'partial') return false;
-  if (result.operation.context.requestPolicy !== 'cache-only') return true;
-  return (typeof result.data === 'object' && result.data !== null) || !!result.error;
-}
-
-/** The key's request on its way answered (or was let go of: `undefined`). */
-function settleOnItsWay(state: Tagging, key: number, result: OperationResult | undefined): void {
-  const waiting = state.onItsWay.get(key);
-  if (!waiting) return;
-  state.onItsWay.delete(key);
-  for (const resolve of waiting) resolve(result);
-}
 
 /**
- * The answer of the key's `network-only` request on its way, when one is: what `refetch`
- * takes instead of sending another (urql shares a request of a key on its way, but not
- * after it handed the key's last result out again as stale, as it does to a reader that
- * already shows one). `undefined` (now, or as the promise's value) when none is, or when
- * urql let go of it before its answer: then the caller asks itself.
+ * Whether a `network-only` request of the key is on its way that was sent after this
+ * client's last write (a mutation sent or settled): what a refresh may share (see ledger.ts).
  */
-/** Whether a `network-only` request of the key is on its way (see `answerOnItsWay`). */
 export function requestOnItsWay(client: Client, key: number): boolean {
-  return !!tagging.get(client)?.onItsWay.has(key);
+  return onItsWaySince(client, key);
 }
 
+/**
+ * The answer of the key's `network-only` request on its way, when one is that was sent
+ * after this client's last write: what `refetch` takes instead of sending another (urql
+ * shares a request of a key on its way, but not after it handed the key's last result out
+ * again as stale, as it does to a reader that already shows one). `undefined` (now, or as
+ * the promise's value) when none is, or when urql let go of it before its answer: then the
+ * caller asks itself. A request from before the write is not shared: what it answers may
+ * not show the write (see ledger.ts).
+ */
 export function answerOnItsWay(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
-  const waiting = tagging.get(client)?.onItsWay.get(key);
-  return waiting && new Promise((resolve) => waiting.add(resolve));
+  return answerSince(client, key);
 }
 
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
@@ -480,11 +528,18 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     const { key } = result.operation;
     if (operation.kind === 'mutation' && !result.hasNext) state.mutating.delete(tagOf(operation)?.id ?? -1);
     if (!result.stale && !result.hasNext && result.operation.kind === 'query' && answersNetwork(result)) {
-      settleOnItsWay(state, key, result);
       state.sending.delete(key);
-      // The answer of an ask for a dropped one (Graphcache hands it to the newest operation of the key).
-      if (state.droppedAsked.delete(key)) state.droppedAnswered.add(key);
-      else state.droppedAnswered.delete(key);
+      // The answer of an ask for a dropped one (Graphcache hands it to the newest operation of the
+      // key). One without data changed nothing in the cache: it cannot have undone anything.
+      if (state.droppedAsked.delete(key) && result.data != null) {
+        state.droppedAnswered.add(key);
+        // The cache asked again while it wrote this answer, before the answer came out of the
+        // exchanges: urql dispatches that ask in a microtask queued then, which runs before this one.
+        if (!state.inWake) {
+          state.inWake = true;
+          queueMicrotask(() => (state.inWake = false));
+        }
+      } else state.droppedAnswered.delete(key);
     }
     // A `cache-only` read that missed fetched nothing.
     if (!result.stale) {
