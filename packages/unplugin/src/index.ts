@@ -96,6 +96,16 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
    * the modules their output depends on in between, nothing told this session.
    */
   const compiled = new Set<string>();
+  /**
+   * Rollup's watch mode: the directories watched (see `buildStart`), and the dependencies in
+   * them a build watched. Rollup unwatches a file a later build does not name, and its watcher
+   * (chokidar) then ignores that path in a watched directory too: a file an import could
+   * resolve to that appears after the import resolved elsewhere, an edit of a module that no
+   * longer feeds the build but can again. Each build names them again.
+   */
+  let watchedDirectories: readonly string[] = [];
+  const kept = new Set<string>();
+  const inWatched = (file: string) => watchedDirectories.some((directory) => file.startsWith(directory.endsWith('/') ? directory : `${directory}/`));
 
   /** A diagnostic as the bundler prints it best: Rollup shows a frame, the others only a message. */
   const report = (context: UnpluginContext, diagnostic: Diagnostic, id: string, code: string) => {
@@ -159,9 +169,11 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
       // Rollup and Rolldown watch only the files a build read, and a module they do not
       // bundle can feed a definition or context they do: the project's directories too.
       if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) {
-        for (const directory of session.watchDirectories()) this.addWatchFile(directory);
+        watchedDirectories = session.watchDirectories();
+        for (const directory of watchedDirectories) this.addWatchFile(directory);
         // A package the project imports that is not installed yet: its imports resolve when it is.
         for (const directory of session.missingPackages()) this.addWatchFile(directory);
+        if (framework === 'rollup') for (const file of kept) this.addWatchFile(file);
       }
     },
 
@@ -174,7 +186,10 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
         compiled.add(id);
         // A file dependency invalidates the module in webpack's and Rspack's caches, in
         // memory and on disk.
-        for (const dependency of result.dependencies) this.addWatchFile(dependency);
+        for (const dependency of result.dependencies) {
+          this.addWatchFile(dependency);
+          if (framework === 'rollup' && inWatched(dependency)) kept.add(dependency);
+        }
         // A module with operations also holds the reads of a module that only starts
         // running them (a new reader of a definition, a new caller of a hook), a change of a
         // file it has no dependency on: webpack and Rspack build it every time instead.
