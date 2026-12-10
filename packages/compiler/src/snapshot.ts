@@ -232,7 +232,7 @@ function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex
   };
 }
 
-/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's never: what other queries read is in it). */
+/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's or a subscription's never: what other queries read is in it). */
 function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Snapshot {
   // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
   const queryReads = new Map<string, Map<string, string>>();
@@ -252,7 +252,8 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
   return {
     operations: parts.map((part) => {
       const { operation } = part;
-      const kept = operation.kind === 'mutation' ? undefined : sections?.get(part);
+      // A mutation's result and a subscription's event list where queries read their shared fields (`for other queries`): those reads change with other parts.
+      const kept = operation.kind === 'query' ? sections?.get(part) : undefined;
       if (kept) return kept;
       const byId = new Map(part.rows.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
