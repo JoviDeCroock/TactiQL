@@ -64,11 +64,11 @@ export function hasCheckerApi(version: string | undefined): boolean {
  * The type checker the compiler runs on. Without `backend` in the config: the project's
  * `typescript` when it is 7.1 or newer (the one its own `tsc` is), else the project's `tsrs`,
  * else `tsrs` that @nogql/compiler depends on. An app on TypeScript 5 keeps its TypeScript
- * and its `tsc`: the compiler checks its modules with its own checker.
+ * and its `tsc`: the compiler checks its modules with its own checker. `self` is where this
+ * package resolves its own dependencies from (a test points it elsewhere).
  */
-export async function loadBackend(preferred?: BackendName, root: string = process.cwd()): Promise<Backend> {
+export async function loadBackend(preferred?: BackendName, root: string = process.cwd(), self: string = import.meta.url): Promise<Backend> {
   const project = join(root, 'package.json');
-  const self = import.meta.url;
   const typescript = (from: string) => {
     const found = find('typescript', from);
     return found?.load && hasCheckerApi(found.version) ? found : undefined;
@@ -76,7 +76,8 @@ export async function loadBackend(preferred?: BackendName, root: string = proces
   // A project that has its own `typescript` chose it: below 7.1, the compiler runs on tsrs, not on another TypeScript.
   const installed = find('typescript', project)?.version;
   if (preferred === 'typescript') {
-    const found = typescript(project) ?? (installed ? undefined : typescript(self));
+    // Asked for by name: the project's, else one this package resolves (a workspace's).
+    const found = typescript(project) ?? typescript(self);
     if (found) return found.load!();
     throw new Error(
       installed

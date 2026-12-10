@@ -36,10 +36,17 @@ describe('the type checker', () => {
   });
 
   it("backend: 'typescript' in a project on TypeScript 5 says in one line what to do", async () => {
-    await expect(loadBackend('typescript', projectOn('5.9.3'))).rejects.toThrow(
+    // `self` in the project too: no TypeScript 7 this package could resolve instead (in the
+    // repository it resolves the workspace's).
+    const root = projectOn('5.9.3');
+    await expect(loadBackend('typescript', root, join(root, 'package.json'))).rejects.toThrow(
       `nogql: backend 'typescript' needs typescript 7.1 or newer, and this project has typescript 5.9.3. ` +
         'Remove "backend" from the config: the compiler then runs on tsrs, which @nogql/compiler brings, and the project keeps its TypeScript.',
     );
+  });
+
+  it("backend: 'typescript' runs on a TypeScript 7 this package resolves, though the project has 5.x", async () => {
+    expect((await loadBackend('typescript', projectOn('5.9.3'))).name).toBe('typescript');
   });
 
   it("backend: 'tsrs' is tsrs", async () => {
