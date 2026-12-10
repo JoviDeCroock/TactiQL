@@ -57,7 +57,7 @@ import { guardData, liveMocks, markStale, sentVariables, type MockedState } from
 import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
-import { because, becauseUnless } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason } from './reasons.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 export type { ReadonlySignal } from '@preact/signals-core';
@@ -649,7 +649,14 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     refetches.add(refetching);
     // While nothing subscribes, nothing else sees the client change: this does, for as long as the request is on its way.
     const unfollowClient = isSignal(clients) && !active ? followClient(clients, client, () => letGo((each) => each === refetching)) : undefined;
-    return abortableResult(becauseUnless({ reason: 'refetch', cause: { name: 'refetch' } }, () => client.query(query, variables, { ...base, requestPolicy })), refetching.controller.signal)
+    const signal = refetching.controller.signal;
+    const why = currentReason() ?? { reason: 'refetch' as const, cause: { name: 'refetch' } };
+    const ask = () => abortableResult(because(why, () => client.query(query, variables, { ...base, requestPolicy })), signal);
+    // A request of the key on its way (a poll, the cache asking again, a fetch elsewhere) is
+    // shared: its answer, given after the call, and nothing sent (as `refetch(query)`).
+    const onItsWay = requestPolicy === 'network-only' ? answerOnItsWay(client, key) : undefined;
+    const answered = onItsWay ? untilAborted(onItsWay, signal).then((shared) => shared ?? ask()) : ask();
+    return answered
       .finally(() => {
         refetches.delete(refetching);
         unfollowClient?.();
@@ -1267,6 +1274,16 @@ function untilSwitchStream<T>(clients: ReadonlySignal<Client | null>, client: Cl
 
 const NOT_A_TARGET =
   'takes what api.live() returned, or its data, and this is something else. Pass the live query itself: refetch(todo).';
+
+/** `promise`, or the signal's abort reason once it aborts first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 
 /** `refetch(live)` for a runtime without a view library: asks the network for the live query's current argument again. */
 export function refetch(target: unknown, options?: RefetchOptions): Promise<void> {

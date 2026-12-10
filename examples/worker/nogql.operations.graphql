@@ -1,0 +1,72 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# queries_todosByStatusQuery · query · src/queries.ts · id f139f70d3b37
+query queries_todosByStatusQuery($status: Status) {
+  #@ read at src/queries.ts › todosByStatus
+  todos(status: $status) {  # list
+    id  # per item of todos(status: $status) · key
+    #@ read at src/report.ts › report › open · from src/queries.ts › todosByStatus `query.todos({ status })`
+    text  # per item of todos(status: $status)
+  }
+}
+
+# queries_viewerQuery · query · src/queries.ts · id 04c4fde08b40
+query queries_viewerQuery {
+  #@ read at src/queries.ts › viewer
+  viewer {
+    id  # key
+    #@ read at src/report.ts › report
+    name
+  }
+}
+
+# report_addTodoMutation · mutation · src/report.ts › report · id 38c7b3d106ae
+mutation report_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    #@ for other queries (Todo.author): src/report.ts › report
+    author {  # for other queries
+      id  # key
+    }
+    id  # key
+    #@ for other queries (Todo.text): src/report.ts › report › open
+    text  # for other queries
+  }
+}
+# after this mutation: queries_todosByStatusQuery: asked again: list of Todo
+# after this mutation: queries_viewerQuery: asked again: link to User from Query
+# after this mutation: report_pageQuery: asked again: list of Todo, link to User from Todo
+
+# report_added_todoAddedSubscription · subscription · src/report.ts › report › added · id d66b31b1232c
+subscription report_added_todoAddedSubscription {
+  todoAdded {
+    #@ read at src/report.ts › report › added
+    author {
+      id  # key
+      #@ read at src/report.ts › report › added
+      name
+    }
+    id  # key
+    #@ read at src/report.ts › report › added
+    text
+  }
+}
+
+# report_pageQuery · query · src/report.ts › report · id f0683ca2e786
+query report_pageQuery($pageSize: Int, $offset: Int) {
+  #@ read at src/report.ts › report
+  todos(limit: $pageSize, offset: $offset) {  # list
+    #@ read at src/report.ts › report
+    author {  # per item of todos(limit: $pageSize, offset: $offset)
+      id  # per item of todos(limit: $pageSize, offset: $offset) · key
+      #@ read at src/report.ts › report
+      name  # per item of todos(limit: $pageSize, offset: $offset)
+    }
+    id  # per item of todos(limit: $pageSize, offset: $offset) · key
+  }
+}

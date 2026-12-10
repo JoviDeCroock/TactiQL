@@ -1,0 +1,45 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# Notes_add_addNoteMutation · mutation · src/Notes.tsx › Notes › add · id 2a3a04769831
+mutation Notes_add_addNoteMutation($text: String!) {
+  addNote(text: $text) {
+    #@ read at src/Notes.tsx › Notes › add
+    note {
+      #@ for other queries (Note.id): src/Notes.tsx › Notes
+      id  # key · for other queries
+      #@ for other queries (Note.text): src/Notes.tsx › Notes
+      text  # for other queries
+    }
+    #@ read at src/Notes.tsx › Notes › add
+    userErrors {  # list
+      #@ read at src/Notes.tsx › Notes › add
+      field  # per item of addNote(text: $text).userErrors
+      #@ read at src/Notes.tsx › Notes › add
+      message  # per item of addNote(text: $text).userErrors
+    }
+  }
+}
+# after this mutation: session_viewerQuery: asked again: list of Note
+
+# session_viewerQuery · query · src/session.ts · id 9deee69bc570
+query session_viewerQuery {
+  #@ read at src/session.ts › viewer
+  viewer {
+    id  # key
+    #@ read at src/App.tsx › Header, src/Notes.tsx › Notes
+    name
+    #@ read at src/Notes.tsx › Notes
+    notes {  # list
+      #@ read at src/Notes.tsx › Notes
+      id  # per item of notes · key
+      #@ read at src/Notes.tsx › Notes
+      text  # per item of notes
+    }
+  }
+}

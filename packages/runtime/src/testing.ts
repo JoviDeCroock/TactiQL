@@ -285,10 +285,12 @@ export interface RequestEntry {
   /**
    * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
    * `failed`, once its first answer arrived; also `network` when urql let go of it after its
-   * request went out (its `fetch` was called: the server saw it, the answer is dropped);
-   * `cancelled` when urql let go of it before that (a render that suspended and started over,
-   * an unmount). An operation dispatched again after that (a reader subscribing again to the
-   * source it had) is another entry once its request goes out.
+   * request went out (the server saw it, the answer is dropped); `cancelled` when urql let go
+   * of it before that (a render that suspended and started over, an unmount), or when the
+   * cache asked by itself and then sent nothing (Graphcache's loop guard): nogql asked instead,
+   * in an entry of its own (`stale`, cause `dropped`, `after` this one). An operation
+   * dispatched again after its teardown (a reader subscribing again to the source it had) is
+   * another entry once its request goes out.
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
   /** For people: free to change between versions. */
@@ -538,6 +540,14 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     byId.set(tag.id, entry);
     if (operation.kind === 'query') keyOf.set(entry, operation.key);
     if (tag.reasked) reasked.add(entry);
+    // nogql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
+    const dropped = tag.cause?.name === 'dropped' && tag.after !== undefined ? byId.get(tag.after) : undefined;
+    if (dropped && !dropped.outcome) {
+      const writable = dropped as { outcome?: RequestEntry['outcome']; detail?: string };
+      writable.outcome = 'cancelled';
+      writable.detail = `${dropped.detail ? `${dropped.detail}, ` : ''}the cache sent nothing: asked as #${entry.id}`;
+      if (print) settle(dropped);
+    }
     if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
     if (!print) log.push(entry);
     else {

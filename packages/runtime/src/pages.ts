@@ -9,7 +9,7 @@
  */
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
-import { because, currentReason, tagOf, type RequestTag } from './reasons.ts';
+import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -1621,7 +1621,13 @@ export function createPages(host: PagesHost) {
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     feed.strayed = false;
-    for (const page of feed.pages) page.failed = undefined;
+    for (const page of feed.pages) {
+      page.failed = undefined;
+      // A request of the page on its way (a fetch elsewhere, the cache asking again: urql
+      // handed the page's result out again as stale) is shared, as `refetch(query)` shares
+      // one: its answer counts as the refresh's, and nothing more is sent for the page.
+      if (page.running !== undefined && requestOnItsWay(feed.client, page.key)) page.running = refresh.stamp;
+    }
     settleOutside(feed);
     return refresh.promise;
   };

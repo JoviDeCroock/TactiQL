@@ -72,6 +72,10 @@ export const notCompiled: Record<string, string> = {
   'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
   'NOGQL1250/stop-generating': 'a nogql.config.ts change',
+  'NOGQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
+  'NOGQL1340/turn-off': 'a nogql.config.ts change',
+  'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
+  'NOGQL1341/turn-off': 'a nogql.config.ts change',
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */

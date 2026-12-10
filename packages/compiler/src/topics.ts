@@ -42,6 +42,10 @@ export const TOPICS = {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
     task: 'A part of a page that may come later (`@defer` elsewhere): there is none; a component with its own query, both preloaded together, or the slow part waits for the fast one',
   },
+  costs: {
+    aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
+    task: 'What a change costs on the network: the operations snapshot and `nogql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',
+  },
 } as const satisfies Record<string, TopicInfo>;
 
 export type Topic = keyof typeof TOPICS;

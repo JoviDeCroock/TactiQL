@@ -7,6 +7,8 @@ export type NogqlPluginOptions = BuildOptions;
 
 type ChangeEvent = 'create' | 'update' | 'delete';
 
+const SOURCE = /\.[cm]?[jt]sx?$/;
+
 /** What Vitest's `configureVitest` hook passes to this plugin (Vitest is not a dependency). */
 interface VitestContext {
   vitest: { watcher: { onFileChange(file: string): void } };
@@ -35,6 +37,13 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     const affected = session.changed([{ file, event }]);
     heard.set(file, { stamp, affected });
     return affected;
+  }
+
+  /** Vitest runs this plugin (`configureVitest`): its runs never write the snapshot. */
+  let inVitest = false;
+  /** Whether this run keeps the operations snapshot current: a dev server or a watch build, not Vitest's. */
+  function keepsSnapshot(watch: boolean): boolean {
+    return (vite.command === 'serve' || watch) && !inVitest;
   }
 
   /** Whether the dev server's own watcher sees a file: under its root, outside `node_modules`. */
@@ -71,6 +80,9 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       // does not bundle can feed a definition or context it does: the project's directories too.
       for (const file of session.schemaFiles) this.addWatchFile(file);
       if (watch) for (const directory of session.watchDirectories()) this.addWatchFile(directory);
+      // The operations snapshot, kept current while the dev server or a watch build runs (not
+      // in a build, and not under Vitest, whose runs would rewrite it mid-test).
+      if (keepsSnapshot(watch)) session.scheduleSnapshot();
     },
 
     transform(code, id) {
@@ -97,6 +109,8 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
     hotUpdate({ type, file }) {
       // The hook runs once per environment; the compiler only needs to hear it once.
       const affected = changed(file, type);
+      // A module or the schema: the snapshot may change (a write of the snapshot itself is neither).
+      if (keepsSnapshot(false) && (SOURCE.test(file) || session.schemaFiles.includes(file))) session.scheduleSnapshot();
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
       const graph = this.environment.moduleGraph;
@@ -122,6 +136,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
      * which drops them from its module graph and memory and reruns the tests importing them.
      */
     configureVitest({ vitest, project, defineCacheKeyGenerator }) {
+      inVitest = true;
       defineCacheKeyGenerator?.(({ id, sourceCode }) => session.cacheKey(id, sourceCode));
       const follow = (event: ChangeEvent) => (file: string) => {
         for (const module of changed(file, event)) vitest.watcher.onFileChange(module);

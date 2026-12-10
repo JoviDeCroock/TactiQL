@@ -1,0 +1,50 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# Add_addTodoMutation · mutation · src/Add.tsx › Add · id 54dfb0e75906
+mutation Add_addTodoMutation {
+  addTodo(text: "x") {
+    #@ read at src/Add.tsx › Add
+    id  # key
+    #@ for other queries (Todo.text): src/Details.tsx › Details, src/List.tsx › Row, src/Page.tsx › Page
+    text  # for other queries
+  }
+}
+# after this mutation: ListQuery: asked again: list of Todo
+# after this mutation: PageQuery: patched
+
+# ListQuery · query · src/List.tsx › List · id 7a918b8689e8
+query ListQuery {
+  #@ read at src/List.tsx › List
+  todos(limit: 50) {  # list
+    #@ read at src/List.tsx › List
+    id  # per item of todos(limit: 50) · key
+    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`
+    text  # per item of todos(limit: 50)
+  }
+}
+
+# PageQuery · query · src/Page.tsx › Page · id 6c18d37f5a1c
+query PageQuery($id: ID!) {
+  #@ read at src/Page.tsx › Page
+  todo(id: $id) {
+    id  # key
+    #@ read at src/Page.tsx › Page
+    text
+  }
+}
+
+# SidebarQuery · query · src/Sidebar.tsx › Sidebar · id 034872de70bf
+query SidebarQuery($showName: Boolean!) {
+  #@ read at src/Sidebar.tsx › Sidebar
+  viewer {
+    id  # key
+    #@ read at src/Sidebar.tsx › Sidebar
+    name @include(if: $showName)
+  }
+}
