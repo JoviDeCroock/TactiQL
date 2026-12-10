@@ -1,0 +1,55 @@
+# `<Later>` at run time: the rules
+
+One rule per line, then the test that holds it. `later.ts` runs in React (`react-later.test.ts`) and Preact
+(`preact-later.test.ts`), on urql's document cache and without a cache, unless the line names Graphcache;
+`later-live.test.ts` runs in Preact on all three. The code: `src/parts.ts` (status, places, responses),
+`src/payloads.ts` (the payloads), `src/bindings.ts`, `src/pages.ts` and `src/signals.ts` (the readers).
+
+## When the part is in
+
+A line that says "no test yet" is a rule the code follows and nothing pins.
+
+- A `<Later>`'s part is in on an object when every path of its `has` is there (`in`, never a read; `null` or an empty list on the way counts as there; `"*"` is every item); then it renders its children. — later.ts › a first load in parts › shows the first part, then the comments
+- A `<Later>` with `has: []` (nothing to tell by) is in once its response is complete, unless errors came under its object. — parts.ts `laterStatus`; no test of its own yet
+- A value no query handed out (an inserted row, a fixture) is in when it has the part's fields, and fails at once when it does not. — later.ts › mutations and values no query handed out › a value no query handed out
+- Pending: the object lacks the part and its response may still bring it (a reader holds the request open, it did not settle, its latest result says `hasNext`). — later.ts › a first load in parts › a part that never comes: pending stays, and nothing else is asked
+- A server that answers in one piece never shows pending. — later.ts › a first load in parts › a server that answers in one piece
+
+## What ends a response
+
+- A payload with `hasNext: false` ends it, once urql made a result of every payload (`settled`). — later.ts › a first load in parts › shows the first part, then the comments
+- A stream that ends after a payload that said more comes (a connection cut) ends it: the fallback says "the part <label> did not arrive". — later.ts › a part that does not arrive › the response ends without it (the stream is cut)
+- The last reader leaving midway tears the request down: that response is no answer to what it lacks, not an ended one (a mount asks again). — later.ts › after the first load › unmounted mid-stream
+- A response that ended stays ended after its readers leave: mounting again shows the fallback again and sends nothing until retry. — later.ts › Graphcache › a part that failed, then the page left and mounted again
+- Graphcache's `hasNext` on its own reads is not trusted: nogql ends the response from its payloads. — later.ts › Graphcache › a part that failed (both rows)
+
+## What shows when it did not come
+
+- A part whose fields failed shows that `<Later>`'s `fallback(error, retry)` with the errors that came under its object ("<Query> failed at <path>: <message>"); the rest of the page stays. — later.ts › a part that does not arrive › fails: its <Later> shows the fallback
+- A nullable field of a failed part: the fallback; with `partial: true` the field is `null` and `errorsOf(data)` lists it. — later.ts › partial data › a nullable field of a part that failed
+- A part's errors are never the page's: `startQuery` does not throw, a feed's page stays, a live query's `error` stays `undefined`. — later.ts › a part that does not arrive › fails; later.ts › a feed's rows › a row whose part failed; later-live.test.ts › a part that failed
+- In development, a read of a part's field outside `<Later>` before it came says the part has not come (not that the operation does not select it). — later.ts › the development guard
+
+## Which results show their parts as they come
+
+- Only a first load, from the network, in the browser: its first payload renders, then each part. — later.ts › a first load in parts; later.ts › a feed's rows › page one and a page loadMore(); later-live.test.ts › a first load shows its first payload
+- A refetch, a poll, a re-ask after a mutation, `keepPrevious` with new variables and a server's render show what they bring once complete: a `<Later>` never goes back to pending for data on screen. — later.ts › after the first load › a refetch shows what it brings; later.ts › a feed's rows › refetch(feed); later-live.test.ts › a refetch shows what it brings; the re-ask: later.ts › a mutation between parts; a poll and `keepPrevious`: no test yet
+- An optimistic value or a mutation's result never writes a field a part has not brought: the part shows once it came. — later.ts › mutations and values no query handed out › a mutation between parts
+- On the server (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is used only complete; the browser hydrates it without a request. — later-server.test.ts (all four)
+
+## What `retry` sends
+
+- Every cache: one `network-only` request of the query (a feed: of the row's page), sent at once, not shared with an ask of the key already on its way; its answer shows once complete. — later.ts › a part that does not arrive (both); later.ts › a feed's rows › a row whose part failed; later-live.test.ts › a part that failed
+- Graphcache: urql is first made to let go of the key (Graphcache's own read says `hasNext`, which makes urql drop every other ask of it), then the same one request. — later.ts › Graphcache › a part that failed / a stream cut before the part (with and without another reader); › a feed's row whose part failed
+
+## What a mount with a cache lacking a part does
+
+- urql's document cache kept the first payload of a response left midway (`hasNext`): no answer; the mount asks once, `network-only`. — later.ts › after the first load › the document cache keeps the first payload
+- Graphcache reads what it has without the part (a response left midway, or other queries wrote the rest) and no response of it ended: the mount asks once. — later.ts › Graphcache › a page left midway; › what other queries wrote lacks the part
+- No cache: a mount asks, as always; a feed's page one is held as the first render received it (one request). — later.ts › a feed's rows › a server that answers in one piece (no cache)
+
+## What the request log says
+
+- `log.parts`, in arrival order: `<kind> <Operation>: first part`, `… <label> at <path>` (` failed` when it came as errors only), `… complete`, `… ended without <label> at <path>` for a cut stream; a response in one piece has none. — later.ts › a first load in parts › shows the first part; › a part that does not arrive (both); › a feed's rows (both)
+- `log.sent`: a retry is `(refetch: retry)`; a mount asking for a missing part is `(stale: parts)`; a feed's requests are `page …`, `loadMore()` is `(page) after N`; a re-ask after a mutation is `(mutation: <name>) after N`. — later.ts › a part that does not arrive › fails; › after the first load (both); › a feed's rows; › mutations… › a mutation between parts; Graphcache (all)
+- A partial read of the cache (Graphcache, `cacheOutcome: partial`) is the cache's, not a request; a stale answer is the cache's only under `cache-and-network`. — later.ts › Graphcache (log.sent of each); react-pages/preact-pages › Graphcache: the request log tells why each request of an approval was sent

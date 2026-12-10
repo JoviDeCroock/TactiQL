@@ -249,11 +249,19 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         reset();
         const server = createDeferServer({ format });
         server.cutAfter = (request) => (request === 0 ? 1 : undefined);
-        view.render(page(clientOf(server)));
+        const client = clientOf(server);
+        const log = requestLog(client);
+        view.render(page(client));
         await until(() => expect(view.text()).toBe('first;viewer me;failed: the part TodoPage_Comments did not arrive'));
         click();
         await until(() => expect(view.text()).toBe('first;viewer me;hello'));
         expect(server.requests).toHaveLength(2);
+        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch: retry)']);
+        expect(log.parts).toEqual([
+          'query TodoPageQuery: first part', 'query TodoPageQuery: ended without TodoPage_Comments at todo',
+          'query TodoPageQuery: first part', 'query TodoPageQuery: TodoPage_Comments at todo', 'query TodoPageQuery: complete',
+        ]);
+        log.stop();
       });
     });
 
