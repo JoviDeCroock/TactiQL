@@ -1085,8 +1085,11 @@ operation.
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
   added, with the `#@` line above it. After a field: `list`, `per item of` the lists it is
   under, why no read selects it (`key`, `for the cache`, `for other queries`, `first page of
-  ...`). Above it: where it is read, and for a field under a list where the item came from. A
-  mutation ends with what each query does after it.
+  ...`). Above it: where it is read, for a field under a list where the item came from, and a
+  guard the query cannot keep (`fetched whatever "open" says (declared after startQuery())`,
+  the NOGQL1342 note's words): why every row pays for a field that looks conditional. A
+  mutation ends with what each query does after it, and which a call's `patch` makes asked
+  again (`patch writes Query.openCount`, as the request log says).
 - **Places, not lines.** The file names a place as the module and the named functions around
   the code, outermost first: `src/TodoItem.tsx › TodoItem`, `src/TodoItem.tsx › TodoItem ›
   onToggle` for a named function inside it (an unnamed callback is its function's place).

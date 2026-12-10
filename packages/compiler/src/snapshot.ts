@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation } from './refetch-rule.ts';
+import { afterMutation, patchReaches } from './refetch-rule.ts';
 import { droppedGuard } from './guard-notes.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
@@ -99,7 +99,7 @@ export interface SnapshotOperation {
   /** `query TodoListQuery($limit: Int)` */
   signature: string;
   fields: SnapshotField[];
-  /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`). */
+  /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`), and the queries a call's `patch` makes asked again. */
   after: string[];
 }
 
@@ -264,11 +264,7 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
       const document = parse(operation.document);
       const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
       const variables = definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map((each) => print(each)).join(', ')})` : '';
-      const after = operation.kind === 'mutation'
-        ? afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes)
-            .map((row) => row.outcome === 'patched' ? `${row.query}: patched` : `${row.query}: asked again: ${[...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))].join(', ')}`)
-            .sort()
-        : [];
+      const after = operation.kind === 'mutation' ? afterLines(compiler, operation, queries) : [];
       const section: SnapshotOperation = {
         name: operation.name,
         kind: operation.kind,
@@ -283,6 +279,29 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
       return section;
     }),
   };
+}
+
+/**
+ * A mutation's `# after this mutation:` lines: what each query that can hold its types does
+ * after it (`afterMutation`, as `nogql print` has it), and the queries a call's `patch` makes
+ * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
+ * the request log names it.
+ */
+function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
+  const reasons = new Map<string, string[]>();
+  for (const row of afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes)) {
+    reasons.set(row.query, row.outcome === 'patched' ? [] : [...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))]);
+  }
+  const patches = new Map<string, string[]>();
+  for (const reach of operation.patch ? patchReaches(compiler.schema, operation.patch, operation.entities, queries) : []) {
+    const reason = `patch writes ${reach.field}${reach.carried ? ' unless the result carries it' : ''}`;
+    for (const query of reach.queries) patches.set(query, [...(patches.get(query) ?? []), reason]);
+  }
+  // A query the patch reaches is asked again even where the result would have patched it.
+  return [...new Set([...reasons.keys(), ...patches.keys()])].map((query) => {
+    const why = [reasons.get(query)?.join(', '), patches.get(query)?.join(', ')].filter(Boolean).join('; ');
+    return why ? `${query}: asked again: ${why}` : `${query}: patched`;
+  }).sort();
 }
 
 /**

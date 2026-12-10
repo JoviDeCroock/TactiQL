@@ -376,6 +376,16 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     expect(formatDiff(diff, BASE)).toContain('fetched whatever "open" says (declared at line 5, after startQuery())');
   });
 
+  it("a read in a lazy component is that component's place, as for one imported", () => {
+    const imported = renderSnapshot(project({}));
+    const loaded = renderSnapshot(project({
+      'List.tsx': APP['List.tsx']!.replace("import { Details } from './Details';", "import { lazy } from 'react';\n\nconst Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })));"),
+    }));
+    // The same reads, the same places: only the list's module moved its lines.
+    expect(loaded).toBe(imported);
+    expect(loaded).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n');
+  });
+
   it('two reads in one function are one place; a named function inside a component is a place of its own', () => {
     const twice = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 title={todo?.text}>{todo?.text}</h1>')));
     expect(twice).toBe(renderSnapshot(project({})));
@@ -469,5 +479,28 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
 
   it('writes nothing it cannot read back: every output file was made', () => {
     for (const each of [...CASES, ...REVERSED]) for (const format of ['txt', 'md', 'json']) expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
+  });
+});
+
+describe("a mutation call's patch in the snapshot", () => {
+  // The optimistic values' fixtures: patch beside any mutation (`nogql print <mutation>` lists the same queries).
+  const optimistic = join(here, 'fixtures', 'optimistic');
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+  }, 300_000);
+  afterAll(() => compiler?.close());
+
+  it('says which queries a patch makes asked again after the mutation, as the request log names it', () => {
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    const after = (name: string) => snapshot.operations.find((operation) => operation.name === name)!.after;
+    // Todo.done is in the result too: where the patch names the object the mutation returns, nothing is asked for it.
+    expect(after('PatchOption_updateTodoMutation2')).toEqual(expect.arrayContaining([
+      'ChoicesQuery: asked again: list of Todo, link to User from Query, Todo; patch writes Todo.done unless the result carries it',
+      'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
+    ]));
+    // A field no query reads asks nothing again.
+    expect(after('PatchOption_clearCompletedMutation').join('\n')).not.toContain('patch writes');
+    expect(renderSnapshot(snapshot)).toContain('# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n');
   });
 });
