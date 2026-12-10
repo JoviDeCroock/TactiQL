@@ -5808,6 +5808,13 @@ export class ModuleAnalysis {
       const found = this.functionsRun(call.expression);
       if (!found.unknown && !found.params.length && found.fns.length) return found.fns;
     }
+    // `(a ? f : g)()`, `make()()`, `(f ?? g)()`: the functions the value may be, every one (not the first its type was made from).
+    const callee = this.skipOuter(call.expression);
+    if (call.kind === k.CallExpression && callee.kind !== k.Identifier && callee.kind !== k.PropertyAccessExpression && callee.kind !== k.ElementAccessExpression &&
+        callee.kind !== k.SuperKeyword) {
+      const found = this.callbacksIn(callee);
+      return found.unknown || found.params.length ? [] : found.fns;
+    }
     // A property or parameter that holds a function: the signature knows which.
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;

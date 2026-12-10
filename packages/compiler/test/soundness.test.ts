@@ -851,6 +851,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('qa8MapRefused.ts').diagnostics[2]!.message).toContain('what "qaMapSet" hands out when iterated is out of sight');
   });
 
+  it('follows a call of what any of several factories returns (QA8 #7)', async () => {
+    // Was (main at 0207e71): each selected what the first factory's function reads only; the others threw at their read.
+    expect(compile('qa8Factories.ts').diagnostics).toEqual([]);
+    expect((await run('qa8Factories.ts', 'Picked', false)).value).toBe('false');
+    expect((await run('qa8Factories.ts', 'PickedOfThree', 2)).value).toBe('user 1');
+    expect((await run('qa8Factories.ts', 'PickedOrDefault', false)).value).toBe('false');
+    expect((await run('qa8Factories.ts', 'PickedTwice', false)).value).toBe('false');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
