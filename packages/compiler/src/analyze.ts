@@ -18545,6 +18545,9 @@ export class ModuleAnalysis {
           if (this.writtenAt(outer)) return this.writtenAt(outer);
           return plain(parent) ? undefined : next(parent);
         }
+        // `fns[0](todo)`, `fns[index]?.(todo)`: an item called, as `for (const fn of fns) fn(todo)` calls each. (Its key is a number.)
+        if (parent.kind === k.ElementAccessExpression && this.facts.isList(this.withoutNullish(this.typeAt(node))) &&
+            this.typeAt((parent as Ast.ElementAccessExpression).argumentExpression).flags & this.host.backend.sync.TypeFlags.NumberLike) return undefined;
         // `list.push.call(...)`, `list[key](x)`: what the method does with the list is out of sight.
         if (name === undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) return call;
         if (name !== undefined && this.facts.isList(this.withoutNullish(this.typeAt(node)))) {
@@ -21185,7 +21188,9 @@ export class ModuleAnalysis {
     // `handlers.onSelect`, `handlers['onSelect']`: what the object written out here holds there.
     // `cellByKey[key]`, `columns[i]`, `columns.find(...)`: each one it may pick.
     const member = depth < 8 ? this.calleeMember(node) : undefined;
-    const found = member?.name !== undefined ? this.propertyValues(member.receiver, member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
+    // `fns[0]`: an item of a list, any of them.
+    const index = member?.name !== undefined && /^\d+$/.test(member.name) && member.receiver && this.facts.isList(this.withoutNullish(this.typeAt(member.receiver)));
+    const found = member?.name !== undefined ? this.propertyValues(member.receiver, index ? ELEMENT : member.name, depth + 1) : depth < 8 ? this.pickedValues(node, depth + 1) : undefined;
     if (found) {
       // (What a Map or a ref keeps that is lost says why: see `lostKept`.)
       if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {

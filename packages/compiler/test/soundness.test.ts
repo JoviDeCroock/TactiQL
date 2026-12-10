@@ -853,6 +853,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([byId.value, byId.sent.map((sent) => sent.operation)]).toEqual(['todo 1', ['lazyAdvice_GivenAnIdQuery', 'lazyAdvice_GivenAnIdQuery', 'lazyById_LazyByIdQuery']]);
   });
 
+  it('follows an item of a local list called by its index, as for…of calls each', async () => {
+    // Was (main at e329c37): NOGQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
+    expect(compile('elementCalls.ts').diagnostics).toEqual([]);
+    expect((await run('elementCalls.ts', 'FirstItem')).value).toBe('user 1');
+    expect((await run('elementCalls.ts', 'ByIndex', 1)).value).toBe('false');
+  });
+
   it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
     // A list changed after it is made is refused at the call (NOGQL1055, as main has it: compiler.test's tableErrors.ts);
     // the function pushed was NOGQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.
