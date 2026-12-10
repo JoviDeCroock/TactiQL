@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, manifestText, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
+import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
@@ -362,6 +362,8 @@ export interface Cold {
   readonly modules: Served;
   /** The operations of each module, for the manifest of a set of them. */
   readonly operations: ReadonlyMap<string, readonly LinkedOperation[]>;
+  /** The operations snapshot a check of the project makes, when the config keeps one and it has no errors. */
+  readonly snapshot?: string | undefined;
 }
 
 const errorOf = (codes: readonly string[]) => `ERROR ${[...new Set(codes)].sort().join(',')}`;
@@ -388,7 +390,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
   rmSync(copy, { recursive: true, force: true });
   mkdirSync(copy, { recursive: true });
   for (const entry of readdirSync(root)) {
-    if (['node_modules', 'dist', '.vite', 'persisted-operations.json'].includes(entry)) continue;
+    if (['node_modules', 'dist', '.vite', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry)) continue;
     cpSync(join(root, entry), join(copy, entry), { recursive: true, dereference: true });
   }
   rmSync(join(copy, 'src', 'graphql.ts'), { force: true });
@@ -396,6 +398,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
   const session = new BuildSession();
   const modules = new Map<string, string>();
   const operations = new Map<string, readonly LinkedOperation[]>();
+  let snapshot: string | undefined;
   try {
     await session.start(copy, mode);
     const real = realpathSync(copy);
@@ -408,13 +411,19 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
       modules.set(file, result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text));
       operations.set(file, result.operations);
     }
+    // The snapshot `nogql codegen` would write now (none while the project has errors).
+    const compiler = session.compiler;
+    if (compiler && snapshotFile(compiler.config)) {
+      const checked = compiler.check();
+      if (!checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) snapshot = named(renderSnapshot(snapshotOf(compiler, checked.operations)));
+    }
   } catch (error) {
     modules.set('(session)', errorText(error));
   } finally {
     session.close();
     rmSync(copy, { recursive: true, force: true });
   }
-  const result = { modules, operations };
+  const result = { modules, operations, snapshot };
   colds.set(key, result);
   return result;
 }
@@ -424,7 +433,7 @@ function stamps(root: string): Map<string, string> {
   const out = new Map<string, string>();
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (['dist', '.vite', '.cache', 'persisted-operations.json'].includes(entry.name) || entry.isSymbolicLink()) continue;
+      if (['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) || entry.isSymbolicLink()) continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
       else {
@@ -442,7 +451,7 @@ function digestOfTree(root: string): string {
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       // Packages a scenario writes count; those linked in (React) do not change.
-      if (['dist', '.vite', '.cache', 'persisted-operations.json'].includes(entry.name) || entry.isSymbolicLink()) continue;
+      if (['dist', '.vite', '.cache', 'persisted-operations.json', SNAPSHOT_FILE].includes(entry.name) || entry.isSymbolicLink()) continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) visit(path);
       else if (statSync(path).isFile()) hash.update(`${relative(root, path)}\0${readFileSync(path)}\0`);
@@ -450,6 +459,18 @@ function digestOfTree(root: string): string {
   };
   visit(root);
   return hash.digest('hex');
+}
+
+/** The lines of the operations snapshot a tool wrote that a cold check makes otherwise. */
+function snapshotDifferences(written: string | undefined, expected: string): string[] {
+  if (written === expected) return [];
+  if (written === undefined) return ['snapshot: none written'];
+  const have = new Set(written.split('\n'));
+  const want = new Set(expected.split('\n'));
+  const lacks = [...want].filter((line) => !have.has(line));
+  const extra = [...have].filter((line) => !want.has(line));
+  const shown = (lines: string[]) => lines.slice(0, 6).map((line) => line.trim()).join(' | ') + (lines.length > 6 ? ` (+${lines.length - 6})` : '');
+  return [`snapshot (${SNAPSHOT_FILE}) is stale: lacks [${shown(lacks)}], has [${shown(extra)}]`];
 }
 
 const digestOfCold = (reference: Cold) => JSON.stringify([...reference.modules].sort());
@@ -565,6 +586,8 @@ export interface Live {
    * failed (a build that fails writes none: an import that does not resolve yet).
    */
   manifest?(): string | undefined | null;
+  /** The operations snapshot it last wrote, for a tool that keeps one (undefined: none yet). */
+  snapshot?(): string | undefined;
   /** Waits until an edit will be seen (a watcher that starts watching late). */
   ready?(): Promise<void>;
   /** After an edit of these files (from the root): builds again, for a tool that is told to (esbuild's `rebuild()`). */
@@ -590,6 +613,7 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
     if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, coldManifest(reference)));
+    if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
   const step = async (label: string, options: StepOptions = {}) => {
@@ -787,6 +811,24 @@ export const scenarios: Scenario[] = [
       }],
       ['the fourth module changes the key to note', (root) => write(root, 'src/keyed/key.ts', "export const key = 'note' as const;\n")],
       ['and back to text', (root) => write(root, 'src/keyed/key.ts', "export const key = 'text' as const;\n")],
+    ],
+  },
+  {
+    // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
+    // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
+    name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',
+    tools: ['vite'],
+    steps: [
+      ['a page nothing imports, spreading a badge and calling a keyed helper another module also calls', (root) => {
+        write(root, 'src/away/Badge.tsx', "import type { Todo } from '../graphql';\n\nexport function Badge({ todo }: { todo: Todo }) {\n  return <i>{todo.text}</i>;\n}\n");
+        write(root, 'src/away/cell.ts', "import type { Todo } from '../graphql';\n\nexport const by = <K extends keyof Todo>(key: K) => (todo: Todo) => String(todo[key]);\n");
+        write(root, 'src/away/AwayPage.tsx', "import { startQuery } from '../graphql';\nimport { Badge } from './Badge';\nimport { by } from './cell';\n\nexport function AwayPage() {\n  return <ul>{startQuery().todos({ limit: 3 }).map((todo) => <li key={todo.id}><Badge todo={todo} />{by('text')(todo)}</li>)}</ul>;\n}\n");
+        write(root, 'src/away/key.ts', "export const key = 'text' as const;\n");
+        write(root, 'src/away/other.ts', "import { by } from './cell';\nimport { key } from './key';\n\nexport const first = by(key);\n");
+      }],
+      ['the badge also reads the priority', (root) => replace(root, 'src/away/Badge.tsx', '{todo.text}', '{todo.text}{todo.priority}')],
+      ['the fourth module changes the key to note', (root) => write(root, 'src/away/key.ts', "export const key = 'note' as const;\n")],
+      ['and back to text', (root) => write(root, 'src/away/key.ts', "export const key = 'text' as const;\n")],
     ],
   },
   {

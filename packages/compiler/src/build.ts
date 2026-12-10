@@ -131,6 +131,8 @@ export class BuildSession {
   private snapshotTracker: SnapshotTracker | undefined;
   /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
   private snapshotChanges = new Set<string>();
+  /** The modules those changes reached through imports, before and after (see `Compiler.changes`). */
+  private snapshotReached = new Set<string>();
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -157,6 +159,7 @@ export class BuildSession {
     this.missing = this.compiler.missingPackages();
     this.snapshotTracker = undefined;
     this.snapshotChanges.clear();
+    this.snapshotReached.clear();
     this.notesOf.clear();
   }
 
@@ -333,9 +336,11 @@ export class BuildSession {
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
     const affected = this.affected(changes.map((change) => change.file), { reached, everything });
-    // The snapshot follows the modules: another schema or tsconfig is a new one.
-    if (schema || options) this.snapshotTracker = undefined;
-    for (const file of [...changes.map((change) => change.file), ...affected]) this.snapshotChanges.add(file);
+    // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
+    // that appears or goes away (any import may resolve elsewhere: every module may change).
+    if (schema || everything) this.snapshotTracker = undefined;
+    for (const file of [...changes.map((change) => change.file), ...affected, ...compiler.serverChanges()]) this.snapshotChanges.add(file);
+    for (const file of reached) this.snapshotReached.add(file);
     return affected;
   }
 
@@ -371,6 +376,7 @@ export class BuildSession {
     // Another config is a new snapshot (key fields, mutation results).
     this.snapshotTracker = undefined;
     this.snapshotChanges.clear();
+    this.snapshotReached.clear();
     this.notesOf.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
     this.missing = compiler.missingPackages();
@@ -517,12 +523,13 @@ export class BuildSession {
     if (!compiler || !file) return false;
     let snapshot;
     if (this.snapshotTracker?.ready) {
-      snapshot = this.snapshotTracker.update(this.snapshotChanges);
+      snapshot = this.snapshotTracker.update(this.snapshotChanges, this.snapshotReached);
     } else {
       this.snapshotTracker = new SnapshotTracker(compiler);
       snapshot = this.snapshotTracker.reset(compiler.check());
     }
     this.snapshotChanges.clear();
+    this.snapshotReached.clear();
     if (!snapshot) return false;
     return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
   }

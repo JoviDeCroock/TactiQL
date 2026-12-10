@@ -2348,6 +2348,18 @@ export class Compiler implements AnalysisHost {
     return this.dependsOf(file, true);
   }
 
+  /**
+   * Whether a change of these files can change an output that depended on `depends` (see
+   * `dependencyOf`), taken before the change: a file it lists changed, a module whose
+   * importers it searched is `reached` from a changed one (see `reachedFrom`, before and
+   * after the change), it was computed from the whole project, or a changed module writes a
+   * member under a name it looked up now. What the server runs aside (see `serverChanges`).
+   */
+  changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
+    return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
+      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names)));
+  }
+
   /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */
   private dependsOf(file: string, linked: boolean): ModuleDependencies {
     const self = this.analysisOf(file)?.file ?? file;
@@ -2566,10 +2578,8 @@ export class Compiler implements AnalysisHost {
     for (const module of this.sourceFiles()) {
       const compiled = changed.has(module) ? undefined : this.transform(module);
       if (!compiled) continue;
-      const depends = this.dependencyOf(module);
       // (Operations that read the shared fields of a type: nothing is kept to compare with here, any change may change those lists.)
-      if (depends.anything || compiled.operations.some((operation) => this.readsSharedFields(operation)) || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
-        (depends.names.length && [...changed].some((file) => this.writesMember(file, depends.names)))) out.push(module);
+      if (compiled.operations.some((operation) => this.readsSharedFields(operation)) || this.changes(this.dependencyOf(module), changed, reached)) out.push(module);
     }
     for (const file of this.serverChanges()) if (!changed.has(file) && !out.includes(file)) out.push(file);
     return out.sort();

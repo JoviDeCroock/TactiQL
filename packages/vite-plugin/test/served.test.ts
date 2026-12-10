@@ -1,14 +1,15 @@
 /**
  * The Vite dev server against a cold build: after each edit of each scenario (`served.ts`),
- * every module a browser would load is what a new session compiles it to.
+ * every module a browser would load is what a new session compiles it to, and the operations
+ * snapshot the dev server keeps (`snapshot: true`) is what a check of the project makes.
  */
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { BackendName } from '@nogql/compiler';
+import { SNAPSHOT_FILE, type BackendName } from '@nogql/compiler';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql from '../src/index.ts';
-import { errorText, makeProject, play, scenarios, scratch, type Live, type Served } from './served.ts';
+import { errorText, makeProject, play, replace, scenarios, scratch, type Live, type Served } from './served.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -64,6 +65,10 @@ async function devServer(root: string): Promise<Live> {
       served.delete('src/graphql.ts');
       return served;
     },
+    snapshot() {
+      const file = join(root, SNAPSHOT_FILE);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    },
     async close() {
       await server.close();
     },
@@ -76,6 +81,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the Vite dev server ser
     { timeout: 240_000 },
     async (_, scenario) => {
       const root = makeProject(join(`vite-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
+      // The dev server keeps the operations snapshot current: each step compares it too.
+      replace(root, 'nogql.config.ts', '  persisted:', '  snapshot: true,\n  persisted:');
       const live = await devServer(root);
       try {
         expect(await play(scenario, root, live, { serve: true, production: false })).toEqual([]);

@@ -44,7 +44,7 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from 'graphql';
-import type { Compiler, LinkedOperation } from './compiler.ts';
+import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation, patchReaches } from './refetch-rule.ts';
@@ -204,6 +204,8 @@ const placesOf = (compiler: Compiler) => new Places(compiler, (file: string) => 
 interface Part {
   operation: LinkedOperation;
   files: ReadonlySet<string>;
+  /** What its module's output depended on when it was made (see `Compiler.dependencyOf`): a change can alter it without touching `files`. */
+  depends?: ModuleDependencies;
   /** The reads that land in it, by response path (its entry of the `ReadIndex`): they change only with `files`. */
   reads: ReadIndex;
   rows: FieldRow[];
@@ -215,13 +217,14 @@ interface Part {
   line: string;
 }
 
-function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places): Part {
+function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places, depends?: (file: string) => ModuleDependencies): Part {
   const own: ReadIndex = new Map([[operation.name, reads.get(operation.name) ?? new Map()]]);
   const rows = operationFields(compiler, operation, own).rows;
   const start = startOf(compiler, operation);
   return {
     operation,
     files: new Set([operation.file, ...operation.dependencies, ...fieldModules([operation])]),
+    ...(depends ? { depends: depends(operation.file) } : {}),
     reads: own,
     rows,
     sites: new Map(rows.map((row) => [row, readSites(row, places)])),
@@ -328,10 +331,21 @@ export class SnapshotTracker {
     this.parts = undefined;
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
     const operations = appOperations(result.operations);
+    const depends = this.dependsOf();
     const reads = readIndex(this.compiler, this.compiler.sourceFiles());
     const places = placesOf(this.compiler);
-    this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places)]));
+    this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places, depends)]));
     return this.snapshot();
+  }
+
+  /** What each module's output depends on now (see `Compiler.dependencyOf`), once per module. */
+  private dependsOf(): (file: string) => ModuleDependencies {
+    const known = new Map<string, ModuleDependencies>();
+    return (file) => {
+      let depends = known.get(file);
+      if (!depends) known.set(file, (depends = this.compiler.dependencyOf(file)));
+      return depends;
+    };
   }
 
   /** Whether `update` can follow a change (a whole check made the parts, and none since failed). */
@@ -345,12 +359,15 @@ export class SnapshotTracker {
    * changed operations are made of. Undefined when one of them has errors: then nothing is
    * kept, and the next snapshot is from a whole check (`reset`).
    */
-  update(files: Iterable<string>): Snapshot | undefined {
+  update(files: Iterable<string>, reached: Iterable<string> = []): Snapshot | undefined {
     const parts = this.parts;
     if (!parts) return undefined;
     const changed = new Set(files);
     if (!changed.size) return this.snapshot();
-    const touched = (part: Part) => [...part.files].some((file) => changed.has(file));
+    // The modules the change can alter by what each depended on, as a build session finds those it
+    // handed out (`reached`: the modules the changed ones reach through imports, before and after).
+    const near = new Set(reached);
+    const touched = (part: Part) => [...part.files].some((file) => changed.has(file)) || (!!part.depends && this.compiler.changes(part.depends, changed, near));
     const stale = [...parts.values()].filter(touched);
     // Under `mutationResults: 'shared'`, a mutation's result and a subscription's event select
     // what queries elsewhere do: when that changed, linked again, its reads (in modules that did
@@ -375,13 +392,14 @@ export class SnapshotTracker {
       return !part || [operation.file, ...operation.dependencies, ...fieldModules([operation])].some((file) => !part.files.has(file));
     });
     const reads = found.length ? readIndex(this.compiler, fieldModules(found), { operations: found }) : new Map();
+    const depends = this.dependsOf();
     const places = placesOf(this.compiler);
     for (const operation of fresh) {
       const part = kept.get(operation.name);
-      if (found.includes(operation) || !part) parts.set(operation.name, partOf(this.compiler, operation, reads, places));
+      if (found.includes(operation) || !part) parts.set(operation.name, partOf(this.compiler, operation, reads, places, depends));
       // Its modules and its document the same: all of it is.
       else if (part.operation.id === operation.id) parts.set(operation.name, part);
-      else parts.set(operation.name, partOf(this.compiler, operation, part.reads, places));
+      else parts.set(operation.name, partOf(this.compiler, operation, part.reads, places, depends));
     }
     return this.snapshot();
   }

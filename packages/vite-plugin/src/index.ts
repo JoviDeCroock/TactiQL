@@ -149,8 +149,9 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       const affected = changed(file, type);
       // What the tsconfig extends, or the config imports, may be other files now.
       watchOutside();
-      // A module or the schema: the snapshot may change (a write of the snapshot itself is neither).
-      if (keepsSnapshot(false) && (SOURCE.test(file) || session.schemaFiles.includes(file))) session.scheduleSnapshot();
+      // A module, the schema, or a file modules depend on (a tsconfig, a package that appears): the
+      // snapshot may change (a write of the snapshot itself is none of these).
+      if (keepsSnapshot(false) && (SOURCE.test(file) || session.schemaFiles.includes(file) || affected.length)) session.scheduleSnapshot();
       if (!affected.length) return;
       // A fragment change alters the query text embedded in the modules that spread it.
       const graph = this.environment.moduleGraph;
