@@ -3307,7 +3307,9 @@ const entries = {
     rule: 'Rename one of the functions or files',
     explanation:
       'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
-      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names.',
+      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names. So do the ' +
+      'labels of the parts of a response (`<Later>`: the function and the component inside it, after the module), which ' +
+      'a response tells its parts apart by.',
     recipes: [
       {
         id: 'rename',

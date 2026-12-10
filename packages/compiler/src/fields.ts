@@ -84,10 +84,11 @@ export interface FieldRow {
   /** When the operation fetches it, as `why --brief` says it; absent when always. */
   when?: string;
   /**
-   * The part of the response it arrives with (`<Later>`, the `@defer` label), when it is selected
-   * only inside that part; absent when it comes with the first part.
+   * The parts of the response it is selected in (`<Later>`, their `@defer` labels, sorted), when it
+   * is selected only inside parts: it arrives with the first of them that comes. Absent when it
+   * comes with the first part.
    */
-  part?: string;
+  parts?: string[];
   because: FieldBecause[];
 }
 
@@ -317,7 +318,7 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
   // A field of a part arrives with it, unless it is selected outside every part too.
   for (const [id, occurrences] of inParts) {
     const row = rows.get(id)?.row;
-    if (row && !first.has(id)) row.part = occurrences[0]!.part!.label;
+    if (row && !first.has(id)) row.parts = [...new Set(occurrences.map((occurrence) => occurrence.part!.label))].sort();
   }
   // Comments on what no read selected, on the lines they are printed on.
   const comments = new Map<number, Set<string>>();

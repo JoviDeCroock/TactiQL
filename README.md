@@ -2843,8 +2843,10 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 ```
 
 - A part is what the components rendered inside one `<Later>` read: each one's fragment is spread
-  with `@defer(label: "<Function>_<Component>")` (`_2`, `_3` for more of the pair in one function).
-  The label is in the document, so in the persisted id. In a list row, `<Later>` in the row's
+  with `@defer(label: "<Function>_<Component>")` (`_2`, `_3` for more of the pair in one function),
+  the function after its module as fragment names have it (`TodoPage_Comments` in `TodoPage.tsx`,
+  `list_Row_Comments` for `Row` in `list.tsx`), so two modules' parts never share one. The label
+  is in the document, so in the persisted id. In a list row, `<Later>` in the row's
   component is one part per row.
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
@@ -4364,7 +4366,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
 | NOGQL1346 | A part step 1 does not build: inside a mutation's or subscription's result, a feed's rows, `api.live()` data, or a value computed inside `<Later>` | Render the component outside `<Later>` (it comes with the rest), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
-| NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
+| NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |

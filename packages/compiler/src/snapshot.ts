@@ -630,7 +630,8 @@ function fieldsOf(
       if (node.list) notes.push('list');
       if (lists.length) notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
       if (row?.when && !directive) notes.push(`when ${row.when}`);
-      const own = row ? row.part : part;
+      // Selected in two parts: it arrives with whichever comes first.
+      const own = row ? row.parts?.join(' or ') : part;
       if (own !== part) notes.push(own ? `${LATER_NOTE}${own}` : FIRST_PART_NOTE);
       for (const entry of row?.because ?? []) {
         const reason = REASONS[entry.kind]?.(entry);

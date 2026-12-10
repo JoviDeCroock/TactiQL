@@ -2385,7 +2385,9 @@ export class Compiler implements AnalysisHost {
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
     const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
       .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
-    const problems = rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems;
+    // Two parts with one label (`<Later>`): said below at each site, not as a document the compiler got wrong.
+    const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
+    const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
     const diagnostics = problems.map((problem) => {
       if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
         const traced = this.traceInvalid(operation, result, problem);
@@ -2402,7 +2404,7 @@ export class Compiler implements AnalysisHost {
       return diagnostic;
     });
     // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
-    let parts = !result.problems.length && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
     if (parts.length) {
       const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
       const siteOf = (label: string) => {
@@ -2426,6 +2428,23 @@ export class Compiler implements AnalysisHost {
         }
         parts = [];
       } else {
+        // One label for two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        const seen = new Set<string>();
+        for (const part of parts) {
+          if (seen.has(part.label)) {
+            const sites = [...new Set(files)].flatMap((file) => {
+              const analysis = this.analysisOf(file);
+              return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));
+            });
+            for (const [index, { analysis, site }] of sites.entries()) {
+              const others = sites.filter((_, other) => other !== index).map((other) => relative(this.config.root, other.site.file));
+              diagnostics.push(analysis.diagnostic('error', codes.duplicateName, site.element.start, site.element.end,
+                `The part "${part.label}" of ${operation.name} is also deferred by ${[...new Set(others)].join(', ')}: a response's parts are told apart by their labels. ` +
+                'The label is the function and component inside <Later>, after the module as fragment names have it: rename one of the functions or modules.'));
+            }
+          }
+          seen.add(part.label);
+        }
         for (const label of emptyParts(result.document)) {
           const found = siteOf(label);
           if (!found) continue;
@@ -2632,11 +2651,11 @@ export class Compiler implements AnalysisHost {
     };
   }
 
-  /** The response keys that tell a part arrived on an object (see `partKeys`). */
-  laterKeys(site: LaterSite): readonly string[] {
+  /** The paths to what a part brings on an object, which tell it is in (see `partKeys`). */
+  laterKeys(site: LaterSite): readonly (readonly string[])[] {
     const fragment = this.analyze(site.file)?.fragments.get(site.fragment);
     if (!fragment) return [];
-    return partKeys(fragment, (name, file) => this.analyze(file)?.fragments.get(name), (type) => this.identityOf(type));
+    return partKeys(fragment, (name, file) => this.analyze(file)?.fragments.get(name), (type) => this.identityOf(type), (type, field) => this.schema.field(type, field)?.type);
   }
 
   /** The source file of a module of the project. */

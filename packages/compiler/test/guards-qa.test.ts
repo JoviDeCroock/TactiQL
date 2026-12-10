@@ -231,4 +231,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     // Five fields, and a literal key: nothing to say.
     expect(wideKeys('n15')).toEqual([]);
   });
+
+  it('the threshold, on a read written in place: a key that can name five scalar fields says nothing, six is NOGQL1343', () => {
+    expect(wideKeys('t1343')).toEqual([
+      `11:22 "todo[k]" can read 6 fields of Todo by "k" (done, id, priority, status, summary, text), so each is selected wherever this is read. ` +
+      "Type the key as the fields it reads ('done' | 'id' | 'priority'), or read each field by name.",
+      expect.stringMatching(/^15:11 .* can read 6 fields of Todo by "k" \(done, id, priority, status, summary, text\)/),
+    ]);
+    // What is selected does not change: each field the key can name.
+    const documents = Object.fromEntries(compiler.transform(module('t1343'))!.operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ').trim()]));
+    expect(documents).toEqual({
+      t1343_FiveScalarsQuery: 'query t1343_FiveScalarsQuery { todo { __typename done id priority summary text } }',
+      t1343_SixScalarsQuery: 'query t1343_SixScalarsQuery { todo { __typename done id priority status summary text } }',
+      t1343_SixDestructuredQuery: 'query t1343_SixDestructuredQuery { todo { __typename done id priority status summary text } }',
+    });
+  });
 });

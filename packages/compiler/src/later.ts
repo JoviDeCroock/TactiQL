@@ -150,26 +150,45 @@ function listSteps(type: GraphQLOutputType): string[] {
 }
 
 /**
- * The response keys a part brings on the object it is spread on, that tell it arrived: the
- * fragment's fields (and those of fragments it spreads there, always) that are not key fields,
- * have no `@include` of their own, and whose key no argument value of the fragment changes.
- * Some may also come with the first part (selected outside it); all of them there means the part is.
+ * What tells that everything a part brings is there, on the object it is spread on: a path of
+ * response keys to each leaf it selects (`"*"` for every item of a list), from the fragment and
+ * the fragments it spreads, always, on the same type, at any depth. Left out: the object's own key
+ * fields (in the first part), `__typename`, fields under `@include` (they may never come), and a
+ * field whose key an argument value of the fragment changes. Every path there (a missing key on the
+ * way: not; `null` or an empty list on the way: nothing below to wait for) means every field the
+ * part selects is in, whichever part brought it: the first part may select some of them too
+ * (`author { name }` outside, `author { avatar }` in the part), so the top-level keys alone cannot tell.
  */
-export function partKeys(fragment: FragmentIR, fragmentOf: (name: string, file: string) => FragmentIR | undefined, keyFields: (type: string) => readonly string[]): string[] {
-  const out = new Set<string>();
-  const visit = (set: SelectionSet, seen: ReadonlySet<string>): void => {
-    const keys = keyFields(set.type);
+export function partKeys(
+  fragment: FragmentIR,
+  fragmentOf: (name: string, file: string) => FragmentIR | undefined,
+  keyFields: (type: string) => readonly string[],
+  typeOf: (type: string, field: string) => GraphQLOutputType | undefined,
+): string[][] {
+  const out = new Map<string, string[]>();
+  const visit = (set: SelectionSet, prefix: readonly string[], seen: ReadonlySet<string>): boolean => {
+    let found = false;
+    const keys = prefix.length ? [] : keyFields(set.type);
     for (const field of set.fields.values()) {
       if (field.cond !== null || field.name === '__typename' || keys.includes(field.name)) continue;
       if (field.args.some((argument) => JSON.stringify(argument.value).includes('"variable"'))) continue;
-      out.add(field.key);
+      const type = typeOf(set.type, field.name);
+      // An object: its leaves, through its lists; one with none of its own (only keys under @include): the object.
+      if (field.set && visit(field.set, [...prefix, field.key, ...(type ? listSteps(type) : [])], seen)) {
+        found = true;
+        continue;
+      }
+      const path = [...prefix, field.key];
+      out.set(JSON.stringify(path), path);
+      found = true;
     }
     for (const spread of set.spreads.values()) {
       if (spread.cond !== null || spread.defer !== undefined || seen.has(spread.name)) continue;
       const child = fragmentOf(spread.name, spread.file);
-      if (child && child.on === set.type) visit(child.set, new Set([...seen, spread.name]));
+      if (child && child.on === set.type && visit(child.set, prefix, new Set([...seen, spread.name]))) found = true;
     }
+    return found;
   };
-  visit(fragment.set, new Set([fragment.name]));
-  return [...out].sort();
+  visit(fragment.set, [], new Set([fragment.name]));
+  return [...out.values()].sort((a, b) => (a.join('.') < b.join('.') ? -1 : a.join('.') > b.join('.') ? 1 : 0));
 }

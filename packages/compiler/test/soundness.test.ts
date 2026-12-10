@@ -240,11 +240,20 @@ const jsxToCalls = (source: string): string => {
  * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
  * elements as their text; `lazy()` (React, `preact/compat`) and `dynamic()` (`next/dynamic`) as React runs them: the first
  * render throws the promise of the chunk, which `import()` loads a tick later, and the render after it renders what it loaded.
- * `<Later>`: its `pending` while the response has only its first part (`$later` is `'first'`), its children once every
- * part came; `'leak'` renders them with the first part only, what the oracle has to catch.
+ * `<Later>`: as the runtime decides from what the compiler hands it (`$parts`): its children once, on every object each part
+ * is reached by, every path of `has` is there, else its `pending`; `'leak'` renders them whatever the data has, what the
+ * oracle has to catch.
  */
 const JSX_RUNTIME = `
-const Later = (props) => $later === 'first' ? $text(props.pending) : $text(props.children());
+const $in = (value, path) => {
+  if (value == null || !path.length) return true;
+  if (path[0] === '*') return Array.isArray(value) && value.every((item) => $in(item, path.slice(1)));
+  return typeof value === 'object' && path[0] in value && $in(value[path[0]], path.slice(1));
+};
+const $reached = (value, path) => !path.length ? [value] : value == null ? [] : path[0] === '*' ? value.flatMap((item) => $reached(item, path.slice(1))) : $reached(value[path[0]], path.slice(1));
+const Later = (props) => $later === 'leak' || (props.$parts ?? []).every((part) => $reached(part.of, part.path ?? []).every((object) => part.has.every((path) => $in(object, path))))
+  ? $text(props.children())
+  : $text(props.pending);
 const $Fragment = (props) => props.children;
 const $text = (value) => Array.isArray(value) ? value.map($text).join('') : value == null || typeof value === 'boolean' ? '' : String(value);
 const $h = (type, props, ...children) => {
@@ -962,16 +971,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('<Later>: the parent renders with the first part of the response, the children of <Later> once their part came', async () => {
     const documents = Object.fromEntries(compile('laterParts.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
     expect(documents).toEqual({
-      laterParts_ReadOutsideQuery: expect.stringContaining('...laterParts_Details_todo @defer(label: "ReadOutside_Details")'),
-      laterParts_TwoSitesQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "TwoSites_Comments") ...laterParts_Details_todo @defer(label: "TwoSites_Details")'),
-      laterParts_InRowsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "Row_Comments")'),
-      laterParts_UnderConditionQuery: expect.stringContaining('...laterParts_Comments_todo @include(if: $open) @defer(label: "UnderCondition_Comments")'),
+      laterParts_ReadOutsideQuery: expect.stringContaining('...laterParts_Details_todo @defer(label: "laterParts_ReadOutside_Details")'),
+      laterParts_TwoSitesQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_TwoSites_Comments") ...laterParts_Details_todo @defer(label: "laterParts_TwoSites_Details")'),
+      laterParts_InRowsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_Row_Comments")'),
+      laterParts_UnderConditionQuery: expect.stringContaining('...laterParts_Comments_todo @include(if: $open) @defer(label: "laterParts_UnderCondition_Comments")'),
+      laterParts_OverlappingQuery: expect.stringContaining('author { __typename name } ...laterParts_Avatar_todo @defer(label: "laterParts_Overlapping_Avatar")'),
     });
+    // What tells that a part is in: a path to each leaf it brings, not the author the first part has too.
+    expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_Overlapping_Avatar", of: todo, has: [["author","avatar_b2d56369"]] }]}');
     const expected: Record<string, [unknown[], unknown, unknown]> = {
       ReadOutside: [[{ id: '2' }], 'todo 2…', 'todo 2todo 2done'],
       TwoSites: [[{ id: '1' }], 'todo 1…', 'todo 1todo 1opencomment 0comment 1'],
       InRows: [[], 'todo 1…todo 2…', 'todo 1comment 0comment 1todo 2comment 0comment 1'],
       UnderCondition: [[{ id: '1', open: true }], 'todo 1…', 'todo 1comment 0comment 1'],
+      Overlapping: [[{ id: '1' }], 'user 1…', 'user 1'],
     };
     try {
       for (const [fn, [args, first, all]] of Object.entries(expected)) {
@@ -982,7 +995,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         expect([fn, (await runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args)).value]).toEqual([fn, all]);
         // And it would see <Later>'s children rendered before their part came.
         later = 'leak';
-        await expect(runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args), fn).rejects.toThrow(/"(done|comments_f42f3e5c)"/);
+        await expect(runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args), fn).rejects.toThrow(/"(done|comments_f42f3e5c|avatar_\w+)"/);
       }
       later = 'first';
       expect((await runProgram('laterParts.tsx', 'laterParts.tsx', 'UnderCondition', { id: '1', open: false })).value).toBe('todo 1');

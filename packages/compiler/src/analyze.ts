@@ -19459,7 +19459,11 @@ export class ModuleAnalysis {
       today = `render <${name}> outside <${LATER}> (it comes with each page), or give the row's slow part a query of its own by id`;
     } else if (root.kind === 'fragment' && this.liveReaders.has(root)) {
       where = 'in api.live() data';
-      today = `render <${name}> outside <${LATER}> (it comes with the live query), or give the slow part a query of its own: startQuery() in a component inside <${LATER}>`;
+      // A signals component's own words: the two-definition form (README "A part that may come later"), with live().
+      today = 'with signals, give the slow part a definition of its own and a live query of its own beside the fast one ' +
+        '(export const comments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null); ' +
+        `export const currentComments = connect(client).live(comments, selectedId)), read in <${name}> rendered without <${LATER}>: ` +
+        'each is sent when first read, and the slow one no longer holds up the fast one. Or render it outside <Later>: it comes with the live query';
     }
     if (!where) return false;
     this.report('error', codes.laterNotBuilt, element,
@@ -19586,7 +19590,11 @@ export class ModuleAnalysis {
     const known = this.laterLabels.get(id);
     if (known) return known;
     const fn = this.laterFunction(later);
-    const owner = graphqlName((fn && this.functionName(fn)) ?? this.moduleName);
+    // The function, after its module as a fragment's name has it (`Row` in Row.tsx, `list_Row` in
+    // list.tsx): a document's parts are told apart by their labels, and module names are as unique as
+    // fragment names are (NOGQL2001). The compiled `$parts` of this module holds the label, so it cannot
+    // depend on which other modules an operation spreads beside it.
+    const owner = this.qualifiedName((fn && this.functionName(fn)) ?? undefined);
     const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
     const name = component(element.tagName);
     // Every element of that component inside a `<Later>` of the function, in source order.
@@ -24427,7 +24435,7 @@ export class ModuleAnalysis {
    * each, its label, the value it is reached from, evaluated as compiled code evaluates it (`edits`:
    * what `rewrites()` returned), the path from there, and the response keys that tell it arrived.
    */
-  laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly string[]): Edit[] {
+  laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly (readonly string[])[]): Edit[] {
     const byElement = new Map<number, LaterSite[]>();
     for (const site of this.laterSites) {
       if ('reason' in site.of) continue;
