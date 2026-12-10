@@ -28,6 +28,7 @@ Every rule has a test; a new rule comes with one.
 - A part whose fields failed shows that `<Later>`'s `fallback(error, retry)` with the errors that came under its object ("<Query> failed at <path>: <message>"); the rest of the page stays. — later.ts › a part that does not arrive › fails: its <Later> shows the fallback
 - A nullable field of a failed part: the fallback; with `partial: true` the field is `null` and `errorsOf(data)` lists it. — later.ts › partial data › a nullable field of a part that failed
 - A part's errors are never the page's: `startQuery` does not throw, a feed's page stays, a live query's `error` stays `undefined`. — later.ts › a part that does not arrive › fails; later.ts › a feed's rows › a row whose part failed; later-live.test.ts › a part that failed
+- A part's failure belongs to the client whose data it came under: when the Provider's client changes, the `<Later>` showing it starts over, as a `QueryBoundary` does (its children mount anew, and the other client's data shows with its own parts); the render that still hands out the old client's data shows `pending`, not its failure. Back to the first client, its failure shows again. — later.ts › a <Later> showing a part's failure, then the Provider's client changes (both; document cache, no cache, Graphcache)
 - In development, a read of a part's field outside `<Later>` before it came says the part has not come (not that the operation does not select it). — later.ts › the development guard
 
 ## Which results show their parts as they come

@@ -301,7 +301,7 @@ export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: '
  * fallback when that response ended without them (with the errors that came under the
  * object, or "the part ... did not arrive").
  */
-export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatus {
+export function laterStatus(parts: readonly LaterPart[] | undefined, client?: unknown): LaterStatus {
   if (!parts?.length) return { status: 'in' };
   let pending = false;
   for (const part of parts) {
@@ -320,9 +320,15 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       const response = responses.get(place.client)?.get(place.key);
       // What came under this object, in the part's fields (any field when the part names none it can tell by).
       const errors = partErrors(place, part);
+      // The data of a client no longer above (the Provider's changed): its parent renders it once
+      // more before it reads this client's, and a failure of the other client's is not this one's.
+      const fail = (error: Error) => {
+        if (client !== undefined && place.client !== client) pending = true;
+        else failed = error;
+      };
       if (present && part.has.length) {
         // In: a nullable field that failed is null, and fails the part unless the call site shows partial data.
-        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        if (errors.length && !place.partial) fail(partFailed(place, errors));
         return;
       }
       if (coming(response)) {
@@ -331,10 +337,10 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       }
       // An entry that can tell nothing by its fields (`has: []`) is in once the response is complete, unless it failed.
       if (!part.has.length) {
-        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        if (errors.length && !place.partial) fail(partFailed(place, errors));
         return;
       }
-      failed = errors.length ? partFailed(place, errors) : new Error(`the part ${part.label} did not arrive`);
+      fail(errors.length ? partFailed(place, errors) : new Error(`the part ${part.label} did not arrive`));
     });
     if (failed) return { status: 'failed', error: failed };
   }
