@@ -53,6 +53,18 @@ function dependencies(dir: string): Record<string, string> {
   }
 }
 
+/**
+ * The next step of a Next.js app: one api per request, naming the visitor's session on both sides,
+ * so that what `<Hydrate>` sends after a sign-in, a sign-out or another account is restored only into
+ * that session's client (without it such a payload cannot say whose it is, and is asked again).
+ */
+const NEXT_SESSION_STEP =
+  'Next.js: make one api per request, and with visitors who sign in name their session on both sides:\n\n' +
+  '      export const getApi = cache(async () => connect({ url, fetchOptions, session: (await cookies()).get(\'session-id\')?.value }));\n\n' +
+  '    and the browser\'s client of that session: connect({ url: \'/graphql\', session }), the same random id (never the token). ' +
+  'Without it, what the server rendered before a sign-in, a sign-out or another account cannot say whose it is, and is asked again ' +
+  '("nogql agents server-components").';
+
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
 const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
 
@@ -630,6 +642,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
     ...(snapshot ? [`${kept ? 'Commit' : 'Once a screen reads data: "nogql codegen --snapshot", and commit'} ${relative(cwd, snapshot.file)} with each change: ` +
       'the pull request\'s diff shows what the change costs on the network, and "nogql diff" says it in words.'] : []),
+    ...(deps.next ? [NEXT_SESSION_STEP] : []),
     options.agents
       ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
       : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',

@@ -9,10 +9,13 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { composeExchanges } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
@@ -65,8 +68,14 @@ export function PendingReads({ id }: { id: string }) {
 }
 `;
 
+/** Other modules of the project, and settings the config adds. */
+interface Extras {
+  files?: Record<string, string>;
+  config?: { signals?: boolean };
+}
+
 /** Writes the project, compiles every module and imports the page from the output. */
-async function build(framework: Framework, source = example!, page = 'TodoPage') {
+async function build(framework: Framework, source = example!, page = 'TodoPage', extras: Extras = {}) {
   const root = join(scratch, `${framework}-${page}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -82,7 +91,8 @@ async function build(framework: Framework, source = example!, page = 'TodoPage')
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), tsconfig(true));
   writeFileSync(join(root, 'src', `${page}.tsx`), source);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}` });
+  for (const [file, text] of Object.entries(extras.files ?? {})) writeFileSync(join(root, 'src', file), text);
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}`, ...extras.config });
   const compiler = await Compiler.create(config);
   try {
     compiler.writeSchemaModule();
@@ -91,19 +101,21 @@ async function build(framework: Framework, source = example!, page = 'TodoPage')
     mkdirSync(join(out, 'src'), { recursive: true });
     writeFileSync(join(out, 'tsconfig.json'), tsconfig(false));
     let compiled = '';
-    for (const file of ['graphql.ts', `${page}.tsx`]) {
+    const modules: Record<string, string> = {};
+    for (const file of ['graphql.ts', ...Object.keys(extras.files ?? {}), `${page}.tsx`]) {
       const path = join(root, 'src', file);
       const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true });
       const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
       if (said.length) throw new Error(said.join('\n'));
       const code = result?.code ?? readFileSync(path, 'utf8');
-      if (result) compiled = code;
+      modules[file] = code;
+      if (file === `${page}.tsx`) compiled = code;
       // The runtime as this package's sources: the same modules this test renders with.
       const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, 'src', file), resolved);
     }
     const exports = (await import(pathToFileURL(join(out, 'src', `${page}.tsx`)).href)) as Record<string, (props: Record<string, unknown>) => unknown>;
-    return { TodoPage: exports.TodoPage!, page: exports, compiled };
+    return { TodoPage: exports.TodoPage!, page: exports, compiled, modules, out: join(out, 'src') };
   } finally {
     compiler.close();
   }
@@ -112,16 +124,19 @@ async function build(framework: Framework, source = example!, page = 'TodoPage')
 /** Renders a tree into a new container, with what it shows and how to take it down. */
 async function viewOf(framework: Framework) {
   const container = window.document.createElement('div') as unknown as HTMLElement;
+  // In the document: a click on a button bubbles to where React listens.
+  window.document.body.appendChild(container as never);
+  const click = (label: string) => [...container.querySelectorAll('button')].find((button) => button.textContent === label)!.click();
   if (framework === 'react') {
     const { createElement } = await import('react');
     const { createRoot } = await import('react-dom/client');
     const bindings = await import('../src/react.ts');
     const root = createRoot(container);
-    return { h: createElement as (...args: unknown[]) => unknown, bindings, render: (tree: unknown) => root.render(tree as never), unmount: () => root.unmount(), text: () => container.textContent };
+    return { h: createElement as (...args: unknown[]) => unknown, bindings, click, render: (tree: unknown) => root.render(tree as never), unmount: () => (root.unmount(), container.remove()), text: () => container.textContent };
   }
   const { h, render } = await import('preact');
   const bindings = await import('../src/preact.ts');
-  return { h: h as (...args: unknown[]) => unknown, bindings, render: (tree: unknown) => render(tree as never, container), unmount: () => render(null, container), text: () => container.textContent };
+  return { h: h as (...args: unknown[]) => unknown, bindings, click, render: (tree: unknown) => render(tree as never, container), unmount: () => (render(null, container), container.remove()), text: () => container.textContent };
 }
 
 describe.each<Framework>(['react', 'preact'])("the README's <Later> example, compiled (%s)", (framework) => {
@@ -182,4 +197,291 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read 
       }
     }
   }, compileLimit(1));
+});
+
+/**
+ * `<Later>` in a feed's rows (AP-b's compiler side, `fixtures/later/src/later/feed.tsx`): a
+ * root feed whose every page's request carries the part, and a feed under the viewer whose
+ * page one comes with the viewer's query, under that query's label.
+ */
+const feeds = `import { Later, startPages, startQuery, type Todo } from './graphql';
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 5 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text}:<Later pending="…" fallback={(error: Error) => <b>failed: {error.message}</b>}><Comments todo={todo} /></Later></li>;
+}
+
+export function Feed() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 1, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return (
+    <div>
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.node.id} todo={edge.node} />)}</ul>
+      {feed.hasMore ? <button onClick={() => void feed.loadMore()}>more</button> : 'end'}
+    </div>
+  );
+}
+
+export function Nested() {
+  const viewer = startQuery().viewer;
+  const feed = startPages(
+    viewer,
+    (user, after: string | null = null) => user.todoPages({ first: 1, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+    { refetchFrom: (query) => query.viewer },
+  );
+  return (
+    <section>
+      <h1>{viewer.name};</h1>
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <Row key={edge.node.id} todo={edge.node} />)}</ul>
+      {feed.hasMore ? <button onClick={() => void feed.loadMore()}>more</button> : 'end'}
+    </section>
+  );
+}
+`;
+
+/** A todo's comments held at the server, by request and todo, until the test releases them. */
+function held(server: ReturnType<typeof createDeferServer>) {
+  const gates = new Map<string, ReturnType<typeof gate<void>>>();
+  const of = (request: number, todo: string) => {
+    let held = gates.get(`${request}:${todo}`);
+    if (!held) gates.set(`${request}:${todo}`, (held = gate()));
+    return held;
+  };
+  server.hold = (request, todo) => of(request, todo).promise;
+  return { release: (request: number, todo: string) => of(request, todo).release() };
+}
+
+const CACHES = {
+  'document cache': (server: ReturnType<typeof createDeferServer>) => server.client(true),
+  Graphcache: (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()])),
+  'no cache': (server: ReturnType<typeof createDeferServer>) => server.client(false),
+  'event-stream': (server: ReturnType<typeof createDeferServer>) => server.client(true),
+};
+type Cache = keyof typeof CACHES;
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s rows (%s)', (framework) => {
+  let built: Awaited<ReturnType<typeof build>>;
+  beforeAll(async () => {
+    built = await build(framework, feeds, 'Feeds');
+  }, 300_000);
+
+  it('what the compiler hands the runtime: the part at every row of the page, in each operation the rows come in', () => {
+    const { compiled } = built;
+    expect(compiled).toContain('$parts={[{ label: "Feeds_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
+    const parts = (name: string) => JSON.parse(new RegExp(`const \\$nogql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(compiled)![1]!).parts;
+    expect(parts('Feeds_Feed_feedPagesQuery')).toEqual([{ label: 'Feeds_Row_Comments', fragment: 'Feeds_Comments_todo', path: ['todoPages_e94f39b5', 'edges', '*', 'node'] }]);
+    // The nested feed's page one comes with the viewer's query, under the same label.
+    expect(parts('Feeds_NestedQuery')).toEqual([{ label: 'Feeds_Row_Comments', fragment: 'Feeds_Comments_todo', path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'] }]);
+    expect(parts('Feeds_Nested_feedPagesQuery')).toEqual([{ label: 'Feeds_Row_Comments', fragment: 'Feeds_Comments_todo', path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'] }]);
+  });
+
+  describe.each(Object.keys(CACHES) as Cache[])('%s', (cache) => {
+    async function mount(name: 'Feed' | 'Nested') {
+      const server = createDeferServer({ format: cache === 'event-stream' ? 'event-stream' : 'incremental' });
+      const comments = held(server);
+      const client = CACHES[cache](server);
+      const log = requestLog(client);
+      const view = await viewOf(framework);
+      const { Provider, QueryBoundary } = view.bindings;
+      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `failed: ${error.message}` }, view.h(built.page[name]!, {}))));
+      return { server, comments, log, view, stop: () => (log.stop(), view.unmount()) };
+    }
+
+    it('a root feed: each page shows its rows with the first payload, their comments when the part comes; one request a page', async () => {
+      const { server, comments, log, view, stop } = await mount('Feed');
+      try {
+        await until(() => expect(view.text()).toBe('first:…more'));
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toBe('first:hellomore'));
+        view.click('more');
+        await until(() => expect(view.text()).toBe('first:hellosecond:…end'));
+        comments.release(1, 't2');
+        await until(() => expect(view.text()).toBe('first:hellosecond:hiyoend'));
+        expect(server.requests.map((request) => [request.operation, request.variables])).toEqual([
+          ['Feeds_Feed_feedPagesQuery', { after: null }],
+          ['Feeds_Feed_feedPagesQuery', { after: 't1' }],
+        ]);
+        expect(log.parts).toEqual([
+          'page Feeds_Feed_feedPagesQuery: first part',
+          'page Feeds_Feed_feedPagesQuery: Feeds_Row_Comments at todoPages_e94f39b5.edges.0.node',
+          'page Feeds_Feed_feedPagesQuery: complete',
+          'page Feeds_Feed_feedPagesQuery: first part',
+          'page Feeds_Feed_feedPagesQuery: Feeds_Row_Comments at todoPages_e94f39b5.edges.0.node',
+          'page Feeds_Feed_feedPagesQuery: complete',
+        ]);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+
+    it('a row\'s part that failed on page two: its fallback, page one and the row stay', async () => {
+      const { server, comments, view, stop } = await mount('Feed');
+      server.failComments = (request) => request === 1;
+      try {
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toBe('first:hellomore'));
+        view.click('more');
+        await until(() => expect(view.text()).toBe('first:hellosecond:…end'));
+        comments.release(1, 't2');
+        await until(() => expect(view.text()).toMatch(/^first:hellosecond:failed: .*the comments of t2 failed.*end$/));
+        expect(server.requests).toHaveLength(2);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+
+    it('a nested feed: page one comes with the viewer\'s query, its part under that query\'s label; page two with the pages query', async () => {
+      const { server, comments, log, view, stop } = await mount('Nested');
+      try {
+        await until(() => expect(view.text()).toBe('me;first:…more'));
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toBe('me;first:hellomore'));
+        view.click('more');
+        await until(() => expect(view.text()).toBe('me;first:hellosecond:…end'));
+        comments.release(1, 't2');
+        await until(() => expect(view.text()).toBe('me;first:hellosecond:hiyoend'));
+        expect(server.requests.map((request) => [request.operation, request.variables])).toEqual([
+          ['Feeds_NestedQuery', {}],
+          ['Feeds_Nested_feedPagesQuery', { after: 't1' }],
+        ]);
+        expect(log.parts).toEqual([
+          'query Feeds_NestedQuery: first part',
+          'query Feeds_NestedQuery: Feeds_Row_Comments at viewer.todoPages_e94f39b5.edges.0.node',
+          'query Feeds_NestedQuery: complete',
+          'page Feeds_Nested_feedPagesQuery: first part',
+          'page Feeds_Nested_feedPagesQuery: Feeds_Row_Comments at viewer.todoPages_e94f39b5.edges.0.node',
+          'page Feeds_Nested_feedPagesQuery: complete',
+        ]);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+  });
+});
+
+/**
+ * `<Later>` over `api.live()` data (signals: true): the live query is defined and held in
+ * `queries.ts`, read by a component in another module. The client is a signal the test sets,
+ * `connect(signal)`, so one compiled project runs on each cache.
+ */
+const live = {
+  'client.ts': `import { signal } from '@preact/signals';
+import type { Client } from './graphql';
+
+export const client = signal<Client | null>(null);
+`,
+  'queries.ts': `import { signal } from '@preact/signals';
+import { connect, defineQuery } from './graphql';
+import { client } from './client';
+
+const api = connect(client);
+export const todoQuery = defineQuery((query, id: string) => query.todo({ id }));
+export const selected = signal('t1');
+export const todo = api.live(todoQuery, selected);
+`,
+};
+const liveView = `import { Later, type Todo } from './graphql';
+import { todo } from './queries';
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 5 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+export function Live() {
+  const current = todo.data.value;
+  if (!current) return <p>{todo.error.value ? \`failed: \${todo.error.value.message}\` : 'loading'}</p>;
+  return (
+    <article>
+      {current.text}:
+      <Later pending="…" fallback={(error: Error, retry: () => void) => <button onClick={retry}>failed: {error.message}</button>}>
+        <Comments todo={current} />
+      </Later>
+    </article>
+  );
+}
+`;
+
+describe('<Later> compiled over api.live() data (preact, signals)', () => {
+  let built: Awaited<ReturnType<typeof build>>;
+  let queries: { selected: { value: string }; todo: { data: { value: unknown } } };
+  let session: { value: unknown };
+  beforeAll(async () => {
+    built = await build('preact', liveView, 'Live', { files: live, config: { signals: true } });
+    queries = await import(pathToFileURL(join(built.out, 'queries.ts')).href);
+    session = (await import(pathToFileURL(join(built.out, 'client.ts')).href)).client;
+  }, 300_000);
+
+  it('what the compiler hands the runtime: the part in the live query\'s operation, $parts on the data it reads', () => {
+    expect(built.compiled).toContain('$parts={[{ label: "Live_Comments", of: current, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
+    const artifact = JSON.parse(/const \$nogql_queries_todoQueryQuery = (\{.*?\});/.exec(built.modules['queries.ts']!)![1]!);
+    expect(artifact.parts).toEqual([{ label: 'Live_Comments', fragment: 'Live_Comments_todo', path: ['todo_ddac779b'] }]);
+  });
+
+  describe.each(Object.keys(CACHES) as Cache[])('%s', (cache) => {
+    async function mount() {
+      const server = createDeferServer({ format: cache === 'event-stream' ? 'event-stream' : 'incremental' });
+      const comments = held(server);
+      const client = CACHES[cache](server);
+      const log = requestLog(client);
+      queries.selected.value = 't1';
+      session.value = client;
+      const view = await viewOf('preact');
+      view.render(view.h(built.page.Live!, {}));
+      return { server, comments, log, view, stop: () => (log.stop(), view.unmount(), (session.value = null)) };
+    }
+
+    it('the first payload shows the todo, the part its comments; one request', async () => {
+      const { server, comments, log, view, stop } = await mount();
+      try {
+        await until(() => expect(view.text()).toBe('first:…'));
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toBe('first:hello'));
+        expect(server.requests.map((request) => [request.operation, request.variables])).toEqual([['queries_todoQueryQuery', { id: 't1' }]]);
+        expect(log.parts).toEqual([
+          'query queries_todoQueryQuery: first part',
+          'query queries_todoQueryQuery: Live_Comments at todo_ddac779b',
+          'query queries_todoQueryQuery: complete',
+        ]);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+
+    it('another todo selected: its text with its first payload, its comments with their part', async () => {
+      const { server, comments, view, stop } = await mount();
+      try {
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toBe('first:hello'));
+        queries.selected.value = 't2';
+        await until(() => expect(view.text()).toBe('second:…'));
+        comments.release(1, 't2');
+        await until(() => expect(view.text()).toBe('second:hiyo'));
+        expect(server.requests.map((request) => request.variables)).toEqual([{ id: 't1' }, { id: 't2' }]);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+
+    it('a part that failed: the fallback, the todo stays; retry asks once more and shows the part', async () => {
+      const { server, comments, view, stop } = await mount();
+      server.failComments = (request) => request === 0;
+      try {
+        await until(() => expect(view.text()).toBe('first:…'));
+        comments.release(0, 't1');
+        await until(() => expect(view.text()).toMatch(/^first:failed: .*the comments of t1 failed/));
+        comments.release(1, 't1');
+        view.click(view.text()!.slice('first:'.length));
+        await until(() => expect(view.text()).toBe('first:hello'));
+        expect(server.requests).toHaveLength(2);
+      } finally {
+        stop();
+      }
+    }, 60_000);
+  });
 });

@@ -7,7 +7,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
@@ -31,7 +31,7 @@ function edit(root: string, file: string, from: string, to: string): void {
   writeFileSync(path, text.replace(from, to));
 }
 
-function serve(root: string, warnings?: string[]): Promise<ViteDevServer> {
+function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
   const quiet = () => {};
   return createServer({
     root,
@@ -39,7 +39,7 @@ function serve(root: string, warnings?: string[]): Promise<ViteDevServer> {
     logLevel: 'silent',
     ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
     appType: 'custom',
-    plugins: [nogql()],
+    plugins: [nogql(), ...plugins],
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
@@ -186,6 +186,52 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       const schema = join(root, 'schema.graphql');
       writeFileSync(schema, readFileSync(schema, 'utf8').replace('type Settings {', 'type Settings {\n  id: ID!'));
       expect(await until(settings, ' id\\n')).toContain(' id\\n');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reloads a module whose import resolved nowhere (NOGQL1160) when the file it imports is created, and its document has the field', async () => {
+    // The import of ./contactLine names no file: the callee is typed any, handed the user, and what it reads is lost
+    // (NOGQL1160). Creating the file is a change of no file the module imported, and Vite reloads only the modules that
+    // failed in its own resolution then (the nogql error came first): the compiler lists where the file could appear.
+    const root = project('appears');
+    const reloaded: string[] = [];
+    const record: Plugin = {
+      name: 'record-hot-updates',
+      enforce: 'post',
+      hotUpdate({ type, file, modules }) {
+        // (The server's start writes the generated module, a create of its own: not this one.)
+        if (type === 'create' && file.endsWith('/src/contactLine.ts') && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
+      },
+    };
+    writeFileSync(join(root, 'src', 'later.ts'), [
+      "import type { Client } from '@urql/core';",
+      "import { connect } from './graphql';",
+      "import { contactLine } from './contactLine';",
+      'export async function later(client: Client) {',
+      '  const user = await connect(client).query((query) => query.viewer);',
+      "  return user ? contactLine(user) : '';",
+      '}',
+    ].join('\n'));
+    const server = await serve(root, undefined, [record]);
+    const transformed = async () => {
+      try {
+        return (await server.transformRequest('/src/later.ts'))!.code;
+      } catch (error) {
+        return String((error as Error).message);
+      }
+    };
+    try {
+      const before = await transformed();
+      expect(before).toContain('NOGQL1160');
+      expect(before).toContain("the module './contactLine' it is imported from does not resolve");
+      writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
+      for (const started = Date.now(); !reloaded.includes('src/later.ts') && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(reloaded).toContain('src/later.ts');
+      const after = await transformed();
+      expect(after).not.toContain('NOGQL1160');
+      expect(/"document":\s*"((?:[^"\\]|\\.)*)"/.exec(after)?.[1]).toContain('handle');
     } finally {
       await server.close();
     }

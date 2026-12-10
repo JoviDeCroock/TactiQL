@@ -24,13 +24,6 @@ mutation AllTodos_deleteTodoMutation($id: ID!) {
   deleteTodo(id: $id)
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: SearchQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TeamQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: TodoListQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: details_todoDetailsQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo the call removes: Todo removed
-# after this mutation: report_allTexts_pageQuery: asked again: when it holds the todo the call removes: Todo removed
 
 # AllTodos_feedPagesQuery · query · src/AllTodos.tsx › AllTodos · id 78ac8c3402ec
 query AllTodos_feedPagesQuery($after: String) {
@@ -84,16 +77,16 @@ mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
     text  # for other queries
   }
 }
-# after this mutation: AllTodosQuery: asked again: when the result names a User: link to User from Query
-# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, when the result names a User: link to User from Todo
-# after this mutation: SearchQuery: asked again: list of Todo, when the result names a User: list of User
-# after this mutation: TeamQuery: asked again: list of Todo, when the result names a User: link to User from Todo
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: inserts into the feed, when the result has an item the feed has not loaded, or its author or text is not what the feed shows: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names a User: link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
 # after this mutation: report_allTexts_pageQuery: asked again: list of Todo
-# after this mutation: useViewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: useViewerQuery: asked again: link to User from Query
 
 # LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 25386f605708
 subscription LatestTodo_todoAddedSubscription {
@@ -211,16 +204,16 @@ mutation TodoItem_toggleTodoMutation($id: ID!) {
     text  # for other queries
   }
 }
-# after this mutation: AllTodosQuery: asked again: when the result names a User: link to User from Query
-# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, when the result names a User: link to User from Todo
-# after this mutation: SearchQuery: asked again: list of Todo, when the result names a User: list of User
-# after this mutation: TeamQuery: asked again: list of Todo, when the result names a User: link to User from Todo
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: when the result has an item the feed has not loaded, or its author or text is not what the feed shows: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names a User: link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
 # after this mutation: report_allTexts_pageQuery: asked again: list of Todo
-# after this mutation: useViewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: useViewerQuery: asked again: link to User from Query
 
 # TodoListQuery · query · src/TodoList.tsx › TodoList · id f2ae7f8a8ff8
 query TodoListQuery($limit: Int, $showComments: Boolean!) {
@@ -309,16 +302,16 @@ mutation TodoList_onSubmit_addTodoMutation($text: String!) {
     text
   }
 }
-# after this mutation: AllTodosQuery: asked again: when the result names a User: link to User from Query
-# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, when the result names a User: link to User from Todo
-# after this mutation: SearchQuery: asked again: list of Todo, when the result names a User: list of User
-# after this mutation: TeamQuery: asked again: list of Todo, when the result names a User: link to User from Todo
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names a User: link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo, inserts into Query.todos
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
 # after this mutation: report_allTexts_pageQuery: asked again: list of Todo
-# after this mutation: useViewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: useViewerQuery: asked again: link to User from Query
 
 # details_todoDetailsQuery · query · src/details.ts · id 418b6d9cc253
 query details_todoDetailsQuery($id: ID!) {

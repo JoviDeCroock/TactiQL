@@ -16,7 +16,7 @@
  * with both backends: print says the same on each, and the run uses tsrs's artifacts.
  * The table is printed, one row per scenario and mounted query.
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
@@ -270,7 +270,8 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
         log.stop();
         await act(async () => screen.unmount());
       }
-      console.log(`[${cache}]\n${table.join('\n')}`);
+      // With `NOGQL_PRINT_TABLE=<file>`, the table goes to that file (a passing test's console is not shown).
+      if (process.env.NOGQL_PRINT_TABLE) appendFileSync(process.env.NOGQL_PRINT_TABLE, `[${cache}]\n${table.join('\n')}\n\n`);
       expect(disagreements).toEqual([]);
     }, compileLimit(3));
   }

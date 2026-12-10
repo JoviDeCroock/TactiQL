@@ -636,11 +636,14 @@ function noteRefused(hydration: Hydration, why: string): void {
   const tabs = [...hydration.tabs];
   if (tabs.length && tabs.every((tab) => notedTabs.has(tab))) return;
   for (const tab of tabs) notedTabs.add(tab);
-  console.warn(
-    `nogql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client ` +
-      'instead. To restore what the server renders for this session after a switch, give connect() the same opaque ' +
-      '{ session } on the server and in the browser (a random id kept with the session, never a credential).',
-  );
+  // Named on both sides: another session's payload is refused on purpose (a switch); nothing to write.
+  const advice = hydration.session !== undefined
+    ? ''
+    : ' Without a session name, a payload that first reaches the browser after a client switch (sign-in, sign-out, ' +
+      'another account) cannot say whose it is. Name the session on both sides: connect({ url, session: sessionId }) ' +
+      'for the api the server renders with and for the browser\'s client, where sessionId is a random id kept with the ' +
+      'signed-in session (the same on both sides, never a credential nor derived from one).';
+  console.warn(`nogql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client instead.${advice}`);
 }
 
 /** Tabs whose refusal was said (see `noteRefused`). */

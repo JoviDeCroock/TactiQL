@@ -1,4 +1,4 @@
-import { Later, startQuery, type SearchResult, type Todo } from '../graphql';
+import { Later, startPages, startQuery, type SearchResult, type Todo } from '../graphql';
 
 // <Later>: one response in parts. The parent renders with the first part, <Later>'s children when their part came.
 function Comments({ todo }: { todo: Todo }) {
@@ -86,4 +86,25 @@ function Found({ item }: { item: SearchResult }) {
 export function UnionPart() {
   const items = startQuery().search({ text: 'a' });
   return <Later pending="…">{items.map((item) => <Found item={item} />)}</Later>;
+}
+
+/** A feed whose rows each have a part: every page's request carries the @defer (step 2). */
+export function FeedRows() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 2, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li>{edge.node.text}<Later pending="…"><Comments todo={edge.node} /></Later></li>)}</ul>;
+}
+
+/** A feed whose page one comes with the viewer: the row's part in the viewer's query and in the pages operation. */
+export function NestedFeed() {
+  const viewer = startQuery().viewer;
+  if (!viewer) return null;
+  const feed = startPages(
+    viewer,
+    (user, after: string | null = null) => user.todoPages({ first: 2, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return <section>{viewer.name}{feed.pages.flatMap((page) => page.edges).map((edge) => <Row todo={edge.node} />)}</section>;
 }

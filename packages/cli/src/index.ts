@@ -19,6 +19,7 @@ import {
   fixturesOf,
   screenFixtureOf,
   loadConfig,
+  manifestText,
   printFragment,
   findTopic,
   recipeOf,
@@ -71,6 +72,7 @@ import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { transform } from './transform.ts';
+import { checkWatch } from './watch.ts';
 
 /** Version of the `--json` envelope. Bumped on incompatible changes. */
 export const JSON_VERSION = 1;
@@ -132,10 +134,13 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql diff --base origin/main --markdown',
   },
   check: {
-    usage: 'nogql check [files...] [--fix]',
+    usage: 'nogql check [files...] [--fix | --watch]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
+      '--watch checks the project again on every change (its files, the tsconfig, the schema, the config) and prints\n' +
+      'what changed and a summary line; --json: one line per check, the envelope plus changed (the files) and\n' +
+      'configError (a config that did not load: the last one is used). Ctrl-C ends it, exit code 1 if the last check had errors.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
       'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
       'code is that check\'s. A fix of the config file (NOGQL1147) regenerates the schema module.\n' +
@@ -441,6 +446,7 @@ function ownerOf(
 }
 
 export async function main(argv: string[]): Promise<void> {
+  const started = performance.now();
   let context: Context | undefined;
   try {
     const { values, positionals } = parseArgs({
@@ -459,6 +465,7 @@ export async function main(argv: string[]): Promise<void> {
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
+        watch: { type: 'boolean' },
         fixture: { type: 'string' },
         type: { type: 'string' },
         check: { type: 'boolean' },
@@ -497,7 +504,8 @@ export async function main(argv: string[]): Promise<void> {
         range: null,
         related: [],
       };
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [] }, null, 2));
+      const durationMs = Math.round(performance.now() - (context?.started ?? started));
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     console.error(usage ? message : (error as Error).stack ?? message);
     // Config problems surface as errors from loading the config or the project.
@@ -706,6 +714,7 @@ async function run(
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
+    watch?: boolean | undefined;
     fixture?: string | undefined;
     type?: string | undefined;
     check?: boolean | undefined;
@@ -772,6 +781,31 @@ async function run(
       return ok ? 0 : 1;
     }
     case 'check': {
+      if (options.watch) {
+        if (args.length) throw new UsageError('--watch checks the whole project: pass no files.');
+        if (options.fix) throw new UsageError('--fix and --watch do not go together: run check --fix once, then --watch.');
+        await load(context, options.config);
+        const watching = context;
+        return checkWatch({
+          json: context.json,
+          color: context.color,
+          get config() {
+            return watching.config;
+          },
+          set config(config) {
+            watching.config = config;
+          },
+          display: (file) => context.display(file),
+          log: (message) => context.log(message),
+          envelope: (result, ok, started) => ({
+            version: JSON_VERSION,
+            ok,
+            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
+            durationMs: Math.round(performance.now() - started),
+          }),
+        });
+      }
       const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
@@ -856,7 +890,7 @@ async function run(
         const file = resolve(context.cwd, args[0] ?? config.persisted?.manifest ?? 'persisted-operations.json');
         if (ok) {
           mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, JSON.stringify(result.manifest, null, 2) + '\n');
+          writeFileSync(file, manifestText(result.operations, config.root));
         }
         if (context.json) {
           context.emit({
@@ -1146,7 +1180,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
   // The types a query of the project can hold, by its name: what `refetch: ['Type']` asks.

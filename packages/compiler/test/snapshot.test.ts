@@ -86,6 +86,15 @@ export function Add() {
 `,
 };
 
+/** A subscription to new todos (for the dev server's snapshot: its section says where queries read what it selects). */
+const LATEST = `import { startSubscription } from './graphql';
+
+export function Latest() {
+  const todo = startSubscription().todoAdded();
+  return <p>{todo?.id}</p>;
+}
+`;
+
 /** A case: the edit (files replaced, added or removed) and the kinds of change its diff has. */
 interface Case {
   name: string;
@@ -432,6 +441,8 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
     cpSync(root, dev, { recursive: true });
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(dev, 'src', name), text);
+    // A subscription no edit touches: its event lists where queries read the fields it selects for them (`for other queries`), which edits elsewhere move.
+    writeFileSync(join(dev, 'src', 'Latest.tsx'), LATEST);
     for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
     rmSync(join(dev, 'nogql.operations.graphql'), { force: true });
     const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
