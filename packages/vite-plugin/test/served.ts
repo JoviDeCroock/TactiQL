@@ -943,6 +943,38 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // An exported const Map a view iterates (see `ModuleAnalysis` on `map.values()`): every function it holds, while
+    // nothing changes it (`Compiler.mapUse`, asked of every module that can name it).
+    name: 'a module the caller does not import starts setting an entry of an exported Map a view iterates',
+    steps: [
+      ['a Map of two renderers, a view calling each, a module reading its size', (root) => {
+        write(root, 'src/mapeach/table.ts', "import type { Todo } from '../graphql';\n\nconst text = (todo: Todo) => todo.text;\nconst done = (todo: Todo) => String(todo.done);\nexport const renderers = new Map<string, (todo: Todo) => unknown>([['text', text], ['done', done]]);\n");
+        write(root, 'src/mapeach/each.ts', "import { startQuery } from '../graphql';\nimport { renderers } from './table';\n\nexport function each() {\n  const todo = startQuery().todos({ limit: 2 })[0]!;\n  const out: unknown[] = [];\n  for (const render of renderers.values()) out.push(render(todo));\n  return out;\n}\n");
+        write(root, 'src/mapeach/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './mapeach/each';");
+      }],
+      ['the module adds a renderer reading the note', (root) => write(root, 'src/mapeach/register.ts', "import type { Todo } from '../graphql';\nimport { renderers } from './table';\n\nrenderers.set('note', (todo: Todo) => todo.note);\n")],
+      ['and reads its size again', (root) => write(root, 'src/mapeach/register.ts', "import { renderers } from './table';\n\nexport const size = renderers.size;\n")],
+    ],
+  },
+  {
+    // A method replaced on the prototype of a class given to a helper (see `ModuleAnalysis.writtenMembers`): the
+    // helper's module imports the class from a third; the view imports neither. The module is there from the start, so
+    // only the member names the view looked up (`ModuleDependencies.names`) tell that its edit starts the write.
+    name: 'a module the caller does not import starts replacing a method through a helper given the class',
+    steps: [
+      ['a class and an instance of it, a view calling its method, a module calling a helper with the class that only names it', (root) => {
+        write(root, 'src/protohelp/patch.ts', "import type { Todo } from '../graphql';\nimport { Card } from './card';\n\nfunction replaceShow(C: typeof Card) {\n  return C.name;\n}\nreplaceShow(Card);\n");
+        write(root, 'src/protohelp/card.ts', "import type { Todo } from '../graphql';\n\nexport class Card {\n  show(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport const card = new Card();\n");
+        write(root, 'src/protohelp/view.ts', "import { startQuery } from '../graphql';\nimport { card } from './card';\n\nexport function view() {\n  return card.show(startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './protohelp/view';");
+      }],
+      ['the helper replaces the method on the class it is given: it reads the note', (root) => replace(root, 'src/protohelp/patch.ts', '  return C.name;', '  C.prototype.show = (todo: Todo) => todo.note;')],
+      ['the replacement reads the priority instead', (root) => replace(root, 'src/protohelp/patch.ts', 'todo.note', 'todo.priority')],
+      ['and the helper names the class only', (root) => replace(root, 'src/protohelp/patch.ts', '  C.prototype.show = (todo: Todo) => todo.priority;', '  return C.name;')],
+    ],
+  },
+  {
     name: 'a type alias in another module',
     steps: [
       ['a module reads rows through RowFields from types.ts', (root) => {
