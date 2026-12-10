@@ -69,12 +69,19 @@ interface Command {
 
 const COMMANDS: Record<string, Command> = {
   init: {
-    usage: 'nogql init [--agents]',
-    summary: 'Create nogql.config.ts (when missing) and generate the schema module',
+    usage: 'nogql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--agents]',
+    summary: 'Set NoGQL up in a project, an existing urql app included: config, schema module, Vite plugin',
     details:
-      'Detects schema.graphql (or another *.graphql file) in the current directory. With --agents, also writes the\n' +
+      'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <url>\n' +
+      'introspects an endpoint into schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the\n' +
+      'shell reads it from your environment; nogql writes it nowhere). Writes nogql.config.ts (pointing at the tsconfig\n' +
+      'that includes the generated module: a tsconfig.json that only references tsconfig.app.json is followed), the\n' +
+      'generated module and src/QueryRoot.tsx; adds nogql() to the Vite config when the edit is unambiguous and prints\n' +
+      'the two lines otherwise; finds the app\'s urql Provider and client and adds no second one. Prints every decision\n' +
+      'and the first component to write, on the schema\'s first query field. Writes nothing the project already has:\n' +
+      'running it again changes nothing. --dry-run prints the same and writes nothing. With --agents, also writes the\n' +
       'guide for coding agents into AGENTS.md, between markers, replacing the section when it is already there.',
-    example: 'nogql init --agents',
+    example: 'nogql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
     usage: 'nogql codegen [--check]',
@@ -405,6 +412,9 @@ export async function main(argv: string[]): Promise<void> {
         cwd: { type: 'string' },
         json: { type: 'boolean' },
         agents: { type: 'boolean' },
+        'dry-run': { type: 'boolean' },
+        schema: { type: 'string' },
+        header: { type: 'string', multiple: true },
         brief: { type: 'boolean' },
         fields: { type: 'boolean' },
         'out-dir': { type: 'string' },
@@ -427,7 +437,7 @@ export async function main(argv: string[]): Promise<void> {
     if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
-    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'] });
+    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], dryRun: values['dry-run'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     const message = (error as Error).message;
@@ -623,6 +633,9 @@ async function run(
   options: {
     config?: string | undefined;
     agents?: boolean | undefined;
+    dryRun?: boolean | undefined;
+    schema?: string | undefined;
+    header?: string[] | undefined;
     brief?: boolean | undefined;
     fields?: boolean | undefined;
     outDir?: string | undefined;
@@ -642,7 +655,7 @@ async function run(
     case 'agents':
       return agents(args, options);
     case 'init':
-      return initProject(context, { agents: options.agents ?? false });
+      return initProject(context, { agents: options.agents ?? false, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
     case 'codegen': {
       const config = await load(context, options.config);
       let files: string[];

@@ -2,32 +2,41 @@
   "name": "@nogql/compiler",
   "version": "0.0.0",
   "description": "Type-checker driven GraphQL selection compiler",
-  "type": "module",
+  "keywords": [
+    "graphql",
+    "urql",
+    "typescript",
+    "compiler"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "directory": "packages/compiler"
+  },
+  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "bugs": {
+    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+  },
+  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "dependencies": {
     "@urql/introspection": "^1.2.1",
     "graphql": "^17.1.0",
-    "magic-string": "^1.4.5"
-  },
-  "peerDependencies": {
-    "tsrs": ">=7.1.0-rc.1",
-    "typescript": ">=7.1.1-rc"
-  },
-  "peerDependenciesMeta": {
-    "tsrs": {
-      "optional": true
-    },
-    "typescript": {
-      "optional": true
-    }
+    "magic-string": "^1.4.5",
+    "tsrs": "^7.1.0-rc.1"
   }
 }

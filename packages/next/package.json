@@ -2,8 +2,24 @@
   "name": "@nogql/next",
   "version": "0.0.0",
   "description": "nogql for Next.js: the compiler in webpack and Turbopack, for server and client components",
-  "type": "module",
+  "keywords": [
+    "graphql",
+    "urql",
+    "typescript",
+    "compiler",
+    "nextjs"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "directory": "packages/next"
+  },
+  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "bugs": {
+    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+  },
+  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -20,11 +36,16 @@
     "./insert-html": {
       "types": "./dist/insert-html.d.ts",
       "default": "./dist/insert-html.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "dependencies": {
     "@nogql/compiler": "workspace:*",
     "@nogql/unplugin": "workspace:*"

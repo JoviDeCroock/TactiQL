@@ -2,8 +2,25 @@
   "name": "@nogql/runtime",
   "version": "0.0.0",
   "description": "Runtime for nogql compiled operations, built on urql",
-  "type": "module",
+  "keywords": [
+    "graphql",
+    "urql",
+    "typescript",
+    "compiler",
+    "react",
+    "preact"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "bugs": {
+    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+  },
+  "type": "module",
   "sideEffects": false,
   "exports": {
     ".": {
@@ -34,10 +51,12 @@
     "./insert-html": {
       "types": "./dist/insert-html.d.ts",
       "default": "./dist/insert-html.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "dependencies": {
     "wonka": "^6.3.2"

@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import {
+  buildClientSchema,
   buildSchema,
+  getIntrospectionQuery,
+  printSchema,
+  type IntrospectionQuery,
   getNamedType,
   getNullableType,
   isAbstractType,
@@ -151,4 +155,36 @@ export function refetchProblem(model: SchemaModel, type: string, name: string): 
     }
   }
   return undefined;
+}
+
+/**
+ * The SDL of a GraphQL endpoint, by introspection (`nogql init --schema <url>`). The headers
+ * are sent with the request and kept nowhere else.
+ */
+export async function introspectSchema(url: string, headers: Readonly<Record<string, string>> = {}): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/graphql-response+json, application/json', ...headers },
+      body: JSON.stringify({ query: getIntrospectionQuery({ descriptions: true, inputValueDeprecation: true }), operationName: 'IntrospectionQuery' }),
+    });
+  } catch (error) {
+    throw new Error(`nogql: could not reach ${url} to introspect its schema: ${(error as Error).cause instanceof Error ? ((error as Error).cause as Error).message : (error as Error).message}.`);
+  }
+  const text = await response.text();
+  let body: { data?: IntrospectionQuery | null; errors?: readonly { message: string }[] } | undefined;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  const auth = response.status === 401 || response.status === 403
+    ? ' If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN" (read from your environment; nogql writes it nowhere).'
+    : '';
+  if (!body?.data) {
+    const why = body?.errors?.length ? body.errors.map((error) => error.message).join('; ') : `HTTP ${response.status}${body ? '' : ', not a GraphQL response'}`;
+    throw new Error(`nogql: introspecting ${url} failed: ${why}.${auth}`);
+  }
+  return `${printSchema(buildClientSchema(body.data))}\n`;
 }

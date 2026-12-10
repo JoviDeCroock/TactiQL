@@ -12,7 +12,7 @@ export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codege
 export { skipCondition } from './skip.ts';
 export type { SkipInfo } from './skip.ts';
 export type { CodegenOptions } from './codegen.ts';
-export { SchemaModel } from './schema.ts';
+export { introspectSchema, SchemaModel } from './schema.ts';
 export {
   codes,
   formatDiagnostic,
