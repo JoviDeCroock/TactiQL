@@ -378,7 +378,13 @@ export function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
  */
 function clean(inclusions: WhyInclusion[]): WhyInclusion[] {
   const free = new Set(inclusions.filter((inclusion) => !inclusion.dropped?.length).map((inclusion) => `${inclusion.operation.name}\0${inclusion.path.join('.')}`));
-  return inclusions.filter((inclusion) => !inclusion.dropped?.length || !free.has(`${inclusion.operation.name}\0${inclusion.path.join('.')}`));
+  // (Two places of one spread that say the same, `<Details todo={todo} />` twice: one way in.)
+  const seen = new Set<string>();
+  return inclusions.filter((inclusion) => {
+    if (inclusion.dropped?.length && free.has(`${inclusion.operation.name}\0${inclusion.path.join('.')}`)) return false;
+    const key = JSON.stringify(inclusion);
+    return !seen.has(key) && !!seen.add(key);
+  });
 }
 
 /** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
