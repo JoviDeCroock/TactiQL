@@ -351,7 +351,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
       outcome: 'asked',
       why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
     });
-    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User'] });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
 
   it('print: comments why each field no read selected is there, which is never sent', async () => {
@@ -849,7 +849,7 @@ describe('nogql init', () => {
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts', 'src/QueryRoot.tsx'] });
+    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
     expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
     // A root QueryBoundary, written once.
@@ -902,8 +902,9 @@ describe('graphql.cache.ts', () => {
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
     const json = JSON.parse(result.stdout);
-    expect(json.created).toEqual(['nogql.config.ts', 'src/graphql.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
-    expect(json.next).toContain('Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from src/graphql.cache.ts (written by codegen; src/client.ts has it).');
+    expect(json.created).toEqual(['nogql.config.ts', 'src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
+    // No urql client in the project: init writes one, with the generated options spread in.
+    expect(json.decisions).toContain('urql: no client found; wrote src/client.ts with Graphcache and the generated keys.');
     expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
     const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
     expect(client).toContain("import { graphcache } from './graphql.cache';");

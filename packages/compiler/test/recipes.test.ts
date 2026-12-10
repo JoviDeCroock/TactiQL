@@ -191,6 +191,8 @@ const alsoReported: Record<string, string[]> = {
   'NOGQL1018/render-wrapped': ['NOGQL1007'],
   // A list passed with the callback to code out of sight: the callback (NOGQL1018) and the list (NOGQL1007).
   'NOGQL1018/make-callee-generic': ['NOGQL1007'],
+  // A function pushed into a list: its parameter (NOGQL1001) and the call of what the list holds (NOGQL1055).
+  'NOGQL1001/write-in-the-list': ['NOGQL1055'],
 };
 
 /**

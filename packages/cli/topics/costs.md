@@ -35,8 +35,8 @@ ListQuery   src/List.tsx:9
 - `nogql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `nogql check` fails when it is
   stale (NOGQL1340). Never edit it; after a merge conflict in it, run `nogql codegen`. Commit it with the change.
 - `nogql check <files>` does not look at it: a snapshot is of the whole project, and a check of some files is not.
-- A project made by `nogql init` has it (`snapshot: true`). An older one: `nogql codegen --snapshot` once, then
-  commit the file; `snapshot: false` in the config turns it off. Operations only tests start are left out.
+- The first time: `nogql codegen --snapshot`, then commit the file (until then `nogql check` notes the command);
+  `snapshot: false` in the config turns it off. Operations only tests start are left out.
 
 ## A field fetched for every item: pass the id
 

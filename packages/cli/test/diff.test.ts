@@ -221,14 +221,20 @@ describe('nogql diff', () => {
 });
 
 describe('nogql init', () => {
-  it('turns the snapshot on for a new project, and says what it is', () => {
+  it('says how to start the snapshot, and the check after it passes until then', () => {
     const root = join(scratch, 'init');
     mkdirSync(root);
     writeFileSync(join(root, 'schema.graphql'), 'type Query { hello: String }');
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx' }, include: ['src'] }));
     const init = nogql(root, 'init');
     expect(init.status).toBe(0);
-    expect(readFileSync(join(root, 'nogql.config.ts'), 'utf8')).toContain('  snapshot: true,\n');
-    expect(init.stdout).toContain(`"nogql codegen" and the dev server write ${SNAPSHOT}, the operations snapshot`);
-    expect(init.stdout).toContain('"nogql diff" says it in words against the base branch');
+    // Not asked for in the config: a check passes before the first "nogql codegen --snapshot".
+    expect(readFileSync(join(root, 'nogql.config.ts'), 'utf8')).not.toContain('snapshot');
+    expect(init.stdout).toContain(`- Snapshot: none yet; "nogql codegen --snapshot" writes ${SNAPSHOT} (every request the app sends, field by field)`);
+    expect(init.stdout).toContain(`  - Once a screen reads data: "nogql codegen --snapshot", and commit ${SNAPSHOT} with each change`);
+    expect(nogql(root, 'check').stderr).toContain('Note: no operations snapshot: "nogql codegen --snapshot" writes');
+    // Once it is there, init says it is kept.
+    expect(nogql(root, 'codegen', '--snapshot').status).toBe(0);
+    expect(nogql(root, 'init').stdout).toContain(`- Snapshot: ${SNAPSHOT}, every request the app sends, field by field, with where each field is read`);
   });
 });

@@ -283,7 +283,8 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
  * The snapshot of a running build (dev servers, watch builds), kept up to date from the
  * modules a change compiles again rather than by checking the whole project after each:
  * the sections of the operations whose modules (their own, their dependencies, their
- * fragments') changed are made again, those of the others kept, and a mutation's lines that
+ * fragments') changed are made again, those of the others kept, a mutation whose shared
+ * fields changed (`Compiler.sharedReadsChanged`) linked again, and a mutation's lines that
  * depend on other queries made from the kept parts. The same text as `snapshotOf` of a whole
  * check (the build session's tests compare them after each edit).
  */
@@ -292,13 +293,6 @@ export class SnapshotTracker {
   /** By operation name; none until `reset`, and after a change it cannot follow. */
   private parts: Map<string, Part> | undefined;
   private sections = new WeakMap<Part, SnapshotOperation>();
-  /**
-   * Under `mutationResults: 'shared'`: what each module adds to the fields a mutation's
-   * result and a subscription's event select (`Compiler.sharedFieldsOf`), as `Type.field`.
-   * When their union changes, those operations are made again, wherever they are.
-   */
-  private shared: Map<string, string[]> | undefined;
-
   constructor(compiler: Compiler) {
     this.compiler = compiler;
   }
@@ -311,35 +305,7 @@ export class SnapshotTracker {
     const reads = readIndex(this.compiler, this.compiler.sourceFiles());
     const places = placesOf(this.compiler);
     this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places)]));
-    this.shared = this.sharesResults() ? new Map(this.compiler.sourceFiles().map((file) => [file, this.sharedOf(file)])) : undefined;
     return this.snapshot();
-  }
-
-  private sharesResults(): boolean {
-    const { config } = this.compiler;
-    return config.mutationResults === 'shared' && config.keyFields.length > 0;
-  }
-
-  private sharedOf(file: string): string[] {
-    return [...this.compiler.sharedFieldsOf(file)].flatMap(([on, names]) => [...names].map((name) => `${on}.${name}`)).sort();
-  }
-
-  /** Whether the shared fields change with these files (and keeps what they add now). */
-  private sharedChanged(files: ReadonlySet<string>): boolean {
-    const shared = this.shared;
-    if (!shared) return false;
-    const union = () => {
-      const all = new Set<string>();
-      for (const fields of shared.values()) for (const field of fields) all.add(field);
-      return all;
-    };
-    const before = union();
-    for (const file of files) {
-      if (this.compiler.analyze(file)) shared.set(file, this.sharedOf(file));
-      else shared.delete(file);
-    }
-    const after = union();
-    return before.size !== after.size || [...after].some((field) => !before.has(field));
   }
 
   /** Whether `update` can follow a change (a whole check made the parts, and none since failed). */
@@ -360,9 +326,10 @@ export class SnapshotTracker {
     if (!changed.size) return this.snapshot();
     const touched = (part: Part) => [...part.files].some((file) => changed.has(file));
     const stale = [...parts.values()].filter(touched);
-    // The fields a mutation's result and a subscription's event select changed: each is linked
-    // again, its reads (in modules that did not change) kept.
-    const relinked = this.sharedChanged(changed) ? [...parts.values()].filter((part) => part.operation.kind !== 'query' && !touched(part)) : [];
+    // Under `mutationResults: 'shared'`, a mutation's result and a subscription's event select
+    // what queries elsewhere do: when that changed, linked again, its reads (in modules that did
+    // not change) kept.
+    const relinked = [...parts.values()].filter((part) => !touched(part) && this.compiler.sharedReadsChanged(part.operation));
     // An operation whose modules did not change keeps its reads, whatever brings its module into the check.
     const kept = new Map([...parts.values()].filter((part) => !touched(part)).map((part) => [part.operation.name, part]));
     const scope = new Set([...changed, ...[...stale, ...relinked].map((part) => part.operation.file)].filter((file) => this.compiler.analyze(file)));

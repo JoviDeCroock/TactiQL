@@ -12,6 +12,7 @@ import {
   afterMutationLines,
   Compiler,
   compactPlaces,
+  pagedArguments,
   queryPlaces,
   resolveConfig,
   SchemaModel,
@@ -56,21 +57,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       reads: { Customer: ['company', 'name'], Member: ['name'], Ticket: ['assignee', 'customer', 'number', 'priority', 'status', 'subject'] },
     });
     // `viewer` takes no arguments: what it holds is a link from the root, open.
-    expect(places('ViewerBadgeQuery')).toEqual({ open: ['Member'] });
+    expect(places('ViewerBadgeQuery')).toEqual({ open: ['Member from Query'] });
   });
 
   it('marks what the patch never writes: a field with arguments, a list of objects, an object without key fields', () => {
     expect(places('TimelineQuery')).toEqual({ open: ['[TimelineEvent]'], reads: { Ticket: ['timeline(first:)'] } });
     // A list under the anchored ticket is open; a link under the anchored assignee stays anchored.
     expect(places('places_WatchersQuery')).toEqual({
-      open: ['[Member]'],
+      open: ['[Member] Ticket.watchers'],
       reads: { Member: ['assignedTicket'], Ticket: ['address{}', 'assignee', 'internalNote', 'subject', 'watchers[]'] },
     });
   });
 
   it('a link under a list item, or from an object nothing anchors, is open', () => {
-    expect(places('BellMenuQuery')).toEqual({ open: ['[Notification]', 'Ticket'] });
-    expect(places('places_AssignedQuery')).toEqual({ open: ['Member', 'Ticket'] });
+    expect(places('BellMenuQuery')).toEqual({ open: ['[Notification]', 'Ticket from Notification'] });
+    expect(places('places_AssignedQuery')).toEqual({ open: ['Member from Query', 'Ticket from Member'] });
   });
 
   it("a feed's items are a list, through its edges", () => {
@@ -79,7 +80,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
 
   it('a fragment spread into a list and under a ticket by id: open and anchored, each where it is', () => {
     // TicketRow reads subject and updatedAt; the list's items also read the assignee's name.
-    expect(places('places_PinnedQuery')).toEqual({ open: ['Member', '[Ticket]'], reads: { Ticket: ['subject', 'updatedAt'] } });
+    expect(places('places_PinnedQuery')).toEqual({ open: ['Member from Ticket', '[Ticket]'], reads: { Ticket: ['subject', 'updatedAt'] } });
   });
 
   it('an interface by key is anchored per type it can be; a union in a list is open per type', () => {
@@ -109,10 +110,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   places_PinnedQuery: asked again: link to Member from Ticket, list of Ticket",
         "#   places_WatchersQuery: asked again: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
         "#   places_AssignedQuery: asked again: link to Member from Query, link to Ticket from Member",
-        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket",
+        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed: left alone where its stableUnder names what of assignee, customer, internalNote, number, priority, status, subject, updatedAt the mutation changes)",
         "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
-        "#   ViewerBadgeQuery: Member is only linked from the result",
+        "#   ViewerBadgeQuery: Member only named by the result",
       ]
     `);
   });
@@ -159,7 +160,7 @@ describe('a root field anchors an object only by its key fields', () => {
   });
 
   it('the key inside an input object next to other members: open, a link from the root', () => {
-    expect(placesOf('query D { lookup(where: { id: "1", status: "OPEN" }) { __typename id status } }')).toEqual({ open: ['Ticket'] });
+    expect(placesOf('query D { lookup(where: { id: "1", status: "OPEN" }) { __typename id status } }')).toEqual({ open: ['Ticket from Query'] });
   });
 
   it("a field with arguments under an object by key is read with them: what the patch never writes", () => {
@@ -176,6 +177,93 @@ describe('a root field anchors an object only by its key fields', () => {
       "# after close, with urql's document cache (mounted queries):",
       '#   OpenTicketQuery: asked again: openTicket(status:) may stop matching',
     ]);
+  });
+});
+
+describe('a list of objects says where it is when it is a field without arguments of a keyed object', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { ticket(id: ID!): Ticket, tickets: [Ticket!]!, viewer: Member! }
+    type Member { id: ID!, name: String!, comments: [Comment!]! }
+    type Ticket { id: ID!, status: String!, comments: [Comment!]!, recent(first: Int!): [Comment!]!, assignee: Member, page: CommentPage! }
+    type CommentPage { items: [Comment!]! }
+    type Comment { id: ID!, text: String! }
+  `);
+  const keyFields = (type: string) => (['Ticket', 'Member', 'Comment'].includes(type) ? ['id'] : []);
+  const placesOf = (document: string) => compactPlaces(queryPlaces(schema, document, keyFields)).open;
+
+  it('the parent type and field of each such list (the run time proves a result that carries one whole), and its other open places', () => {
+    expect(placesOf('query A { ticket(id: "1") { __typename id comments { __typename id text } } }')).toEqual(['[Comment] Ticket.comments']);
+    expect(placesOf('query B { ticket(id: "1") { __typename id comments { __typename id } assignee { __typename id comments { __typename id } } } }'))
+      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments']);
+    // A link to the item type from an object nothing anchors, next to the list: both.
+    expect(placesOf('query C { ticket(id: "1") { __typename id comments { __typename id } } viewer { __typename id comments { __typename id } } }'))
+      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments', 'Member from Query']);
+  });
+
+  it('a list of the root, one with arguments, or one under an object without key fields: the type alone, never proven', () => {
+    expect(placesOf('query D { tickets { __typename id } }')).toEqual(['[Ticket]']);
+    expect(placesOf('query E { ticket(id: "1") { __typename id comments { __typename id } recent(first: 2) { __typename id } } }')).toEqual(['[Comment]']);
+    expect(placesOf('query F { ticket(id: "1") { __typename id page { __typename items { __typename id } } } }')).toEqual(['[Comment]']);
+  });
+});
+
+describe("a feed's pages: what its membership depends on, as far as the compiler can know", () => {
+  it('the arguments of the fields down to its list, the paged one and a node(id:) on the way', () => {
+    expect(pagedArguments('query P($first: Int!, $after: String) { todoPages_1: todoPages(first: $first, after: $after, status: OPEN) { __typename edges { __typename node { __typename id } } } }', [['todoPages_1', 'edges']]))
+      .toEqual(['after', 'first', 'status']);
+    expect(pagedArguments('query N($id: ID!, $after: String) { node(id: $id) { __typename ... on User { id todos: todoPages(first: 2, after: $after) { __typename edges { __typename node { __typename id } } } } } }', [['node', 'todos', 'edges']]))
+      .toEqual(['after', 'first', 'id']);
+  });
+});
+
+describe('nogql print <mutation> lists feeds, with what would leave them alone', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { todoPages(first: Int!, after: String, status: String): TodoConnection! }
+    type Mutation { setDone(id: ID!): Todo! }
+    type TodoConnection { edges: [TodoEdge!]! }
+    type TodoEdge { cursor: String!, node: Todo! }
+    type Todo { id: ID!, text: String!, done: Boolean!, status: String!, author: User! }
+    type User { id: ID!, name: String! }
+  `);
+  const keyFields = (type: string) => (type === 'Todo' || type === 'User' ? ['id'] : []);
+  const feed = (name: string, args: string, pagedBy: string[]) => ({
+    name,
+    typenames: ['Todo', 'TodoConnection', 'TodoEdge'],
+    places: queryPlaces(schema, `query ${name} { todoPages(${args}) { __typename edges { __typename cursor node { __typename id text done } } } }`, keyFields),
+    pagedBy,
+  });
+
+  it('a feed is asked for its list; its stableUnder naming what the result carries would leave it alone, unless it is paged by one', () => {
+    const rows = afterMutation({ Todo: { keys: ['id'], fields: ['done', 'text'] } }, ['Todo'], [feed('AllPagesQuery', 'first: 2', ['after', 'first']), feed('OpenPagesQuery', 'first: 2, status: "OPEN"', ['after', 'first', 'status'])]);
+    expect(afterMutationLines('setDone', rows, 0)).toEqual([
+      "# after setDone, with urql's document cache (mounted queries):",
+      "#   AllPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of done, text the mutation changes)",
+      '#   OpenPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of done, text the mutation changes)',
+    ]);
+    const paged = afterMutation({ Todo: { keys: ['id'], fields: ['status'] } }, ['Todo'], [feed('OpenPagesQuery', 'first: 2, status: "OPEN"', ['after', 'first', 'status'])]);
+    expect(afterMutationLines('setStatus', paged, 0)).toEqual([
+      "# after setStatus, with urql's document cache (mounted queries):",
+      '#   OpenPagesQuery: asked again: list of Todo (a feed paged by status: asked whatever its stableUnder says)',
+    ]);
+    expect(paged[0]!.feed).toEqual({ pagedBy: ['status'] });
+    expect(rows[0]!.feed).toEqual({ stableUnder: ['done', 'text'] });
+  });
+
+  it('a link from its items to an object the result only names is held as an anchored one once the items stay; one the result carries is not', () => {
+    const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
+    authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { todoPages(first: 2) { __typename edges { __typename cursor node { __typename id done author { __typename id name } } } } }', keyFields);
+    const named = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } }, ['Todo', 'User'], [authors]);
+    expect(named[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo', 'link to User from Todo']);
+    expect(named[0]!.feed).toEqual({ stableUnder: ['author', 'done'] });
+    const carried = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: ['name'] } }, ['Todo', 'User'], [authors]);
+    expect(carried[0]!.feed).toBeUndefined();
+    // A user the mutation returns itself with only its key can have changed: no stableUnder leaves the feed alone.
+    const direct = afterMutation({ Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } }, ['Todo', 'User'], [authors], ['Todo', 'User']);
+    expect(direct[0]!.feed).toBeUndefined();
+    // So can a todo returned with only its key: the feed is asked, as the run time does (`returned with only its key`).
+    const keyOnly = afterMutation({ Todo: { keys: ['id'], fields: [] } }, ['Todo'], [feed('AllPagesQuery', 'first: 2', ['after', 'first'])], ['Todo']);
+    expect(keyOnly[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
+    expect(keyOnly[0]!.feed).toBeUndefined();
   });
 });
 

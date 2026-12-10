@@ -12,7 +12,7 @@ export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codege
 export { skipCondition } from './skip.ts';
 export type { SkipInfo } from './skip.ts';
 export type { CodegenOptions } from './codegen.ts';
-export { SchemaModel } from './schema.ts';
+export { introspectSchema, SchemaModel } from './schema.ts';
 export {
   codes,
   formatDiagnostic,
@@ -68,7 +68,7 @@ export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
-export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, queryPlaces } from './refetch-rule.ts';
+export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, queryPlaces } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {
   CHANGE_KINDS,

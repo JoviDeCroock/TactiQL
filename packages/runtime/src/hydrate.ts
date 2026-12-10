@@ -8,7 +8,7 @@ import type { Client } from '@urql/core';
 import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
 import { processUniqueId } from './clock.ts';
-import { fileVisitor, isSharedClient, isVisitorClient, serverOnlyOptions, settled, takeHydration } from './hydration.ts';
+import { fileVisitor, isSharedClient, isVisitorClient, serverOnlyOptions, settled, sharedRender, takeHydration } from './hydration.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -79,12 +79,14 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
     }
   }
   if (visitor) {
-    if (scope?.kind === 'prerender') {
+    // A runtime prefetch and 'use cache: private' render for this visitor (`private`), as the request does.
+    if (sharedRender(scope)) {
       tell(client, console.error,
-        'nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true while Next.js prerenders (at build time, for ' +
-          'revalidation, a static shell, or a \'use cache\' scope): there is no visitor, so it was not used, and client components ' +
-          'render as an anonymous visitor. An api for prerendered pages holds the server\'s own credentials and must not have the flag; ' +
-          'a visitor\'s api reads cookies() or headers(), which makes the route dynamic.');
+        `nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true in a render whose output serves other visitors ` +
+          `(Next.js's ${scope!.name ?? scope!.kind}: at build time, for revalidation, a static shell, or a 'use cache' scope): there is no ` +
+          'visitor, so it was not used, and client components render as an anonymous visitor. An api for prerendered pages holds the ' +
+          'server\'s own credentials and must not have the flag; a visitor\'s api reads cookies() or headers(), which makes the route ' +
+          'dynamic, and a cached part of it for one visitor is marked \'use cache: private\'.');
       return {};
     }
     const handle = fileVisitor(client, afterResponse);

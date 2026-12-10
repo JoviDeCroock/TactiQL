@@ -60,14 +60,17 @@ pnpm --dir ../NoGQL build
 mkdir -p vendor/nogql
 pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
 
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
 npx nogql init
 ```
 
 Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
-`npm ci` works from a fresh clone. `nogql init` writes `nogql.config.ts` and generates
-`src/graphql.ts` from the schema.
+`npm ci` works from a fresh clone. `nogql init` finds the schema (or introspects an
+endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
+Vite plugin and prints every decision it took and the first component to write; `--dry-run`
+writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
+urql](#adopting-nogql-in-an-app-that-uses-urql).
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
 `pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
@@ -104,14 +107,17 @@ load suspends and a failure goes to its boundary, also with `keepPrevious`. For 
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
-Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pick one.
+The compiler runs on the TypeScript 7 type checker: the project's `typescript` when it is 7.1
+or newer, otherwise `tsrs`, which `@nogql/compiler` depends on. An app on TypeScript 5 keeps
+its TypeScript, its `tsc` and its lint: the generated module and the compiled code
+type-check under 5.x. `backend` in the config picks one.
 
 | Config | Default | |
 | --- | --- | --- |
 | `schema` | | GraphQL SDL file(s) |
 | `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
 | `tsconfig` | `tsconfig.json` | |
-| `backend` | `typescript`, else `tsrs` | Type checker to run on |
+| `backend` | the project's `typescript` 7.1 or newer, else `tsrs` | Type checker to run on |
 | `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
 | `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
@@ -122,7 +128,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 | `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](#what-a-test-reads); `[]` turns that off |
-| `snapshot` | kept when `nogql.operations.graphql` is there; `true` in a config `nogql init` writes | The operations snapshot ([What a change costs](#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
+| `snapshot` | kept when `nogql.operations.graphql` is there | The operations snapshot ([What a change costs](#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -224,6 +230,79 @@ old document. The plugins take part in each cache, nothing to configure:
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
+
+## Adopting NoGQL in an app that uses urql
+
+Move one screen and keep the rest of the app on urql: NoGQL runs on urql, so the screen runs on
+the app's own client. In the app's directory, with the tarballs packed as in [Setup](#setup):
+
+```sh
+npm install ./vendor/nogql/nogql-runtime.tgz
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx nogql init            # --dry-run first shows what it would do, and writes nothing
+```
+
+The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,
+which `@nogql/compiler` brings, and what it generates type-checks under 5.x. `nogql init`
+prints every decision it takes. It finds the schema (else `nogql init --schema <url>`
+introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
+nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
+`tsconfig.app.json` is followed), adds `nogql()` to `vite.config.ts` when the edit is
+unambiguous and prints the two lines otherwise, and finds the app's urql `Provider` and
+client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
+`graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
+the app already has, and prints the first component to write, on the schema's first query
+field. Run again, it writes nothing. Once the first screen reads data, `nogql codegen
+--snapshot` writes the operations snapshot, `nogql.operations.graphql`, which `nogql codegen`
+and the Vite plugin keep from then on; commit it, and a pull request shows what a change
+costs ([What a change costs](#what-a-change-costs)).
+
+One screen before and after ([`examples/adopt-urql`](examples/adopt-urql/README.md) runs both,
+on one client, with tests):
+
+```tsx fragment
+// Before: src/BookDetails.tsx on urql
+const BookQuery = gql`
+  query Book($id: ID!) {
+    book(id: $id) { id title year author { id name } }
+  }
+`;
+
+export function BookDetails({ id }: { id: string }) {
+  const [{ data, fetching, error }] = useQuery<BookData>({ query: BookQuery, variables: { id } });
+  if (fetching) return <p>Loading book…</p>;
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data?.book) return <p>Not found</p>;
+  return <h2>{data.book.title} ({data.book.year}), by {data.book.author.name}</h2>;
+}
+```
+
+```tsx fragment
+// After: src/BookDetails.tsx on NoGQL, rendered inside <QueryRoot> under the same Provider
+import { startQuery } from './graphql';
+
+export function BookDetails({ id }: { id: string }) {
+  const query = startQuery();
+  const book = query.book({ id });
+  if (!book) return <p>Not found</p>;
+  return <h2>{book.title} ({book.year}), by {book.author.name}</h2>;
+}
+```
+
+- **Shared**: the client of the `Provider` above the screen, so its exchanges (an auth
+  exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
+  what the urql screens fetched answers the NoGQL query without a request when it has every
+  field, and the other way round; spread the generated `graphcache` into the app's
+  `cacheExchange({ ...graphcache, ...yours })` so both key the same types. With urql's document
+  cache each query is its own document, as two `useQuery` documents are.
+- **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
+  every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
+  applies the result and the app's `updates`, and NoGQL queries read the cache as `useQuery`
+  does. **A NoGQL mutation, and `useQuery` screens**: the same, the other way round; under the
+  document cache NoGQL also refetches its own queries that can hold the type in a list
+  ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
+- **Going back**: delete the component (and `QueryRoot`, `nogql.config.ts`, the generated
+  files and the `nogql()` line); nothing else of the app was changed.
 
 ## The rules
 
@@ -1023,10 +1102,11 @@ operation.
   start (`nogql codegen` does that). None writes a file that would be the same. `nogql check`
   of the whole project fails when it is stale (NOGQL1340) and names the command. After a
   merge conflict in it, run `nogql codegen`: it never reads the old file.
-- **Which projects.** `nogql init` writes `snapshot: true` in a new config. A project without
-  the setting keeps a snapshot when the file is there: `nogql codegen --snapshot` writes it the
-  first time, and until then `nogql check` notes that command (it does not fail).
-  `snapshot: false` turns it off, `snapshot: 'path/ops.graphql'` puts it elsewhere.
+- **Which projects.** Every project keeps a snapshot once the file is there: `nogql codegen
+  --snapshot` writes it the first time (`nogql init` says so), and until then `nogql check`
+  notes that command (it does not fail). `snapshot: true` makes a missing file an error
+  (NOGQL1341), `snapshot: false` turns it off, `snapshot: 'path/ops.graphql'` puts it
+  elsewhere.
 - **`nogql diff [--base <ref>]`** compiles the working tree and reads the base's snapshot with
   `git show` (no checkout, no install): where the branch left `origin/HEAD` (its merge base,
   named in the first line), or `--base`. A base without a snapshot: it says so and how to get
@@ -1616,24 +1696,53 @@ updates them.
   selects only what the code reads.
 - **What refetches.** Each compiled operation lists every object type its response can
   contain; for a query the runtime passes them to urql as `additionalTypenames`. With
-  urql's default document cache, a mounted query is asked again after a mutation's result
-  only where the patch cannot be the whole answer: the query has a list of a type in the
-  result, or a link to it from an object it is not reached through by key (`list of Todo`,
-  `link to User from Todo`), even when that list came back empty and so had no `Todo` in it
-  to go by, or a root field that takes its key and another argument, which can stop
-  matching it (`todo(id:, status:)`: `todo(status:) may stop matching`); or it holds an
-  object of the result and reads a field of it the result does not carry, or one with
-  arguments; or the result moves a link the query follows to another object, or to none,
-  and does not carry every field the query reads there, at every level below, or the new
-  object is of another type of a union or interface (until the answer, the screen keeps
-  the former object: never one without a field the query selects). The compiler writes, per query, where it can hold
-  each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
-  as before. For example, if a toggle returns just the displayed todo's ID, a detail
-  reading `todo.status` refetches. This also applies when the mutation returns the todo
-  inside a list or an unkeyed payload. A nested link such as `todo.author { id }`
-  identifies the author and can update the link. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
-  type as before, and so is every query on a mutation that `insert`s or `remove`s. The
-  `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
+  urql's default document cache, a mounted reader (a component's query, a feed's pages,
+  `api.live`, `api.watch`) is asked again after a mutation's result only where the patch
+  cannot be the whole answer. The request log says why (`cause.rule`), and the mutation's
+  entry lists the readers left alone (`skipped`, with the rule's words: `patched`, `holds
+  none of its objects`):
+
+  | The reader | is asked again | `cause.rule` |
+  | --- | --- | --- |
+  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User` |
+  | has a root field that takes the key and another argument | always: it can stop matching | `todo(status:) may stop matching` |
+  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments` |
+  | follows a link the result moves (or sets to null) | unless the result carries every field it reads there, at every level, of the same type (until the answer the screen keeps the former object) | `Todo.author changed` |
+  | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
+  | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
+  | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
+  | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
+
+  The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
+  feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
+  so is a query not mounted. `nogql print <mutation>` says the same per query; in the todos
+  example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
+  pages):
+
+  ```text
+  # after toggleTodo, with urql's document cache (mounted queries):
+  #   AllTodosQuery: asked again: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   useViewerQuery: asked again: link to User from Query
+  #   SearchQuery: asked again: list of Todo, list of User
+  #   details_todoDetailsQuery: asked again: list of Todo
+  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+  #   pageQueries_todoHeaderQuery: patched
+  #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
+  #   report_allTexts_pageQuery: asked again: list of Todo
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  # note, about a possible future rule where links in a result do not count as returned:
+  #   AllTodosQuery: User only named by the result
+  #   useViewerQuery: User only named by the result
+  ```
+
+  `stableUnder` is the feed author's word that its filter and order do not depend on those
+  fields: left out, every loaded page is asked (one request per page too many, never a
+  stale list); a field its paged field takes as an argument (`todoPages(status:)`) is never
+  stable. A poll, `refetch(feed)` and new arguments ask as before. The `refetch` option of
+  a mutation call changes all of this: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
   of exactly those types. Either is for that call only: what it left out, the screen
   shows from the result's patch, which is then the author's to make enough; the next
@@ -3049,6 +3158,19 @@ With Cache Components (`cacheComponents: true`, Next.js 16):
 | The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor, asking once. In `next dev`, Next.js renders each page's HTML again after the response to validate it; that pass asks nothing (no visitor is there). |
 | A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
 
+Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's render:
+
+| Render | `<Hydrate>` | `api.fetch` / `api.preload` |
+| --- | --- | --- |
+| A request (the page, a route handler, `generateMetadata`, a server action) | Files the visitor's options; the HTML pass renders client components as the visitor. | As the visitor. |
+| A runtime prefetch (a route that reads `cookies()`, prefetched with its session data) | Sends what the server fetched to that visitor's router; no HTML pass runs. | As the visitor: the render is that visitor's alone. |
+| `'use cache: private'` | As in a request: never stored in a server cache across requests. | As the visitor. |
+| The build, a static shell, `generateStaticParams`, revalidation | Refused (an error in the log); client components render as an anonymous visitor. | Not reached: reading `cookies()` makes the part dynamic. |
+| `'use cache'`, `unstable_cache()` | Refused. | Throws, where the api is made or fetches: the entry would answer every visitor. Mark it `'use cache: private'`, or fetch outside and pass in what the cached part needs. |
+| Next.js's development validation of a page (after the response) | Its HTML pass sends nothing; what the payload holds renders. | — |
+
+A render type a later Next.js adds counts as a prerender (refused) until nogql knows it.
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
@@ -3571,7 +3693,8 @@ inline document under it.
 ## The CLI
 
 ```
-nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
+nogql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
+                                 (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
 nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
                                  operations snapshot when the project keeps one (--snapshot: the first time);
                                  --check: exit 1 when a generated file is out of date, writing nothing
@@ -3878,6 +4001,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
 | [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
+| [`examples/adopt-urql`](examples/adopt-urql/README.md) | An urql app with one screen moved to NoGQL: two `useQuery` screens and one NoGQL screen on the app's client, the screen before and after, a mutation from each side, on the document cache and Graphcache; TypeScript 5.9 (React, an in-page server) |
 | [`examples/worker`](examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
@@ -3925,6 +4049,7 @@ Where each feature of this README is shown, by file:
 | Testing: `mockLive`, and the app's client set through its signal (`connect(signal)`) | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx), [rick-and-morty/src/client.ts](examples/rick-and-morty/src/client.ts) |
 | Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](examples/next/test/hydrate.test.tsx) |
 | Testing: Vitest with the nogql plugin | [countries/vitest.config.ts](examples/countries/vitest.config.ts) |
+| Adopting NoGQL in an urql app: one screen moved, on the app's client | [adopt-urql/src/BookDetails.tsx](examples/adopt-urql/src/BookDetails.tsx#L5-L21), [adopt-urql/src/before/BookDetails.tsx](examples/adopt-urql/src/before/BookDetails.tsx), [adopt-urql/test/App.test.tsx](examples/adopt-urql/test/App.test.tsx) |
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](examples/worker/test/run.test.ts) |
 

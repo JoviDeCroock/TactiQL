@@ -14,7 +14,7 @@
  * Time is wall clock on this machine: compare runs made under the same load. `recompiled`
  * is how many other modules the edit compiled again; `wrote` whether the snapshot was written.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -55,7 +55,8 @@ interface Row {
 const rows: Row[] = [];
 for (const features of values.features.split(',').map(Number)) {
   for (const backend of values.backend.split(',') as BackendName[]) {
-    const root = mkdtempSync(join(tmpdir(), 'nogql-dev-bench-'));
+    // Bundlers name modules by their real path (macOS's temporary directory is behind a link).
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-dev-bench-')));
     try {
       generate(root, features);
       for (const snapshot of [false, true]) {

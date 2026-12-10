@@ -1,17 +1,47 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
-import { companionPath, dependsOnGraphcache, loadConfig, scalarsHint, SchemaModel, unconfiguredScalars, writeSchemaModule } from '@nogql/compiler';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import {
+  companionPath,
+  dependsOnGraphcache,
+  generatedFiles,
+  introspectSchema,
+  loadConfig,
+  resolveConfig,
+  scalarsHint,
+  SchemaModel,
+  unconfiguredScalars,
+  type ResolvedConfig,
+} from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+const VITE_CONFIGS = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cts', 'vite.config.cjs'];
+/** Where a schema file is looked for, in order: the project's directory, then these. */
+const SCHEMA_DIRS = ['.', 'src', 'graphql', 'schema', 'src/graphql'];
+const SOURCE_DIRS = ['src', 'app'];
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 
-/** `schema.graphql` when it is there, otherwise the only (or first) SDL file in the directory. */
+export interface InitOptions {
+  agents: boolean;
+  dryRun: boolean;
+  /** `--schema`: a file, or an endpoint (http, https) to introspect into schema.graphql. */
+  schema: string | undefined;
+  /** `--header "Name: value"`, sent to the endpoint when introspecting; written nowhere. */
+  headers: readonly string[];
+}
+
+/** The first SDL file: `schema.graphql` first, in the project's directory, then in src/, graphql/, schema/. */
 function findSchema(dir: string): string | undefined {
-  if (existsSync(join(dir, 'schema.graphql'))) return 'schema.graphql';
-  const candidates = readdirSync(dir).filter((name) => /\.(graphqls?|gql)$/.test(name)).sort();
-  return candidates[0];
+  for (const sub of SCHEMA_DIRS) {
+    const at = join(dir, sub);
+    if (!existsSync(at) || !statSync(at).isDirectory()) continue;
+    if (existsSync(join(at, 'schema.graphql'))) return join(sub, 'schema.graphql').split(sep).join('/');
+    const candidates = readdirSync(at).filter((name) => /\.(graphqls?|gql)$/.test(name)).sort();
+    if (candidates[0]) return join(sub, candidates[0]).split(sep).join('/');
+  }
+  return undefined;
 }
 
 function dependencies(dir: string): Record<string, string> {
@@ -26,12 +56,12 @@ function dependencies(dir: string): Record<string, string> {
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
 const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
 
-function configSource(schema: string, deps: Record<string, string>): string {
+function configSource(schema: string, tsconfig: string | undefined, deps: Record<string, string>): string {
   const runtime = deps.preact && !deps.react ? "  runtime: '@nogql/runtime/preact',\n" : '';
   // A signals package in the project: queries as signals, `api.live()`.
   const signals = SIGNALS_PACKAGES.some((name) => deps[name]) ? '  signals: true,\n' : '';
-  // The operations snapshot, committed: pull requests show what a change costs (`nogql diff`).
-  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}${signals}  snapshot: true,\n}`;
+  const project = tsconfig ? `  tsconfig: '${tsconfig}',\n` : '';
+  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${project}${runtime}${signals}}`;
   // `defineConfig` only adds types; without the compiler installed a plain object works.
   return deps['@nogql/compiler']
     ? `import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig(${body});\n`
@@ -89,80 +119,472 @@ export const client = new Client({
 `;
 }
 
-export async function initProject(context: Context, options: { agents: boolean }): Promise<number> {
-  const { cwd } = context;
-  const created: string[] = [];
-  const existing = CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
-  if (!existing) {
-    const schema = findSchema(cwd);
-    if (!schema) {
-      throw new UsageError(`No GraphQL schema found in ${cwd}. Save your schema's SDL as schema.graphql and run "nogql init" again.`);
+/** JSON with comments and trailing commas (tsconfig files), or undefined. */
+export function parseJsonc(text: string): unknown {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === '"') {
+      const end = /"(?:[^"\\]|\\.)*"/y;
+      end.lastIndex = i;
+      const match = end.exec(text);
+      if (!match) return undefined;
+      out += match[0];
+      i += match[0].length - 1;
+    } else if (char === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (char === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0) return undefined;
+      i = close + 1;
+    } else out += char;
+  }
+  try {
+    return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  } catch {
+    return undefined;
+  }
+}
+
+interface Tsconfig {
+  files?: string[];
+  include?: string[];
+  references?: { path: string }[];
+}
+
+function readTsconfig(path: string): Tsconfig | undefined {
+  if (!existsSync(path)) return undefined;
+  const parsed = parseJsonc(readFileSync(path, 'utf8'));
+  return parsed && typeof parsed === 'object' ? (parsed as Tsconfig) : undefined;
+}
+
+function globToRegExp(glob: string): RegExp {
+  let source = '';
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]!;
+    if (char === '*' && glob[i + 1] === '*') {
+      source += '.*';
+      i++;
+      if (glob[i + 1] === '/') i++;
+    } else if (char === '*') source += '[^/]*';
+    else if (char === '?') source += '[^/]';
+    else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${source}$`);
+}
+
+/** Whether a tsconfig's `files`/`include` take in `file` (its `exclude` and `extends` aside). */
+function includes(tsconfigPath: string, config: Tsconfig, file: string): boolean {
+  const dir = dirname(tsconfigPath);
+  const rel = relative(dir, file).split(sep).join('/');
+  if (rel.startsWith('..')) return false;
+  if (config.files?.some((entry) => resolve(dir, entry) === file)) return true;
+  const include = config.include ?? (config.files ? [] : ['**/*']);
+  return include.some((entry) => {
+    const pattern = entry.replace(/^\.\//, '').replace(/\/$/, '');
+    if (!/[*?]/.test(pattern)) return rel === pattern || rel.startsWith(`${pattern}/`);
+    return globToRegExp(pattern).test(rel);
+  });
+}
+
+/**
+ * The tsconfig the compiler reads: `tsconfig.json` when it takes in the generated module,
+ * else the first of its references that does (a "solution" tsconfig, `files: []` with
+ * references to tsconfig.app.json and tsconfig.node.json, as Vite's templates write it).
+ */
+function findTsconfig(root: string, output: string): { path: string | undefined; decision: string } {
+  const main = join(root, 'tsconfig.json');
+  const config = readTsconfig(main);
+  if (!config) return { path: undefined, decision: 'tsconfig: no tsconfig.json found; add one that includes src/graphql.ts.' };
+  if (includes(main, config, output)) return { path: undefined, decision: `tsconfig: tsconfig.json includes ${relative(root, output)}.` };
+  for (const reference of config.references ?? []) {
+    let path = resolve(root, reference.path);
+    if (existsSync(path) && statSync(path).isDirectory()) path = join(path, 'tsconfig.json');
+    const referenced = readTsconfig(path);
+    if (referenced && includes(path, referenced, output)) {
+      const rel = relative(root, path).split(sep).join('/');
+      return { path: rel, decision: `tsconfig: ${rel} (tsconfig.json only references it; it includes ${relative(root, output)}).` };
     }
-    writeFileSync(join(cwd, 'nogql.config.ts'), configSource(schema, dependencies(cwd)));
-    created.push('nogql.config.ts');
+  }
+  return { path: undefined, decision: `tsconfig: tsconfig.json does not include ${relative(root, output)}: add it to "include", or set "tsconfig" in the nogql config.` };
+}
+
+function sourceFiles(root: string): string[] {
+  const files: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 6 || !existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path, depth + 1);
+      else if (SOURCE_FILE.test(entry.name)) files.push(path);
+    }
+  };
+  for (const dir of SOURCE_DIRS) walk(join(root, dir), 0);
+  return files;
+}
+
+interface UrqlSetup {
+  /** Modules that render urql's `Provider`. */
+  provider: string[];
+  /** Modules that make a urql client (`new Client(`, `createClient(`). */
+  client: string[];
+  /** Modules that set up Graphcache's `cacheExchange`. */
+  graphcache: string[];
+  /** Of those, the ones that already import the generated Graphcache options. */
+  spreads: string[];
+}
+
+/** Where the app already has urql: its Provider, its client and Graphcache. */
+function findUrql(root: string, generated: readonly string[]): UrqlSetup {
+  const found: UrqlSetup = { provider: [], client: [], graphcache: [], spreads: [] };
+  for (const file of sourceFiles(root)) {
+    if (generated.includes(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    const urql = /from\s+['"](urql|@urql\/core|@urql\/preact|@nogql\/runtime\/(react|preact))['"]/.test(text);
+    if (!urql && !text.includes('@urql/exchange-graphcache')) continue;
+    if (/<Provider\b[^>]*\bvalue=/.test(text) && /\bProvider\b[^;]*from\s+['"](urql|@urql\/preact|@nogql\/runtime\/(react|preact))['"]/.test(text)) found.provider.push(file);
+    // `new Client(...)`, or urql's own `createClient` (not an app function of that name).
+    const own = /import\s*\{[^}]*\b(Client|createClient)\b[^}]*\}\s*from\s+['"](urql|@urql\/core|@urql\/preact)['"]/.exec(text);
+    if (own && (own[1] === 'Client' ? /\bnew Client\s*\(/ : /\bcreateClient\s*\(/).test(text)) found.client.push(file);
+    if (text.includes('@urql/exchange-graphcache')) {
+      found.graphcache.push(file);
+      if (/from\s+['"][^'"]*graphql\.cache(\.[cm]?[jt]s)?['"]/.test(text)) found.spreads.push(file);
+    }
+  }
+  return found;
+}
+
+type ViteEdit =
+  | { kind: 'none' }
+  | { kind: 'has'; file: string }
+  | { kind: 'edit'; file: string; text: string }
+  | { kind: 'manual'; file: string; why: string };
+
+/** Adds `nogql()` first in the one `plugins: [` array of the Vite config, and its import. */
+export function viteEdit(root: string): ViteEdit {
+  const name = VITE_CONFIGS.find((candidate) => existsSync(join(root, candidate)));
+  if (!name) return { kind: 'none' };
+  const text = readFileSync(join(root, name), 'utf8');
+  if (text.includes('@nogql/vite-plugin')) return { kind: 'has', file: name };
+  if (/\brequire\s*\(/.test(text) || name.endsWith('.cjs') || name.endsWith('.cts')) return { kind: 'manual', file: name, why: 'it is CommonJS' };
+  const plugins = [...text.matchAll(/\bplugins\s*:\s*\[/g)];
+  if (plugins.length !== 1) {
+    return { kind: 'manual', file: name, why: plugins.length ? `it has ${plugins.length} plugins arrays` : 'it has no plugins: [...] array' };
+  }
+  if (/\bnogql\b/.test(text)) return { kind: 'manual', file: name, why: 'it already has something named nogql' };
+  const lines = text.split('\n');
+  // After the last import declaration (one that spans lines ends at its `from '...'`).
+  let last = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^import\b/.test(lines[i]!)) continue;
+    let end = i;
+    while (end < lines.length && !/(from\s*['"][^'"]+['"]|^import\s*['"][^'"]+['"])\s*;?\s*$/.test(lines[end]!)) end++;
+    if (end === lines.length) return { kind: 'manual', file: name, why: 'its imports could not be read' };
+    last = end;
+    i = end;
+  }
+  const quote = text.includes("'") || !text.includes('"') ? "'" : '"';
+  const semi = /from\s*['"][^'"]+['"];/.test(text) || last < 0 ? ';' : '';
+  lines.splice(last + 1, 0, `import nogql from ${quote}@nogql/vite-plugin${quote}${semi}`);
+  const joined = lines.join('\n');
+  const edited = joined.replace(/\bplugins\s*:\s*\[(\s*)(\]?)/, (_match, space: string, close: string) =>
+    close ? 'plugins: [nogql()]' : `plugins: [${space}nogql(),${space.includes('\n') ? space : ' '}`);
+  return { kind: 'edit', file: name, text: edited.replace(/nogql\(\), \s+/, 'nogql(), ') };
+}
+
+/** The names of the generated module's types an argument needs, and its TypeScript type. */
+interface Arg {
+  name: string;
+  type: string;
+  imports: string[];
+}
+
+/** graphql-js types, read without importing graphql (the CLI does not depend on it). */
+interface SchemaType {
+  name?: string;
+  ofType?: SchemaType;
+  toString(): string;
+  getFields?: () => Record<string, SchemaField>;
+  getValues?: () => unknown[];
+  getTypes?: () => SchemaType[];
+}
+
+interface SchemaField {
+  name: string;
+  type: SchemaType;
+  args: readonly { name: string; type: SchemaType; defaultValue?: unknown }[];
+}
+
+/** `[Book!]!` → { list: true, item nullable: false, nullable: false, name: 'Book' }. */
+function shape(type: SchemaType): { list: boolean; itemNullable: boolean; nullable: boolean; name: string } {
+  const text = type.toString();
+  const nullable = !text.endsWith('!');
+  const inner = text.replace(/!$/, '');
+  const list = inner.startsWith('[');
+  const item = list ? inner.slice(1, -1) : inner;
+  return { list, itemNullable: !item.endsWith('!'), nullable, name: item.replace(/[[\]!]/g, '') };
+}
+
+const SCALAR_TYPES: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
+const LABELS = ['name', 'title', 'text', 'label', 'displayName', 'login', 'username', 'email', 'code', 'slug'];
+
+function pascal(name: string): string {
+  return name.replace(/(^|_)([a-z])/g, (_match, _sep: string, char: string) => char.toUpperCase()).replace(/^[a-z]/, (char) => char.toUpperCase());
+}
+
+/**
+ * The first component to write: the schema's first query field, its required arguments as
+ * props, a list rendered with its key and a field to show.
+ */
+export function firstComponent(model: SchemaModel, generated: string): { name: string; code: string } | undefined {
+  const query = model.queryType ? (model.schema.getType(model.queryType) as SchemaType | undefined) : undefined;
+  const field = Object.values(query?.getFields?.() ?? {}).find((candidate) => !candidate.name.startsWith('__'));
+  if (!field) return undefined;
+  const result = shape(field.type);
+  const target = model.schema.getType(result.name) as SchemaType | undefined;
+  const types = new Set(Object.keys(model.schema.getTypeMap()));
+  let name = pascal(field.name);
+  if (types.has(name)) name = `${name}View`;
+
+  const args: Arg[] = field.args
+    .filter((arg) => arg.type.toString().endsWith('!') && arg.defaultValue === undefined)
+    .map((arg) => {
+      const argShape = shape(arg.type);
+      const base = SCALAR_TYPES[argShape.name] ?? argShape.name;
+      const imports = SCALAR_TYPES[argShape.name] ? [] : [argShape.name];
+      return { name: arg.name, type: argShape.list ? `readonly ${base}[]` : base, imports };
+    });
+  const call = field.args.length
+    ? `query.${field.name}(${args.length ? `{ ${args.map((arg) => arg.name).join(', ')} }` : ''})`
+    : `query.${field.name}`;
+
+  const fields = target?.getFields?.() ?? {};
+  // A field to show: a scalar or an enum, not a list, without arguments.
+  const scalar = (key: string) => {
+    const candidate = fields[key];
+    if (!candidate || candidate.args.length) return false;
+    const of = shape(candidate.type);
+    const type = model.schema.getType(of.name) as SchemaType | undefined;
+    return !of.list && !type?.getFields && !type?.getTypes;
+  };
+  const label = LABELS.find(scalar) ?? Object.keys(fields).find((key) => key !== 'id' && scalar(key)) ?? (scalar('id') ? 'id' : undefined);
+  const hasId = scalar('id');
+  const variable = result.list ? (field.name.endsWith('s') ? field.name : `${field.name}List`) : field.name;
+  const item = result.list ? (field.name.endsWith('s') && field.name.length > 1 ? field.name.slice(0, -1) : 'item') : variable;
+  const object = !!target?.getFields || !!target?.getTypes;
+  const show = (value: string, nullable: boolean) =>
+    object ? (target?.getTypes && !label ? `${value}${nullable ? '?' : ''}.__typename` : `${value}${nullable ? '?' : ''}.${label ?? '__typename'}`) : `String(${value})`;
+
+  let body: string;
+  if (result.list) {
+    const key = hasId ? (result.itemNullable ? `${item}?.id ?? index` : `${item}.id`) : 'index';
+    const list = result.nullable ? `(${variable} ?? [])` : variable;
+    const index = key.includes('index') ? ', index' : '';
+    body =
+      `  return (\n    <ul>\n      {${list}.map((${item}${index}) => (\n` +
+      `        <li key={${key}}>{${show(item, result.itemNullable)}}</li>\n      ))}\n    </ul>\n  );`;
+  } else {
+    body = `${result.nullable ? `  if (${variable} == null) return <p>Not found</p>;\n` : ''}  return <p>{${show(variable, false)}}</p>;`;
+  }
+  const imports = [...new Set(args.flatMap((arg) => arg.imports))];
+  const props = args.length ? `{ ${args.map((arg) => arg.name).join(', ')} }: { ${args.map((arg) => `${arg.name}: ${arg.type}`).join('; ')} }` : '';
+  const code =
+    `import { startQuery${imports.length ? `, type ${imports.join(', type ')}` : ''} } from './${generated}';\n\n` +
+    `export function ${name}(${props}) {\n  const query = startQuery();\n  const ${variable} = ${call};\n${body}\n}\n`;
+  return { name, code };
+}
+
+export async function initProject(context: Context, options: InitOptions): Promise<number> {
+  const { cwd } = context;
+  const { dryRun } = options;
+  const decisions: string[] = [];
+  const created: string[] = [];
+  const edited: string[] = [];
+  const write = (path: string, text: string, list: string[] = created) => {
+    list.push(relative(cwd, path).split(sep).join('/'));
+    if (dryRun) return;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const deps = dependencies(cwd);
+  const existing = CONFIG_FILES.find((name) => existsSync(join(cwd, name)));
+
+  // The schema: --schema (a file, or an endpoint to introspect), else the config's, else a file found.
+  let schemaFile: string | undefined;
+  let introspected: string | undefined;
+  if (options.schema && /^https?:\/\//.test(options.schema)) {
+    const headers: Record<string, string> = {};
+    for (const header of options.headers) {
+      const colon = header.indexOf(':');
+      if (colon <= 0) throw new UsageError(`--header takes "Name: value", got "${header}".`);
+      headers[header.slice(0, colon).trim()] = header.slice(colon + 1).trim();
+    }
+    const sdl = await introspectSchema(options.schema, headers);
+    introspected = sdl;
+    schemaFile = 'schema.graphql';
+    const path = join(cwd, schemaFile);
+    const same = existsSync(path) && readFileSync(path, 'utf8') === sdl;
+    const sent = options.headers.length ? ` with ${options.headers.length} header(s) from the command line, written nowhere` : '';
+    decisions.push(`Schema: introspected ${options.schema}${sent}; ${same ? 'schema.graphql is up to date' : `${dryRun ? 'would write' : 'wrote'} its SDL to schema.graphql`}. Run "nogql init --schema ${options.schema}" again when it changes.`);
+    if (!same) write(path, sdl, existsSync(path) ? edited : created);
+  } else if (options.schema) {
+    if (!existsSync(resolve(cwd, options.schema))) throw new UsageError(`--schema ${options.schema}: no such file. Give an SDL file, or an http(s) URL to introspect.`);
+    schemaFile = relative(cwd, resolve(cwd, options.schema)).split(sep).join('/');
+    decisions.push(`Schema: ${schemaFile} (--schema).`);
+  } else if (!existing) {
+    schemaFile = findSchema(cwd);
+    if (!schemaFile) {
+      throw new UsageError(
+        `No GraphQL schema found in ${cwd} (looked for *.graphql, *.graphqls and *.gql here and in src/, graphql/, schema/). ` +
+          'Save your schema\'s SDL as schema.graphql, or introspect your endpoint: nogql init --schema https://your.api/graphql ' +
+          '(an endpoint that needs a header: --header "Authorization: Bearer $TOKEN", read from your environment and written nowhere).',
+      );
+    }
+    decisions.push(`Schema: ${schemaFile} (found in the project).`);
   }
 
-  const config = await loadConfig(cwd);
+  // The config: written once; an existing one is used as it is.
+  let config: ResolvedConfig;
+  if (existing) {
+    decisions.push(`Config: ${existing} exists; using it as it is.`);
+    if (schemaFile && options.schema) decisions.push(`Config: make sure its "schema" is '${schemaFile}'.`);
+    config = await loadConfig(cwd);
+    const tsconfig = readTsconfig(config.tsconfig);
+    if (tsconfig && !includes(config.tsconfig, tsconfig, config.output)) {
+      decisions.push(`tsconfig: ${relative(cwd, config.tsconfig)} does not include ${relative(cwd, config.output)}: add it to "include", or point "tsconfig" in ${existing} at one that does.`);
+    }
+  } else {
+    const output = join(cwd, 'src/graphql.ts');
+    const tsconfig = findTsconfig(cwd, output);
+    decisions.push(tsconfig.decision);
+    const source = configSource(schemaFile!, tsconfig.path, deps);
+    write(join(cwd, 'nogql.config.ts'), source);
+    decisions.push(`Config: ${dryRun ? 'would write' : 'wrote'} nogql.config.ts (schema, output src/graphql.ts${tsconfig.path ? `, tsconfig ${tsconfig.path}` : ''}).`);
+    config = dryRun
+      ? resolveConfig({ schema: schemaFile!, output: 'src/graphql.ts', ...(tsconfig.path ? { tsconfig: tsconfig.path } : {}), ...(deps.preact && !deps.react ? { runtime: '@nogql/runtime/preact' } : {}), ...(SIGNALS_PACKAGES.some((name) => deps[name]) ? { signals: true } : {}) }, cwd)
+      : await loadConfig(cwd);
+  }
   context.config = config;
-  const schema = SchemaModel.fromFiles(config.schema);
-  if (writeSchemaModule(config, schema)) created.push(context.display(config.output));
-  const scalars = scalarsHint(unconfiguredScalars(schema, config.scalars));
+
+  // The generated module and its companions, when they differ from what is there.
+  // A dry run has not written the introspected SDL: read it from memory.
+  const model = introspected && dryRun ? SchemaModel.fromSDL(introspected) : SchemaModel.fromFiles(config.schema);
+  let generatedChanged = 0;
+  for (const { path, code } of generatedFiles(config, model)) {
+    if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
+    generatedChanged++;
+    write(path, code, existsSync(path) ? edited : created);
+  }
+  decisions.push(`Generated: ${generatedChanged ? `${dryRun ? 'would write' : 'wrote'} ${generatedFiles(config, model).map(({ path }) => relative(cwd, path)).join(', ')}` : `${relative(cwd, config.output)} is up to date`} (from the schema; "nogql codegen" and the Vite plugin keep it so).`);
+  const scalars = scalarsHint(unconfiguredScalars(model, config.scalars));
+
+  // The operations snapshot. Not asked for in the config: "nogql check" passes before the first
+  // "nogql codegen --snapshot" (it notes the command), and keeps it once the file is there.
+  const snapshot = config.snapshot;
+  const kept = snapshot && (snapshot.explicit || existsSync(snapshot.file));
+  if (!snapshot) decisions.push('Snapshot: off ("snapshot: false" in the config).');
+  else if (kept) decisions.push(`Snapshot: ${relative(cwd, snapshot.file)}, every request the app sends, field by field, with where each field is read ("nogql codegen" and the Vite plugin keep it so).`);
+  else decisions.push(`Snapshot: none yet; "nogql codegen --snapshot" writes ${relative(cwd, snapshot.file)} (every request the app sends, field by field), and codegen and the Vite plugin keep it from then on.`);
 
   // A root QueryBoundary next to the generated module, unless there is one. Without a view
   // library (`runtime: '@nogql/runtime'`) there are no components to put under it.
   const views = config.runtime !== '@nogql/runtime';
+  const preact = config.runtime === '@nogql/runtime/preact';
+  const generated = basename(config.output, extname(config.output));
   const root = join(dirname(config.output), 'QueryRoot.tsx');
   if (views && !existsSync(root)) {
-    const generated = basename(config.output, extname(config.output));
-    writeFileSync(root, queryRootSource(generated, config.runtime === '@nogql/runtime/preact'));
-    created.push(context.display(root));
+    write(root, queryRootSource(generated, preact));
+    decisions.push(
+      `QueryRoot: ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, root)}: ${preact ? '<Suspense> (from preact/compat)' : 'Suspense'} and an error boundary ` +
+        'in one, with a retry button; put it around the NoGQL screens.',
+    );
+  } else if (views) {
+    decisions.push(`QueryRoot: ${relative(cwd, root)} exists; left as it is.`);
   }
 
-  // With Graphcache: a client module with the generated options spread in, unless there is one.
+  // urql: the app's own Provider and client, if it has them. NoGQL runs on them as they are.
+  const urql = findUrql(cwd, generatedFiles(config, model).map(({ path }) => path));
+  const show = (files: string[]) => files.map((file) => relative(cwd, file).split(sep).join('/')).join(', ');
+  if (urql.provider.length) {
+    decisions.push(
+      `urql: the app renders urql's Provider in ${show(urql.provider)}${urql.client.length ? ` with the client of ${show(urql.client)}` : ''}. ` +
+        'NoGQL screens run under it as it is: the same client, cache and exchanges (auth included); no second client is added.',
+    );
+  } else if (urql.client.length) {
+    decisions.push(`urql: the app makes a client in ${show(urql.client)}; NoGQL screens run under the Provider that passes it. No second client is added.`);
+  }
+  // With Graphcache: a client module with the generated options spread in, unless the app has a client.
   const cache = companionPath(config.output, 'cache');
   const client = join(dirname(config.output), 'client.ts');
-  const graphcache = (config.graphcache ?? dependsOnGraphcache(config.root)) && existsSync(cache);
-  if (graphcache && !existsSync(client)) {
-    writeFileSync(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
-    created.push(context.display(client));
+  const graphcache = (config.graphcache ?? dependsOnGraphcache(config.root)) && generatedFiles(config, model).some(({ path }) => path === cache);
+  if (graphcache && !urql.client.length && !existsSync(client)) {
+    write(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
+    decisions.push(`urql: no client found; ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, client)} with Graphcache and the generated keys.`);
+  } else if (graphcache && urql.spreads.length) {
+    decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cacheExchange.`);
+  } else if (graphcache && urql.graphcache.length) {
+    decisions.push(`Graphcache: spread the generated options into the app's cacheExchange in ${show(urql.graphcache)}: cacheExchange({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
+  }
+
+  // The Vite plugin.
+  const vite = viteEdit(cwd);
+  const pluginLine = preact ? 'plugins: [nogql(), preact()]' : 'plugins: [nogql(), react()]';
+  if (vite.kind === 'has') decisions.push(`Vite: ${vite.file} already has @nogql/vite-plugin.`);
+  else if (vite.kind === 'edit') {
+    write(join(cwd, vite.file), vite.text, edited);
+    decisions.push(`Vite: ${dryRun ? 'would add' : 'added'} nogql() first in the plugins of ${vite.file}, and its import.`);
+  } else if (vite.kind === 'manual') {
+    decisions.push(`Vite: ${vite.file} not edited (${vite.why}). Add these two lines yourself:\n      import nogql from '@nogql/vite-plugin';\n      ${pluginLine}  // nogql() first`);
+  } else {
+    decisions.push(
+      `Vite: no vite.config found. In a Vite app: import nogql from '@nogql/vite-plugin' and ${pluginLine}. ` +
+        'Other bundlers: @nogql/unplugin (esbuild, Rollup, Rolldown, webpack, Rspack); Next.js: @nogql/next; no bundler: nogql transform.',
+    );
+  }
+
+  // ESLint reports the generated module's /* eslint-disable */ as unused under its default settings.
+  if (['eslint.config.js', 'eslint.config.mjs', 'eslint.config.ts', 'eslint.config.cjs'].some((name) => existsSync(join(cwd, name)))) {
+    decisions.push(`ESLint: add ${relative(cwd, config.output)} and ${relative(cwd, companionPath(config.output, 'testing'))} to its ignores (generated; not edited).`);
   }
 
   if (options.agents) {
-    const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
-    created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
+    if (dryRun) created.push('AGENTS.md');
+    else {
+      const outcome = writeAgentsFile(join(cwd, 'AGENTS.md'));
+      created.push(outcome === 'created' ? 'AGENTS.md' : `AGENTS.md (${outcome})`);
+    }
   }
 
-  // The hints name the framework the generated module is built for.
-  const preact = config.runtime === '@nogql/runtime/preact';
+  const component = views ? firstComponent(model, generated) : undefined;
+  const componentFile = component && relative(cwd, join(dirname(config.output), `${component.name}.tsx`));
   const next = [
     ...(scalars ? [scalars] : []),
-    `Make sure tsconfig.json includes ${context.display(config.output)}.`,
-    preact
-      ? 'Add the Vite plugin: plugins: [nogql(), preact()], nogql from "@nogql/vite-plugin" and preact from "@preact/preset-vite" (other bundlers: @nogql/unplugin; no bundler: nogql transform).'
-      : 'Add the Vite plugin: plugins: [nogql(), react()] from "@nogql/vite-plugin" (other bundlers: @nogql/unplugin; no bundler: nogql transform).',
-    ...(graphcache ? [
-      `Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from ${context.display(cache)} (written by codegen; ${context.display(client)} has it).`,
-    ] : []),
-    'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
-    ...(config.snapshot ? [
-      `${config.snapshot.explicit || existsSync(config.snapshot.file) ? '"nogql codegen" and the dev server write' : '"nogql codegen --snapshot" writes'} ` +
-        `${context.display(config.snapshot.file)}, the operations snapshot: every request the app sends, field by field, with where each field is read. ` +
-        'Commit it: pull requests then show what a change costs, "nogql check" fails when it is stale, and "nogql diff" says it in words against the base branch.',
-    ] : []),
-    ...(views ? [
-      `Render the app inside <QueryRoot> (${context.display(join(dirname(config.output), 'QueryRoot.tsx'))}): ` +
-        `${preact ? '<Suspense> (from preact/compat)' : 'Suspense'} and an error boundary in one; a failed first load shows its error with a retry button.`,
-    ] : []),
+    ...(component
+      ? [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
+      : ['Read data: const query = startQuery(); query.<field> — imported from the generated module.']),
+    ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
+    ...(snapshot ? [`${kept ? 'Commit' : 'Once a screen reads data: "nogql codegen --snapshot", and commit'} ${relative(cwd, snapshot.file)} with each change: ` +
+      'the pull request\'s diff shows what the change costs on the network, and "nogql diff" says it in words.'] : []),
     options.agents
       ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
       : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
+    'To go back: delete the component and the files listed above; nothing else of the app was changed' +
+      (edited.length ? ` but ${edited.join(', ')}` : '') + '.',
   ];
   if (context.json) {
-    context.emit({ ok: true, diagnostics: [], created, config: existing ?? 'nogql.config.ts', next });
+    context.emit({ ok: true, diagnostics: [], dryRun, created, edited, config: existing ?? 'nogql.config.ts', decisions, component: component && { file: componentFile, code: component.code }, next });
   } else {
-    if (existing) console.log(`Using ${existing}.`);
-    for (const file of created) console.log(`Wrote ${file}`);
+    if (dryRun) console.log('Dry run: nothing is written.\n');
+    for (const decision of decisions) console.log(`- ${decision}`);
+    const verb = dryRun ? 'Would write' : 'Wrote';
+    if (created.length || edited.length) console.log('');
+    for (const file of created) console.log(`${verb} ${file}`);
+    for (const file of edited) console.log(`${dryRun ? 'Would edit' : 'Edited'} ${file}`);
+    if (!created.length && !edited.length) console.log('\nNothing to write: the project already has everything init writes.');
     console.log(`\nNext:\n${next.map((step) => `  - ${step}`).join('\n')}`);
   }
   return 0;
 }
+

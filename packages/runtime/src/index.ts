@@ -36,6 +36,12 @@ export interface OperationArtifact {
    */
   reads?: Readonly<Record<string, readonly string[]>>;
   /**
+   * Set on a feed's pages operation: the arguments of the fields down to its list (`first`,
+   * `after`, a filter such as `status`), what its membership depends on as far as the compiler
+   * can know. A field named here is never taken as stable (`stableUnder`): the server filters by it.
+   */
+  pagedBy?: readonly string[];
+  /**
    * Development builds only (the compiler's `verify` option): what the guard needs to
    * explain a read that does not match how the operation was started.
    */
@@ -268,6 +274,15 @@ export interface PagesOptions {
   keepPrevious?: boolean;
   /** Refresh every loaded page every so many milliseconds while the feed is shown; see `QueryOptions.pollInterval`. */
   pollInterval?: number;
+  /**
+   * Fields of the feed's items whose change does not move an item into, out of or within the
+   * feed (its filter and order do not depend on them): `['done', 'text']`. After a mutation
+   * whose result changes only these (or what the feed shows with the same value) of items the
+   * feed holds, its pages are patched in place and not asked again. Without it, every page
+   * is asked again after a mutation that returns an item: one request per page too many,
+   * never a stale list. A field the feed's field takes as an argument is never stable.
+   */
+  stableUnder?: readonly string[];
 }
 
 /** One GraphQL error of a result: where it happened, by field names (not response keys). */
