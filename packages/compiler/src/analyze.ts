@@ -3137,6 +3137,30 @@ export class ModuleAnalysis {
    * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
    * for a fragment), with why. Asks only; records nothing.
    */
+  /**
+   * The named functions around an offset, outermost first (`['TodoItem', 'onToggle']`): a
+   * place in the module that moves only when the code there moves to another function, as
+   * a line number moves with every line added above it. A function without a name (an
+   * inline callback) adds nothing; one named as the function around it (`memo(function
+   * TodoItem ...)` in `const TodoItem`) is named once.
+   */
+  enclosingFunctions(offset: number): string[] {
+    let deepest: Ast.Node | undefined;
+    const find = (node: Ast.Node): void => {
+      if (offset < node.pos || offset >= node.end) return;
+      deepest = node;
+      node.forEachChild(find);
+    };
+    find(this.sourceFile);
+    const names: string[] = [];
+    for (let node = deepest; node; node = node.parent) {
+      if (!this.isFnNode(node)) continue;
+      const name = this.functionName(node);
+      if (name && names[0] !== name) names.unshift(name);
+    }
+    return names;
+  }
+
   readContext(offset: number, arguments_ = false): GuardContext {
     const read = this.readAt(offset);
     if (!read) return { function: undefined, guards: [] };

@@ -8,7 +8,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, h, render } = await import('preact');
+const { Component, h, options, render } = await import('preact');
 const { Suspense } = await import('preact/compat');
 const bindings = await import('../src/preact.ts');
 
@@ -33,6 +33,21 @@ const view: View = {
     render(tree as never, container);
   },
   text: () => container?.textContent ?? '',
+  frames() {
+    const original = options.requestAnimationFrame;
+    const held: (() => void)[] = [];
+    options.requestAnimationFrame = (callback) => void held.push(callback);
+    const paint = () => {
+      for (const frame of held.splice(0)) frame();
+    };
+    return {
+      paint,
+      release() {
+        paint();
+        options.requestAnimationFrame = original;
+      },
+    };
+  },
   reset() {},
   unmount() {
     if (container) render(null, container);

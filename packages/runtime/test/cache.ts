@@ -1368,28 +1368,59 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     });
 
     // The staleness check runs a task after a view registers (a layout effect); a feed
-    // starts its requests in a passive effect, which Preact runs after a frame. Forced here:
-    // no frame is painted (a slow device) until the feed asked; it asks once all the same.
+    // starts its requests in a passive effect, which Preact runs after a frame: the check
+    // finds it not active yet, and leaves the key to the check after its subscription opens.
+    // Forced here: every frame is the test's to paint, and none is painted from before the
+    // feed mounts again until after that check ran (a frame left pending from before ran the
+    // feed's effects early; under load it had been painted already, and the feed waited for
+    // one the test never painted). While the feed's request is on its way, more frames and
+    // checks come: it asks once.
     it(`asks the network once for a feed that mounts again after a patch before a frame is painted (${label})`, async () => {
       const server = createServer();
       const client = server.client(exchange());
       const children = [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })];
-      start(client, ...children);
-      await until(() => expect(text()).toBe('feed t1:o t2:o'));
-      view.render(app(client, [h(Mutator, { key: 'mutator' })]));
-      await until(() => expect(text()).toBe(''));
-      await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
-      const frames = view.frames?.();
       const asked = () => server.requests.filter((request) => request.operation === 'Feed_feedPagesQuery').map(({ after }) => after);
+      const answer = gate();
+      server.hold = (request) => (request.operation === 'Feed_feedPagesQuery' && request.after >= 1 ? answer.promise : undefined);
+      // A task: the checks queued before it ran (see `checkSoon` in optimistic.ts).
+      const task = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const frames = view.frames?.();
       try {
-        view.render(app(client, children));
-        await until(() => expect(text()).toBe('feed t1:x t2:o'));
-        await until(() => expect(asked()).toEqual([0, 1]));
+        if (frames) {
+          // A frame asked for before the hold (a test before this one) is painted by Preact's
+          // fallback timer, 35 ms and then a task (preact/hooks): timers fire in order, late
+          // under load but never early, so past these none is left that the test did not ask.
+          await sleep(40);
+          await task();
+        }
+        start(client, ...children);
+        await until(() => expect(text()).toBe('feed t1:o t2:o'));
         frames?.paint();
+        view.render(app(client, [h(Mutator, { key: 'mutator' })]));
+        await until(() => expect(text()).toBe(''));
+        await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
+        frames?.paint();
+        view.render(app(client, children));
+        await until(() => expect(text()).toBe('feed t1:o t2:o'));
+        await task();
+        // No frame yet: the feed is not active, and has asked nothing (React ran its effects).
+        if (frames) expect(asked()).toEqual([0]);
+        frames?.paint();
+        await until(() => expect(asked()).toEqual([0, 1]));
+        // While its request is on its way: more frames, and the checks they queue.
+        for (let round = 0; round < 2; round++) {
+          frames?.paint();
+          await task();
+        }
+        expect(asked()).toEqual([0, 1]);
+        answer.release();
+        await until(() => expect(text()).toBe('feed t1:x t2:o'));
+        frames?.paint();
+        await task();
       } finally {
+        answer.release();
         frames?.release();
       }
-      await sleep(30);
       expect(asked()).toEqual([0, 1]);
     });
   }

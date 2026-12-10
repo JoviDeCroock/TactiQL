@@ -1,0 +1,506 @@
+/**
+ * The operations snapshot and `nogql diff`: each kind of change as a pair of projects (the
+ * base, and the base with one edit), on both backends, in the three formats; the snapshot
+ * file is the same whatever order the modules come in and after a rebuild, one read added is
+ * one line added (with the line above it that says where it is read), and the file names
+ * places, not lines: lines added above a read change no byte of it.
+ */
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  BuildSession,
+  CHANGE_KINDS,
+  Compiler,
+  diffJson,
+  diffSnapshots,
+  formatDiff,
+  formatDiffMarkdown,
+  LIST_ITEM_COST,
+  parseSnapshot,
+  renderSnapshot,
+  resolveConfig,
+  snapshotOf,
+  type BackendName,
+  type ChangeKind,
+  type DiffBase,
+  type Snapshot,
+} from '../src/index.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = join(here, 'fixtures', 'app');
+/** Inside the package, so that the generated module resolves `@nogql/runtime` and reads are typed. */
+const scratch = join(here, '.scratch');
+const outputs = join(here, '__snapshots__', 'diff');
+const BASE: DiffBase = { ref: 'origin/main', commit: '0123456789abcdef', mergeBase: true };
+
+/** The project every case edits: a list with a details panel given one item of it, a sidebar, a page, a mutation. */
+const APP: Record<string, string> = {
+  'List.tsx': `import { startQuery, type Todo } from './graphql';
+import { Details } from './Details';
+
+export function Row({ todo }: { todo: Todo }) {
+  return <li>{todo.text}</li>;
+}
+
+export function List({ selected }: { selected: string }) {
+  const query = startQuery();
+  const todos = query.todos({ limit: 50 });
+  return (
+    <ul>
+      {todos.map((todo) => <Row key={todo.id} todo={todo} />)}
+      <Details todo={todos.find((todo) => todo.id === selected)} />
+    </ul>
+  );
+}
+`,
+  'Details.tsx': `import type { Todo } from './graphql';
+
+export function Details({ todo }: { todo: Todo | undefined }) {
+  if (!todo) return null;
+  return <p>{todo.text}</p>;
+}
+`,
+  'Sidebar.tsx': `import { startQuery } from './graphql';
+
+export function Sidebar({ showName }: { showName: boolean }) {
+  const viewer = startQuery().viewer;
+  return <aside>{showName && viewer?.name}</aside>;
+}
+`,
+  'Page.tsx': `import { startQuery } from './graphql';
+
+export function Page({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return <h1>{todo?.text}</h1>;
+}
+`,
+  'Add.tsx': `import { startMutation } from './graphql';
+
+export function Add() {
+  const mutation = startMutation();
+  return <button onClick={async () => console.log((await mutation.addTodo({ text: 'x' })).id)}>Add</button>;
+}
+`,
+};
+
+/** A case: the edit (files replaced, added or removed) and the kinds of change its diff has. */
+interface Case {
+  name: string;
+  edit: Record<string, string | null>;
+  kinds: ChangeKind[];
+}
+
+const replace = (file: string, from: string, to: string): Record<string, string> => {
+  if (!APP[file]!.includes(from)) throw new Error(`${file} has no ${from}`);
+  return { [file]: APP[file]!.replace(from, to) };
+};
+
+const COMMENTS = `import { startQuery } from './graphql';
+
+export function Comments({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return <ul>{todo?.comments({ first: 10 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+`;
+
+const CASES: Case[] = [
+  { name: 'new-operation', edit: { 'Comments.tsx': COMMENTS }, kinds: ['new-operation'] },
+  {
+    // The README's "List costs": a details panel given todos.find(...) reads comments.
+    name: 'list-field-find',
+    edit: replace('Details.tsx', '<p>{todo.text}</p>', '<p>{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}</p>'),
+    kinds: ['list-field'],
+  },
+  {
+    // A row reads done: every item, as the list shows; and addTodo's response selects it for the list (mutationResults: 'shared').
+    name: 'list-field-shared',
+    edit: replace('List.tsx', '<li>{todo.text}</li>', "<li>{todo.text}{todo.done ? ' ✓' : ''}</li>"),
+    kinds: ['list-field', 'shared'],
+  },
+  { name: 'field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName && viewer?.name}{viewer?.avatar({ size: 24 })}'), kinds: ['field'] },
+  { name: 'unconditional', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'), kinds: ['unconditional'] },
+  { name: 'arguments', edit: replace('List.tsx', 'limit: 50', 'limit: 20'), kinds: ['arguments'] },
+  {
+    // The page reads the todo's comments: addTodo's result does not have them, so the page is asked again after it.
+    name: 'refetch',
+    edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
+    kinds: ['list-field', 'refetch'],
+  },
+  { name: 'removed-field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', ''), kinds: ['removed-field'] },
+  { name: 'removed-operation', edit: { 'Page.tsx': null }, kinds: ['removed-operation'] },
+];
+
+/** The reverse of a case: the edited project is the base. */
+const REVERSED: Case[] = [
+  { name: 'conditional', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'), kinds: ['conditional'] },
+  {
+    name: 'patched',
+    edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
+    kinds: ['removed-field', 'patched'],
+  },
+];
+
+describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff on %s', (backend) => {
+  let root: string;
+  let compiler: Compiler;
+  let present = new Set<string>();
+
+  /** Writes the project as the base with these files replaced (null: removed), and tells the compiler. */
+  const project = (edit: Record<string, string | null>) => {
+    const files = { ...APP, ...edit };
+    const created: string[] = [];
+    const changed: string[] = [];
+    const deleted: string[] = [];
+    const next = new Set<string>();
+    for (const [name, text] of Object.entries(files)) {
+      const path = join(root, 'src', name);
+      if (text === null) continue;
+      next.add(path);
+      if (!present.has(path)) created.push(path);
+      else if (readFileSync(path, 'utf8') !== text) changed.push(path);
+      else continue;
+      writeFileSync(path, text);
+    }
+    for (const path of present) {
+      if (next.has(path)) continue;
+      rmSync(path);
+      deleted.push(path);
+    }
+    present = next;
+    compiler.update({ created, changed, deleted });
+    const result = compiler.check();
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+    return snapshotOf(compiler, result.operations);
+  };
+
+  beforeAll(async () => {
+    mkdirSync(scratch, { recursive: true });
+    root = realpathSync(mkdtempSync(join(scratch, 'snapshot-')));
+    copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
+    mkdirSync(join(root, 'src'));
+    for (const name of ['graphql.ts', 'jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
+    present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  }, 300_000);
+  afterAll(() => {
+    compiler?.close();
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  it('the base project: its snapshot file', async () => {
+    const text = renderSnapshot(project({}));
+    await expect(text).toMatchFileSnapshot(join(outputs, 'base.graphql'));
+    // Read back as written.
+    expect(renderSnapshot(parseSnapshot(text))).toBe(text);
+  });
+
+  const run = async (each: Case, reversed: boolean) => {
+    const before = project(reversed ? each.edit : {});
+    const after = project(reversed ? {} : each.edit);
+    // As nogql diff reads them: the base's file as git show gives it, the working tree compiled (with its lines).
+    const diff = diffSnapshots(parseSnapshot(renderSnapshot(before)), after);
+    // The same changes as between the two files; only where they are told differs (lines, not places).
+    const placeless = (each: typeof diff) => each.operations.map(({ at, ...operation }) => ({
+      ...operation,
+      changes: operation.changes.map(({ provenance, because, ...change }) => change),
+    }));
+    expect(placeless(diff)).toEqual(placeless(diffSnapshots(parseSnapshot(renderSnapshot(before)), parseSnapshot(renderSnapshot(after)))));
+    expect(placeless(diff)).toEqual(placeless(diffSnapshots(before, after)));
+    const kinds = [...new Set(diff.operations.flatMap((operation) => operation.changes.map((change) => change.kind)))];
+    expect(kinds.sort()).toEqual([...each.kinds].sort());
+    // Most expensive first.
+    const ranks = diff.operations.map((operation) => Math.min(...operation.changes.map((change) => CHANGE_KINDS.indexOf(change.kind))));
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    await expect(formatDiff(diff, BASE)).toMatchFileSnapshot(join(outputs, `${each.name}.txt`));
+    await expect(formatDiffMarkdown(diff, BASE)).toMatchFileSnapshot(join(outputs, `${each.name}.md`));
+    await expect(`${JSON.stringify(diffJson(diff, BASE), null, 2)}\n`).toMatchFileSnapshot(join(outputs, `${each.name}.json`));
+    return diff;
+  };
+
+  it.each(CASES)('$name', async (each) => {
+    const diff = await run(each, false);
+    // A changed document is a changed persisted id, said once per operation; what the cache does after a mutation is not in it.
+    const documentChanged = diff.operations.filter((each) => each.status === 'changed' && each.changes.some((change) => change.kind !== 'refetch' && change.kind !== 'patched'));
+    for (const operation of documentChanged) expect(operation.id).toBeDefined();
+  });
+  it.each(REVERSED)('$name', async (each) => {
+    await run(each, true);
+  });
+
+  it("a field fetched for every item because one was picked out of the list says so, with the README's way out", async () => {
+    project({});
+    const before = project({});
+    const after = project(CASES[1]!.edit);
+    await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
+    // The README shows this change as the snapshot's diff: its lines are the two files'.
+    const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8');
+    const block = /```diff\n([\s\S]*?)```/.exec(readme.slice(readme.indexOf('## What a change costs')))![1]!.trimEnd().split('\n');
+    const base = renderSnapshot(before).split('\n');
+    const head = renderSnapshot(after).split('\n');
+    // Each side, read without the other's lines, is a run of lines of its file.
+    const side = (file: string[], drop: string) => {
+      const lines = block.filter((line) => !line.startsWith(drop)).map((line) => line.slice(1));
+      const at = file.indexOf(lines[0]!);
+      expect(file.slice(at, at + lines.length)).toEqual(lines);
+    };
+    side(base, '+');
+    side(head, '-');
+    const [list] = diffSnapshots(before, after).operations;
+    expect(list!.changes[0]).toMatchObject({
+      kind: 'list-field',
+      field: 'comments(first: 5) { body id }',
+      perItemOf: ['todos(limit: 50)'],
+      everyItem: LIST_ITEM_COST,
+    });
+    // In the diff, lines of the working tree; in the file, places.
+    expect(list!.changes[0]!.provenance).toBe('read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`');
+    const [placed] = diffSnapshots(before, parseSnapshot(renderSnapshot(after))).operations;
+    expect(placed!.changes[0]).toMatchObject({
+      provenance: 'read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
+      everyItem: LIST_ITEM_COST,
+    });
+    // A row of the list reads its item: every item is shown, nothing to say.
+    const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find((operation) => operation.kind === 'query')!;
+    expect(rows.changes[0]!.everyItem).toBeUndefined();
+    // The README's bullet says the same, in the same words.
+    expect(readme.replace(/\s+/g, ' ')).toContain(LIST_ITEM_COST);
+  });
+
+  it("nogql agents costs shows the diff of the README's list cost and of a mutation's response as they are printed", () => {
+    const topic = readFileSync(join(here, '..', '..', 'cli', 'topics', 'costs.md'), 'utf8');
+    expect(topic).toContain(readFileSync(join(outputs, 'list-field-find.txt'), 'utf8'));
+    const shared = readFileSync(join(outputs, 'list-field-shared.txt'), 'utf8');
+    expect(topic).toContain(shared.slice(shared.indexOf('Add_addTodoMutation')));
+  });
+
+  /** As git counts them: the lines of `a` not in `b`, each line as often as it is there. */
+  const minus = (a: string[], b: string[]) => {
+    const left = [...b];
+    return a.filter((line) => {
+      const at = left.indexOf(line);
+      if (at < 0) return true;
+      left.splice(at, 1);
+      return false;
+    });
+  };
+
+  it('one read added is one line added, and the line above it that says where it is read', () => {
+    const before = renderSnapshot(project({})).split('\n');
+    const after = renderSnapshot(project(CASES[3]!.edit)).split('\n');
+    // The operation's header holds its persisted id.
+    expect(minus(before, after)).toEqual([expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/)]);
+    expect(minus(after, before).sort()).toEqual([
+      '    #@ read at src/Sidebar.tsx › Sidebar',
+      '    avatar(size: 24)',
+      expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/),
+    ]);
+    // The `#@` line is the field's under it.
+    const at = after.indexOf('    avatar(size: 24)');
+    expect(after[at - 1]).toBe('    #@ read at src/Sidebar.tsx › Sidebar');
+  });
+
+  it('names places, not lines: blank lines and an import added at the top of a module change no byte', () => {
+    const before = renderSnapshot(project({}));
+    const shifted = Object.fromEntries(Object.entries(APP).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`]));
+    expect(renderSnapshot(project(shifted))).toBe(before);
+    // The diff, from the working tree, shows the lines where they are now.
+    const diff = diffSnapshots(parseSnapshot(before), project({ ...shifted, ...Object.fromEntries(Object.entries(CASES[3]!.edit).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`])) }));
+    expect(diff.operations[0]).toMatchObject({ at: 'src/Sidebar.tsx:8', changes: [{ kind: 'field', provenance: 'read at src/Sidebar.tsx:9' }] });
+  });
+
+  it('a read moved to another component changes exactly the lines that name where it is read, and the persisted id', () => {
+    const before = renderSnapshot(project({})).split('\n');
+    // Details no longer reads the text; a new Title component, given the same todo, does.
+    const after = renderSnapshot(project({
+      'Details.tsx': `import type { Todo } from './graphql';
+
+function Title({ todo }: { todo: Todo }) {
+  return <b>{todo.text}</b>;
+}
+
+export function Details({ todo }: { todo: Todo | undefined }) {
+  if (!todo) return null;
+  return <p><Title todo={todo} /></p>;
+}
+`,
+    })).split('\n');
+    const lines = (place: string) => [
+      // The mutation's response selects the text for the reads of other queries: this one among them.
+      `    #@ for other queries (Todo.text): ${place}, src/List.tsx › Row, src/Page.tsx › Page`,
+      // The document has Title's fragment now: another persisted id.
+      expect.stringMatching(/^# ListQuery · query · src\/List\.tsx › List · id \w{12}$/),
+      `    #@ read at ${place}, src/List.tsx › Row · from src/List.tsx › List \`todo\``,
+    ];
+    expect(minus(before, after)).toEqual(lines('src/Details.tsx › Details'));
+    expect(minus(after, before)).toEqual(lines('src/Details.tsx › Title'));
+  });
+
+  it('a guard the query cannot keep is said where the field is: why every row pays, in the NOGQL1342 note\'s words', async () => {
+    const sidebar = (state: 'before' | 'after') => ({
+      'Sidebar.tsx': `import { startQuery } from './graphql';
+
+export function Sidebar() {
+${state === 'before' ? '  const [open] = useState(false);\n' : ''}  const viewer = startQuery().viewer;
+${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside>{open && viewer?.avatar({ size: 24 })}</aside>;
+}
+`,
+    });
+    const kept = project(sidebar('before'));
+    const dropped = project(sidebar('after'));
+    const field = (snapshot: Snapshot) => snapshot.operations.find((each) => each.name === 'SidebarQuery')!.fields.find((each) => each.text.startsWith('avatar'))!;
+    expect(field(kept)).toMatchObject({ text: 'avatar(size: 24) @include(if: $open)', provenance: 'read at src/Sidebar.tsx › Sidebar' });
+    // The file names the place the guard is decided, without its line; the diff, from the working tree, with it.
+    expect(field(dropped)).toMatchObject({
+      text: 'avatar(size: 24)',
+      provenance: 'read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar',
+      lines: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+    });
+    expect(renderSnapshot(dropped)).toContain(
+      '    #@ read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar\n    avatar(size: 24)\n',
+    );
+    // The note says the same guard, with the same reason.
+    const notes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.code === 'NOGQL1342');
+    expect(notes.map((note) => note.message)).toEqual([expect.stringContaining('"open" is declared at line 5, after startQuery(), so the query cannot keep it as a condition')]);
+    const diff = diffSnapshots(parseSnapshot(renderSnapshot(kept)), dropped);
+    expect(diff.operations[0]!.changes).toEqual([expect.objectContaining({
+      kind: 'unconditional',
+      field: 'avatar(size: 24)',
+      before: '@include(if: $open)',
+      after: 'always',
+      provenance: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+    })]);
+    expect(formatDiff(diff, BASE)).toContain('fetched whatever "open" says (declared at line 5, after startQuery())');
+  });
+
+  it("a read in a lazy component is that component's place, as for one imported", () => {
+    const imported = renderSnapshot(project({}));
+    const loaded = renderSnapshot(project({
+      'List.tsx': APP['List.tsx']!.replace("import { Details } from './Details';", "import { lazy } from 'react';\n\nconst Details = lazy(() => import('./Details').then((module) => ({ default: module.Details })));"),
+    }));
+    // The same reads, the same places: only the list's module moved its lines.
+    expect(loaded).toBe(imported);
+    expect(loaded).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n');
+  });
+
+  it('two reads in one function are one place; a named function inside a component is a place of its own', () => {
+    const twice = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 title={todo?.text}>{todo?.text}</h1>')));
+    expect(twice).toBe(renderSnapshot(project({})));
+    expect(twice).toContain('    #@ read at src/Page.tsx › Page\n    text\n');
+    const inner = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>')));
+    expect(inner).toContain('    #@ read at src/Page.tsx › Page, src/Page.tsx › Page › onShow\n    text\n');
+  });
+
+  it('a dev server follows the modules it compiles again: after each edit, the same file as a check of the whole project', async () => {
+    // Its own copy of the project: a build session as the dev plugins run it, every module handed out.
+    const dev = realpathSync(mkdtempSync(join(scratch, 'snapshot-dev-')));
+    cpSync(root, dev, { recursive: true });
+    for (const [name, text] of Object.entries(APP)) writeFileSync(join(dev, 'src', name), text);
+    for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
+    rmSync(join(dev, 'nogql.operations.graphql'), { force: true });
+    const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
+    await session.start(dev, { serve: true, production: false });
+    try {
+      const file = join(dev, 'nogql.operations.graphql');
+      const whole = () => renderSnapshot(snapshotOf(session.compiler!, session.compiler!.check().operations));
+      const handOut = (files: readonly string[]) => {
+        for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
+      };
+      handOut(session.compiler!.sourceFiles());
+      expect(session.writeSnapshot()).toBe(true);
+      expect(readFileSync(file, 'utf8')).toBe(whole());
+      let files: Record<string, string> = { ...APP };
+      /** Saves these files (null: deleted) as a dev server is told, compiles what it says changed, and writes the snapshot. */
+      const save = (edit: Record<string, string | null>) => {
+        const reported: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
+        for (const [name, text] of Object.entries(edit)) {
+          const path = join(dev, 'src', name);
+          if (text === null) {
+            rmSync(path);
+            reported.push({ file: path, event: 'delete' });
+            const { [name]: _, ...rest } = files;
+            files = rest;
+          } else {
+            reported.push({ file: path, event: name in files ? 'update' : 'create' });
+            writeFileSync(path, text);
+            files = { ...files, [name]: text };
+          }
+        }
+        handOut([...reported.map((each) => each.file), ...session.changed(reported)]);
+        session.writeSnapshot();
+        return readFileSync(file, 'utf8');
+      };
+      const back = (edit: Record<string, string | null>) => Object.fromEntries(Object.keys(edit).map((name) => [name, APP[name] ?? null]));
+      const moved = {
+        'Details.tsx': "import type { Todo } from './graphql';\n\nfunction Title({ todo }: { todo: Todo }) {\n  return <b>{todo.text}</b>;\n}\n\nexport function Details({ todo }: { todo: Todo | undefined }) {\n  if (!todo) return null;\n  return <p><Title todo={todo} /></p>;\n}\n",
+      };
+      const inner = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>');
+      const renamed = replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onReveal() { alert(todo?.text); }}>{todo?.text}</h1>');
+      const spread = replace('List.tsx', 'todo.id === selected', 'selected === todo.id');
+      const shifted = { 'List.tsx': `\n\n${APP['List.tsx']}` };
+      // A module whose component has another's name: its operations are named after the module.
+      const twice = { 'Sidebar2.tsx': APP['Sidebar.tsx']! };
+      for (const edit of [...[...CASES, ...REVERSED].map((each) => each.edit), moved, inner, renamed, spread, shifted, twice]) {
+        expect(save(edit)).toBe(whole());
+        expect(save(back(edit))).toBe(whole());
+      }
+      // A module with an error: nothing written, and the next write checks the whole project.
+      const before = readFileSync(file, 'utf8');
+      const broken = replace('Sidebar.tsx', 'viewer?.name', '(viewer as any).name');
+      expect(save(broken)).toBe(before);
+      expect(session.compiler!.check().diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
+      expect(save(back(broken))).toBe(whole());
+    } finally {
+      session.close();
+      rmSync(dev, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  it('is the same whatever order the operations come in, and after a rebuild', async () => {
+    const result = compiler.check();
+    const text = renderSnapshot(snapshotOf(compiler, result.operations));
+    expect(renderSnapshot(snapshotOf(compiler, [...result.operations].reverse()))).toBe(text);
+    const again = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      expect(renderSnapshot(snapshotOf(again, again.check().operations))).toBe(text);
+    } finally {
+      again.close();
+    }
+  }, 300_000);
+
+  it('leaves out the operations only tests start, as the manifest does', () => {
+    const snapshot = project({ 'List.test.tsx': "import { startQuery } from './graphql';\nexport function Probe() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.done);\n}\n" });
+    expect(compiler.check().operations.some((operation) => operation.test)).toBe(true);
+    expect(snapshot.operations.map((operation) => operation.at).filter((at) => at.includes('.test.'))).toEqual([]);
+  });
+
+  it('writes nothing it cannot read back: every output file was made', () => {
+    for (const each of [...CASES, ...REVERSED]) for (const format of ['txt', 'md', 'json']) expect(existsSync(join(outputs, `${each.name}.${format}`))).toBe(true);
+  });
+});
+
+describe("a mutation call's patch in the snapshot", () => {
+  // The optimistic values' fixtures: patch beside any mutation (`nogql print <mutation>` lists the same queries).
+  const optimistic = join(here, 'fixtures', 'optimistic');
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+  }, 300_000);
+  afterAll(() => compiler?.close());
+
+  it('says which queries a patch makes asked again after the mutation, as the request log names it', () => {
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    const after = (name: string) => snapshot.operations.find((operation) => operation.name === name)!.after;
+    // Todo.done is in the result too: where the patch names the object the mutation returns, nothing is asked for it.
+    expect(after('PatchOption_updateTodoMutation2')).toEqual(expect.arrayContaining([
+      'ChoicesQuery: asked again: list of Todo, link to User from Query, Todo; patch writes Todo.done unless the result carries it',
+      'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
+    ]));
+    // A field no query reads asks nothing again.
+    expect(after('PatchOption_clearCompletedMutation').join('\n')).not.toContain('patch writes');
+    expect(renderSnapshot(snapshot)).toContain('# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n');
+  });
+});
