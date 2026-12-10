@@ -55,8 +55,8 @@ function unjournal(file: string): void {
   unlinkSync(kept);
 }
 
-/** A process and everything it started (Next.js's server runs in a child of `next`). */
-function killTree(pid: number): void {
+/** A process and everything it started, deepest first (Next.js's server and its workers run under `next`). */
+function treeOf(pid: number): number[] {
   const children = new Map<number, number[]>();
   for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
     const [child, parent] = line.trim().split(/\s+/).map(Number);
@@ -64,7 +64,20 @@ function killTree(pid: number): void {
   }
   const all = [pid];
   for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
-  for (const each of all.reverse()) {
+  return all.reverse();
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+function killTree(pid: number): void {
+  for (const each of treeOf(pid)) {
     try {
       process.kill(each, 'SIGKILL');
     } catch {}
@@ -1123,8 +1136,18 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     async stop() {
       running.delete(server);
       runningDev.delete(server);
+      // The whole tree: a webpack dev server's child outlived `next` for seconds, compiling
+      // what the next test wrote (as a developer's server would, snapshot and all).
+      const tree = child.exitCode === null ? treeOf(child.pid!) : [];
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
+      const deadline = Date.now() + 5_000;
+      while (tree.some(alive) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const pid of tree.filter(alive)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+      }
       rmSync(pidFile, { force: true });
       restoreTsconfig();
     },
