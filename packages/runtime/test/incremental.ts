@@ -35,6 +35,8 @@ export const sdl = /* GraphQL */ `
   type Query {
     todo(id: ID!): Todo
     todos: [Todo!]!
+    """A page of the todos: \`limit\` of them from \`offset\`."""
+    todoList(offset: Int!, limit: Int!): [Todo!]!
     viewer: User!
   }
   type Mutation {
@@ -110,6 +112,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
       const rootValue = {
         todo: ({ id }: { id: string }) => resolved(server.todos.find((todo) => todo.id === id)),
         todos: () => server.todos.map(resolved),
+        todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit).map(resolved),
         viewer: () => ({ id: 'u1', name: 'me' }),
         renameTodo: ({ id, text }: { id: string; text: string }) => {
           const todo = server.todos.find((candidate) => candidate.id === id);
