@@ -1043,6 +1043,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '1' })).sent.map((each) => each.operation)).toEqual(['againByKey_ShownQuery']);
     const shown = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '2' });
     expect([shown.value, shown.sent.map((each) => each.operation)]).toEqual(['todo 2todo 2: user 2 done', ['againByKey_ShownQuery', 'againByKey_AuthorQuery']]);
+    // `startQuery(primary ?? secondary)` sends the key of the object the expression gives, not the object (QA10 #5).
+    const either = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Either', { first: '1', second: '2' });
+    expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {

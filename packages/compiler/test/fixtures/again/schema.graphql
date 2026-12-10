@@ -18,9 +18,10 @@ type Todo implements Node {
   board: Board!
   stats: Stats!
   comments(first: Int!): [Comment!]!
+  parent: Todo!
 }
 type Comment implements Node { id: ID!, body: String! }
-type User implements Node { id: ID!, name: String! }
+type User implements Node { id: ID!, name: String!, todoPages(first: Int!, after: String): TodoConnection! }
 type Board { name: String!, title: String! }
 type Stats { count: Int! }
 type Mutation { toggleTodo(id: ID!): Todo! }

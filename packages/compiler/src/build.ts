@@ -117,8 +117,20 @@ export class BuildSession {
   /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
   private snapshotChanges = new Set<string>();
 
+  /** A watch build (webpack's and Rollup's watch mode, an esbuild context's rebuilds): see `watching`. */
+  private watchBuild = false;
+
   constructor(options: BuildOptions = {}) {
     this.options = options;
+  }
+
+  /**
+   * Says the build is watched: someone sees each build as they edit, so notes (NOGQL1342,
+   * NOGQL1349) are made, as for a dev server. A one-off build makes none. Holds from the next
+   * compile on, across `start`.
+   */
+  watching(): void {
+    this.watchBuild = true;
   }
 
   /** Loads the config, generates the schema module and starts the compiler. */
@@ -445,8 +457,8 @@ export class BuildSession {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
-      // Made for a dev server only: a build prints no notes.
-      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
+      // Made for a dev server or a watched build only: a one-off build prints no notes.
+      notes: this.mode.serve || this.watchBuild ? this.compiler!.notes(result.operations) : [],
     };
   }
 

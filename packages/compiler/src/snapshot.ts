@@ -771,7 +771,7 @@ export function parseSnapshot(text: string): Snapshot {
       current.after.push(after[1]!);
       continue;
     }
-    const asked = /^# (asked once per .*)$/.exec(line);
+    const asked = /^# (asked (?:once|\d+ times \([^)]*\)) per .*)$/.exec(line);
     if (asked) {
       (current.asked ??= []).push(asked[1]!);
       continue;

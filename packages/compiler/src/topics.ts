@@ -42,6 +42,10 @@ export const TOPICS = {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
     task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one; `startQuery(todo)` reads an object again by its key, a request when its component mounts',
   },
+  again: {
+    aliases: ['same-object', 'refetch-by-key', 'by-key', 'keyed', 'startquery-object', 'per-row', 'on-demand'],
+    task: 'A part fetched only where it is shown: `startQuery(todo)` reads an object again by its key, a request of its own when the component mounts; behind a guard a row asks only when it shows it, in every row it is a request per row (NOGQL1349)',
+  },
   costs: {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
     task: 'What a change costs on the network: the operations snapshot and `nogql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',

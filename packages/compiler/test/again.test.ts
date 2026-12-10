@@ -118,6 +118,53 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     const added = diffSnapshots({ operations: snapshot.operations.filter((operation) => operation.name !== 'feed_AuthorQuery') }, snapshot);
     expect(added.operations.find((operation) => operation.name === 'feed_AuthorQuery')!.changes[0]).toMatchObject({ kind: 'new-operation', asked: author.asked });
   });
+
+  it('sends the key of the object an expression gives: (primary ?? secondary).id, also for startPages (QA10 #5)', () => {
+    const result = transform('either');
+    expect(result.diagnostics).toEqual([]);
+    expect(result.code).toContain('{ id: (primary ?? secondary).id, keyed: !$nogqlIsTemporaryKey((primary ?? secondary).id) }, ["node_ddac779b"], ["id"], primary ?? secondary)');
+    expect(result.code).toContain('{ id: (open ? a : b).id, keyed: !$nogqlIsTemporaryKey((open ? a : b).id) }');
+    expect(result.code).toContain('{ id: (todo!).id, keyed: !$nogqlIsTemporaryKey((todo!).id) }');
+    expect(result.code).toContain('{ id: (todo).id, keyed: !$nogqlIsTemporaryKey((todo).id) }');
+    expect(result.code).toContain('[{ id: (owner ?? fallback).id, after: $nogql_param }, $nogql_param]');
+    // Both objects the expression may give select their key.
+    const parent = documents('either').either_EitherTodoQuery!;
+    expect(parent).toContain('...either_Coalesced_primary } todo_6eb47651: todo(id: "2") {');
+    expect(parent).toContain('...either_Coalesced_secondary');
+    expect(parent).toContain('fragment either_Coalesced_primary on Todo { __typename id } fragment either_Coalesced_secondary on Todo { __typename id }');
+  });
+
+  it('NOGQL1349 is on the element that renders the component, also when a hook of it calls startQuery(todo) (QA10 #4)', () => {
+    const notes = noted('hook').filter((diagnostic) => diagnostic.code === 'NOGQL1349');
+    expect(show(notes)).toEqual(['NOGQL1349 16:36', 'NOGQL1349 20:14']);
+    expect(notes[0]!.message).toBe(
+      '<Author key={todo.id} todo={todo} /> renders Author for every item of todos, and Author reads todo again, with startQuery(todo) in useMore: ' +
+      'a request per item (hook_useMoreQuery), each sent as its row mounts. Behind a guard ({open && <Author key={todo.id} todo={todo} />}) a row ' +
+      'asks only when it shows it; Author reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+    // Through Row: the element that renders Author, in Row.
+    expect(notes[1]!.message).toContain('<Author todo={todo} /> renders Author for every item of todos');
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    expect(snapshot.operations.find((operation) => operation.name === 'hook_useMoreQuery')!.asked).toEqual(['asked once per item of todos that renders Author']);
+  });
+
+  it('the snapshot counts the objects a row hands over: one twice is once, two are two (QA10 #10)', () => {
+    expect(show(noted('mounts').filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 11:59', 'NOGQL1349 11:82', 'NOGQL1349 17:59', 'NOGQL1349 17:82']);
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    const details = snapshot.operations.find((operation) => operation.name === 'mounts_DetailsQuery')!;
+    expect(details.asked).toEqual([
+      'asked 2 times (todo, todo.parent) per item of todos that renders Details',
+      'asked once per item of todos that renders Details',
+    ]);
+    const text = renderSnapshot(snapshot);
+    expect(text).toContain('# asked 2 times (todo, todo.parent) per item of todos that renders Details\n');
+    expect(parseSnapshot(text).operations.find((operation) => operation.name === 'mounts_DetailsQuery')!.asked).toEqual(details.asked);
+  });
+
+  it('refetch(more) takes what startQuery(todo) returned; data read from it stays NOGQL1066 (QA10 #8)', () => {
+    const result = transform('refresh');
+    expect(show(result.diagnostics)).toEqual(['NOGQL1066 13:41']);
+    expect(result.diagnostics[0]!.message).toContain('"author" is something else');
+  });
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the config\'s refetch on %s', (backend) => {
@@ -138,5 +185,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the c
         'fragment board_BoardTitle_board on Board { __typename name }',
     });
     expect(result.code).toContain('{ name: board.name, keyed: !$nogqlIsTemporaryKey(board.name) }, ["board_023fdf6d"], ["name"], board);');
+  });
+
+  it('NOGQL1342 says nothing for a component given only the key its type is asked by; one that reads the object too reads it from more (QA10 #9)', () => {
+    const result = compiler.transform(module('boards'))!;
+    const notes = [...result.diagnostics, ...compiler.notes(result.operations)].filter((diagnostic) => diagnostic.code === 'NOGQL1342');
+    expect(show(notes)).toEqual(['NOGQL1342 22:36']);
+    expect(notes[0]!.message).toContain('what <BoardBoth key={todo.id} board={todo.board} /> reads (title, name) is fetched for every item of todos whatever it says. ' +
+      'Have BoardBoth read those from what startQuery(board) in it returns instead of from board: that is a request of its own, sent only where it is shown');
   });
 });

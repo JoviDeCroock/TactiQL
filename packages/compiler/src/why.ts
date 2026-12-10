@@ -468,10 +468,19 @@ function fieldNames(compiler: Compiler, set: SelectionSet, seen: Set<string>): s
 export interface KeyedSite {
   /** The operation of `startQuery(todo)`, the component it is in, and the object as written there. */
   query: KeyedQuery;
-  /** Where the object is handed over (`<Details todo={todo} />`), in the module of `file`. */
+  /**
+   * Where the object is handed over (`<Details todo={todo} />`), in the module of `file`: the JSX
+   * element that renders the component asking, also when a hook of it calls `startQuery(todo)`
+   * (`useMore(todo)` in Author: `<Author todo={todo} />`).
+   */
   file: string;
   start: number;
   end: number;
+  /** The component that element renders (`Author`), and the value it is given there (`todo`, `todo.parent`). */
+  rendered: string;
+  value: string;
+  /** The operation it is handed from. */
+  from: string;
   /** The list it is rendered for every item of, by field names from the operation (`todos`, `todoPages.edges`). */
   list?: string;
   /** A guard decides whether it renders, on the way from the operation to it. */
@@ -499,8 +508,21 @@ export function keyedSitesIn(compiler: Compiler, ir: OperationIR): KeyedSite[] {
       return !!step.spread.cond?.size || (!!analysis && siteContextOf(analysis, step.root, step.spread).guards.length > 0);
     });
     const list = listOn(compiler, inclusion.chain);
-    const place = at.handedAt(link.spread.start, link.spread.end);
-    for (const query of reading) out.push({ query, file: at.file, start: place.start, end: place.end, ...(list ? { list } : {}), guarded });
+    // The element: the last spread on the way handed over at a JSX element (not a hook's call, not a function's).
+    let where = { analysis: at, place: at.handedAt(link.spread.start, link.spread.end), spread: link.spread };
+    for (const step of [...inclusion.chain].reverse()) {
+      const analysis = compiler.analyze(step.root.file);
+      const place = analysis?.handedAt(step.spread.start, step.spread.end);
+      if (!analysis || !place || analysis.sourceText[place.start] !== '<') continue;
+      where = { analysis, place, spread: step.spread };
+      break;
+    }
+    const { analysis, place, spread } = where;
+    const rendered = /^<([\w$.]+)/.exec(analysis.sourceText.slice(place.start, place.end))?.[1];
+    const value = analysis.sourceText.slice(spread.start, spread.end);
+    for (const query of reading) {
+      out.push({ query, file: analysis.file, start: place.start, end: place.end, rendered: rendered ?? query.component, value, from: ir.name, ...(list ? { list } : {}), guarded });
+    }
   }
   return out;
 }

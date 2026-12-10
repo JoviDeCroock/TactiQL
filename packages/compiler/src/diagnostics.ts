@@ -3152,7 +3152,7 @@ const entries = {
       'nogql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
       'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard). ' +
       'For a component, the part can read its object again by its key, startQuery(todo) in it: a request of its own, sent ' +
-      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }). A ' +
+      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }; nogql agents again). A ' +
       'component given only its object\'s key fields is not noted: it fetches nothing the guard would save.',
     recipes: [
       {
@@ -3366,7 +3366,7 @@ const entries = {
     ],
   },
   NOGQL1349: {
-    topic: 'later-parts',
+    topic: 'again',
     title: 'startQuery(object) in every row of a list is a request per row (note)',
     rule: 'Show it on demand, read it with the list, or keep it and say so',
     explanation:
@@ -3375,7 +3375,7 @@ const entries = {
       'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
       'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
       'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +
-      'diff say it on the operation: "asked once per item of todos that renders Details".',
+      'diff say it on the operation: "asked once per item of todos that renders Details". More: nogql agents again.',
     recipes: [
       {
         id: 'on-demand',

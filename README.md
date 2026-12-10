@@ -1306,8 +1306,9 @@ Every guard that is left out, noted or not, is said where its fields are asked a
 it is around, the value passed for a fragment's prop and the list it is in), the summary of `nogql
 print` lists each one with its field count, and `nogql why` says it on a read it covers ("fetched for
 every item of todos whatever "todo.done" says (query data, src/List.tsx:14)") and on the guard itself
-(`nogql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next, unplugin)
-prints a note once, on the save that brings it. The note names three ways to write it: compute the
+(`nogql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next) and the
+unplugin's watch modes (webpack `--watch`, Rollup and Rolldown `watch`, an esbuild context) print a
+note once, on the save that brings it; a one-off build prints none. The note names three ways to write it: compute the
 guard before `startQuery()`; have the part read its object again by its key, `const more =
 startQuery(todo)` in the component (a request of its own, sent only where it is shown: [The same
 object again, by its key](#the-same-object-again-by-its-key)), or the config line its type needs
@@ -2980,14 +2981,22 @@ fragment Details_todo on Todo { id text }
 - One request per mounted component. Behind a guard (`{todo.done && <Details todo={todo} />}`,
   even on query data) a row asks only when it shows the part: this is the way to fetch a part only
   where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
-  notes it (NOGQL1349), and the operations snapshot and `nogql diff` say it on the operation (`#
-  asked once per item of todos that renders Details`). Reading `todo` itself asks it with the
-  list, in one request.
+  notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
+  read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
+  item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
+  a row hands it two different objects). Reading `todo` itself asks it with the list, in one
+  request.
 - `startQuery(todo)` is a hook: in a callback of a list it is NOGQL1348; render each item with a
-  component of its own. `startQuery(todo, { requestPolicy })` takes the options of any query.
+  component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
+  takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
+  those of the component's own query. The object may come from either side of `??` or `?:`,
+  in parentheses or with `!` (`startQuery(primary ?? secondary)`).
 - While `todo` is an optimistic object not yet on the server (its key from `temporaryId()`),
-  nothing is sent and the component suspends until the mutation's answer gives it its key. A
-  mutation whose result is this todo updates both queries, as it does any query holding it.
+  nothing is sent and the component suspends until the mutation's answer gives it its key; it
+  waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away
+  and the component with it; a component unmounted before then asks nothing. A mutation whose
+  result is this todo updates both queries, as it does any query holding it.
+- More, for coding agents: `nogql agents again`.
 
 ## A part that may come later
 

@@ -103,6 +103,18 @@ export function createAgain(useClient: (entry: string) => Client): Again {
       const key = keys.map((name) => `${name} ${JSON.stringify(source[name])}`).join(', ');
       throw new Error(`nogql: ${typename} ${key} is not there any more: ${artifact.name} asked for it again by its key and the server answered null.`);
     }
+    if (typeof value === 'object' && typeof root === 'object' && root !== null) roots.set(value, root);
     return value as T;
   };
+}
+
+/** What `again` returned, to what the bindings' `startQuery` returned for it: `refetch(more)` runs that query. */
+const roots = new WeakMap<object, object>();
+
+/**
+ * The target `refetch`, `errorsOf` and `isStale` look up: for what `startQuery(todo)` returned
+ * (the object, in its operation's data), the data its query returned; anything else as it is.
+ */
+export function againTarget<T>(target: T): T {
+  return (typeof target === 'object' && target !== null ? (roots.get(target) as T | undefined) : undefined) ?? target;
 }

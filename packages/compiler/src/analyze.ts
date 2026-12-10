@@ -3948,6 +3948,15 @@ export class ModuleAnalysis {
     return built;
   }
 
+  /** An expression's text as the object of a member access (`${text}.id`): in parentheses unless a name or a member. */
+  private memberBase(node: Ast.Node, text: string): string {
+    const k = this.kind;
+    const kind = node.kind;
+    return kind === k.Identifier || kind === k.PropertyAccessExpression || kind === k.ElementAccessExpression || kind === k.ParenthesizedExpression || kind === k.ThisKeyword
+      ? text
+      : `(${text})`;
+  }
+
   /** `startQuery(x)` where `x` is typed as an object of the schema (not options, not a definition). */
   private isKeyedSource(arg: Ast.Node): boolean {
     const k = this.kind;
@@ -4027,7 +4036,8 @@ export class ModuleAnalysis {
         `pass one object of one type.`, { recipe: 'given-object' });
       return undefined;
     }
-    const sourceText = this.hoistText(source);
+    // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
+    const sourceText = this.memberBase(source, this.hoistText(source));
     const byKey = (name: string, via: string): NestedPath | undefined => {
       const field = this.schema.field(queryType, name)!;
       const keys = field.args.map((arg) => arg.name);
@@ -4124,7 +4134,8 @@ export class ModuleAnalysis {
       this.report('error', codes.pagesSource, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be.`);
       return undefined;
     }
-    const sourceText = this.hoistText(source);
+    // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
+    const sourceText = this.memberBase(source, this.hoistText(source));
     const entityIn = (set: SelectionSet): SelectionSet => {
       if (set.type === type) return set;
       let inline = set.inline.get(type);
@@ -20045,7 +20056,9 @@ export class ModuleAnalysis {
     const value = this.resolve(target);
     const root = (t: Target) =>
       (t.root.kind === 'operation' && t.root.operation === 'query') || (t.root.kind === 'fragment' && this.consumers.has(t.root));
-    if (value.feed || (value.targets.length && value.targets.every((t) => root(t) && t.set === t.root.set && t.set.type === this.schema.queryType))) {
+    // What `startQuery(todo)` returned: the object, in its own operation's data (the runtime knows that operation by it).
+    const keyed = (t: Target) => t.root.kind === 'operation' && !!this.operationMeta.get(t.root)?.keyed && this.keyedPath(t.root)?.entity === t.set;
+    if (value.feed || (value.targets.length && value.targets.every((t) => (root(t) && t.set === t.root.set && t.set.type === this.schema.queryType) || keyed(t)))) {
       if (entry === ERRORS_OF) this.checkPartial(target, value.feed ? [value.feed] : value.targets.map((t) => t.root));
       return;
     }

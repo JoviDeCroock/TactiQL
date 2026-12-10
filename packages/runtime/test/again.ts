@@ -19,7 +19,7 @@ import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isTemporaryKey, temporaryId, type OperationArtifact } from '../src/index.ts';
 import { waitingForKeys } from '../src/again.ts';
-import { gate, until, type View } from './scenarios.ts';
+import { gate, quiet, until, type View } from './scenarios.ts';
 
 export interface AgainBindings {
   Provider: unknown;
@@ -27,6 +27,7 @@ export interface AgainBindings {
   startQuery: unknown;
   startMutation: unknown;
   again: unknown;
+  refetch: unknown;
 }
 
 const schema = buildSchema(`
@@ -120,11 +121,12 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: Record<string, unknown>) => unknown;
   const again = bindings.again as <T>(start: unknown, artifact: OperationArtifact, variables: unknown, path: string[], keys: string[], source: unknown) => T;
   type Mutate = (artifact: OperationArtifact, field: string, variables: Record<string, unknown>, options?: unknown) => Promise<unknown>;
-  const seen = { mutate: undefined as unknown as Mutate };
+  const seen = { mutate: undefined as unknown as Mutate, more: [] as unknown[] };
 
   /** Details as compiled. */
   function Details({ todo }: { todo: Todo }) {
     const more = again<{ author: string }>(startQuery, detailsQuery, { id: todo.id, keyed: !isTemporaryKey(todo.id) }, ['node_ddac779b'], ['id'], todo);
+    seen.more.push(more);
     return h('p', null, `${todo.text}: ${more.author}`);
   }
   /** Each row in a boundary of its own, which shows `waiting` while its Details waits. */
@@ -229,7 +231,20 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     await seen.mutate(setAuthor, 'setAuthor', { id: 't1', author: 'Barbara' });
     first.release();
     await until(() => expect(view.text()).toBe('one: Barbara'));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await quiet();
     expect(view.text()).toBe('one: Barbara');
+  });
+
+  it('refetch(more) asks Details\' own query again, by the same key, and shows its answer', async () => {
+    const server = createServer();
+    server.todos = [server.todos[0]!];
+    render(server.client(), h(List, null));
+    await until(() => expect(view.text()).toBe('one: Ada'));
+    server.todos[0]!.author = 'Barbara';
+    await (bindings.refetch as (target: unknown) => Promise<void>)(seen.more.at(-1));
+    await until(() => expect(view.text()).toBe('one: Barbara'));
+    expect(asked(server)).toEqual([{ id: 't1', keyed: true }, { id: 't1', keyed: true }]);
+    // The list's query is not asked again.
+    expect(server.requests.filter((request) => request.operation !== detailsQuery.name)).toHaveLength(1);
   });
 }
