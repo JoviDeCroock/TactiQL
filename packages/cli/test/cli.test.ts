@@ -106,9 +106,10 @@ function nogqlProcess(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// The first test analyses the whole fixture app (about 20 s on a busy machine); the others
-// answer from the compiler it left, in about a second each: four times the first.
-describe('nogql CLI', { timeout: 90_000 }, () => {
+// The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
+// the others answer from the compiler it left, in about a second each. The limits are the
+// shared ones (vitest.shared.ts).
+describe('nogql CLI', () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', async () => {
     const { status, json } = await nogql('check', '--json');
     expect(status).toBe(1);
@@ -1007,6 +1008,22 @@ describe('graphql.cache.ts', () => {
     const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
     expect(client).toContain("import { graphcache } from './graphql.cache';");
     expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
+    // Right after the cache: nogql sees what it forwards (a query Graphcache drops its own ask of is asked once).
+    expect(client).toContain('exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange]');
+    expect(client).toContain("import { afterCacheExchange } from '@nogql/runtime';");
+    expect(json.decisions.join('\n')).not.toContain('add afterCacheExchange()');
+  });
+
+  it("init says which line to add to the app's own Graphcache client, and edits nothing", async () => {
+    const dir = graphcacheProject('9.0.3');
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    const own = "import { Client, fetchExchange } from '@urql/core';\nimport { cacheExchange } from '@urql/exchange-graphcache';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange({}), fetchExchange] });\n";
+    writeFileSync(join(dir, 'src', 'client.ts'), own);
+    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@nogql/runtime' right after the cacheExchange in src/client.ts"));
+    expect(readFileSync(join(dir, 'src', 'client.ts'), 'utf8')).toBe(own);
   });
 
   it('check warns about a Graphcache older than 8.1, at its dependency', async () => {
@@ -1190,7 +1207,7 @@ describe('nogql agents', () => {
   });
 });
 
-describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () => {
+describe('nogql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   function topicsProject(): string {
     const dir = mkdtempSync(join(scratch, 'topics-'));
@@ -1286,7 +1303,7 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
   });
 });
 
-describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 }, () => {
+describe('a guard the query cannot keep (fixtures/guards)', () => {
   const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
   const guardsConfig = join(scratch, 'nogql.guards.config.json');
   writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));

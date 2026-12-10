@@ -103,7 +103,9 @@ which shows a first load that fails, with a retry ([Errors](#errors)). Subscript
 urql's `subscriptionExchange` in the client. A component rendered under another client (a
 `Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
 it showed, held or polled on the previous client stays on screen or is sent to it, its first
-load suspends and a failure goes to its boundary, also with `keepPrevious`. For Preact, set
+load suspends and a failure goes to its boundary, also with `keepPrevious`. A `QueryBoundary`
+that shows the previous client's error starts its tree over too; an error of the client still
+above stays until its retry. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
@@ -293,7 +295,9 @@ export function BookDetails({ id }: { id: string }) {
   exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
   what the urql screens fetched answers the NoGQL query without a request when it has every
   field, and the other way round; spread the generated `graphcache` into the app's
-  `cacheExchange({ ...graphcache, ...yours })` so both key the same types. With urql's document
+  `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
+  `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
+  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)). With urql's document
   cache each query is its own document, as two `useQuery` documents are.
 - **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
   every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
@@ -2149,10 +2153,18 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
   in. A refetch called while a request for the same data is on its way (another refetch, a
-  poll, the cache asking again, a `network-only` fetch elsewhere) shares it: it takes that
-  request's answer, which the server gives after the call, and sends nothing; when urql
-  lets go of that request before its answer (its last reader left), the refetch asks
-  itself. The fresh data shows in the next render; a variable read before the `await`
+  poll, the cache asking again, a `network-only` fetch elsewhere) shares it when that
+  request was sent after this client's last mutation (sent or settled): it takes that
+  request's answer and sends nothing. That answer can be as old as the request has been on
+  its way: a change made elsewhere meanwhile is seen by the next refetch. A request sent
+  before the client's last mutation is not shared: the refetch sends its own, so `await
+  mutation(...)` then `await refetch(query)`, or a `catch` that refetches after a failed
+  mutation, shows data from after it (after a mutation whose result asks the query again,
+  the refetch shares that request). When urql lets go of the request before its answer
+  (its last reader left), the refetch asks itself. An answer never replaces a newer one:
+  for the same query and variables, an answer to a request sent before the request of an
+  answer already shown is dropped before the cache stores it (the request log's outcome
+  `superseded`), by `afterCacheExchange()`, which `connect()` puts after the cache. The fresh data shows in the next render; a variable read before the `await`
   keeps its old value: after `await refetch(query)`, `query` is still the data of the
   render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
@@ -3855,11 +3867,13 @@ An entry means nogql started an operation, not that an HTTP request was sent. A 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
-answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
-was aborted). `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
-to the network, in order, what the cache answered and what urql let go of left out.
-`log.lines` gives every entry as one line in a stable form, with `[cache]` or `[cancelled]`
-at the end of one that was no request (both are properties: `log.lines()` throws);
+answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
+was aborted), and `superseded` when it went to the network and its answer came after the
+answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
+showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network (a superseded one too), in order, what the cache answered and what urql let
+go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+`[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
@@ -3938,10 +3952,37 @@ how the cache learns about a mutation.
   query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
   again by itself, and in the pass of a query's answer it drops that ask when the read
   misses: nothing is sent, and urql has already handed the last result out again as stale,
-  so its readers would wait for good. nogql sees the ask leave the exchanges with no answer
-  and no request, and asks the query once, `network-only` (reason `stale`, cause
-  `dropped`; the log marks the cache's ask `cancelled`). Not while a mutation is on its
-  way, and only through urql's fetch exchange.
+  so its readers would wait for good. nogql sees what the cache forwards through an exchange
+  of its own right after the cache, `afterCacheExchange()` (`connect(options)` puts it there
+  by itself; a client you make takes one line, below). When the cache asks a query again,
+  someone reads it, and by the end of that dispatch the ask has no result, the exchange did
+  not see the cache forward it and nothing of its key is on its way, nogql asks the query
+  once, `network-only` (reason `stale`, cause `dropped`; the log marks the cache's ask
+  `cancelled`, "the cache sent nothing: asked as #n"). Every such drop is asked, also a
+  second one minutes later and one after an ask that failed, with two exceptions: not while a
+  mutation is on its way (the cache sends what its optimistic data held back once it
+  settles), and not for two queries whose answers undo each other's data (the drop comes in
+  the dispatch caused by the answer nogql asked for, of a query whose own last answer came
+  from such an ask too): development names the loop, the log marks the ask `cancelled`
+  ("not asked, two queries undo each other's data"), and the readers keep what they show.
+  `context.fetchOptions` stays yours: nogql neither reads nor replaces it. The same exchange,
+  with either cache, drops a network answer whose request was sent before the request of an
+  answer it passed already for the same query and variables, before the cache stores it: a
+  slow refresh from before a mutation that answers after the mutation's refetch did never
+  replaces it, on screen or in the cache (the request log's outcome `superseded`).
+
+  ```ts fragment
+  import { afterCacheExchange } from '@nogql/runtime';
+
+  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+  ```
+
+  Right after the cache: an exchange between them that holds operations (an async
+  `mapExchange`, an auth exchange refreshing a token) goes after it. Without it nogql cannot
+  see what the cache forwards and asks nothing (the readers wait, as on urql alone); in
+  development it says which line to add, once, when a reader still waits on such an ask a
+  few seconds later. `nogql init` writes the line into a client it makes, and names the file
+  of a Graphcache client of yours that lacks it.
 
 ## Coming from Relay
 
@@ -4410,5 +4451,22 @@ pnpm install
 pnpm test                               # builds, then runs compiler, CLI, runtime and end-to-end tests
 pnpm --filter nogql-example-todos dev   # example app
 ```
+
+### Running the tests
+
+| Command | Runs |
+| --- | --- |
+| `pnpm test` | the type check, then every test: before a merge |
+| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide, skill or doc by path, and the CLI and config contract tests every time. `--list` prints what it would run, and why |
+| `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
+| `pnpm test:runtime` | the runtime's tests |
+| `pnpm test:cli` | a build, then the CLI's tests |
+| `pnpm test:plugins` | a build, then the Vite, unplugin and Next plugins' tests |
+| `pnpm test:examples` | a build, then the examples' tests |
+| `pnpm exec vitest run <file> -t '<name>'` | one file, or one test, from the repository root |
+
+`pnpm test:changed` misses a test that reaches a file through a path it builds at run time (a loop over a directory), and a change to how tests run (a vitest config, `package.json`, the lockfile), which it names: run `pnpm test` for those, and before a merge. The Next end-to-end test (`pnpm --filter nogql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
+
+**Next to other test runs.** A run takes half the cores (`NOGQL_TEST_WORKERS`: a count, or a share such as `100%` on a machine of one's own), so two or three full runs on one machine each finish. A test's limit is a hang detector, ten times what it takes alone on a quiet machine (`vitest.shared.ts`), and a test whose speed is what it checks counts round trips or its own CPU time, never the time on the clock: a run beside others is slower, not red. On a laptop, keep it awake for a long run (`caffeinate -i -s pnpm test` on macOS): a sleep in the middle of one fails tests that were working.
 
 The [Pracht documentation site](docs/) covers choosing NoGQL, installing with npm, and building a screen against a live API. From the repository root, run `pnpm docs:dev` to read it locally or `pnpm docs:build` to export the site to `docs/dist/client/`.

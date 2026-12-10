@@ -12,7 +12,7 @@ import { PassThrough } from 'node:stream';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
-import { createServer, until } from './scenarios.ts';
+import { createServer, quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -36,7 +36,6 @@ const definition: CompiledDefinition = {
   read: (data) => (data as { todos: { text: string }[] }).todos,
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const clear: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of clear.splice(0)) cleanup();
@@ -88,7 +87,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       release();
       await preloading;
       await until(() => expect(text()).toBe('t1,t2'));
-      await sleep(125);
+      await quiet();
       expect(server.requests).toHaveLength(1);
     });
 
@@ -116,10 +115,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await feed!.loadMore();
       await until(() => expect(text()).toBe('t1,t2'));
       expect(server.responses).toBe(2);
-      const outcome = await Promise.race([
-        bindings.refetch(feed!).then(() => 'done'),
-        sleep(600).then(() => ({ pendingAfterRequests: server.requests.length })),
-      ]);
+      const outcome = await bindings.refetch(feed!).then(() => 'done');
       expect(outcome).toBe('done');
       expect(server.responses).toBe(4);
     });
@@ -137,9 +133,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       await until(() => expect(text()).toBe('t1'));
       await until(() => expect(server.requests.length).toBeGreaterThan(1));
       render(client, List);
-      await sleep(140);
+      await quiet(40);
       const stopped = server.requests.length;
-      await sleep(140);
+      await quiet(70);
       expect(server.requests).toHaveLength(stopped);
       server.revise('!');
       render(client, List, { pollInterval: 30 });
@@ -252,7 +248,7 @@ describe.each(['react', 'preact'] as const)('%s server rendering', (framework) =
     });
     await until(() => expect(committed).toBe(true));
     await until(() => expect(element.textContent).toBe('t1,t2'));
-    await sleep(100);
+    await quiet();
     expect(element.textContent).toBe('t1,t2');
     expect(server.requests).toHaveLength(1);
   });

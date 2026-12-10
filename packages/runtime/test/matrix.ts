@@ -9,8 +9,9 @@ import { Client, cacheExchange, createRequest, fetchExchange, ssrExchange } from
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pipe, subscribe } from 'wonka';
-import { connect, toDocument, type OperationArtifact } from '../src/index.ts';
-import { type View, gate, until } from './scenarios.ts';
+import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';
+import { type View, gate, quiet, until } from './scenarios.ts';
+import { holdFailures } from '../src/bindings.ts';
 
 const query: OperationArtifact = {
   kind: 'query',
@@ -44,7 +45,7 @@ const networkError = () => { throw new Error('offline'); };
 
 export function matrixScenarios(view: View, bindings: any) {
   const { h, StrictMode, transition } = view;
-  afterEach(() => view.unmount());
+  afterEach(() => (view.unmount(), holdFailures(1000)));
 
   describe.each(['document', 'graphcache', 'none'])('%s cache', cache => {
     function server(cachePolicy?: any, ssr?: any) {
@@ -53,7 +54,8 @@ export function matrixScenarios(view: View, bindings: any) {
       const answered = { count: 0 };
       const operations: string[] = [];
       const responses: Record<string, (id: string) => unknown | Promise<unknown>> = {};
-      const exchanges = cache === 'document' ? [cacheExchange] : cache === 'graphcache' ? [graphcache({})] : [];
+      // The app's own client: afterCacheExchange() right after the cache, as one with Graphcache takes it.
+      const exchanges = cache === 'document' ? [cacheExchange, afterCacheExchange()] : cache === 'graphcache' ? [graphcache({}), afterCacheExchange()] : [];
       const client = new Client({
         url: 'http://localhost/graphql',
         preferGetMethod: false,
@@ -112,7 +114,7 @@ export function matrixScenarios(view: View, bindings: any) {
       held.release();
       await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick'));
       // Nothing more comes: the failure is the retry's answer, not a reason to ask again.
-      await wait(100);
+      await quiet();
       expect(requests).toEqual(['A', 'A']);
       responses.A = healthy;
       retry!();
@@ -256,16 +258,20 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it('a query changes from A to B and back while B is pending', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests, answered } = server();
       const tree = (id: string) => bounded(client, h(Screen, { id, options: { keepPrevious: true } }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
-      responses.B = async id => { await wait(120); return healthy(id); };
+      const heldB = gate();
+      responses.B = async id => (await heldB.promise, healthy(id));
       view.render(tree('B'));
       await until(() => expect(view.text()).toBe('A:ok::true'));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
-      await wait(150);
+      // B's answer, and without a cache A's request again: every request answered.
+      heldB.release();
+      await until(() => expect(answered.count).toBe(requests.length));
+      await quiet();
       expect(view.text()).toBe('A:ok::false');
     });
 
@@ -421,12 +427,21 @@ export function matrixScenarios(view: View, bindings: any) {
       const held = gate();
       let other: { unsubscribe(): void } | undefined;
       try {
+        if (frames) {
+          // A frame asked for before the hold (the test before this one) is painted by Preact's
+          // fallback timer, 35 ms and then a task (preact/hooks), and runs the effects queued
+          // with it, this feed's too: past these none is left that the test did not ask.
+          await wait(40);
+          await wait(0);
+        }
         view.render(bounded(client, h(Feed, { id: 'A' })));
         await until(() => expect(view.text()).toBe('A:ok::false'));
         // The feed is active once its page's subscription holds the page's operation open: at
-        // mount in React, after a frame in Preact (a `refetch(feed)` before waits for it).
+        // mount in React, after a frame in Preact (a `refetch(feed)` before waits for it). The
+        // first load's own operation has that key too, until its teardown, which may come after
+        // its answer shows; with the frames held nothing opens it again.
         if (opened || !frames) await until(() => expect(open.has(key)).toBe(true));
-        else expect(open.has(key)).toBe(false);
+        else await until(() => expect(open.has(key)).toBe(false));
         const feed = last;
         responses.A = async (id) => (await held.promise, healthy(id, 'held'));
         const sent = requests.length;
@@ -465,7 +480,7 @@ export function matrixScenarios(view: View, bindings: any) {
       responses.A = healthy;
       const before = requests.length;
       const second = bindings.refetch(handle!).then(() => 'answered');
-      expect(await Promise.race([second, wait(500).then(() => 'waiting')])).toBe('answered');
+      expect(await second).toBe('answered');
       expect(requests.length).toBe(before + 1);
     });
 
@@ -532,7 +547,10 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(tree('first'));
       await until(() => expect(view.text()).toBe('error: ReviewQuery failed: offline'));
       expect(requests).toEqual(['A']);
-      await wait(1050);
+      // The failure hold (1000 ms; none here) is over. It counts from the task after the
+      // render pass that handed the failure out (bindings.ts `failedNow`), queued before this one.
+      holdFailures(-1);
+      await wait(0);
       responses.A = healthy;
       view.render(tree('second'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
@@ -540,16 +558,20 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it('keepPrevious on a feed handles quick A to B to A changes', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests, answered } = server();
       const tree = (id: string) => bounded(client, h(Feed, { id, options: { keepPrevious: true } }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
-      responses.B = async id => { await wait(140); return healthy(id); };
+      const heldB = gate();
+      responses.B = async id => (await heldB.promise, healthy(id));
       view.render(tree('B'));
       await until(() => expect(view.text()).toBe('A:ok::true'));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
-      await wait(140);
+      // B's answer, and without a cache A's request again: every request answered.
+      heldB.release();
+      await until(() => expect(answered.count).toBe(requests.length));
+      await quiet();
       expect(view.text()).toBe('A:ok::false');
     });
 
@@ -744,6 +766,7 @@ export function matrixScenarios(view: View, bindings: any) {
       it('a failed first load that renders longer than the hold sends one', async () => {
         const { client, responses, requests } = server();
         responses.A = networkError;
+        holdFailures(40);
         let stalled = false;
         function Slow({ id }: { id: string }) {
           try {
@@ -751,14 +774,14 @@ export function matrixScenarios(view: View, bindings: any) {
           } catch (error) {
             if (!stalled && error instanceof bindings.QueryError) {
               stalled = true;
-              const end = performance.now() + 1100;
+              const end = performance.now() + 100;
               while (performance.now() < end) {}
             }
             throw error;
           }
         }
         view.render(bounded(client, h(Slow, { id: 'A' }), true));
-        await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: offline'), 2800);
+        await until(() => expect(view.text()).toBe('QueryError ReviewQuery failed: offline'));
         await wait(80);
         expect(requests).toEqual(['A']);
       });
