@@ -3384,7 +3384,10 @@ export class ModuleAnalysis {
       if (node.kind === k.CaseClause || node.kind === k.DefaultClause) {
         // A clause of `switch (todo.status)`: only for its case (a default: for none of the others).
         const statement = node.parent?.parent;
-        if (statement?.kind === k.SwitchStatement) add((statement as Ast.SwitchStatement).expression, node.kind === k.CaseClause, node, true);
+        // (`switch (node.__typename)` narrows: a type condition of the document, no guard.)
+        const discriminant = statement?.kind === k.SwitchStatement ? this.skipOuter((statement as Ast.SwitchStatement).expression) : undefined;
+        const narrows = discriminant?.kind === k.PropertyAccessExpression && (discriminant as Ast.PropertyAccessExpression).name.text === '__typename';
+        if (discriminant && !narrows) add((statement as Ast.SwitchStatement).expression, node.kind === k.CaseClause, node, true);
         continue;
       }
       if (node.kind === k.IfStatement) {

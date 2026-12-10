@@ -53,3 +53,10 @@ export function OptionalElement({ k }: { k: 'summary' | 'text' }) {
   const todo = startQuery().todo;
   return (todo.done ? todo : undefined)?.[k];
 }
+
+export function Narrowed() {
+  const results = startQuery().todos;
+  return <ul>{results.map((result) => {
+    switch (result.__typename) { case 'Todo': return <Details key={result.id} todo={result} />; default: return null; }
+  })}</ul>;
+}

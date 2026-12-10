@@ -133,6 +133,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       `31:7 [own-query] "todo.status === 'new'" is query data, and a query cannot depend on its own answer`,
       '38:38 [own-query] "item.done" is query data, and a query cannot depend on its own answer',
     ]);
+    // A switch on __typename narrows (... on Todo): no guard.
+    expect(notesOf('n10').filter((note) => Number(note.split(':')[0]) >= 57)).toEqual([]);
+    expect(compiler.transform(module('n10'))!.operations.find((operation) => operation.name === 'n10_NarrowedQuery')).toBeDefined();
   });
 
   it('#22: an optional call of a reader chosen by query data says its guard on every surface', () => {
