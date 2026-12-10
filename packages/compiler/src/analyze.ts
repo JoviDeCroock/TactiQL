@@ -18836,6 +18836,8 @@ export class ModuleAnalysis {
    */
   private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false): void {
     const possible = this.schema.possibleTypes(slot.on);
+    // (A component loaded lazily: the call it is loaded through, for `nogql why`.)
+    const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
     for (const target of this.compatible(targets, possible)) {
       // A callback runs whenever it is called, not where it is passed: fetched regardless.
       const cond = target.late || merge ? null : this.conditionOf(site, target.root);
@@ -18853,6 +18855,7 @@ export class ModuleAnalysis {
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
+        existing.through ??= through;
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
         if (more.length) existing.providers = [...(existing.providers ?? []), ...more];
@@ -18864,6 +18867,7 @@ export class ModuleAnalysis {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
           ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
+          ...(through ? { through } : {}),
         });
       }
     }
@@ -21300,6 +21304,36 @@ export class ModuleAnalysis {
       if (fn) return { fn, loaded };
     }
     return 'unread';
+  }
+
+  /**
+   * The `lazy()` / `dynamic()` call a JSX tag renders the function of `entry` through (`const Details = lazy(() => import('./Details'))`,
+   * `memo(lazy(...))`), as written, for `nogql why`; undefined when it renders it some other way.
+   */
+  private lazyThrough(tag: Ast.Node, entry: Entry): string | undefined {
+    const k = this.kind;
+    const visit = (expression: Ast.Node, depth: number): Ast.CallExpression | undefined => {
+      if (depth > 6) return undefined;
+      const node = this.skipOuter(expression);
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        return initializer ? visit(initializer, depth + 1) : undefined;
+      }
+      if (node.kind !== k.CallExpression || !this.isExternalCall(node as Ast.CallExpression)) return undefined;
+      const lazy = this.lazyComponent(node as Ast.CallExpression);
+      if (lazy && lazy !== 'unread') {
+        const loaded = this.host.entryFor(lazy.fn);
+        return loaded?.file === entry.file && loaded.name === entry.name ? node as Ast.CallExpression : undefined;
+      }
+      for (const argument of (node as Ast.CallExpression).arguments) {
+        const found = visit(argument, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const call = visit(tag, 0);
+    return call && (call.getSourceFile().fileName === this.file ? this.text(call) : this.foreignText(call)).replace(/\s+/g, ' ');
   }
 
   /** Why the loader of a `lazy()` / `dynamic()` call is not read (see `lazyComponent`), for its error. */

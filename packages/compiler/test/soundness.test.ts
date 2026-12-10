@@ -14,7 +14,7 @@ import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 
@@ -831,6 +831,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const ran = await runProgram('lazyParents.tsx', 'lazyParents.tsx', fn, ...args);
       expect([fn, ran.value, ran.sent.length]).toEqual([fn, value, 2]);
     }
+    // What it reads counts as a static import's does: `nogql why` names the hop, the insert check (NOGQL1129), the screen's fixture.
+    const read = why(ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find((inclusion) => inclusion.operation.name === 'lazyParents_FromDefaultQuery')!;
+    expect(read.through).toEqual([{ fragment: 'lazyDetails_LazyDetails_todo', call: "lazy(() => import('./lazyDetails'))" }]);
+    expect(compile('lazyInsert.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^9:108 NOGQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/),
+    ]);
+    expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe("mockClient({ query: { todos: [{ author: { name: 'name' } }] } })");
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {

@@ -1344,7 +1344,12 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
   const lines: string[] = [];
   const operations = () => {
     for (const inclusion of result.operations) {
-      const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
+      // A fragment spread through a component loaded lazily says so at that hop: `Details_todo (through lazy(() => import('./Details')))`.
+      const hop = (name: string) => {
+        const lazy = inclusion.through?.find((each) => each.fragment === name);
+        return lazy ? `${name} (through ${lazy.call})` : name;
+      };
+      const via = inclusion.via.length ? ` via ${inclusion.via.map(hop).join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
       if (inclusion.test) {
         lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);

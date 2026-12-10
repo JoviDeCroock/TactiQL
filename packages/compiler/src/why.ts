@@ -85,6 +85,8 @@ export interface WhyInclusion {
    * hidden prop `$nogql`.
    */
   key?: { key: string; site: string; why: string };
+  /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
+  through?: { fragment: string; call: string }[];
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
@@ -303,10 +305,11 @@ function inclusions(
   target: FragmentIR,
   path: string[],
   via: string[],
-  out: { via: string[]; path: string[]; keys?: SiteKeys; test?: true }[],
+  out: { via: string[]; path: string[]; keys?: SiteKeys; test?: true; through?: { fragment: string; call: string }[] }[],
   root: RootIR,
   keys?: SiteKeys,
   test = false,
+  through: readonly { fragment: string; call: string }[] = [],
 ): void {
   for (const spread of set.spreads.values()) {
     if (via.includes(spread.name)) continue;
@@ -316,11 +319,15 @@ function inclusions(
     const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
     // Through a test module's fragment: what it (and what it renders) reads adds nothing to an app operation.
     const inTest = test || compiler.testOnly(fragment.file);
-    if (fragment === target) out.push({ via: [...via, fragment.name], path, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}) });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest);
+    const hops = spread.through ? [...through, { fragment: fragment.name, call: spread.through }] : through;
+    if (fragment === target) {
+      out.push({ via: [...via, fragment.name], path, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
+    } else {
+      inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, hops);
+    }
   }
-  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test);
-  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test);
+  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, through);
+  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, through);
 }
 
 const describeRoot = (root: RootIR): WhyLanding['root'] => ({ kind: root.kind, name: root.name, file: root.file });
@@ -705,14 +712,17 @@ class Why {
     for (const operation of operations) {
       const ir = this.compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
       if (!ir) continue;
-      const found: { via: string[]; path: string[]; keys?: SiteKeys; test?: true }[] = [];
+      const found: { via: string[]; path: string[]; keys?: SiteKeys; test?: true; through?: { fragment: string; call: string }[] }[] = [];
       inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found, ir);
       for (const inclusion of found) {
         const renames = inclusion.keys?.renames;
         const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
         const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full), ...key, ...test });
+        out.push({
+          operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full), ...key, ...test,
+          ...(inclusion.through ? { through: inclusion.through } : {}),
+        });
       }
     }
     return out;
