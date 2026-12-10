@@ -60,6 +60,13 @@ async function until(condition: () => boolean, what: () => string): Promise<void
   }
 }
 
+/**
+ * The lines without repeats. A file event of the copy, made just before Vitest started,
+ * can reach its watcher late and run the tests once more with the same output.
+ */
+const distinct = (lines: unknown[]) => lines.filter((line, index) => index === 0 || JSON.stringify(line) !== JSON.stringify(lines[index - 1]));
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 const ada = { contact: 'Ada', card: 'u1 [Ada]' };
 const contactEmail = { contact: 'ada@example.com', card: 'u1 [Ada]' };
 const allEmail = { contact: 'ada@example.com', card: 'u1 [ada@example.com]' };
@@ -98,18 +105,21 @@ describe('vitest with the module cache on disk', () => {
     const child: ChildProcess = spawn(process.execPath, [vitest, '--watch'], { cwd: root, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', (chunk) => void (output += chunk));
     child.stderr!.on('data', (chunk) => void (output += chunk));
-    const runs = (count: number) => until(() => log(root, 'reads').length >= count && log(root, 'name').length >= count, () => `run ${count}:\n${output}`);
+    // Each edit waits for its output, not for a count of runs: a late file event runs the tests once more.
+    const shows = (reads: unknown, name?: unknown) => () => same(log(root, 'reads').at(-1), reads) && (!name || same(log(root, 'name').at(-1), name));
+    const what = (step: string) => () => `${step}: ${JSON.stringify({ reads: log(root, 'reads'), name: log(root, 'name') })}\n${output}`;
     try {
-      await runs(1);
+      await until(shows(ada, { name: 'Ada', email: false }), what('the first run'));
       edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
       // `name.spec.ts` imports the definition and another reader, not the edited one.
-      await runs(2);
+      await until(shows(contactEmail, { name: 'Ada', email: true }), what('the run after contact.ts'));
       edit(root, 'badge.ts', '${user.name}', '${user.email}');
-      await until(() => log(root, 'reads').length >= 3, () => `run 3:\n${output}`);
+      await until(shows(allEmail), what('the run after badge.ts'));
     } finally {
       child.kill();
     }
-    expect(log(root, 'reads')).toEqual([ada, contactEmail, allEmail]);
-    expect(log(root, 'name').slice(0, 2)).toEqual([{ name: 'Ada', email: false }, { name: 'Ada', email: true }]);
+    // No run after an edit shows what was before it.
+    expect(distinct(log(root, 'reads'))).toEqual([ada, contactEmail, allEmail]);
+    expect(distinct(log(root, 'name'))).toEqual([{ name: 'Ada', email: false }, { name: 'Ada', email: true }]);
   }, compileLimit(2));
 });
