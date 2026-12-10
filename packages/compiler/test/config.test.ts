@@ -35,10 +35,10 @@ describe('runtime setting', () => {
 
   it('knows every entry of the runtime package that the generated module can import from', () => {
     const exports = JSON.parse(readFileSync(join(here, '..', '..', 'runtime', 'package.json'), 'utf8')).exports as Record<string, unknown>;
-    // `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
+    // `./package.json` is for tools that read the package's version. `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
     // `./insert-html` and `./request` are where a framework puts its HTML streaming hook, its render store and
     // `after()` (Next.js's), for `<Hydrate>`.
-    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => RUNTIME_ENTRIES[`@nogql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request/.test(entry)).map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
+    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@nogql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request/.test(entry)).map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
   });
 
   it('rejects a module of your own that lacks what the generated module imports', async () => {
