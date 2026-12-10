@@ -143,7 +143,9 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   // Samples of queries as signals: the option, and the signals they import (the runtime's).
   const signals = [...files.values()].some((text) => text.includes('.live('));
   const serverComponents = options.serverComponents ? { serverComponents: true } : {};
-  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents }));
+  // Samples of <Later>: the example's server answers @defer, its SDL does not declare it.
+  const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
+  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later }));
   // Next.js is not installed next to the example: the types of what the samples import from it.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);

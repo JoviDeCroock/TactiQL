@@ -3275,10 +3275,11 @@ const entries = {
     recipes: [
       {
         id: 'outside-later',
-        title: 'Render it outside <Later>: it comes with the rest of the response',
-        before: '<Later pending={<p>Loading…</p>}><Comments todo={todo.comments({ first: 20 })[0]!} /></Later>',
-        after: '<Later pending={<p>Loading…</p>}><Comments todo={todo} /></Later>',
-        setup: 'function Comments({ todo }: { todo: { body: string } | Todo }) {\n  return <p>{\'body\' in todo ? todo.body : todo.text}</p>;\n}\n' + 'export function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        title: 'Render it outside <Later>: it comes with the rest (here, with each page of the feed)',
+        before: '<Later pending={<p>Loading…</p>}><Comments todo={edge.node} /></Later>',
+        after: '<Comments todo={edge.node} />',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Feed() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body'],
       },
     ],
   },
