@@ -8,7 +8,10 @@
  * - `() => import('./X')`: the default export;
  * - `() => import('./X').then((m) => m.X)`, `.then(({ X }) => X)`, `.then((m) => ({ default: m.X }))`;
  * - `async () => (await import('./X')).X`, `async () => ({ default: (await import('./X')).X })`;
- * - `dynamic({ loader: () => import('./X') })` (the loader of the options object).
+ * - `dynamic({ loader: () => import('./X') })`, `dynamic({ loader })` (the loader of the options object).
+ *
+ * Where an object gives `default` or `loader`, the last property that may set it counts: one spread after it
+ * (`{ default: m.X, ...m.override }`) may replace it, and the loader is not read.
  */
 import type { Ast } from './backend.ts';
 
@@ -26,13 +29,40 @@ export function loaderArgument(k: Kind, call: Ast.CallExpression): Ast.Node | un
   const [first] = call.arguments;
   const argument = first && unwrap(k, first);
   if (argument?.kind !== k.ObjectLiteralExpression) return argument;
-  for (const property of (argument as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind === k.PropertyAssignment && nameOf(k, (property as Ast.PropertyAssignment).name) === 'loader') {
-      return unwrap(k, (property as Ast.PropertyAssignment).initializer);
+  // `{ loader }`, `{ loader: load }`, `{ loader() { ... } }`: the last that may set it. A spread or a computed key after
+  // it may replace it (`{ loader: a, ...options }`): the object is the loader then, which reads as none (see `lastSetting`).
+  const setting = lastSetting(k, argument as Ast.ObjectLiteralExpression, 'loader');
+  if (!setting) return undefined;
+  if (setting.kind === k.PropertyAssignment) return unwrap(k, (setting as Ast.PropertyAssignment).initializer);
+  if (setting.kind === k.ShorthandPropertyAssignment) return (setting as Ast.ShorthandPropertyAssignment).name;
+  if (setting.kind === k.MethodDeclaration) return setting;
+  return argument;
+}
+
+/**
+ * The property of an object literal that gives it `name`, as the object is made: the last one written with that name,
+ * or a spread or computed key written after it, which may replace it (that one is returned, for the caller to refuse).
+ * Undefined when nothing names it.
+ */
+export function lastSetting(k: Kind, object: Ast.ObjectLiteralExpression, name: string): Ast.Node | undefined {
+  let found: Ast.Node | undefined;
+  for (const property of object.properties) {
+    if (property.kind === k.SpreadAssignment) {
+      if (found) found = property;
+      continue;
     }
-    if (property.kind === k.MethodDeclaration && nameOf(k, (property as Ast.MethodDeclaration).name) === 'loader') return property;
+    const key = (property as Ast.PropertyAssignment).name;
+    const named = key && nameOf(k, key);
+    if (named === name) found = property;
+    else if (named === undefined && found) found = property;
   }
-  return undefined;
+  return found;
+}
+
+/** A spread or computed key of an object literal that may replace the `name` written before it (see `lastSetting`). */
+export function replacedBy(k: Kind, object: Ast.ObjectLiteralExpression, name: string): Ast.Node | undefined {
+  const setting = lastSetting(k, object, name);
+  return setting && (setting.kind === k.SpreadAssignment || nameOf(k, (setting as Ast.PropertyAssignment).name) === undefined) ? setting : undefined;
 }
 
 /**
@@ -77,9 +107,9 @@ function exportTaken(k: Kind, expression: Ast.Node, moduleOf: (node: Ast.Node) =
   if (whole) return loaded(whole, 'default');
   if (node.kind === k.ObjectLiteralExpression) {
     // `{ default: module.X }`: what React takes from the module a loader resolves to.
-    const properties = (node as Ast.ObjectLiteralExpression).properties;
-    const own = properties.find((property) => property.kind === k.PropertyAssignment && nameOf(k, (property as Ast.PropertyAssignment).name) === 'default');
-    return own ? member(k, (own as Ast.PropertyAssignment).initializer, moduleOf, loaded) : undefined;
+    // (The last that sets it: a spread after it, `{ default: module.X, ...module.override }`, may replace it.)
+    const own = lastSetting(k, node as Ast.ObjectLiteralExpression, 'default');
+    return own?.kind === k.PropertyAssignment ? member(k, (own as Ast.PropertyAssignment).initializer, moduleOf, loaded) : undefined;
   }
   const picked = member(k, node, moduleOf, loaded);
   if (picked) return picked;
@@ -104,9 +134,8 @@ function exportTaken(k: Kind, expression: Ast.Node, moduleOf: (node: Ast.Node) =
   if (binding.kind !== k.ObjectBindingPattern) return undefined;
   let returned = unwrap(k, returns[0]!);
   if (returned.kind === k.ObjectLiteralExpression) {
-    const own = (returned as Ast.ObjectLiteralExpression).properties.find((property) =>
-      property.kind === k.PropertyAssignment && nameOf(k, (property as Ast.PropertyAssignment).name) === 'default');
-    if (!own) return undefined;
+    const own = lastSetting(k, returned as Ast.ObjectLiteralExpression, 'default');
+    if (own?.kind !== k.PropertyAssignment) return undefined;
     returned = unwrap(k, (own as Ast.PropertyAssignment).initializer);
   }
   if (returned.kind !== k.Identifier) return undefined;
