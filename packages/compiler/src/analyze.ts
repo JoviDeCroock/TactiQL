@@ -4429,8 +4429,35 @@ export class ModuleAnalysis {
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
       carriedAt: (node) => this.facts.carried(this.typeAt(node)),
+      knownObject: (node) => this.knownObject(node),
       report: (code, node, message, recipe) => this.report('error', code, node, message, ...([{ recipe }] as unknown as ExtraArgs<typeof code>)),
     };
+  }
+
+  /**
+   * The object literal a name holds: a `const` of this module, not exported, initialized with
+   * one, that the module only spreads (`{ ...options }`), so nothing changes it or hands it on.
+   */
+  private knownObject(node: Ast.Node): Ast.ObjectLiteralExpression | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== node.getSourceFile().fileName) return undefined;
+    const list = declaration.parent;
+    if (!list || list.kind !== k.VariableDeclarationList || !((list as Ast.VariableDeclarationList).flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const statement = list.parent;
+    if (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    if (name.kind !== k.Identifier || !initializer) return undefined;
+    const literal = this.skipOuter(initializer);
+    if (literal.kind !== k.ObjectLiteralExpression) return undefined;
+    const spreadOnly = this.usesOf(name as Ast.Identifier).every((use) => {
+      let at: Ast.Node = use;
+      while (at.parent && at.parent.kind !== k.SpreadAssignment && same(this.skipOuter(at.parent), at)) at = at.parent;
+      return at.parent?.kind === k.SpreadAssignment;
+    });
+    return spreadOnly ? literal as Ast.ObjectLiteralExpression : undefined;
   }
 
   /**

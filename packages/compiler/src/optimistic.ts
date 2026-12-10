@@ -61,6 +61,11 @@ export interface OptimisticHost {
   text(node: Ast.Node): string;
   /** The schema typenames the value of an expression holds (lists too): what query data it is. */
   carriedAt(node: Ast.Node): readonly string[];
+  /**
+   * The object literal a name holds when the module declares it as a `const` literal and only
+   * spreads it (nothing changes it or hands it on): its properties are known where it is spread.
+   */
+  knownObject?(node: Ast.Node): Ast.ObjectLiteralExpression | undefined;
   /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
   report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
@@ -144,36 +149,17 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
     }
     return {};
   }
+  const entries = optionEntries(host, node as Ast.ObjectLiteralExpression);
   const read: ReadOptions = {};
   const hidden = new Set<string>();
-  const spreads: Ast.SpreadAssignment[] = [];
-  const computed: Ast.ComputedPropertyName[] = [];
-  for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-    if (property.kind === k.SpreadAssignment) {
-      spreads.push(property as Ast.SpreadAssignment);
-      continue;
-    }
-    const nameNode = (property as Ast.PropertyAssignment).name as Ast.Node | undefined;
-    const name = host.nameOfProperty(nameNode);
-    if (name === undefined) {
-      if (nameNode?.kind === k.ComputedPropertyName) computed.push(nameNode as Ast.ComputedPropertyName);
-      continue;
-    }
-    if (!(READ_OPTIONS as readonly string[]).includes(name)) continue;
-    const option = name as ReadOption;
-    if (property.kind === k.PropertyAssignment) {
-      read[option] = (property as Ast.PropertyAssignment).initializer;
-      hidden.delete(option);
-      continue;
-    }
+  for (const entry of entries) {
+    if (entry.kind !== 'named' || !(READ_OPTIONS as readonly string[]).includes(entry.name)) continue;
+    const option = entry.name as ReadOption;
+    const property = entry.property;
+    if (property.kind === k.PropertyAssignment) continue;
     // `remove` names objects read from query data, so `{ remove }` is read like `{ remove: remove }`.
     const literal = option === 'optimistic' || option === 'patch';
-    if (property.kind === k.ShorthandPropertyAssignment && !literal) {
-      read[option] = (property as Ast.ShorthandPropertyAssignment).name;
-      hidden.delete(option);
-      continue;
-    }
-    hidden.add(option);
+    if (property.kind === k.ShorthandPropertyAssignment && !literal) continue;
     host.report(codes.optimisticLiteral, property,
       option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment
         ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
@@ -183,33 +169,87 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
               'not as a variable: the compiler checks every object and field written in it, so it has to see them.'
           : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`, literal && property.kind === k.ShorthandPropertyAssignment ? 'variable' : 'options');
   }
-  const carrying = mayHold(host, spreads.map((spread) => host.skipOuter(spread.expression)), READ_OPTIONS);
-  spreads.forEach((spread, index) => {
-    const held = carrying[index]!;
+  // What a spread or a computed name may set, by its type: only what nothing written after it sets again.
+  const spreads = entries.filter((entry): entry is SpreadEntry => entry.kind === 'spread');
+  const computed = entries.filter((entry): entry is ComputedEntry => entry.kind === 'computed');
+  const carrying = mayHold(host, spreads.map((entry) => host.skipOuter(entry.spread.expression)), READ_OPTIONS);
+  const naming = mayName(host, computed.map((entry) => host.skipOuter(entry.name.expression)), READ_OPTIONS);
+  const may = new Map<OptionEntry, readonly string[]>([
+    ...spreads.map((entry, index) => [entry, carrying[index]!] as const),
+    ...computed.map((entry, index) => [entry, naming[index]!] as const),
+  ]);
+  /** The options an entry may set that no entry after it sets for sure. */
+  const last = (at: number, names: readonly string[]) => names.filter((name) =>
+    !entries.slice(at + 1).some((later) => later.kind === 'named' && later.name === name));
+  entries.forEach((entry, at) => {
+    if (entry.kind === 'named') {
+      if (!(READ_OPTIONS as readonly string[]).includes(entry.name)) return;
+      const option = entry.name as ReadOption;
+      const property = entry.property;
+      const value = property.kind === k.PropertyAssignment
+        ? (property as Ast.PropertyAssignment).initializer
+        : property.kind === k.ShorthandPropertyAssignment && option !== 'optimistic' && option !== 'patch'
+          ? (property as Ast.ShorthandPropertyAssignment).name
+          : undefined;
+      if (value) {
+        read[option] = value;
+        hidden.delete(option);
+      } else hidden.add(option);
+      return;
+    }
+    const held = last(at, may.get(entry) ?? []);
     if (!held.length) return;
     for (const option of held) hidden.add(option);
-    const replaced = held.filter((option) => read[option as ReadOption]);
-    host.report(codes.optimisticLiteral, spread,
-      `"${host.text(spread.expression)}" may hold ${whats(held)}, which would ` +
-      `${replaced.length ? `replace the ${replaced.length > 1 ? `${listed(replaced, 'and')} options` : 'one'} written here` : 'be hidden'} ` +
-      `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
-      `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
-      `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), and write ` +
-      `${held.length > 1 ? 'them' : 'it'} in the call: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`, 'spread-options');
-  });
-  const named = mayName(host, computed.map((name) => host.skipOuter(name.expression)), READ_OPTIONS);
-  computed.forEach((name, index) => {
-    const may = named[index]!;
-    if (!may.length) return;
-    for (const option of may) hidden.add(option);
-    host.report(codes.optimisticLiteral, name,
-      `Write the options of ${where} with plain names, like ${examples(may)}: "${host.text(name)}" may be ` +
-      `${listed(may.map((option) => `"${option}"`))}, and the compiler has to see ${whats(may)}: ${whys(may)}.`, 'options');
+    if (entry.kind === 'spread') {
+      const spread = entry.spread;
+      const replaced = held.filter((option) => read[option as ReadOption]);
+      host.report(codes.optimisticLiteral, spread,
+        `"${host.text(spread.expression)}" may hold ${whats(held)}, which would ` +
+        `${replaced.length ? `replace the ${replaced.length > 1 ? `${listed(replaced, 'and')} options` : 'one'} written here` : 'be hidden'} ` +
+        `when the options of ${where} are spread: the compiler reads ${held.length > 1 ? 'them' : 'it'} in the call (${whys(held)}). ` +
+        `Spread only options without ${held.length > 1 ? 'them' : 'one'} (a type without ${held.length > 1 ? '' : 'an '}` +
+        `${listed(held.map((option) => `"${option}"`))} ${held.length > 1 ? 'properties' : 'property'}, like { context }), or write ` +
+        `${held.length > 1 ? 'them' : 'it'} in the call after the spread, where ${held.length > 1 ? 'they win' : 'it wins'}: { ...rest, ${OPTION[held[0] as ReadOption].example} }.`, 'spread-options');
+    } else {
+      host.report(codes.optimisticLiteral, entry.name,
+        `Write the options of ${where} with plain names, like ${examples(held)}: "${host.text(entry.name)}" may be ` +
+        `${listed(held.map((option) => `"${option}"`))}, and the compiler has to see ${whats(held)}: ${whys(held)}.`, 'options');
+    }
   });
   // Written before a spread that may replace it, or next to a name that may be it: not what runs.
   for (const option of hidden) delete read[option as ReadOption];
   return read;
 }
+
+interface NamedEntry { readonly kind: 'named'; readonly name: string; readonly property: Ast.ObjectLiteralElementLike }
+interface SpreadEntry { readonly kind: 'spread'; readonly spread: Ast.SpreadAssignment }
+interface ComputedEntry { readonly kind: 'computed'; readonly name: Ast.ComputedPropertyName }
+type OptionEntry = NamedEntry | SpreadEntry | ComputedEntry;
+
+/**
+ * The properties of an options literal in the order they apply: a spread of an object the
+ * module declares as a `const` literal and only spreads (`const options = { refetch: false }`)
+ * is its properties, read where it is spread; any other spread is what its type may hold.
+ */
+function optionEntries(host: OptimisticHost, literal: Ast.ObjectLiteralExpression, seen = new Set<Ast.Node>()): OptionEntry[] {
+  const k = host.kind;
+  const out: OptionEntry[] = [];
+  for (const property of literal.properties) {
+    if (property.kind === k.SpreadAssignment) {
+      const spread = property as Ast.SpreadAssignment;
+      const known = host.knownObject?.(host.skipOuter(spread.expression));
+      if (known && !seen.has(known)) out.push(...optionEntries(host, known, new Set([...seen, known])));
+      else out.push({ kind: 'spread', spread });
+      continue;
+    }
+    const nameNode = (property as Ast.PropertyAssignment).name as Ast.Node | undefined;
+    const name = host.nameOfProperty(nameNode);
+    if (name !== undefined) out.push({ kind: 'named', name, property });
+    else if (nameNode?.kind === k.ComputedPropertyName) out.push({ kind: 'computed', name: nameNode as Ast.ComputedPropertyName });
+  }
+  return out;
+}
+
 
 /** The members of a type, unions taken apart, without `null` and `undefined`. */
 function members(host: OptimisticHost, type: Sync.Type): Sync.Type[] {
