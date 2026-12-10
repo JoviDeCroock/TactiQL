@@ -1325,12 +1325,15 @@ code works either way; what changes is what is fetched, for every item of a list
 | State declared before `startQuery()` | `const [open] = useState(false); const q = startQuery();` | `@include`; the query is asked again when it flips | — |
 | State declared after `startQuery()` | `const q = startQuery(); const [open] = useState(false);` | whatever it says | note NOGQL1342, with the line it is declared on and what moving it does |
 | A call | `{isAdmin() && <Admin todo={todo} />}` | whatever it says | note NOGQL1342, with `const ok = isAdmin();` before `startQuery()` when the call could move there (around a root field: warning NOGQL1101) |
-| Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id` | whatever it says, for every item | note NOGQL1342 |
+| Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id`, `if (...) ... else if (...)` | whatever it says, for every item | note NOGQL1342 |
 | A child's own state, or its prop given query data | `open` in `Details`; `<Toggled detailed={todo.done} />` | whatever it says | note NOGQL1342, at the value passed for a prop |
 | Around a hook or function given the data | `todo.done ? summary(todo) : null` | whatever it says | note NOGQL1342 |
 | Around a list, or a field with arguments | `{open && todo.comments({ first: 3 }).map(...)}` | whatever it says | note NOGQL1342 |
+| A `switch` case or `default` | `switch (todo.status) { case 'new': return <Details todo={todo} />; }` | whatever it says (a switch on a prop too: an `if` or `?:` on it is `@include`) | note NOGQL1342 |
+| A `.filter` before a `.map` | `todos.filter((t) => t.done).map((t) => <Details todo={t} />)` | for every item | note NOGQL1342 |
 | Around one field | `{todo.done && <s>{todo.text}</s>}` | whatever it says | — |
 | Whether an object is there | `{todo && <Details todo={todo} />}` | nothing to keep: no object, no fields | — |
+| One of several places of the same part, another with no guard | `{todo.done && <Details todo={todo} />}<Details todo={todo} />` | the other place fetches it anyway: the guard saves nothing | — |
 | A type check, a module constant | `isUser(result) ? <Person value={result} /> : null`, `SETTINGS.detailed && ...` | the type check is `... on User`; a constant is the same in every query | — |
 
 Every guard that is left out, noted or not, is said where its fields are asked about: `nogql print
@@ -4380,8 +4383,8 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
 | NOGQL1340 | The operations snapshot is not what the operations are (`nogql check` of the whole project) | Run `nogql codegen` and commit the snapshot with the change, or set `snapshot: false` |
 | NOGQL1341 | The config asks for an operations snapshot (`snapshot: true` or a path) that is not there | Run `nogql codegen` and commit the file it writes |
-| NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
-| NOGQL1343 | A computed key typed so that it can name an object or list field, or more than five fields (`todo[k]` with `k: keyof Todo`): each is selected wherever the read is followed, a list or an object whole | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
+| NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`; a `switch` on one as `if` or `?:`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
+| NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

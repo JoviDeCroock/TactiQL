@@ -3214,11 +3214,18 @@ export class ModuleAnalysis {
     let data = false;
     let call = false;
     let late: Ast.Node | undefined;
+    const followed = new Set<Ast.Node>();
     const visit = (node: Ast.Node) => {
       if (this.readAt(node.getStart(this.sourceFile))) data = true;
       if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
       if (node.kind === k.Identifier) {
         const declaration = this.declarationOf(node);
+        // `const open = todo.done`: what it is computed from (query data stays query data, whatever it is named).
+        if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer && declaration.getSourceFile() === this.sourceFile &&
+            (declaration as Ast.VariableDeclaration).name.kind === k.Identifier && !followed.has(declaration) && followed.size < 8) {
+          followed.add(declaration);
+          visit((declaration as Ast.VariableDeclaration).initializer!);
+        }
         // (A parameter is not state declared later: a definition's argument, an item's index.)
         if (declaration && scope && declaration.kind !== k.Parameter && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
           late ??= declaration;
@@ -3376,7 +3383,7 @@ export class ModuleAnalysis {
     };
     const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
-    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node): void => {
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node, switched = false): void => {
       // `user && user.handle === 'ada'` holding is each part holding: the test of whether the object is there is none.
       const inner = this.skipOuter(guard);
       if (inner.kind === k.BinaryExpression) {
@@ -3404,13 +3411,55 @@ export class ModuleAnalysis {
           return;
         }
       }
-      const why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
+      let why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
+      // A switch on a value the query could compute: the query keeps an `if` or `?:`, not a `case`.
+      if (switched && (why === 'a value the query cannot compute where it starts' || why === 'not a parameter or a value every query computes')) why = 'tested by a switch case';
       guards.push({ ...range, text: this.text(guard), why, positive });
     };
+    // `(cond ? f : undefined)?.(x)`, `(cond ? todo : null)?.text`: what is reached only while `cond` holds (or does not).
+    const optional = (node: Ast.Node): void => {
+      if (node.kind !== k.CallExpression && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return;
+      if (!(node as Ast.CallExpression).questionDotToken) return;
+      const callee = this.skipOuter((node as Ast.CallExpression).expression);
+      if (callee.kind !== k.ConditionalExpression) return;
+      const { condition, whenTrue, whenFalse } = callee as Ast.ConditionalExpression;
+      const nullish = (branch: Ast.Node) => {
+        const inner = this.skipOuter(branch);
+        return inner.kind === k.NullKeyword || (inner.kind === k.Identifier && (inner as Ast.Identifier).text === 'undefined') || inner.kind === k.VoidExpression;
+      };
+      if (nullish(whenFalse) && !nullish(whenTrue)) add(condition, true, node);
+      else if (nullish(whenTrue) && !nullish(whenFalse)) add(condition, false, node);
+    };
+    optional(access);
+    if (access.parent && same((access.parent as Ast.PropertyAccessExpression).name ?? access.parent, access)) optional(access.parent);
     let child: Ast.Node = access;
     for (let node = access.parent; node && !stops.some((stop) => same(stop, node)); child = node, node = node.parent) {
       if (nested(node)) {
         readIn ??= node;
+        continue;
+      }
+      // The item of `list.filter((item) => item.done).map((item) => ...)`: only those the filter keeps.
+      if (this.isFunctionLiteral(node) && this.isArrayCallback(node)) {
+        let receiver = this.calleeMember((node.parent as Ast.CallExpression).expression)?.receiver;
+        while (receiver && receiver.kind === k.CallExpression) {
+          const filter = receiver as Ast.CallExpression;
+          const member = this.calleeMember(filter.expression);
+          if (member?.name !== 'filter') break;
+          const predicate = filter.arguments[0] && this.skipOuter(filter.arguments[0]);
+          const body = predicate && this.isFunctionLiteral(predicate) ? (predicate as Ast.ArrowFunction).body : undefined;
+          if (body && body.kind !== k.Block) add(body, true, node);
+          receiver = member.receiver;
+        }
+        continue;
+      }
+      if (node.kind === k.CallExpression && (node as Ast.CallExpression).arguments.some((argument) => same(argument, child))) optional(node);
+      if (node.kind === k.CaseClause || node.kind === k.DefaultClause) {
+        // A clause of `switch (todo.status)`: only for its case (a default: for none of the others).
+        const statement = node.parent?.parent;
+        // (`switch (node.__typename)` narrows: a type condition of the document, no guard.)
+        const discriminant = statement?.kind === k.SwitchStatement ? this.skipOuter((statement as Ast.SwitchStatement).expression) : undefined;
+        const narrows = discriminant?.kind === k.PropertyAccessExpression && (discriminant as Ast.PropertyAccessExpression).name.text === '__typename';
+        if (discriminant && !narrows) add((statement as Ast.SwitchStatement).expression, node.kind === k.CaseClause, node, true);
         continue;
       }
       if (node.kind === k.IfStatement) {
@@ -5266,6 +5315,20 @@ export class ModuleAnalysis {
         positive = !positive;
         expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
       }
+      // `open && todo.done && <Details />` holding is each part holding: the parts the query can compute
+      // are kept (`@include(if: $open)`), the others dropped, which only widens. Not when what it cannot
+      // compute only tests that an object is there (`props && todo && ...`): that guard is kept whole, as before.
+      if (!nullish && !this.canHoist(expression, operation, 'guard')) {
+        const parts = this.partsOf(expression, positive);
+        const lost = parts.filter((part) => !this.canHoist(this.skipOuter(part), operation, 'guard'));
+        if (parts.length > 1 && lost.some((part) => !this.existenceTest(part))) {
+          for (const part of parts.reverse()) {
+            if (this.canHoist(this.skipOuter(part), operation, 'guard')) guard(part, positive);
+            else blocked = expression; // (said as written: "ready && p.opts")
+          }
+          return;
+        }
+      }
       if (this.canHoist(expression, operation, 'guard')) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
       else blocked = expression; // the outermost one, since the walk goes outwards
     };
@@ -5309,6 +5372,28 @@ export class ModuleAnalysis {
     // Reads outside the function that starts the query cannot be tied to its guards.
     if (meta.boundary && !node) return undefined;
     return { hoisted: hoisted.reverse(), blocked, unmodeled, before };
+  }
+
+  /** The parts of `a && b && c` holding (positive), or of `a || b` failing: each must. */
+  private partsOf(expression: Ast.Node, positive: boolean): Ast.Node[] {
+    const inner = this.skipOuter(expression);
+    if (inner.kind === this.kind.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === (positive ? this.kind.AmpersandAmpersandToken : this.kind.BarBarToken)) {
+      return [...this.partsOf((inner as Ast.BinaryExpression).left, positive), ...this.partsOf((inner as Ast.BinaryExpression).right, positive)];
+    }
+    return [expression];
+  }
+
+  /** A test that an object is there (`todo`, `p.user`, `!viewer`): a value typed as an object, or null or undefined. */
+  private existenceTest(node: Ast.Node): boolean {
+    const k = this.kind;
+    let test = this.skipOuter(node);
+    while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+    if (test.kind !== k.Identifier && test.kind !== k.PropertyAccessExpression && test.kind !== k.ElementAccessExpression) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(test);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
   }
 
   /**
@@ -14116,12 +14201,13 @@ export class ModuleAnalysis {
       const type = getNullableType(field.type);
       return isListType(type) || this.schema.isComposite(getNamedType(type).name);
     }));
-    if (!heavy.length && fields.length <= WIDE_KEY) return;
+    // One field it can name costs what reading it by name does (`todo[k]` with `k: 'author'` is `todo.author`).
+    if (fields.length <= 1 || (!heavy.length && fields.length <= WIDE_KEY)) return;
     const light = fields.filter((key) => !heavy.includes(key));
     const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
     this.report('warning', codes.wideKey, at,
       `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
-      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} whole selection${heavy.length === 1 ? '' : 's'}` : '') +
+      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} key fields and what is read from ${heavy.length === 1 ? 'it' : 'them'}, a list for every item` : '') +
       `. Type the key as the fields it reads (${narrow}), or read each field by name.`,
       { recipe: 'narrow-key' });
   }
@@ -19228,6 +19314,9 @@ export class ModuleAnalysis {
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
+        // Another place (`{a && <Details todo={todo} />}{b && <Details todo={todo} />}`): kept for what is said of its guards.
+        const at = site.getStart(this.sourceFile);
+        if (at !== existing.start && !existing.sites?.some((other) => other.start === at)) existing.sites = [...(existing.sites ?? []), { start: at, end: site.end }];
         existing.through ??= through;
         existing.cond = mergeCondition(existing.cond, cond);
         const more = providers.filter((provider) => !existing.providers?.some((other) => other.start === provider.start));
@@ -22768,6 +22857,8 @@ export class ModuleAnalysis {
     if (!targets.length) return false;
     const typenames = this.facts.direct(this.typeAt(input.expression));
     const names = new Set<string>();
+    // A key that can name many fields (NOGQL1343): said at the call, beside what is selected, which does not change.
+    let wide: { key: Ast.Node; fields: readonly string[] } | undefined;
     for (const access of accesses) {
       if (!access) {
         this.report('error', codes.slotNotTraceable, input.expression,
@@ -22790,6 +22881,7 @@ export class ModuleAnalysis {
           for (const use of this.usesOf(slot.name as Ast.Identifier)) this.classifyWrite(use, writes);
           const arg = call.arguments[index];
           if (!writes.length && arg) fields = this.computedNames(arg);
+          if (arg && fields && this.literalKey(arg) === undefined && fields.filter((field) => field !== '__typename').length > WIDE_KEY) wide ??= { key: arg, fields };
         }
       }
       if (!fields) {
@@ -22811,6 +22903,13 @@ export class ModuleAnalysis {
         return true;
       }
       this.selectField(targets, typenames, name, input.expression);
+    }
+    if (wide) {
+      const fields = wide.fields.filter((field) => field !== '__typename');
+      this.report('warning', codes.wideKey, call,
+        `"${this.text(call)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(wide.key)}" (${fields.join(', ')}), so each is selected wherever ` +
+        `this is read. Type the key as the fields it reads (${fields.slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
+        { recipe: 'narrow-key' });
     }
     return true;
   }
