@@ -2877,8 +2877,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   and the cache writes it once, so nothing shows its first payload early. Each event of a
   subscription is already whole. `lazy()` never makes a part; `<Later>` around a lazy component
   asks for its code and its data together.
-- In a feed's rows and in `api.live()` data the runtime shows parts as below. Until the compiler
-  emits them there, those are NOGQL1346 too, with what to write today.
+- A part in a feed's rows or in `api.live()` data is NOGQL1346 too, for now: render that
+  component outside `<Later>` (it comes with the rest), or give the slow part a query of its own.
 
 ### What `<Later>` does while the page runs
 
@@ -2899,15 +2899,6 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   midway, which is no answer.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
-- **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
-  as it comes; a refresh of a page shows it once complete. A row's part that fails is that row's
-  `<Later>`'s: the page and the other rows stay, and `retry` asks that page again
-  (`page ... (refetch: retry)` in the request log).
-- **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
-  it brings once complete. Its `error` signal is the query's own: errors only a part brought are
-  that part's `<Later>`'s (with `partial`, `errorsOf(data)` lists them). A `<Later>` waiting for a
-  part listens to the response itself, so a part that fails shows its fallback also when the live
-  query's data stays the same object.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
@@ -4134,7 +4125,7 @@ GraphQL.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
 | Store updaters (`updater`, `commitLocalUpdate`) | Per call, by what changes: the result updates the objects it returns; `patch` writes objects it does not return and the root's own values ([`patch`](#objects-the-result-does-not-return-patch)); `insert` / `remove` change lists; `api.accept(result)` takes a result that came from elsewhere (a server action); data without a key is refetched. With Graphcache, its `updates` config keeps working beside these |
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](#client-state)) |
-| `@defer` / `@stream` | None: the part that may come later is a component with its own query, both preloaded together; a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
+| `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
 
@@ -4481,9 +4472,10 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 ## Not built yet
 
-- **`@defer` and `@stream`**: one request whose answer comes in parts. The part that may come
-  later is a component with its own query, both preloaded together; a list that arrives in pieces
-  is a feed ([A part that may come later](#a-part-that-may-come-later)).
+- **`@stream`**: a list whose items arrive one by one in one response; a list that arrives in
+  pieces is a feed ([A part that may come later](#a-part-that-may-come-later)). `@defer` is
+  `<Later>` ([A slow part of a page](#a-slow-part-of-a-page)), not yet in a feed's rows, in
+  `api.live()` data, or in a mutation's or subscription's result (NOGQL1346).
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
