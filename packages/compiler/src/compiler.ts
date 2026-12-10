@@ -1910,6 +1910,7 @@ export class Compiler implements AnalysisHost {
     const seen = new Set<string>();
     let overflow = false;
     let unknown: Ast.Node | undefined;
+    let untyped: Ast.Node | undefined;
     const k = this.backend.ast.SyntaxKind;
     // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
     const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
@@ -1932,6 +1933,7 @@ export class Compiler implements AnalysisHost {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
         unknown ??= passed?.unknown;
+        untyped ??= passed?.untyped;
       }
     };
     visit(fn, index, path, 0);
@@ -1940,7 +1942,7 @@ export class Compiler implements AnalysisHost {
       const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
       return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
     });
-    const binders: Binders = { fns, overflow, unknown };
+    const binders: Binders = { fns, overflow, unknown, untyped };
     this.binders.set(key, binders);
     return binders;
   }

@@ -1314,6 +1314,18 @@ const entries = {
         reads: ['Todo.done', 'Todo.text'],
       },
       {
+        id: 'render-typed-component',
+        when: 'A JSX tag is what a function typed any returns (an import that does not resolve, a module without types)',
+        title: 'Render each component by its name, or give the function a type',
+        before: 'const Widget = choose(flag ? TextWidget : DoneWidget);\nreturn <Widget todo={todo} />;',
+        after: 'return flag ? <TextWidget todo={todo} /> : <DoneWidget todo={todo} />;',
+        setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
+          'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
+          'const choose: any = (component: unknown) => component;\n' +
+          "export function Page({ flag }: { flag: boolean }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Todo.done', 'Todo.text'],
+      },
+      {
         id: 'bind-in-function',
         when: 'Schema data is bound to a function with .bind()',
         title: 'Call the function with the data in a function written there',

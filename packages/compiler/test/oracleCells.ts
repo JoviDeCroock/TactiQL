@@ -48,9 +48,11 @@ export const kinds: Kind[] = [
   },
   ];
 
-export function containersFor(kind: Kind): Container[] {
-  const A = `(todo: Todo) => ${kind.a}`;
-  const B = `(todo: Todo) => ${kind.b}`;
+/** `refs`: the candidates by name (components, `componentCells`), with their type; otherwise function literals of `kind`. */
+export function containersFor(kind: Kind, refs?: { A: string; B: string; fn: string }): Container[] {
+  const A = refs?.A ?? `(todo: Todo) => ${kind.a}`;
+  const B = refs?.B ?? `(todo: Todo) => ${kind.b}`;
+  const fn = refs?.fn ?? kind.fn;
   return [
   { name: 'object', defs: `const box = { a: ${A}, b: ${B} };`, one: `box[flag ? 'a' : 'b']`, all: 'Object.values(box)', entries: 'Object.entries(box)' },
   { name: 'array', defs: `const list = [${A}, ${B}];`, one: 'list[flag ? 0 : 1]!', all: 'list', own: 'list', entries: 'list.entries()' },
@@ -65,7 +67,7 @@ export function containersFor(kind: Kind): Container[] {
   },
   {
     name: 'destructuredParam',
-    defs: `function choose({ a, b }: { a: ${kind.fn}; b: ${kind.fn} }, flag: boolean) { return flag ? a : b; }`,
+    defs: `function choose({ a, b }: { a: ${fn}; b: ${fn} }, flag: boolean) { return flag ? a : b; }`,
     one: `choose({ a: ${A}, b: ${B} }, flag)`,
   },
   { name: 'eitherObject', defs: `const oa = { read: ${A} };\nconst ob = { read: ${B} };`, one: '(flag ? oa : ob).read' },
@@ -83,7 +85,7 @@ export function containersFor(kind: Kind): Container[] {
   { name: 'conditional', defs: `const fa = ${A};\nconst fb = ${B};`, one: '(flag ? fa : fb)', all: '[flag ? fa : fb]' },
   {
     name: 'default',
-    defs: `const fb = ${B};\nfunction orText(read: ${kind.fn} = ${A}) { return read; }`,
+    defs: `const fb = ${B};\nfunction orText(read: ${fn} = ${A}) { return read; }`,
     one: 'orText(flag ? undefined : fb)',
     all: '[orText(), orText(fb)]',
   },
@@ -181,6 +183,8 @@ export interface Cell {
   name: string;
   kind: Kind;
   source: string;
+  /** `tsx` for a module that renders (`componentCells`). */
+  extension?: 'tsx';
 }
 
 export function cells(only?: readonly string[]): Cell[] {
@@ -190,4 +194,78 @@ export function cells(only?: readonly string[]): Cell[] {
     const source = `import { startQuery, type Todo, type User } from '../graphql';\n\n${c.defs}\n${w.defs?.(kind.fn) ?? ''}\n\nexport function Cell(flag: boolean) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
     return [{ name: `${kind.name}_${c.name}_${w.name}`, kind, source }];
   })));
+}
+
+/**
+ * The candidates as components the cell renders: the same containers, with the axes the QA rounds found one at a time.
+ * How the component is made and reads (`readers`): a function, `memo()`, `forwardRef()`, `lazy()` of a module of its own
+ * (`componentModules`), the data handed through a context, rendered inside `<Later>`, a component that asks for the todo
+ * again by its key (`startQuery(todo)`). How the cell renders the one it holds (`renderWays`): by a name, each of a list,
+ * as a member (`<holder.Read />`), through a component it is handed to. Its document (or the one `startQuery(todo)` makes)
+ * must have both reads, or the compiler must refuse it.
+ */
+export const renders: Kind = { name: 'renders', a: 'todo.text', b: 'String(todo.done)', fn: 'typeof A', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+
+/** The modules `lazy()` loads in `componentCells`, beside the cells. */
+export const componentModules: Record<string, string> = {
+  'readerText.tsx': "import type { Todo } from '../graphql';\nexport default function ReaderText({ todo }: { todo: Todo }) {\n  return <span>{todo.text}</span>;\n}\n",
+  'readerDone.tsx': "import type { Todo } from '../graphql';\nexport default function ReaderDone({ todo }: { todo: Todo }) {\n  return <span>{String(todo.done)}</span>;\n}\n",
+};
+
+interface Reader {
+  name: string;
+  defs: string;
+  /** The element that renders a component (`Read`, `holder.Read`) with the data. */
+  element?: (tag: string) => string;
+}
+
+const component = (name: string, read: string, make = (fn: string) => fn) =>
+  `const ${name} = ${make(`({ todo }: { todo: Todo }) => <span>{${read}}</span>`)};`;
+
+export const readers: Reader[] = [
+  { name: 'plain', defs: `${component('A', renders.a)}\n${component('B', renders.b)}` },
+  { name: 'memo', defs: `${component('A', renders.a, (fn) => `memo(${fn})`)}\n${component('B', renders.b, (fn) => `memo(${fn})`)}` },
+  {
+    name: 'forwardRef',
+    defs: ['A', 'B'].map((name) => `const ${name} = forwardRef(({ todo }: { todo: Todo }, ref: unknown) => <span ref={ref}>{${name === 'A' ? renders.a : renders.b}}</span>);`).join('\n'),
+  },
+  { name: 'lazy', defs: "const A = lazy(() => import('./readerText'));\nconst B = lazy(() => import('./readerDone'));" },
+  {
+    name: 'context',
+    defs: 'const Shown = createContext<Todo | null>(null);\n' +
+      `function A() {\n  const todo = useContext(Shown)!;\n  return <span>{${renders.a}}</span>;\n}\n` +
+      `function B() {\n  const todo = useContext(Shown)!;\n  return <span>{${renders.b}}</span>;\n}`,
+    element: (tag) => `<Shown.Provider value={todo}><${tag} /></Shown.Provider>`,
+  },
+  { name: 'later', defs: `${component('A', renders.a)}\n${component('B', renders.b)}`, element: (tag) => `<Later pending="…"><${tag} todo={todo} /></Later>` },
+  {
+    name: 'again',
+    defs: ['A', 'B'].map((name) => `function ${name}({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <span>{${name === 'A' ? 'more.text' : 'String(more.done)'}}</span>;\n}`).join('\n'),
+  },
+];
+
+export const renderWays: { name: string; defs?: (element: (tag: string) => string) => string; body(c: Container, element: (tag: string) => string): string | undefined }[] = [
+  { name: 'direct', body: (c, element) => `const Read = ${c.one};\n  return ${element('Read')};` },
+  { name: 'each', body: (c, element) => c.all && `return [...${c.all}].map((Read) => ${element('Read')});` },
+  { name: 'member', body: (c, element) => `const holder = { Read: ${c.one} };\n  return ${element('holder.Read')};` },
+  { name: 'handed', defs: (element) => `function Show({ Read, todo }: { Read: typeof A; todo: Todo }) {\n  return ${element('Read')};\n}`, body: (c) => `return <Show Read={${c.one}} todo={todo} />;` },
+];
+
+/** Containers whose candidates are values (not methods written with the reads): those a component can be held in. */
+const COMPONENT_CONTAINERS = new Set(['object', 'array', 'map', 'set', 'generator', 'iterable', 'destructuredParam', 'eitherObject', 'returns', 'returnsHeld', 'reassigned', 'generic', 'factory', 'conditional', 'default', 'anyTyped', 'unresolved', 'noExport', 'untypedPackage']);
+
+export function componentCells(): Cell[] {
+  const containers = containersFor(renders, { A: 'A', B: 'B', fn: 'typeof A' }).filter((c) => COMPONENT_CONTAINERS.has(c.name));
+  return readers.flatMap((reader) => {
+    const element = reader.element ?? ((tag: string) => `<${tag} todo={todo} />`);
+    return containers.flatMap((c) => renderWays.flatMap((way) => {
+      const body = way.body(c, element);
+      if (body === undefined) return [];
+      const source = "import { Later, startQuery, type Todo } from '../graphql';\n" +
+        "import { createContext, forwardRef, lazy, memo, useContext } from 'react';\n\n" +
+        `${reader.defs}\n${c.defs}\n${way.defs?.(element) ?? ''}\n\n` +
+        `export function Cell({ flag }: { flag: boolean }) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
+      return [{ name: `renders_${reader.name}_${c.name}_${way.name}`, kind: renders, source, extension: 'tsx' as const }];
+    }));
+  });
 }

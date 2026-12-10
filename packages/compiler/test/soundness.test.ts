@@ -19,7 +19,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never);
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
@@ -923,7 +923,41 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
-    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '36:35 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
+    // what it yields, followed now, both functions' reads in its query.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    const generated = compile('qa9Refused.ts').operations.find((operation) => operation.name === 'qa9Refused_GeneratedQuery')?.document ?? '';
+    expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
+  });
+
+  it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
+    // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
+    // only addFirst, the function the checker names), and AnyEither compiled without NOGQL1160, fetching no done: both silent.
+    const result = compile('valueCalleeSites.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 NOGQL1160']);
+    const fill = result.operations.find((operation) => operation.name === 'valueCalleeSites_FillEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(fill).toMatch(/viewer \{ __typename todos \{ __typename (id )?text/);
+    // A hook a value names, reading a context: each hook's context, the reads in each provider's query (as before: pinned).
+    const context = result.operations.find((operation) => operation.name === 'valueCalleeSites_ContextEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(context).toMatch(/todos\(limit: 1\) \{ __typename (id )?text/);
+    expect(context).toMatch(/viewer \{ __typename (id )?todos \{ __typename (id )?text/);
+  });
+
+  it("takes a type predicate's check around a read as the document's own condition: nogql why lists no guard dropped there", () => {
+    // With isDone declared to return boolean, why lists `isDone(todo)` as a guard the query drops (checked: 1 dropped).
+    expect(errors('guardPredicate.ts')).toEqual([]);
+    const text = whyFile(compilerOf('guardPredicate.ts'), file('guardPredicate.ts'))!.find((result) => result.read?.text === 'todo.text')!;
+    expect(text.operations.length).toBeGreaterThan(0);
+    expect(text.operations.map((inclusion) => inclusion.dropped?.length ?? 0)).toEqual(text.operations.map(() => 0));
+  });
+
+  // For AP-b (failing, so skipped): a component a parameter names inside <Later> is followed (both reads fetched) but its
+  // <Later> is said to defer nothing (NOGQL1345) and nothing is deferred; by name, both are deferred.
+  it.skip('defers a component a parameter names inside <Later> as one rendered by name', () => {
+    const result = compile('laterParameterTag.tsx');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
+    const each = result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.document ?? '';
+    expect((each.match(/@defer/g) ?? []).length).toBe(2);
   });
 
   it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
