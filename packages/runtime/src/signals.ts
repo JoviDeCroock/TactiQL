@@ -518,7 +518,8 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       loading: (shownKey) => shownKey === key && watched.loading,
       // The request whose answer the live query shows next, in place of kept data or of nothing:
       // sent before a mutation that settles meanwhile, it may answer with data from before it.
-      replacing: () => (watched.raw === undefined ? [key] : []),
+      // One that failed is on its way no more (until a refetch, which loads again).
+      replacing: () => (watched.raw === undefined && (!answered || watched.loading) ? [key] : []),
       changed: () => {
         if (!current_()) return;
         const kept = watched.raw === undefined && state.stale ? watched.kept : undefined;
