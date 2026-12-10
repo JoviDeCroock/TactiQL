@@ -15,6 +15,7 @@ import {
   type FnNode,
   type FieldWrites,
   type KeySites,
+  type LaterSite,
   type LiveQuery,
   type Member,
   type OpaqueRun,
@@ -28,6 +29,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes } from './guard-notes.ts';
+import { operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -104,6 +106,8 @@ export interface LinkedOperation {
   skip?: SkipInfo | undefined;
   /** The variables of the document's `@include` conditions. */
   guards: readonly string[];
+  /** The parts of its response (`@defer` of a fragment spread inside `<Later>`), in document order (see later.ts). */
+  parts?: readonly OperationPart[] | undefined;
   /**
    * A mutation or subscription: the objects with key fields its result can hold, by
    * typename: their key fields, and the fields it writes on the same objects on screen.
@@ -269,7 +273,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
  * The files `nogql codegen` writes for a config: the schema module, and next to it
  * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
  */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): { path: string; code: string }[] {
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
   const files = [{
     path: config.output,
     code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
@@ -292,14 +296,14 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): string[] {
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): string[] {
   return generatedFiles(config, schema)
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
 }
 
 /** Generates the schema module (and its companions) for a config; returns whether a file changed. */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema)): boolean {
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): boolean {
   let changed = false;
   for (const { path, code } of generatedFiles(config, schema)) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
@@ -504,7 +508,7 @@ export class Compiler implements AnalysisHost {
 
   static async create(config: ResolvedConfig): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema));
+    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema, config.later));
   }
 
   /** Writes the generated schema module; returns whether its contents changed. */
@@ -1170,7 +1174,7 @@ export class Compiler implements AnalysisHost {
 
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
-    this.schema = SchemaModel.fromFiles(this.config.schema);
+    this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
@@ -2428,6 +2432,7 @@ export class Compiler implements AnalysisHost {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
+      ...(!result.problems.length && result.document.includes('@defer') ? { parts: operationParts(this.schema.schema, result.document) } : {}),
       entities,
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
@@ -2481,7 +2486,7 @@ export class Compiler implements AnalysisHost {
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed) {
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !analysis.laterSites.length) {
       return { code: undefined, map: undefined, operations, dependencies, diagnostics, ...watching };
     }
 
@@ -2529,11 +2534,15 @@ export class Compiler implements AnalysisHost {
           if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
+        // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
+        if (linked.parts?.length) artifact.parts = linked.parts;
       }
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
+    // `<Later>` is handed the objects its parts arrive on, as this module's compiled code reads them.
+    edits.push(...analysis.laterEdits(edits, (site) => this.laterKeys(site)));
     edits.push(...imports, ...snapshots);
     // The check's helper comes from the framework-free core where there is one: a module of
     // definitions compiled with the check loads no view library either.
@@ -2578,6 +2587,13 @@ export class Compiler implements AnalysisHost {
       diagnostics,
       ...watching,
     };
+  }
+
+  /** The response keys that tell a part arrived on an object (see `partKeys`). */
+  laterKeys(site: LaterSite): readonly string[] {
+    const fragment = this.analyze(site.file)?.fragments.get(site.fragment);
+    if (!fragment) return [];
+    return partKeys(fragment, (name, file) => this.analyze(file)?.fragments.get(name), (type) => this.identityOf(type));
   }
 
   /** The source file of a module of the project. */

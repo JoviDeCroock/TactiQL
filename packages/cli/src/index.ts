@@ -614,7 +614,7 @@ async function fixProject(context: Context, configFile: string | undefined, args
     restart = false;
     await withCompiler(context, configFile, (compiler) => {
       if (regenerate) {
-        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema));
+        writeSchemaModule(compiler.config, SchemaModel.fromFiles(compiler.config.schema, compiler.config.later));
         compiler.update({ changed: [compiler.config.output] });
         regenerate = false;
       }
@@ -726,7 +726,7 @@ async function run(
       let stale: string[];
       let unconfigured: string[];
       try {
-        const schema = SchemaModel.fromFiles(config.schema);
+        const schema = SchemaModel.fromFiles(config.schema, config.later);
         files = generatedFiles(config, schema).map((file) => file.path);
         stale = staleGeneratedFiles(config, schema);
         if (!options.check) writeSchemaModule(config, schema);

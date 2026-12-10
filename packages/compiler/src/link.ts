@@ -319,7 +319,7 @@ const bySite = (set: SelectionSet): SpreadNode[] =>
 
 /** Map key a linked spread prints under; sorting by it sorts by the printed line. */
 const spreadKey = (spread: SpreadNode): string =>
-  spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`);
+  spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`) + (spread.defer === undefined ? '' : ` @defer ${spread.defer}`);
 
 /** A field that ends up in a response object, and the spread of the set it came through. */
 interface ReachedField {
@@ -2431,6 +2431,8 @@ class OperationLink {
    * as it is.
    */
   private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined, type: string): boolean {
+    // (A part of the response is a spread: its fields come later.)
+    if (spread.defer !== undefined) return false;
     const bookkeeping = child.consumer !== undefined || (spread.merge === true && child.on === type);
     return bookkeeping && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
   }
@@ -2450,7 +2452,7 @@ class OperationLink {
         return true;
       }
       return [...set.spreads.values()].some((spread) => {
-        const fragment = spread.include === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
+        const fragment = spread.include === undefined && spread.defer === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
         if (!fragment || fragment.on !== set.type || fragment.arguments.length || spread.bindings?.length) return false;
         return selects(fragment.set, field, new Set([...seen, spread.name]));
       });

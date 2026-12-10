@@ -1,0 +1,18 @@
+directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+type Query {
+  todo(id: ID!): Todo
+  todos: [Todo!]!
+  viewer: User!
+}
+type Todo {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User!
+  comments(first: Int!): [Comment!]!
+}
+type Comment { id: ID!, body: String! }
+type User { id: ID!, name: String! }
+type Mutation { toggleTodo(id: ID!): Todo! }
+type Subscription { todoChanged: Todo! }

@@ -19,7 +19,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
@@ -64,6 +64,7 @@ import {
   ambientBindingKey,
   ambientKey,
   KEYS_PROP,
+  LATER_PROP,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
@@ -932,6 +933,27 @@ function joinParts(parts: readonly (string | number)[]): (string | number)[] {
  * nothing. A plain object cannot answer the compiled read of a field with arguments
  * (`todo.comments_253c1bf9`); `mock()` can. The compiler checks the fragment once linked.
  */
+/**
+ * A fragment spread at a JSX site inside `<Later>`: a part of the response (`@defer`). The compiled
+ * `<Later>` is handed, for each, the objects the part arrives on (`$parts`, see `laterParts`).
+ */
+export interface LaterSite {
+  /** The `<Later>` element: its range, and where its attributes end. */
+  readonly later: { readonly start: number; readonly end: number; readonly attributes: number };
+  /** The `@defer(label:)`: `<Function>_<Component>`, `_2`, `_3` for further sites of the pair in one function. */
+  readonly label: string;
+  /** The fragment spread there, and the module that defines it. */
+  readonly fragment: string;
+  readonly file: string;
+  /** The JSX element that spreads it. */
+  readonly element: { readonly start: number; readonly end: number };
+  /**
+   * What `$parts` gives as `of` (a range of this module, evaluated where `<Later>` is) and the
+   * path from it to the objects (`*`: every item); or why it cannot be written there.
+   */
+  readonly of: { readonly start: number; readonly end: number; readonly path: readonly string[] } | { readonly reason: string };
+}
+
 export interface FixtureSite {
   start: number;
   end: number;
@@ -1472,6 +1494,12 @@ export class ModuleAnalysis {
   readonly structural: StructuralSelection[] = [];
   /** Fixtures passed to fragment parameters (see `FixtureSite`). */
   readonly fixtures: FixtureSite[] = [];
+  /** Fragment spreads inside `<Later>` (see `LaterSite`). */
+  readonly laterSites: LaterSite[] = [];
+  /** The `<Later>` elements of the module, by the start of their opening tag. */
+  private laterElements = new Map<number, Ast.JsxElement>();
+  /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
+  private laterLabels = new Map<string, string>();
   /** Argument expressions of the module and what each becomes, for `nogql why`. */
   readonly argumentSites: ArgumentSite[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
@@ -19307,11 +19335,14 @@ export class ModuleAnalysis {
       // Keyed by the module too: two modules can produce fragments of the same name,
       // which linking reports instead of one silently replacing the other.
       const id = `${entry.file}#${slot.fragment}`;
-      const key = passedId ? `${id}(${passedId})` : id;
-      const existing = target.set.spreads.get(key);
-      const { providers, writes } = this.renderedAround(site, target.root);
       // A JSX element can be handed a hidden prop after its attributes (see `KeyPlan` in link.ts).
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
+      // Inside `<Later>`: a part of the response, a spread of its own for each site.
+      const later = element !== undefined ? this.laterAround(call!) : undefined;
+      const defer = later && this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file);
+      const key = (passedId ? `${id}(${passedId})` : id) + (defer ? ` @defer ${defer}` : '');
+      const existing = target.set.spreads.get(key);
+      const { providers, writes } = this.renderedAround(site, target.root);
       if (existing) {
         if (element !== undefined && !existing.elements?.includes(element)) existing.elements = [...(existing.elements ?? []), element];
         // Another place (`{a && <Details todo={todo} />}{b && <Details todo={todo} />}`): kept for what is said of its guards.
@@ -19329,10 +19360,139 @@ export class ModuleAnalysis {
           name: slot.fragment, file: entry.file, cond, passed, start, end: site.end,
           ...(element !== undefined ? { elements: [element] } : {}),
           ...(merge ? { merge: true as const } : {}), ...(providers.length ? { providers } : {}), ...(writes.length ? { writes } : {}),
-          ...(through ? { through } : {}),
+          ...(through ? { through } : {}), ...(defer ? { defer } : {}),
         });
       }
     }
+  }
+
+  /** Whether a JSX opening tag names the generated module's `Later` (also through an alias or a re-export). */
+  private isLaterTag(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): boolean {
+    const name = this.nameNodeOf(element.tagName);
+    if (!name) return false;
+    let symbol = this.symbolAt(name);
+    if (!symbol) return false;
+    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+    return symbol.name === LATER && symbol.declarations.some((declaration) => declaration.path === this.host.generatedPath);
+  }
+
+  /**
+   * The `<Later>` element a JSX element is rendered inside of while the same function renders
+   * (through callbacks of array methods, which run right away): what it spreads is a part.
+   */
+  private laterAround(node: Ast.Node): Ast.JsxElement | undefined {
+    const k = this.kind;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (this.isFunctionBoundary(parent)) {
+        if (!this.isArrayCallback(parent)) return undefined;
+        continue;
+      }
+      // (The element's own tag: `<Later>` is not inside itself.)
+      if (parent.kind === k.JsxElement && !(node.kind === k.JsxOpeningElement && same(parent, node.parent)) && this.isLaterTag((parent as Ast.JsxElement).openingElement)) {
+        this.laterElements.set((parent as Ast.JsxElement).openingElement.getStart(this.sourceFile), parent as Ast.JsxElement);
+        return parent as Ast.JsxElement;
+      }
+    }
+    return undefined;
+  }
+
+  /** The function a `<Later>` element is written in, for its label: not a callback of an array method. */
+  private laterFunction(later: Ast.Node): FnNode | undefined {
+    for (let parent = later.parent; parent; parent = parent.parent) {
+      if (this.isFunctionBoundary(parent) && !this.isArrayCallback(parent)) return this.isFnNode(parent) ? parent : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * Records a fragment spread inside `<Later>` and returns its label: `<Function>_<Component>`, then
+   * `_2`, `_3` for further sites of the same pair in one function, in source order. A second fragment
+   * the same element spreads (a component with two data props) takes the next number.
+   */
+  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string): string {
+    const k = this.kind;
+    const start = element.getStart(this.sourceFile);
+    const id = `${start}#${file}#${fragment}`;
+    const known = this.laterLabels.get(id);
+    if (known) return known;
+    const fn = this.laterFunction(later);
+    const owner = graphqlName((fn && this.functionName(fn)) ?? this.moduleName);
+    const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
+    const name = component(element.tagName);
+    // Every element of that component inside a `<Later>` of the function, in source order.
+    const elements: number[] = [];
+    const visit = (node: Ast.Node, inside: boolean): void => {
+      if (this.isFunctionBoundary(node) && !same(node, fn) && !this.isArrayCallback(node)) return;
+      if (node.kind === k.JsxElement && this.isLaterTag((node as Ast.JsxElement).openingElement)) inside = true;
+      if ((node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) && inside &&
+          component((node as Ast.JsxOpeningElement).tagName) === name && !this.isLaterTag(node as Ast.JsxOpeningElement)) {
+        elements.push(node.getStart(this.sourceFile));
+      }
+      node.forEachChild((child) => visit(child, inside));
+    };
+    visit(fn ?? this.sourceFile, false);
+    const base = `${owner}_${name}`;
+    const index = elements.indexOf(start);
+    let label = index > 0 ? `${base}_${index + 1}` : base;
+    const taken = new Set(this.laterSites.map((other) => other.label));
+    for (let n = Math.max(index, 0) + elements.length + 1; taken.has(label); n++) label = `${base}_${n}`;
+    this.laterLabels.set(id, label);
+    const opening = later.openingElement;
+    this.laterSites.push({
+      later: { start: later.getStart(this.sourceFile), end: later.end, attributes: opening.attributes.end },
+      label, fragment, file,
+      element: { start, end: element.end },
+      of: this.laterOf(site, later),
+    });
+    return label;
+  }
+
+  /**
+   * What the compiled `<Later>` is handed for a site (see `LaterSite.of`): the value passed when
+   * everything it names is in scope at `<Later>`; for an item of a list mapped inside it
+   * (`{todos.map((todo) => <Row todo={todo} />)}`), the list and `*`.
+   */
+  private laterOf(site: Ast.Node, later: Ast.JsxElement): LaterSite['of'] {
+    const k = this.kind;
+    const node = this.skipOuter(site);
+    const inScope = (expression: Ast.Node): boolean => {
+      let ok = true;
+      const visit = (child: Ast.Node): void => {
+        if (!ok) return;
+        if (child.kind === k.Identifier) {
+          const parent = child.parent;
+          // (A property's name is no binding.)
+          if (parent && parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, child)) return;
+          if (parent && parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).name, child)) return;
+          const declaration = this.declarationOf(child);
+          if (declaration && declaration.getSourceFile().fileName === this.file && declaration.pos >= later.pos && declaration.end <= later.end) ok = false;
+          return;
+        }
+        if (this.isFunctionLiteral(child)) { ok = false; return; }
+        child.forEachChild(visit);
+      };
+      visit(expression);
+      return ok;
+    };
+    if (inScope(node)) return { start: node.getStart(this.sourceFile), end: node.end, path: [] };
+    // An item of a list an array method inside `<Later>` is given: the list, every item.
+    const path: string[] = [];
+    let at: Ast.Node = node;
+    while (at.kind === k.PropertyAccessExpression) {
+      path.unshift(this.nameOfProperty((at as Ast.PropertyAccessExpression).name) ?? '?');
+      at = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
+    }
+    const declaration = at.kind === k.Identifier ? this.declarationOf(at) : undefined;
+    const fn = declaration?.kind === k.Parameter ? declaration.parent : undefined;
+    if (fn && this.isArrayCallback(fn) && same((fn as Ast.ArrowFunction).parameters[0], declaration)) {
+      const member = this.calleeMember((fn.parent as Ast.CallExpression).expression);
+      const receiver = member?.receiver;
+      if (receiver) {
+        const outer = this.laterOf(receiver, later);
+        if (!('reason' in outer)) return { ...outer, path: [...outer.path, '*', ...path] };
+      }
+    }
+    return { reason: `"${this.text(site)}" is computed inside <${LATER}>` };
   }
 
   /**
@@ -24087,6 +24247,29 @@ export class ModuleAnalysis {
       edits.push({ start: element, end: element, text: ` ${KEYS_PROP}={${value}}` });
     }
     return { edits, lookups };
+  }
+
+  /**
+   * The `$parts` prop of each `<Later>` element with fragment sites inside it (see `LaterSite`): for
+   * each, its label, the value it is reached from, evaluated as compiled code evaluates it (`edits`:
+   * what `rewrites()` returned), the path from there, and the response keys that tell it arrived.
+   */
+  laterEdits(edits: readonly Edit[], keysOf: (site: LaterSite) => readonly string[]): Edit[] {
+    const byElement = new Map<number, LaterSite[]>();
+    for (const site of this.laterSites) {
+      if ('reason' in site.of) continue;
+      byElement.set(site.later.attributes, [...(byElement.get(site.later.attributes) ?? []), site]);
+    }
+    const out: Edit[] = [];
+    for (const [at, sites] of byElement) {
+      const entries = sites.map((site) => {
+        const of = site.of as Exclude<LaterSite['of'], { reason: string }>;
+        const path = of.path.length ? `, path: ${JSON.stringify(of.path)}` : '';
+        return `{ label: ${JSON.stringify(site.label)}, of: ${this.textWithEdits(of.start, of.end, edits)}${path}, has: ${JSON.stringify(keysOf(site))} }`;
+      });
+      out.push({ start: at, end: at, text: ` ${LATER_PROP}={[${entries.join(', ')}]}` });
+    }
+    return out;
   }
 
   /** The reads `rewrites(..., true)` checks: those with hoisted arguments that compile to a response key. */
