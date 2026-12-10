@@ -26,8 +26,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
  * (they were about two thirds of the time of a check of the app). A new fixture goes here.
  */
 const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
-/** The project a fixture module is in: its own, or the app. */
-const projectOf = (name: string) => (existsSync(join(own, 'src', 'soundness', name)) ? own : root);
+/**
+ * A prototype set to one the compiler cannot tell (`Object.setPrototypeOf(x, loadPrototype())`)
+ * makes a call of every method of that name in its project NOGQL1055: that fixture is a
+ * project of its own, so that the others need not avoid it.
+ */
+const unknownPrototype = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'unknown-prototype');
+/** The project a fixture module is in: the unknown prototype's, its own, or the app. */
+const projectOf = (name: string) =>
+  [unknownPrototype, own].find((project) => existsSync(join(project, 'src', 'soundness', name))) ?? root;
 const file = (name: string) => join(projectOf(name), 'src', 'soundness', name);
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
@@ -339,18 +346,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   let compiler: Compiler;
   /** The compiler of the soundness tests' own project (see `own`). */
   let ownCompiler: Compiler;
+  /** The compiler of the unknown prototype's project (see `unknownPrototype`). */
+  let unknownCompiler: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
     ownCompiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
+    unknownCompiler = await Compiler.create(resolveConfig({ root: unknownPrototype, schema: 'schema.graphql', backend, keyFields: false }));
   });
   afterAll(() => {
     compiler.close();
     ownCompiler.close();
+    unknownCompiler.close();
   });
 
   /** The compiler of the project a fixture module is in. */
-  const compilerOf = (name: string) => (projectOf(name) === own ? ownCompiler : compiler);
+  const compilerOf = (name: string) => {
+    const project = projectOf(name);
+    return project === own ? ownCompiler : project === unknownPrototype ? unknownCompiler : compiler;
+  };
   const compile = (name: string, verify = false) => compilerOf(name).transform(file(name), undefined, { verify })!;
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
