@@ -758,9 +758,20 @@ export class Compiler implements AnalysisHost {
       for (const source of sources) readers.add(source.root.file);
       const reported = new Set<string>();
       /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
-      /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
+      /**
+       * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
+       * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
+       * variable by its expression, a fragment's argument by its name.
+       */
+      const writtenAs = (reader: Source, name: string): string => {
+        const root = reader.root;
+        const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+        if (ambient) return ambient.text;
+        const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+        return variable?.expr ?? name;
+      };
       const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
-        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
+        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
       /**
        * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
        * interface or union, each member the data may be is checked: `member` is the one at the deepest such

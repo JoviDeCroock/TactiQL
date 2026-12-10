@@ -372,6 +372,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('names an argument the list reads as the reader wrote it, a value every query computes included (not its variable)', () => {
+    const [diagnostic, ...others] = transform('inserts/AmbientInsert.tsx', values).diagnostics;
+    expect(others).toEqual([]);
+    expect(diagnostic!.code).toBe('NOGQL1129');
+    expect(diagnostic!.message).toContain('Read me.avatar({ size: AVATAR }) where me comes from');
+    expect(diagnostic!.message).toContain('{ id: me.id, avatar: me.avatar({ size: AVATAR }) }');
+    expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
+  });
+
   it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
     const { code, diagnostics } = transform('choices/Choices.tsx', values);
     expect(diagnostics).toEqual([]);
