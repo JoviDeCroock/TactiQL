@@ -358,9 +358,9 @@ export class CallerIndex {
   }
 
   /** The text of a project file of the program, and its tokens (see `tokenize`). */
-  textOf(file: string): { text: string; tokens: ReadonlySet<string> } | undefined {
+  textOf(file: string): { text: string; tokens: ReadonlySet<string>; source: Ast.SourceFile } | undefined {
     const indexed = this.files.get(file);
-    return indexed && { text: indexed.source.text, tokens: indexed.tokens };
+    return indexed && { text: indexed.source.text, tokens: indexed.tokens, source: indexed.source };
   }
 
   /** Files that import a specifier matching an ambient module's name (`virtual:*` is a pattern). */

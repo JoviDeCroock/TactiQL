@@ -1363,6 +1363,17 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
+/**
+ * Summaries of `fieldWrites` made while a function they reach was still being summarized (a
+ * cycle: closures that call each other, `request` -> `receive` -> `request`), for the rest of
+ * the outermost computation, in every module: each is what its callers may assume (the function
+ * in progress writes anything), so a cycle is walked once, not once per path into it, which
+ * grows exponentially with the functions in it. Dropped once the outermost summary is done,
+ * after which they are computed again with the cycle's own summaries.
+ */
+const provisionalWrites = new Map<FnNode, FieldWrites>();
+let fieldWritesDepth = 0;
+
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
@@ -9075,6 +9086,8 @@ export class ModuleAnalysis {
     if ((fn as Ast.Node).kind === k.ClassDeclaration || (fn as Ast.Node).kind === k.ClassExpression) {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
+    const provisional = provisionalWrites.get(fn);
+    if (provisional) return provisional;
     if (this.fieldComputing.has(key)) {
       // Recursion: until its summary is done, assume it writes any name under each object
       // it is passed and `this`; its other writes are found by the summary being computed.
@@ -9091,6 +9104,7 @@ export class ModuleAnalysis {
       return { writes, callsNow: [], pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
+    fieldWritesDepth++;
     try {
       const { sites, pending: used } = this.fieldSitesIn(fn);
       const pending = new Set(used);
@@ -9114,9 +9128,11 @@ export class ModuleAnalysis {
       }
       const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(pending.size ? { pending } : {}) };
       if (!pending.size) this.fieldSummaries.set(key, out);
+      else provisionalWrites.set(fn, out);
       return out;
     } finally {
       this.fieldComputing.delete(key);
+      if (--fieldWritesDepth === 0) provisionalWrites.clear();
     }
   }
 
