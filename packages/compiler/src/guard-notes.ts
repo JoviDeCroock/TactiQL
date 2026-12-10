@@ -50,7 +50,7 @@ export function droppedGuard(guard: { text: string; why: string; passed?: { text
 }
 
 /** Why a guard cannot be a condition, in the note's words, the recipe for it, and what writing it before the query starts would do. */
-function cause(guard: Pick<WhyDroppedGuard, 'why'>): { reason: string; recipe: 'compute-before' | 'own-query'; instead: string } {
+function cause(guard: Pick<WhyDroppedGuard, 'why' | 'text'>): { reason: string; recipe: 'compute-before' | 'own-query' | 'write-if'; instead: string } {
   const late = /^declared at line (\d+), after (.+)$/.exec(guard.why);
   if (late) {
     return {
@@ -61,6 +61,12 @@ function cause(guard: Pick<WhyDroppedGuard, 'why'>): { reason: string; recipe: '
   }
   if (guard.why === 'a call') {
     return { reason: 'a call, which the query does not make where it starts', recipe: 'compute-before', instead: 'Called into a const before startQuery(), it would be @include. ' };
+  }
+  if (guard.why === 'tested by a switch case') {
+    return {
+      reason: 'tested by a switch case', recipe: 'write-if',
+      instead: `Tested with if or ?: instead (${guard.text} === ... ? ... : null), it would be @include: fetched only while it holds. `,
+    };
   }
   if (guard.why === 'query data') return { reason: 'query data, and a query cannot depend on its own answer', recipe: 'own-query', instead: '' };
   if (guard.why === 'local state') return { reason: "the component's own state, which the query that includes it starts before", recipe: 'own-query', instead: '' };
