@@ -1,0 +1,95 @@
+/**
+ * `nogql diff [--base <ref>]`: what a change costs on the network, against the base branch.
+ * The base's operations are its committed snapshot, read with `git show` (no second
+ * checkout, no install); the working tree's are compiled. Without a snapshot at the base it
+ * says so and how to get one, and compares nothing.
+ */
+import { spawnSync } from 'node:child_process';
+import { relative, sep } from 'node:path';
+import {
+  CHANGE_KINDS,
+  changesOfKinds,
+  diffJson,
+  diffSnapshots,
+  formatDiff,
+  formatDiffMarkdown,
+  parseSnapshot,
+  snapshotOf,
+  type Compiler,
+  type DiffBase,
+} from '@nogql/compiler';
+import { UsageError } from './errors.ts';
+import type { Context } from './index.ts';
+
+export interface DiffOptions {
+  base?: string | undefined;
+  markdown?: boolean | undefined;
+  failOn?: string | undefined;
+}
+
+function git(cwd: string, ...args: string[]): string | undefined {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return result.status === 0 ? result.stdout : undefined;
+}
+
+/** The branch a pull request goes into: origin/HEAD, else the first of origin/main, origin/master, main, master. */
+function defaultRef(cwd: string): string | undefined {
+  const head = git(cwd, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD')?.trim();
+  if (head) return head.replace(/^refs\/remotes\//, '');
+  return ['origin/main', 'origin/master', 'main', 'master'].find((ref) => git(cwd, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`) !== undefined);
+}
+
+/** The commit to compare with: where this branch left `ref` (its merge base), or `ref` itself when they share none. */
+export function resolveBase(cwd: string, ref: string | undefined): DiffBase {
+  if (git(cwd, 'rev-parse', '--show-toplevel') === undefined) throw new UsageError(`${cwd} is not in a git repository: nogql diff reads the base's snapshot with git show.`);
+  const name = ref ?? defaultRef(cwd);
+  if (!name) throw new UsageError('No base branch found (origin/HEAD, origin/main, origin/master, main, master): name one with --base <ref>.');
+  const commit = git(cwd, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)?.trim();
+  if (!commit) throw new UsageError(`--base ${name} is not a commit git knows. Fetch it (git fetch origin) or name another with --base <ref>.`);
+  const mergeBase = git(cwd, 'merge-base', 'HEAD', commit)?.trim();
+  return { ref: name, commit: mergeBase || commit, mergeBase: !!mergeBase };
+}
+
+export function diffCommand(context: Context, compiler: Compiler, options: DiffOptions): number {
+  const config = compiler.config;
+  if (!config.snapshot) throw new UsageError('The config turns the operations snapshot off (snapshot: false): nogql diff compares snapshots.');
+  const kinds = options.failOn ? options.failOn.split(',').map((kind) => kind.trim()).filter(Boolean) : [];
+  const unknown = kinds.filter((kind) => !(CHANGE_KINDS as readonly string[]).includes(kind));
+  if (unknown.length) throw new UsageError(`--fail-on: unknown kind ${unknown.join(', ')}. Kinds: ${CHANGE_KINDS.join(', ')}.`);
+  if (options.markdown && context.json) throw new UsageError('--markdown and --json: pick one.');
+
+  const base = resolveBase(config.root, options.base);
+  const top = git(config.root, 'rev-parse', '--show-toplevel')!.trim();
+  const path = relative(top, config.snapshot.file).split(sep).join('/');
+  const text = git(top, 'show', `${base.commit}:${path}`);
+  const at = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
+  if (text === undefined) {
+    const note = `The base, ${at}, has no ${path}: there is nothing to compare with. ` +
+      `Run "nogql codegen --snapshot", commit ${path} and merge it into ${base.ref}; from then on nogql diff says what each change costs.`;
+    if (context.json) context.emit({ ok: true, diagnostics: [], base: { ...base, snapshot: null }, operations: [], note });
+    else if (options.markdown) console.log(`**nogql diff**: ${note}`);
+    else console.log(note);
+    return 0;
+  }
+
+  const result = compiler.check();
+  if (!context.report(result.diagnostics)) {
+    if (context.json) context.emit({ ok: false, diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)) });
+    else context.log('nogql diff compares the operations of a project that compiles: fix the errors first.');
+    return 1;
+  }
+  const diff = diffSnapshots(parseSnapshot(text), snapshotOf(compiler, result.operations));
+  const failing = changesOfKinds(diff, kinds);
+  if (context.json) {
+    context.emit({
+      ok: failing.length === 0,
+      diagnostics: [],
+      ...diffJson(diff, base),
+      ...(kinds.length ? { failOn: kinds, failing: failing.length } : {}),
+    });
+  } else {
+    process.stdout.write(options.markdown ? formatDiffMarkdown(diff, base) : formatDiff(diff, base));
+    if (failing.length) context.log(`${failing.length} change(s) of a kind --fail-on names (${kinds.join(', ')}).`);
+  }
+  return failing.length ? 1 : 0;
+}
