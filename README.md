@@ -60,8 +60,8 @@ pnpm --dir ../NoGQL build
 mkdir -p vendor/nogql
 pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
 
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
 npx nogql init
 ```
 
@@ -104,14 +104,17 @@ load suspends and a failure goes to its boundary, also with `keepPrevious`. For 
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
-Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pick one.
+The compiler runs on the TypeScript 7 type checker: the project's `typescript` when it is 7.1
+or newer, otherwise `tsrs`, which `@nogql/compiler` depends on. An app on TypeScript 5 keeps
+its TypeScript, its `tsc` and its lint: the generated module and the compiled code
+type-check under 5.x. `backend` in the config picks one.
 
 | Config | Default | |
 | --- | --- | --- |
 | `schema` | | GraphQL SDL file(s) |
 | `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
 | `tsconfig` | `tsconfig.json` | |
-| `backend` | `typescript`, else `tsrs` | Type checker to run on |
+| `backend` | the project's `typescript` 7.1 or newer, else `tsrs` | Type checker to run on |
 | `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
 | `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |

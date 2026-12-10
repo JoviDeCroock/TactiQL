@@ -16,18 +16,7 @@
   "dependencies": {
     "@urql/introspection": "^1.2.1",
     "graphql": "^17.1.0",
-    "magic-string": "^1.4.5"
-  },
-  "peerDependencies": {
-    "tsrs": ">=7.1.0-rc.1",
-    "typescript": ">=7.1.1-rc"
-  },
-  "peerDependenciesMeta": {
-    "tsrs": {
-      "optional": true
-    },
-    "typescript": {
-      "optional": true
-    }
+    "magic-string": "^1.4.5",
+    "tsrs": "^7.1.0-rc.1"
   }
 }
