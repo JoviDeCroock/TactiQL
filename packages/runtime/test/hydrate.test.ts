@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequest } from '@urql/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, afterEach } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
 import { streamedScript, tabClient, tabId, type HydrationPayload, type SentResult } from '../src/hydration.ts';
@@ -16,6 +16,10 @@ import { guardSnapshot } from '../src/snapshot.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { toDocument, type OperationArtifact } from '../src/index.ts';
 import { createServer } from './scenarios.ts';
+import { resetHydration } from '../src/testing.ts';
+
+// Each test is a new page for <Hydrate> (see resetHydration).
+afterEach(resetHydration);
 
 interface Todo {
   id: string;

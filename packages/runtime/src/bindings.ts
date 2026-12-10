@@ -50,7 +50,7 @@ import {
   networkAnswer,
 } from './client.ts';
 import { isRestored } from './hydration.ts';
-import { because, becauseUnless, tagOf, tagRequests, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, tagOf, tagRequests, type RequestCause } from './reasons.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -766,8 +766,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
 
   /**
    * Runs a request again; resolves once the fresh (not stale) result from the network is
-   * in. A refetch of a request that is being refetched already shares that one. urql
-   * drops a request whose key is in flight otherwise, and this one then gets that result.
+   * in. A refetch of a request that is being refetched already shares that one, and a
+   * `network-only` one shares any request of the key on its way (a poll, the cache asking
+   * again, another reader's fetch): it takes that answer and sends nothing, whatever urql
+   * would do (it sends one more for a key whose last result it handed out again as stale).
    * urql hands every result for the key to everyone waiting for it, so a cache read that
    * another render starts meanwhile reaches this one too: it is not the answer.
    */
@@ -776,7 +778,26 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!byKey) running.set(request.client, (byKey = new Map()));
     const known = byKey.get(request.key);
     if (known) return known;
-    const promise = new Promise<OperationResult>((resolve) => {
+    const onItsWay = requestPolicy === 'network-only' ? answerOnItsWay(request.client, request.key) : undefined;
+    // Sent now when nothing is on its way, with the caller's reason; after, when urql let go
+    // of the request on its way before its answer.
+    const why = currentReason();
+    const answer = onItsWay
+      ? onItsWay.then((shared) => (shared ? carried(request.client, shared) : why ? because(why, () => ask(request, requestPolicy)) : ask(request, requestPolicy)))
+      : ask(request, requestPolicy);
+    const promise = answer
+      .then((result) => {
+        // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
+        optimism.answered(request.client, request.key, result);
+        if (result.error) throw queryError(request.artifact, request.query, result.error);
+      })
+      .finally(() => byKey.delete(request.key));
+    byKey.set(request.key, promise);
+    return promise;
+  };
+  /** Sends the request; resolves with the fresh result from the network (see `execute`). */
+  const ask = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<OperationResult> =>
+    new Promise<OperationResult>((resolve) => {
       let done = false;
       const subscription = request.client
         .query(request.query, request.variables, { ...request.context, requestPolicy })
@@ -788,16 +809,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           // Subscribing can deliver a result synchronously, before `subscription` is set.
           queueMicrotask(() => subscription.unsubscribe());
         });
-    })
-      .then((result) => {
-        // The hook that shows it may not be subscribed yet; the overlays learn it was answered.
-        optimism.answered(request.client, request.key, result);
-        if (result.error) throw queryError(request.artifact, request.query, result.error);
-      })
-      .finally(() => byKey.delete(request.key));
-    byKey.set(request.key, promise);
-    return promise;
-  };
+    });
 
   /**
    * `pollInterval`: refetches the call site's committed request every `interval`

@@ -117,3 +117,76 @@ describe('requestLog()', () => {
     });
   });
 });
+
+// Graphcache (9.0.3) asks a query again by itself when another query's answer changes what
+// it reads. Forced: K is answered (viewer 1, with its name), then Q's answer moves `viewer`
+// to user 2, whose name the cache does not have.
+describe("Graphcache's own re-ask of a query that a query's answer left without its data", () => {
+  const K = gql`query K { viewer { __typename id name } }`;
+  const Q = gql`query Q { viewer { __typename id } }`;
+  const viewerOfK: CompiledDefinition = {
+    arity: 0,
+    artifact: { kind: 'query', id: 'K', name: 'K', document: 'query K { viewer { __typename id name } }', typenames: ['User'] },
+    variables: () => [{}, undefined],
+    read: (data) => (data as { viewer: unknown }).viewer,
+  };
+  const setup = (held?: Promise<void>) => {
+    const sent: string[] = [];
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [graphcache(), fetchExchange],
+      preferGetMethod: false,
+      fetch: async (_url, init) => {
+        const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
+        const count = sent.push(operationName);
+        if (operationName === 'Q') return Response.json({ data: { viewer: { __typename: 'User', id: '2' } } });
+        if (count > 1) await held;
+        return Response.json({ data: { viewer: { __typename: 'User', id: count > 1 ? '2' : '1', name: `k${count}` } } });
+      },
+    });
+    return { client, sent };
+  };
+
+  it("while K's request is on its way: the re-ask is answered by that request", async () => {
+    let release!: () => void;
+    const { client, sent } = setup(new Promise<void>((resolve) => (release = resolve)));
+    const log = requestLog(client);
+    const reader = pipe(client.query(K, {}), subscribe(() => {}));
+    await until(() => expect(log[0]?.outcome).toBe('network'));
+    const again = pipe(client.query(K, {}, { requestPolicy: 'network-only' }), subscribe(() => {}));
+    await until(() => expect(sent).toEqual(['K', 'K']));
+    await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+    // The cache asked K again, and sent nothing more: K's request is on its way.
+    await until(() => expect(log.map((entry) => entry.detail)).toContain('asks #2 again'));
+    expect(sent).toEqual(['K', 'K', 'Q']);
+    release();
+    await until(() => expect(log.every((entry) => entry.outcome)).toBe(true));
+    expect(log.at(-1)).toMatchObject({ outcome: 'cache', detail: "asks #2 again, answered by #2's request" });
+    again.unsubscribe();
+    reader.unsubscribe();
+    log.stop();
+  });
+
+  // GAP: with nothing of K on its way, Graphcache reads K, misses, and sends nothing (the
+  // keys it asks again while a query's answer passes are inside its loop guard). urql has
+  // handed K's last result out again as stale to its readers when the re-ask passed: a
+  // watch shows `loading` for good, and the log's entry has no outcome. Telling this from a
+  // miss Graphcache forwards needs its internal state; asking ourselves adds a request it
+  // chose not to send. When fixed, this passes.
+  it.fails('with nothing of K on its way: Graphcache sends nothing; the watch settles and the entry has an outcome', async () => {
+    const { client, sent } = setup();
+    const log = requestLog(client);
+    const states: { loading: boolean }[] = [];
+    const stop = connect(client).watch(viewerOfK, (state: { loading: boolean }) => states.push(state));
+    await until(() => expect(states.at(-1)?.loading).toBe(false));
+    await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+    await until(() => expect(log.some((entry) => entry.detail === 'asks #1 again')).toBe(true));
+    expect(sent).toEqual(['K', 'Q']);
+    try {
+      await until(() => expect({ loading: states.at(-1)?.loading, outcomes: log.every((entry) => entry.outcome) }).toEqual({ loading: false, outcomes: true }), 200);
+    } finally {
+      stop();
+      log.stop();
+    }
+  });
+});
