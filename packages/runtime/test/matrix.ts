@@ -9,7 +9,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, toDocument, type OperationArtifact } from '../src/index.ts';
-import { type View, until } from './scenarios.ts';
+import { type View, gate, until } from './scenarios.ts';
 
 const query: OperationArtifact = {
   kind: 'query',
@@ -102,9 +102,16 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(bounded(client, h(Screen, { id: 'A' }), true));
       await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick'));
       expect(requests).toEqual(['A']);
+      // The retry's answer is held until the test has looked: one request, the boundary pending.
+      const held = gate();
+      responses.A = async (id) => (await held.promise, partial(id));
       retry!();
-      await wait(480);
-      expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick');
+      await until(() => expect(requests).toEqual(['A', 'A']));
+      expect(view.text()).toBe('loading');
+      held.release();
+      await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick'));
+      // Nothing more comes: the failure is the retry's answer, not a reason to ask again.
+      await wait(100);
       expect(requests).toEqual(['A', 'A']);
       responses.A = healthy;
       retry!();
@@ -262,7 +269,7 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it('isStale reports that an object returned by a definition is being retained', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678 };
       function Definition({ id }: { id: string }) {
         const value = bindings.startQuery(def, id, { keepPrevious: true });
@@ -271,10 +278,14 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (id: string) => bounded(client, h(Definition, { id }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:false'));
-      responses.B = async id => { await wait(150); return healthy(id); };
+      // B's answer is held until the test has looked: A's data is kept, and stale.
+      const held = gate();
+      responses.B = async id => (await held.promise, healthy(id));
       view.render(tree('B'));
-      await wait(60);
+      await until(() => expect(requests).toContain('B'));
+      await wait(10);
       expect(view.text()).toBe('A:true');
+      held.release();
       await until(() => expect(view.text()).toBe('B:false'));
     });
 
@@ -374,7 +385,7 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it('isStale of a handle is true while keepPrevious keeps a scalar of the previous argument', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
       function Definition({ id }: { id: string }) {
         const handle = {};
@@ -384,10 +395,14 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (id: string) => bounded(client, h(Definition, { id }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:false'));
-      responses.B = async (id) => { await wait(150); return healthy(id); };
+      // B's answer is held until the test has looked: A's scalar is kept, and stale.
+      const held = gate();
+      responses.B = async (id) => (await held.promise, healthy(id));
       view.render(tree('B'));
-      await wait(60);
+      await until(() => expect(requests).toContain('B'));
+      await wait(10);
       expect(view.text()).toBe('A:true');
+      held.release();
       await until(() => expect(view.text()).toBe('B:false'));
     });
 
