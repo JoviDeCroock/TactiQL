@@ -2776,8 +2776,11 @@ const entries = {
       'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
       'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
       'checker: the fields read from it after that cannot be followed back to the query, and only its key fields are ' +
-      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. Data ' +
-      'handed to code out of sight that takes any or unknown (JSON.stringify, a library) is another matter: NOGQL1096.',
+      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. The same ' +
+      'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
+      'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
+      'types, a value annotated any. Data handed to code out of sight that takes any or unknown and whose result is not ' +
+      'used (JSON.stringify, a library) is another matter: NOGQL1096.',
     recipes: [
       {
         id: 'remove-any',
@@ -2796,6 +2799,15 @@ const entries = {
         after: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos, (todo) => String(todo.done));',
         setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <ul>{(groups.true ?? []).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'type-callee',
+        when: 'A function typed any is handed schema data and what it returns is used',
+        title: 'Give the function a type that says what it returns',
+        before: 'const keep: any = (make: () => unknown) => make();\nconst first = keep(() => todos[0]);',
+        after: 'const keep = <T,>(make: () => T): T => make();\nconst first = keep(() => todos[0]);',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <p>{first?.text}</p>;\n}',
+        reads: ['Todo.text'],
       },
       {
         id: 'type-parameter',
