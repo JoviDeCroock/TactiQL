@@ -15,6 +15,10 @@ const schema = buildSchema(`
     ticket(id: ID!, run: Int): Ticket
     openTicket(id: ID!, status: String!, run: Int): Ticket
     tickets(run: Int): [Ticket!]!
+    "How many tickets are open: a value of the root, which a patch writes as { __typename: 'Query', openCount }."
+    openCount: Int!
+    "Nothing: what a query that reads only the root sends its run in."
+    ping(run: Int): Boolean
   }
   type Member { id: ID! name: String! assignedTicket: Ticket contact: Contact manager: Member }
   type Comment { id: ID! text: String! ticket: Ticket! }
@@ -33,6 +37,7 @@ const schema = buildSchema(`
     contact: Contact
     timeline(first: Int!): [Event!]!
     comments: [Comment!]!
+    commentCount: Int!
   }
   type StatusPayload { ticket: Ticket }
   union Touched = Ticket | Customer
@@ -47,6 +52,8 @@ const schema = buildSchema(`
     addComment(ticket: ID!, text: String!): Comment!
     addCommentToTicket(ticket: ID!, text: String!): Ticket!
     deleteTicket(id: ID!): Ticket
+    "Closes a ticket: a mutation that returns a scalar."
+    close(id: ID!): Boolean!
   }
 `);
 
@@ -95,6 +102,8 @@ export function helpdeskServer() {
     answered: 0,
     /** Holds the answer to a request until the promise it returns resolves. */
     hold: (_request: Request): Promise<void> | undefined => undefined,
+    /** Answers a request with an error and no data. */
+    fail: (_request: Request): boolean => false,
     client(exchange: Exchange = cacheExchange): Client {
       return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], fetch, preferGetMethod: false });
     },
@@ -125,6 +134,7 @@ export function helpdeskServer() {
       assignee: member(found.assignee),
       customer: { __typename: 'Customer', id: found.customer, name: server.customers.get(found.customer) },
       contact: contact(found.contact),
+      commentCount: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).length,
       comments: (found.comments ?? (found.id === 't1' ? ['c1'] : [])).map((each) => ({ __typename: 'Comment', id: each, text: server.comments.get(each), ticket: () => ticket(id) })),
       timeline: ({ first }: { first: number }) => found.events.slice(0, first).map((text, index) => ({ __typename: 'Event', id: `${id}e${index}`, text })),
     };
@@ -150,6 +160,9 @@ export function helpdeskServer() {
     ticket: ({ id }: { id: string }) => ticket(id),
     openTicket: ({ id, status }: { id: string; status: string }) => (server.tickets.find((each) => each.id === id)?.status === status ? ticket(id) : null),
     tickets: () => server.tickets.map((each) => ticket(each.id)),
+    openCount: () => server.tickets.filter((each) => each.status === 'OPEN').length,
+    ping: () => true,
+    close: ({ id }: { id: string }) => (setStatus({ id, status: 'CLOSED' }), true),
     setStatus,
     setStatusPayload: (args: { id: string; status: string }) => ({ __typename: 'StatusPayload', ticket: setStatus(args) }),
     assign: ({ id, member: to }: { id: string; member: string | null }) => {
@@ -181,7 +194,9 @@ export function helpdeskServer() {
     server.requests.push(request);
     const mutation = body.query.trimStart().startsWith('mutation');
     const hold = server.hold(request);
-    const result = JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
+    const result = server.fail(request)
+      ? { data: null, errors: [{ message: 'The server is down' }] }
+      : JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables })));
     await new Promise((resolve) => setTimeout(resolve, 5));
     await hold;
     if (mutation) server.answered++;
@@ -357,3 +372,24 @@ export const deleteTicket = mutation(
   { typenames: ['Ticket'], entities: ENTITIES },
 );
 export const markRead = mutation('MarkRead', 'mutation MarkRead($id: ID!) { markRead(id: $id) }', {});
+
+/** A ticket's comment count: a field no mutation here selects but one, which `patch` writes. */
+export const commentCountQuery = query(
+  'CommentCountQuery',
+  'query CommentCountQuery($id: ID!, $run: Int) { ticket(id: $id, run: $run) { __typename id commentCount } }',
+  { typenames: ['Ticket'], reads: { Ticket: ['commentCount'] } },
+);
+/** How many tickets are open: the root's own value, no object (`ping` carries the run). */
+export const openCountQuery = query('OpenCountQuery', 'query OpenCountQuery($run: Int) { openCount ping(run: $run) }', {});
+/** `addCommentToTicket` selecting the ticket's comment count: the result carries what a patch of it writes. */
+export const addCommentToTicketCounted = mutation(
+  'AddCommentToTicketCounted',
+  'mutation AddCommentToTicketCounted($ticket: ID!, $text: String!) { addCommentToTicket(ticket: $ticket, text: $text) { __typename id status commentCount comments { __typename id text } } }',
+  { typenames: ['Comment', 'Ticket'], entities: { Comment: { keys: ['id'], fields: ['text'] }, Ticket: { keys: ['id'], fields: ['commentCount', 'status'] } } },
+);
+export const close = mutation('Close', 'mutation Close($id: ID!) { close(id: $id) }', {});
+
+/** What the compiler writes for `patch`: the objects it names by type and key fields, the root by its type. */
+export const PATCH = { keys: {}, typed: { Ticket: { keys: { Ticket: ['id'] } }, Query: { keys: { Query: [] } } } };
+/** A mutation as compiled with a `patch` in its call. */
+export const patched = (artifact: OperationArtifact): OperationArtifact => ({ ...artifact, patch: PATCH });

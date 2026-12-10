@@ -110,7 +110,7 @@ export type MutationExecutor = (
   artifact?: OperationArtifact,
   field?: string,
   variables?: Record<string, unknown>,
-  options?: MutationOptions<unknown>,
+  options?: MutationOptions<unknown, string, unknown>,
 ) => Promise<unknown>;
 
 type Reducer = (previous: unknown, event: unknown) => unknown;

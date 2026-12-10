@@ -73,6 +73,11 @@ export interface OperationArtifact {
    */
   optimistic?: OptimisticShape;
   /**
+   * Set on a mutation called with `patch`: how to find the objects it names (by their
+   * `__typename` and key fields; the query root by its type, with no key fields).
+   */
+  patch?: OptimisticShape;
+  /**
    * Set on a mutation or subscription whose result has objects with key fields, and on
    * a mutation called with `remove` or `insert`: per typename, the key fields and the
    * fields (response keys, without arguments) a result's object patches on screen.
@@ -161,9 +166,10 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
 /**
  * Options of a compiled mutation call: the last argument of `mutation.field(...)`.
  * `Optimistic` is what the field's result type takes as an optimistic value, `Typename`
- * the schema's object type names; the generated module fills them in per mutation field.
+ * the schema's object type names, `Patch` the objects `patch` takes; the generated module
+ * fills them in per mutation field.
  */
-export interface MutationOptions<Optimistic = never, Typename extends string = string> {
+export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
   context?: Partial<OperationContext>;
   /**
    * Values to show while the mutation runs, as an object literal written in the call,
@@ -174,6 +180,16 @@ export interface MutationOptions<Optimistic = never, Typename extends string = s
    * returns; then the server's, until the queries have caught up.
    */
   optimistic?: Optimistic;
+  /**
+   * Objects the result does not return, to change while the mutation runs: written as an
+   * object literal in the call with its type and key fields, `{ __typename: 'Issue', id,
+   * commentCount: n }`, or a list of them; `{ __typename: 'Query', openCount: n }` writes
+   * fields of the root. Taken back on failure. On success it stays, and the queries that
+   * show a field it wrote that the result does not carry are asked again (with
+   * `refetch: false` nothing is asked: it stays until those queries have data from after
+   * the mutation).
+   */
+  patch?: Patch;
   /**
    * What refetches once the mutation succeeds: `false` for nothing (its result patches
    * what is on screen), or the object types whose queries refetch. By default, the
