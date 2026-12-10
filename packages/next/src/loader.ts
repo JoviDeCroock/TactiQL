@@ -135,7 +135,8 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
         // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       }
-      for (const warning of result.warnings) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
+      // A note once, on the compile that introduces it (see `SessionResult.notes`).
+      for (const warning of [...result.warnings, ...result.notes]) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
       if (result.errors.length) {
         return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
       }

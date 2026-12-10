@@ -108,7 +108,7 @@ export interface Watching<A = unknown> {
   update(arg: A): void;
 }
 
-type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown>) => Promise<unknown>;
+type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown, string, unknown>) => Promise<unknown>;
 type Subscribe = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: StreamOptions) => AsyncIterable<unknown>;
 
 /** The options of a subscription through `connect(client).subscription`. */
@@ -697,9 +697,9 @@ const warnedScalars = new Set<string>();
  * A mutation that returns no object (no types in its result) changes nothing on screen
  * and refetches nothing, unless its options say what it changes: said once per call site.
  */
-function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown> | undefined): void {
+function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown, string, unknown> | undefined): void {
   if (artifact.typenames?.length || warnedScalars.has(artifact.name)) return;
-  if (options?.optimistic !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
+  if (options?.optimistic !== undefined || options?.patch !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
   warnedScalars.add(artifact.name);
   console.warn(
     `nogql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
@@ -729,6 +729,13 @@ export function mutationExecutor(client: Client): Mutate {
             'compiler can select its fields and tell the runtime how to find its objects.',
         );
       }
+      if (options?.patch !== undefined && !artifact.patch) {
+        throw new Error(
+          `nogql: ${artifact.name} was called with a patch the compiler did not see. Write it as an object literal in the ` +
+            "call itself, e.g. mutation.addComment({ issueId, body }, { patch: { __typename: 'Issue', id: issueId, commentCount: n } }), " +
+            'so the compiler can check its objects and fields and tell the runtime how to find them.',
+        );
+      }
       warnScalar(artifact, field, options);
     }
     // Without the artifact's typenames: urql's document cache refetches the queries of
@@ -747,6 +754,7 @@ export function mutationExecutor(client: Client): Mutate {
         : new CombinedError({ networkError: new Error(`${artifact.name}: the response has neither data nor errors.`), response: undefined }));
     const pending = optimism.start(client, artifact, {
       optimistic: artifact.optimistic ? literal : undefined,
+      patch: artifact.patch ? options?.patch : undefined,
       remove: options?.remove,
       insert: options?.insert as optimism.Request['insert'],
       refetch: options?.refetch,

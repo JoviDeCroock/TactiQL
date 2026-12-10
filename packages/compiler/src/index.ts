@@ -4,7 +4,7 @@ export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, ModuleDependencies, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { configFileOf, defineConfig, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix } from './config.ts';
+export { configFileOf, defineConfig, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
 export type { NextOptions, NextRoutes } from './next.ts';
@@ -46,7 +46,7 @@ export type {
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-export { callsOnLine, formatConditions, why, whyFile, whyLine } from './why.ts';
+export { callsOnLine, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,
@@ -63,10 +63,29 @@ export {
   resetQuestionScope,
 } from './scope.ts';
 export type { QuestionScope } from './scope.ts';
-export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, operationFields, readIndex } from './fields.ts';
+export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, guardedFields, operationFields, readIndex } from './fields.ts';
 export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
-export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
-export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, queryPlaces } from './refetch-rule.ts';
+export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, patchLines, patchReaches, queryPlaces, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
+export {
+  CHANGE_KINDS,
+  changesOfKinds,
+  diffJson,
+  diffSnapshots,
+  formatDiff,
+  formatDiffMarkdown,
+  LIST_ITEM_COST,
+  parseSnapshot,
+  readSnapshot,
+  renderSnapshot,
+  SNAPSHOT_HEADER,
+  snapshotDiagnostic,
+  snapshotFile,
+  snapshotOf,
+  snapshotState,
+  writeSnapshot,
+} from './snapshot.ts';
+export type { Change, ChangeKind, DiffBase, OperationDiff, Snapshot, SnapshotState, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';

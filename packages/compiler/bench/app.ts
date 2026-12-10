@@ -3,7 +3,7 @@
  * and a mutation, a list item and an author component with fragments, a module of hooks,
  * and plain utility code that never touches the schema), with the compiler fixture's
  * schema and tsconfig, and one component every feature renders (`shared/Label.tsx`).
- * Shared by the bench, its profile and the scaling test, with the edits they measure and
+ * Shared by the bench (`compile.ts`, `dev.ts`), its profile and the scaling test, with the edits they measure and
  * how they count.
  */
 import { execFileSync } from 'node:child_process';

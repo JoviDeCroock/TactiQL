@@ -6,6 +6,7 @@ import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type Resolve
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
+import { readSnapshot, renderSnapshot, snapshotFile, SnapshotTracker, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -69,7 +70,12 @@ export interface BuildMessage {
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
-type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] };
+/**
+ * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
+ * module introduces: a dev server prints a note once, on the save that brings it, not again
+ * on every rebuild while it stays (`nogql check` lists them all).
+ */
+type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[] };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -119,6 +125,12 @@ export class BuildSession {
   private closedManifest: string | undefined;
   /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
   private missing: string[] = [];
+  /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
+  private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
+  private snapshotTracker: SnapshotTracker | undefined;
+  /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
+  private snapshotChanges = new Set<string>();
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -143,6 +155,9 @@ export class BuildSession {
     this.prepared.clear();
     for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
     this.missing = this.compiler.missingPackages();
+    this.snapshotTracker = undefined;
+    this.snapshotChanges.clear();
+    this.notesOf.clear();
   }
 
   /**
@@ -207,7 +222,19 @@ export class BuildSession {
     if (!result) return undefined;
     this.hand(id, code, result);
     if (result.errors.length) this.failed = true;
-    return result;
+    return { ...result, notes: this.introduced(id, result.notes) };
+  }
+
+  /** The notes of each module's last compile handed out, by place and text (see `SessionResult`). */
+  private notesOf = new Map<string, Set<string>>();
+
+  /** The notes a module's compile has that its last one did not. */
+  private introduced(id: string, notes: readonly Diagnostic[]): Diagnostic[] {
+    // By text, not offset: a line added above it does not make it new.
+    const key = (note: Diagnostic) => `${note.code}\0${note.file}\0${note.message}`;
+    const before = this.notesOf.get(id);
+    this.notesOf.set(id, new Set(notes.map(key)));
+    return notes.filter((note) => !before?.has(key(note)));
   }
 
   /**
@@ -305,7 +332,11 @@ export class BuildSession {
     // A changed import can bring an existing file outside tsconfig.include into
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
-    return this.affected(changes.map((change) => change.file), { reached, everything });
+    const affected = this.affected(changes.map((change) => change.file), { reached, everything });
+    // The snapshot follows the modules: another schema or tsconfig is a new one.
+    if (schema || options) this.snapshotTracker = undefined;
+    for (const file of [...changes.map((change) => change.file), ...affected]) this.snapshotChanges.add(file);
+    return affected;
   }
 
   /**
@@ -337,6 +368,10 @@ export class BuildSession {
     this.operations.clear();
     this.watchingSharedReads = false;
     this.seen.clear();
+    // Another config is a new snapshot (key fields, mutation results).
+    this.snapshotTracker = undefined;
+    this.snapshotChanges.clear();
+    this.notesOf.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
     this.missing = compiler.missingPackages();
     if (file !== undefined) this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
@@ -466,7 +501,49 @@ export class BuildSession {
     };
   }
 
+  /**
+   * Writes the operations snapshot when the project keeps one and it is not current (dev
+   * servers and watch builds; a file the same as before is not written, so a watcher sees
+   * nothing); nothing is written while the modules it is made of have errors. The first
+   * time, and after the schema, the tsconfig or a module with errors, it checks the whole
+   * project; after that, only the operations whose modules changed since (see
+   * `SnapshotTracker`). Returns whether it wrote.
+   */
+  writeSnapshot(): boolean {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
+    const compiler = this.compiler;
+    const file = snapshotFile(this.config);
+    if (!compiler || !file) return false;
+    let snapshot;
+    if (this.snapshotTracker?.ready) {
+      snapshot = this.snapshotTracker.update(this.snapshotChanges);
+    } else {
+      this.snapshotTracker = new SnapshotTracker(compiler);
+      snapshot = this.snapshotTracker.reset(compiler.check());
+    }
+    this.snapshotChanges.clear();
+    if (!snapshot) return false;
+    return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
+  }
+
+  /** `writeSnapshot` after changes settle: one write for a burst of saves. */
+  scheduleSnapshot(delay = 300): void {
+    if (!this.compiler || !snapshotFile(this.config)) return;
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = setTimeout(() => {
+      try {
+        this.writeSnapshot();
+      } catch (error) {
+        console.error(`nogql: the operations snapshot was not written: ${(error as Error).message}`);
+      }
+    }, delay);
+    this.snapshotTimer.unref?.();
+  }
+
   close(): void {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
     this.prepared.clear();
     // The operations of modules the build did not bundle are the checker's to tell: a
     // manifest asked for after the build ended (Rollup's generateBundle) has them still.
@@ -509,7 +586,9 @@ export class BuildSession {
       // of them becoming a server module, say, changes it (NOGQL1185).
       dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
-      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error'),
+      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
+      // Made for a dev server only: a build prints no notes.
+      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
     };
   }
 

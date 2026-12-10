@@ -4,6 +4,7 @@ import { AllTodos } from './AllTodos';
 import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
+import { Team } from './Team';
 import { TodoList } from './TodoList';
 
 export function App() {
@@ -47,6 +48,11 @@ export function App() {
         <h2>All todos</h2>
         <Suspense fallback={<p>Loading…</p>}>
           <AllTodos />
+        </Suspense>
+
+        <h2>Team</h2>
+        <Suspense fallback={<p>Loading…</p>}>
+          <Team />
         </Suspense>
       </main>
     </QueryBoundary>

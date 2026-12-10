@@ -30,6 +30,10 @@ export const TOPICS = {
     aliases: ['mutation', 'optimistic', 'insert', 'remove', 'refetch', 'actions', 'startmutation'],
     task: 'Changing data, optimistic updates, adding or removing a list item: what is asked again after it (`nogql print <mutation>`), and where `insert` and `remove` go or the list does not change',
   },
+  'client-state': {
+    aliases: ['state', 'local-state', 'client-fields', 'client-only', 'selection', 'drafts', 'derived', 'computed', 'store-updater', 'updater'],
+    task: "The app's own state beside the data (a selection, drafts, computed values, objects not saved yet): there are no client fields or store writes; state keyed by the data's ids, and query data copied into state stops following the cache",
+  },
   testing: {
     aliases: ['tests', 'test', 'mock', 'mocks', 'mockclient', 'fixtures', 'fixture', 'requestlog', 'vitest'],
     task: 'Tests of screens, components, server components and actions: response JSON written by hand breaks when aliases change; `mockClient()`, `mock()` and `print --fixture` answer by field name',
@@ -37,6 +41,10 @@ export const TOPICS = {
   'later-parts': {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
     task: 'A part of a page that may come later (`@defer` elsewhere): there is none; a component with its own query, both preloaded together, or the slow part waits for the fast one',
+  },
+  costs: {
+    aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
+    task: 'What a change costs on the network: the operations snapshot and `nogql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',
   },
 } as const satisfies Record<string, TopicInfo>;
 

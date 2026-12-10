@@ -10,7 +10,7 @@ import { afterEach, expect, it } from 'vitest';
 import { setRuntimeGuard } from '../src/guard.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { createServer, until, type Bindings, type View } from './scenarios.ts';
+import { createServer, gate, until, type Bindings, type View } from './scenarios.ts';
 
 type Verify = (receiver: unknown, key: string, roots: readonly (string | readonly string[])[], paths: readonly string[], args: unknown) => string;
 
@@ -127,11 +127,16 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     const client = server.client();
     view.render(app(client, h(Kept, { limit: 2 })));
     await until(() => expect(view.text()).toBe('t1,t2'));
-    server.delay = () => 30;
-    // The limit is 3 now, and the data on screen was fetched with 2: no error.
+    const held = gate();
+    server.hold = () => held.promise;
+    const asked = server.requests.length;
+    // The limit is 3 now, and the data on screen was fetched with 2: no error. The answer is
+    // held until the test has looked.
     view.render(app(client, h(Kept, { limit: 3 })));
+    await until(() => expect(server.requests.length).toBe(asked + 1));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(view.text()).toBe('t1,t2');
+    held.release();
     await until(() => expect(view.text()).toBe('t1,t2,t3'));
   });
 

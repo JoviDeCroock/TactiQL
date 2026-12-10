@@ -145,10 +145,14 @@ type $Typename = 'Author' | 'Book';
 
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
-  addBook(args: { title: string; authorId: string }, options?: $MutationOptions<$OptimisticBook, $Typename>): globalThis.Promise<Book>;
-  renameBook(args: { id: string; title: string }, options?: $MutationOptions<$OptimisticBook, $Typename>): globalThis.Promise<Book>;
+  addBook(args: { title: string; authorId: string }, options?: $MutationOptions<$OptimisticBook, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Book>;
+  renameBook(args: { id: string; title: string }, options?: $MutationOptions<$OptimisticBook, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Book>;
 }
 
+/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */
+type $OptimisticPatch = ($OptimisticAuthor & { readonly __typename: 'Author' }) | ($OptimisticBook & { readonly __typename: 'Book' });
+/** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
+type $Patch = $OptimisticPatch;
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticAuthor = { readonly __typename?: 'Author'; readonly id: string; readonly name?: string };
 type $OptimisticBook = { readonly __typename?: 'Book'; readonly id: string; readonly title?: string; readonly year?: number | null; readonly author?: $OptimisticAuthor };

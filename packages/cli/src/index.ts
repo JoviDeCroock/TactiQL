@@ -4,6 +4,8 @@ import { parseArgs } from 'node:util';
 import {
   applyFixes,
   afterMutation,
+  patchLines,
+  patchReaches,
   afterMutationLines,
   compactPlaces,
   Compiler,
@@ -27,6 +29,7 @@ import {
   callsOnLine,
   why,
   whyLine,
+  guardedFields,
   ambientText,
   type WhyCall,
   writeSchemaModule,
@@ -52,7 +55,14 @@ import {
   type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
+  snapshotDiagnostic,
+  snapshotFile,
+  snapshotState,
+  writeSnapshot,
+  CHANGE_KINDS,
+  type WhyGuarded,
 } from '@nogql/compiler';
+import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
@@ -86,14 +96,37 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
-    usage: 'nogql codegen [--check]',
-    summary: 'Generate the TypeScript schema module from the GraphQL schema',
+    usage: 'nogql codegen [--check] [--snapshot]',
+    summary: 'Generate the TypeScript schema module from the GraphQL schema, and the operations snapshot',
     details:
       'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
       'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
       'exits 1 when a generated file is not what codegen would write (for CI). Warns (NOGQL1250) when the installed\n' +
-      'Graphcache is older than 8.1, which ignores possibleTypes.',
+      'Graphcache is older than 8.1, which ignores possibleTypes.\n' +
+      'The operations snapshot (nogql.operations.graphql, the config\'s snapshot): every request the app sends, field by\n' +
+      'field, with where each field is read and how many times it is fetched, for pull requests to show what a change\n' +
+      'costs. Written when the config names it or the file is there; --snapshot writes it the first time. It compiles the\n' +
+      'project, and is not written while the project has errors. After a merge conflict in it, run codegen: it never\n' +
+      'reads the old one.',
     example: 'nogql codegen --check',
+  },
+  diff: {
+    usage: 'nogql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
+    summary: 'Say what a change costs on the network: the operations against the base branch\'s snapshot',
+    details:
+      'Compiles the working tree\'s operations and compares them with the snapshot committed at the base, read with git\n' +
+      'show (no checkout, no install): by default where this branch left origin/HEAD (its merge base), which the first\n' +
+      'line names; --base <ref> names another branch or commit (its merge base with HEAD). Most expensive first: a new\n' +
+      'request, a field fetched per item of a list (with the page size, and why every item when one item was picked out\n' +
+      'of the list), a field fetched always that was under @include, a query a mutation now has asked again, a field,\n' +
+      'arguments changed, a field a read elsewhere puts in a mutation\'s response (mutationResults: \'shared\'), then a\n' +
+      'field put under @include, a query a mutation now patches, removed fields and operations; a changed persisted id\n' +
+      'once per operation. --markdown: a summary line per operation with the details folded, for a pull request\n' +
+      'comment. --json: { base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after },\n' +
+      'changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }],\n' +
+      `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
+      'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
+    example: 'nogql diff --base origin/main --markdown',
   },
   check: {
     usage: 'nogql check [files...] [--fix | --watch]',
@@ -340,8 +373,9 @@ class Context {
     for (const diagnostic of diagnostics) {
       this.log(formatDiagnostic(diagnostic, { cwd: this.config.root, color: this.color }) + '\n');
     }
-    const warnings = diagnostics.length - errors;
-    if (errors || warnings) this.log(`${errors} error(s), ${warnings} warning(s)`);
+    const notes = diagnostics.filter((diagnostic) => diagnostic.severity === 'note').length;
+    const warnings = diagnostics.length - errors - notes;
+    if (errors || warnings || notes) this.log(`${errors} error(s), ${warnings} warning(s)${notes ? `, ${notes} note(s)` : ''}`);
     return errors === 0;
   }
 
@@ -433,6 +467,10 @@ export async function main(argv: string[]): Promise<void> {
         fix: { type: 'boolean' },
         topics: { type: 'boolean' },
         all: { type: 'boolean' },
+        snapshot: { type: 'boolean' },
+        base: { type: 'string' },
+        markdown: { type: 'boolean' },
+        'fail-on': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -444,7 +482,7 @@ export async function main(argv: string[]): Promise<void> {
     if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
-    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], dryRun: values['dry-run'] });
+    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     const message = (error as Error).message;
@@ -625,6 +663,28 @@ async function fixProject(context: Context, configFile: string | undefined, args
   return fixed;
 }
 
+/**
+ * Codegen's operations snapshot: compiled from the whole project, written when it differs
+ * (never with --check). Not written while the project has errors or cannot be compiled.
+ */
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string }> {
+  const file = context.display(context.config.snapshot!.file);
+  try {
+    return await withCompiler(context, configFile, (compiler) => {
+      const result = compiler.check();
+      if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        return { file, stale: false, written: false, skipped: 'the project has errors ("nogql check" lists them); run codegen again once it compiles' };
+      }
+      const state = snapshotState(compiler, result.operations, true)!;
+      const stale = state.current !== state.text;
+      return { file, stale, written: !check && writeSnapshot(state) };
+    });
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return { file, stale: false, written: false, skipped: `the project does not compile: ${error.message}` };
+  }
+}
+
 /** Resolves module arguments, which must be part of the project. */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
@@ -656,6 +716,10 @@ async function run(
     fix?: boolean | undefined;
     topics?: boolean | undefined;
     all?: boolean | undefined;
+    snapshot?: boolean | undefined;
+    base?: string | undefined;
+    markdown?: boolean | undefined;
+    failOn?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -681,17 +745,21 @@ async function run(
       }
       const warning = (config.graphcache ?? dependsOnGraphcache(config.root)) ? graphcacheVersionDiagnostic(config.root) : undefined;
       const diagnostics = warning ? [warning] : [];
+      // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
+      if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');
+      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false) : undefined;
       // --check: a generated file that differs is an error, for CI.
-      const ok = !options.check || !stale.length;
+      const ok = !options.check || (!stale.length && !snapshot?.stale);
       if (context.json) {
         context.emit({
           ok,
           diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
           output: context.display(config.output),
           files: files.map((file) => context.display(file)),
-          changed: options.check ? false : stale.length > 0,
-          ...(options.check ? { stale: stale.map((file) => context.display(file)) } : {}),
+          changed: options.check ? false : stale.length > 0 || !!snapshot?.written,
+          ...(options.check ? { stale: [...stale.map((file) => context.display(file)), ...(snapshot?.stale ? [snapshot.file] : [])] } : {}),
           unconfiguredScalars: unconfigured,
+          ...(snapshot ? { snapshot } : {}),
         });
       } else {
         context.report(diagnostics);
@@ -699,6 +767,8 @@ async function run(
           const changed = stale.includes(file);
           console.log(`${options.check ? (changed ? 'Out of date:' : 'Up to date:') : changed ? 'Wrote' : 'Up to date:'} ${context.display(file)}`);
         }
+        if (snapshot?.skipped) context.log(`Not written: ${snapshot.file}: ${snapshot.skipped}`);
+        else if (snapshot) console.log(`${options.check ? (snapshot.stale ? 'Out of date:' : 'Up to date:') : snapshot.written ? 'Wrote' : 'Up to date:'} ${snapshot.file}`);
         if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);
@@ -734,8 +804,25 @@ async function run(
       const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
-        const result = compiler.check(files);
-        const ok = context.report(result.diagnostics);
+        const checked = compiler.check(files);
+        // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line.
+        const notes = compiler.notes(checked.operations);
+        const result = { ...checked, diagnostics: [...checked.diagnostics, ...notes] };
+        // The whole project: its operations snapshot is what codegen would write (once it compiles).
+        let diagnostics = result.diagnostics;
+        let unkept: string | undefined;
+        if (!files) {
+          const errors = diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+          const state = errors ? undefined : snapshotState(compiler, result.operations);
+          const stale = state && snapshotDiagnostic(compiler.config, state, (file) => context.display(file));
+          if (stale) diagnostics = [...diagnostics, stale];
+          const asked = compiler.config.snapshot;
+          if (asked && !asked.explicit && !snapshotFile(compiler.config)) {
+            unkept = `no operations snapshot: "nogql codegen --snapshot" writes ${context.display(asked.file)} (every request, field by field, ` +
+              'with where each field is read): commit it, and pull requests show what a change costs ("nogql diff"). "snapshot: false" in the config stops this note.';
+          }
+        }
+        const ok = context.report(diagnostics);
         // The topics of the agents' guide these files use, and a guide another version wrote.
         const topics = compiler.topics(files);
         const stale = staleGuide(context.config.root);
@@ -747,8 +834,8 @@ async function run(
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note ? { notes: [note] } : {}),
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            ...(note || unkept ? { notes: [note, unkept].filter(Boolean) } : {}),
+            diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
               kind: operation.kind,
@@ -773,12 +860,15 @@ async function run(
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
           if (note) context.log(`Note: ${note}`);
+          if (unkept) context.log(`Note: ${unkept}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
           if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }
         return ok ? 0 : 1;
       });
     }
+    case 'diff':
+      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, options));
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
@@ -1088,6 +1178,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
+  // A mutation call's `patch`: each field it writes, and the queries of the project that read it.
+  const patchOf = (operation: LinkedOperation) => {
+    if (!operation.patch) return undefined;
+    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
+    return patchReaches(compiler.schema, operation.patch, operation.entities, queries);
+  };
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
   // whatever errors other modules have (counted in `errors`). It fails when none matched, or
   // when a module they are built from (theirs, their fragments') has an error.
@@ -1106,6 +1202,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           ...(operation.places ? compactPlaces(operation.places) : {}),
           // A mutation: what urql's document cache asks again after it, per query that can hold its types.
           ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          // A mutation call's `patch`: the fields it writes, and the queries that read each.
+          ...(operation.patch ? { patch: patchOf(operation) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
         };
       }),
@@ -1151,10 +1249,14 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
     const ignored = fields.ignoredGuards
-      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says\n`
+      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says:\n` +
+        fields.guards.map(({ guard, paths }) => `#   ${ignoredGuardLine(context, guard)}: ${paths.length === 1 ? paths[0] : `${paths.length} fields`}\n`).join('')
       : '';
     const after = afterOf(operation);
-    const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
+    const mutationField = rootFieldsOf(operation.document)[0]?.field ?? operation.name;
+    const patched = patchOf(operation);
+    const asked = (after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') +
+      (patched?.length ? `${patchLines(mutationField, patched).join('\n')}\n` : '');
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
@@ -1206,6 +1308,9 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
   // A line without reads: what is on it instead.
   const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  // A guard at the position that an operation does not keep: what it does not decide.
+  const guarded = guardedFields(compiler, path!, Number(line), column === undefined ? undefined : Number(column));
+  const guardedJson = guarded.length ? { guarded: guarded.map((entry) => ({ ...entry, guard: displayGuard(context, entry.guard), fields: entry.fields.map((field) => ({ ...field, file: context.display(field.file) })) })) } : {};
   if (brief) {
     const rows = results.flatMap((result) => briefRows(result, (file) => context.display(file)));
     if (context.json) {
@@ -1215,11 +1320,13 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         reads: rows,
         ...(calls.length ? { calls } : {}),
+        ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
-      if (!results.length) console.log(formatCalls(where, calls));
+      if (!results.length && !guarded.length) console.log(formatCalls(where, calls));
+      if (guarded.length) console.log(formatGuarded(context, guarded));
       for (const row of rows) {
         const at = row.kind === 'argument'
           ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}${row.ambient ? ' (ambient)' : ''}` : `${row.operation} ${row.literal}`
@@ -1240,18 +1347,55 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
         ...(calls.length ? { calls } : {}),
+        ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), scope: questionScope(compiler) });
+      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
-    if (!results.length) console.log(formatCalls(where, calls));
-    else console.log(results.map((result) => formatWhy(context, result)).join('\n\n'));
+    const guards = guarded.length ? formatGuarded(context, guarded) : '';
+    if (!results.length) console.log(guards || formatCalls(where, calls));
+    else if (column !== undefined && results[0]!.kind === 'none' && guards) console.log(guards);
+    else console.log([...results.map((result) => formatWhy(context, result)), ...(guards ? [guards] : [])].join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/**
+ * What a guard does not decide (`guardedAt`): `"open" (src/List.tsx:26) is not kept by the
+ * query (declared at line 24, after startQuery()): query List fetches, whatever it says: ...`.
+ */
+function formatGuarded(context: Context, guarded: readonly WhyGuarded[]): string {
+  const lines: string[] = [];
+  const byGuard = new Map<string, WhyGuarded[]>();
+  for (const entry of guarded) {
+    const key = `${entry.guard.file}:${entry.guard.start}`;
+    byGuard.set(key, [...(byGuard.get(key) ?? []), entry]);
+  }
+  for (const entries of byGuard.values()) {
+    const { guard } = entries[0]!;
+    const given = guard.passed ? `, given ${guard.passed.text} at ${context.display(guard.passed.file)}:${guard.passed.line}` : '';
+    lines.push(`${context.display(guard.file)}:${guard.line}:${guard.column}: "${guard.text}" is a guard the query cannot compute where it starts (${guard.why}${given}).${lateHint(guard.why)}`);
+    for (const entry of entries) {
+      const every = entry.guard.list ? ` for every item of ${entry.guard.list}` : '';
+      const shown = entry.fields.slice(0, 6).map((field) => field.path);
+      const more = entry.fields.length > shown.length ? `, and ${entry.fields.length - shown.length} more` : '';
+      lines.push(`  query ${entry.operation} fetches${every}, whatever it says: ${shown.join(', ')}${more}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * State declared after the call that starts the query looks like state declared before it,
+ * and does something else: said where `why` names such a guard.
+ */
+function lateHint(why: string): string {
+  const late = /^declared at line \d+, after (.+)$/.exec(why);
+  return late ? ` Declared before ${late[1]}, it would be @include: fetched only while it holds, and the query asked again when it changes.` : '';
 }
 
 /** What `why` says about a line without reads: its calls, or that there is nothing. */
@@ -1339,6 +1483,7 @@ function whyJson(context: Context, result: WhyResult) {
     operations: result.operations.map((inclusion) => ({
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+      ...(inclusion.dropped ? { dropped: inclusion.dropped.map((guard) => displayGuard(context, guard)) } : {}),
       conditions: inclusion.conditions.map((conditions) =>
         conditions.map((condition) => ({
           ...condition,
@@ -1356,13 +1501,39 @@ function whyJson(context: Context, result: WhyResult) {
   };
 }
 
+/**
+ * A guard an operation drops, as `print` and `why` say it: `for every item of todos whatever
+ * "todo.done" says (query data, src/List.tsx:14), around <Details todo={todo} />`.
+ */
+function ignoredGuardLine(
+  context: Context,
+  guard: { text: string; file: string; line: number; why: string; list?: string | undefined; site?: { text: string } | undefined; around?: { text: string; spread?: string } | undefined; passed?: { text: string; file: string; line: number } | undefined },
+): string {
+  const every = guard.list ? `for every item of ${guard.list} ` : '';
+  const site = guard.site?.text ?? (guard.around?.spread !== undefined ? guard.around.text : undefined);
+  const where = `${context.display(guard.file)}:${guard.line}`;
+  const why = guard.passed ? `${where}, given ${guard.passed.text} at ${context.display(guard.passed.file)}:${guard.passed.line}: ${guard.why}` : `${guard.why}, ${where}`;
+  return `fetched ${every}whatever "${guard.text}" says (${why})${site ? `, around ${site}` : ''}`;
+}
+
+/** A guard's files (its own, the site's, where its value is passed) as the CLI shows them. */
+function displayGuard<T extends { file: string; site?: { file: string } | undefined; around?: { file: string } | undefined; passed?: { file: string } | undefined }>(context: Context, guard: T): T {
+  return {
+    ...guard,
+    file: context.display(guard.file),
+    ...(guard.site ? { site: { ...guard.site, file: context.display(guard.site.file) } } : {}),
+    ...(guard.around ? { around: { ...guard.around, file: context.display(guard.around.file) } } : {}),
+    ...(guard.passed ? { passed: { ...guard.passed, file: context.display(guard.passed.file) } } : {}),
+  };
+}
+
 /** A row of `print --json --fields`, its files as the CLI shows them. */
 function fieldJson(context: Context, row: FieldRow) {
   const display = <T extends { file: string }>(value: T): T => ({ ...value, file: context.display(value.file) });
   return {
     ...row,
     because: row.because.map((entry) =>
-      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: display(entry.ignoredGuard) } : {}) } : entry),
+      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: displayGuard(context, entry.ignoredGuard) } : {}) } : entry),
   };
 }
 
@@ -1391,7 +1562,12 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
   const lines: string[] = [];
   const operations = () => {
     for (const inclusion of result.operations) {
-      const via = inclusion.via.length ? ` via ${inclusion.via.join(' → ')}` : '';
+      // A fragment spread through a component loaded lazily says so at that hop: `Details_todo (through lazy(() => import('./Details')))`.
+      const hop = (name: string) => {
+        const lazy = inclusion.through?.find((each) => each.fragment === name);
+        return lazy ? `${name} (through ${lazy.call})` : name;
+      };
+      const via = inclusion.via.length ? ` via ${inclusion.via.map(hop).join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
       if (inclusion.test) {
         lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
@@ -1400,6 +1576,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
       }
+      for (const guard of inclusion.dropped ?? []) lines.push(`    ${ignoredGuardLine(context, guard)}${lateHint(guard.why)}`);
       if (!inclusion.conditions.length) continue;
       lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
       for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {

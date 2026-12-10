@@ -14,7 +14,7 @@ import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 
@@ -123,6 +123,157 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
  * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
  * each helper run once as a module whose exports the imports name.
  */
+/**
+ * JSX as calls of `$h(type, props, ...children)`, for `runProgram`: the tags its fixtures write (elements, fragments,
+ * attributes written out or `{expression}`, spread attributes, text and `{expression}` children). Strings and comments are
+ * copied as they are; a `<` starts a tag where an expression may start (after `(`, `,`, `=`, `?`, `:`, `{`, `[`, `=>`,
+ * `&&`, `||`, `return`) and a letter or `>` follows it.
+ */
+const jsxToCalls = (source: string): string => {
+  let out = '';
+  let i = 0;
+  const skipString = (at: number): number => {
+    const quote = source[at]!;
+    let j = at + 1;
+    while (j < source.length && source[j] !== quote) j += source[j] === '\\' ? 2 : 1;
+    return j + 1;
+  };
+  /** The end of the `{...}` that starts at `at` (after its `}`). */
+  const balanced = (at: number): number => {
+    let depth = 0;
+    let j = at;
+    while (j < source.length) {
+      const c = source[j]!;
+      if (c === "'" || c === '"' || c === '`') { j = skipString(j); continue; }
+      if (c === '{') depth++;
+      if (c === '}' && --depth === 0) return j + 1;
+      j++;
+    }
+    throw new Error(`unbalanced { at ${at}`);
+  };
+  const startsTag = (at: number): boolean => {
+    if (!/[A-Za-z>]/.test(source[at + 1] ?? '')) return false;
+    const before = source.slice(0, at).trimEnd();
+    return /(?:[(,=?:{[]|=>|&&|\|\||\breturn)$/.test(before) && !/[<>!=]=$/.test(before);
+  };
+  const element = (at: number): [string, number] => {
+    let j = at + 1;
+    let name = '';
+    while (/[\w$.]/.test(source[j]!)) name += source[j++];
+    const attributes: string[] = [];
+    const children: string[] = [];
+    let closed = false;
+    for (;;) {
+      while (/\s/.test(source[j]!)) j++;
+      if (source.startsWith('/>', j)) { j += 2; closed = true; break; }
+      if (source[j] === '>') { j++; break; }
+      if (source[j] === '{') {
+        const end = balanced(j);
+        attributes.push(`...(${jsxToCalls(source.slice(j + 1, end - 1).trim().replace(/^\.\.\./, ''))})`);
+        j = end;
+        continue;
+      }
+      let attribute = '';
+      while (/[\w$-]/.test(source[j]!)) attribute += source[j++];
+      if (source[j] !== '=') { attributes.push(`${JSON.stringify(attribute)}: true`); continue; }
+      j++;
+      if (source[j] === '{') {
+        const end = balanced(j);
+        attributes.push(`${JSON.stringify(attribute)}: (${jsxToCalls(source.slice(j + 1, end - 1))})`);
+        j = end;
+      } else {
+        const end = skipString(j);
+        attributes.push(`${JSON.stringify(attribute)}: ${source.slice(j, end)}`);
+        j = end;
+      }
+    }
+    if (!closed) {
+      for (;;) {
+        if (source.startsWith('</', j)) { j = source.indexOf('>', j) + 1; break; }
+        if (source[j] === '{') {
+          const end = balanced(j);
+          const inner = source.slice(j + 1, end - 1).trim();
+          if (inner && !inner.startsWith('/*')) children.push(`(${jsxToCalls(inner)})`);
+          j = end;
+        } else if (source[j] === '<') {
+          const [code, end] = element(j);
+          children.push(code);
+          j = end;
+        } else {
+          let text = '';
+          while (j < source.length && source[j] !== '{' && source[j] !== '<') text += source[j++];
+          const kept = text.replace(/\s+/g, ' ').trim();
+          if (kept) children.push(JSON.stringify(kept));
+        }
+      }
+    }
+    const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
+    return [`$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`, j];
+  };
+  while (i < source.length) {
+    const c = source[i]!;
+    if (c === "'" || c === '"' || c === '`') {
+      const end = skipString(i);
+      out += source.slice(i, end);
+      i = end;
+    } else if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i);
+      out += source.slice(i, end < 0 ? source.length : end);
+      i = end < 0 ? source.length : end;
+    } else if (c === '<' && startsTag(i)) {
+      const [code, end] = element(i);
+      out += code;
+      i = end;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+};
+
+/**
+ * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
+ * elements as their text; `lazy()` (React, `preact/compat`) and `dynamic()` (`next/dynamic`) as React runs them: the first
+ * render throws the promise of the chunk, which `import()` loads a tick later, and the render after it renders what it loaded.
+ */
+const JSX_RUNTIME = `
+const $Fragment = (props) => props.children;
+const $text = (value) => Array.isArray(value) ? value.map($text).join('') : value == null || typeof value === 'boolean' ? '' : String(value);
+const $h = (type, props, ...children) => {
+  const all = { ...props };
+  if (children.length) all.children = children.length === 1 ? children[0] : children;
+  return typeof type === 'function' ? type(all) : $text(children);
+};
+const $lazy = (load) => {
+  let state;
+  return (props) => {
+    if (!state) {
+      state = {};
+      state.promise = load().then((loaded) => { state.component = typeof loaded === 'function' ? loaded : loaded.default; });
+    }
+    if (!state.component) throw state.promise;
+    return state.component(props);
+  };
+};
+const $libs = {
+  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children },
+  'preact/compat': { lazy: $lazy },
+  'next/dynamic': { default: (loader) => $lazy(typeof loader === 'function' ? loader : loader.loader) },
+};
+const $render = async (render, args) => {
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      return render(...args);
+    } catch (thrown) {
+      if (!thrown || typeof thrown.then !== 'function') throw thrown;
+      await thrown;
+    }
+  }
+  throw new Error('still suspended after five renders');
+};
+`;
+
 const objectImports = (code: string): string => {
   const helpers = new Set<string>();
   for (const match of code.matchAll(/import\s+(?:\*\s+as\s+[\w$]+|[\w$]+\s*,[^;]*|[\w$]+|\{[^}]*\bas\b[^}]*\})\s+from\s*['"]\.\/(\w+)['"];?/g)) if (existsSync(file(`${match[1]!}.ts`))) helpers.add(match[1]!);
@@ -265,15 +416,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
    */
   const runProgram = async (entry: string, module: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const factories: string[] = [];
+    const defaults: string[] = [];
     const seen = new Set<string>();
     const link = (name: string) => {
       if (seen.has(name)) return;
       seen.add(name);
-      const { code, diagnostics } = compile(`${name}.ts`, true);
+      const named = existsSync(file(`${name}.tsx`)) ? `${name}.tsx` : `${name}.ts`;
+      const { code, diagnostics } = compile(named, true);
       expect([name, failures(diagnostics).map((d) => `${d.line}:${d.column} ${d.code}`)]).toEqual([name, []]);
       const exported: string[] = [];
-      // (A module the compiler leaves as it is has no code of its own: its source runs.)
-      const body = stripTypeScriptTypes(code ?? readFileSync(file(`${name}.ts`), 'utf8'))
+      // (A module the compiler leaves as it is has no code of its own: its source runs. JSX: calls of `$h`, see `JSX_RUNTIME`.)
+      const body = stripTypeScriptTypes(jsxToCalls(code ?? readFileSync(file(named), 'utf8')))
+        // A library's module: its stand-in (`$libs`). `import()` of a module of the project: loaded a tick later.
+        .replace(/import\s+([\w$]+)\s+from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, local: string, from: string) => `const ${local} = $libs['${from}'].default;`)
+        .replace(/import\s*\{([^}]*)\}\s*from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, names: string, from: string) => `const { ${names.replace(/\bas\b/g, ':')} } = $libs['${from}'];`)
+        .replace(/\bimport\(\s*'\.\/(\w+)'\s*\)/g, (_, from: string) => (link(from), `new Promise((resolve) => setTimeout(resolve, 1)).then(() => $require('${from}'))`))
+        .replace(/\bexport\s+default\s+function\s+([\w$]+)/g, (_, local: string) => {
+          defaults.push(`Object.defineProperty($exports, 'default', { get: () => ${local}, enumerable: true });`);
+          return `function ${local}`;
+        })
         .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/g, (_, local: string) => `const ${local} = $verifyAll;`)
         .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
         .replace(/import\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)';?/g, (_, names: string, from: string) => {
@@ -290,20 +451,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
           }).join('\n');
         })
         .replace(/\bexport\s+((?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/g, (_, kind: string, local: string) => (exported.push(local), `${kind} ${local}`));
-      const getters = exported.map((local) => `Object.defineProperty($exports, '${local}', { get: () => ${local}, enumerable: true });`).join('\n');
+      const getters = [...exported.map((local) => `Object.defineProperty($exports, '${local}', { get: () => ${local}, enumerable: true });`), ...defaults.splice(0)].join('\n');
       factories.push(`'${name}': ($exports) => {\n${getters}\n${body}\n}`);
     };
-    link(entry.replace(/\.ts$/, ''));
-    link(module.replace(/\.ts$/, ''));
+    link(entry.replace(/\.tsx?$/, ''));
+    link(module.replace(/\.tsx?$/, ''));
     const program = `import { verifyArguments as $verifyAll } from "verify";
+${JSX_RUNTIME}
 const $factories = { ${factories.join(',\n')} };
 const $modules = {};
 const $require = (name) => {
   if (!$modules[name]) { $modules[name] = {}; $factories[name]($modules[name]); }
   return $modules[name];
 };
-$require('${entry.replace(/\.ts$/, '')}');
-const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
+$require('${entry.replace(/\.tsx?$/, '')}');
+const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').${fn}, args);`;
     return runCode(program, fn, ...args);
   };
   /** `run` for a module already compiled. */
@@ -652,6 +814,50 @@ const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
     expect(compile('deepFactories.ts').diagnostics).toEqual([]);
     for (const fn of ['Call3', 'Call8', 'Call9', 'Call12', 'Call30']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false0']);
     for (const fn of ['Hops8', 'Hops12']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false']);
+  });
+
+  it('renders a component lazy() or dynamic() loads as one imported: its reads in the query, run with the chunk loaded later', async () => {
+    // Was (main at e329c37): each NOGQL1055 at the tag ("Import the component and render it by its name").
+    expect(compile('lazyParents.tsx').diagnostics).toEqual([]);
+    const expected: Record<string, [unknown[], unknown]> = {
+      FromDefault: [[], 'todo 1'], FromThenDefault: [[], 'false'], FromAwaitDefault: [[], 'false'], FromBlock: [[], 'todo 1'],
+      FromDynamicThen: [[], 'false'], FromDynamicAwait: [[], 'false'], FromDynamicPattern: [[], 'false'], FromDynamicOptions: [[], 'todo 1'],
+      FromDynamicLoader: [[], 'todo 1'], FromPreact: [[], 'todo 1'], FromMemoOfLazy: [[], 'todo 1'], FromLazyOfMemo: [[], 'user 1'],
+      FromLazyOfRef: [[], 'user 1'], FromConstLoader: [[], 'todo 1'], FromImportedLoader: [[], 'false'], FromArgument: [[5], 'avatar-5'],
+      FromList: [[], ['todo 1', 'todo 2']], FromSuspense: [[], 'false'],
+    };
+    for (const [fn, [args, value]] of Object.entries(expected)) {
+      // The oracle: the parent renders, the lazy component suspends on its chunk, the render after it reads what the query fetched.
+      const ran = await runProgram('lazyParents.tsx', 'lazyParents.tsx', fn, ...args);
+      expect([fn, ran.value, ran.sent.length]).toEqual([fn, value, 2]);
+    }
+    // What it reads counts as a static import's does: `nogql why` names the hop, the insert check (NOGQL1129), the screen's fixture.
+    const read = why(ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find((inclusion) => inclusion.operation.name === 'lazyParents_FromDefaultQuery')!;
+    expect(read.through).toEqual([{ fragment: 'lazyDetails_LazyDetails_todo', call: "lazy(() => import('./lazyDetails'))" }]);
+    expect(compile('lazyInsert.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
+      expect.stringMatching(/^9:108 NOGQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/),
+    ]);
+    expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe("mockClient({ query: { todos: [{ author: { name: 'name' } }] } })");
+  });
+
+  it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
+    expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out, or pass the component an id/),
+      expect.stringMatching(/^15:11 NOGQL1055\[write-loader-in-place\] .*the path it loads, "`\.\/lazy\$\{name\}`", is not written out/),
+      expect.stringMatching(/^19:11 NOGQL1055\[write-loader-in-place\] .*"load" is handed in, not written where the component is made/),
+      expect.stringMatching(/^23:11 NOGQL1055\[write-loader-in-place\] .*it loads "lazy-package", which is not a module of the project/),
+    ]);
+    expect(compile('lazyAdvice.tsx').diagnostics).toEqual([]);
+    expect((await runProgram('lazyAdvice.tsx', 'lazyAdvice.tsx', 'WrittenInPlace')).value).toBe('todo 1');
+    const byId = await runProgram('lazyAdvice.tsx', 'lazyAdvice.tsx', 'GivenAnId');
+    expect([byId.value, byId.sent.map((sent) => sent.operation)]).toEqual(['todo 1', ['lazyAdvice_GivenAnIdQuery', 'lazyAdvice_GivenAnIdQuery', 'lazyById_LazyByIdQuery']]);
+  });
+
+  it('follows an item of a local list called by its index, as for…of calls each', async () => {
+    // Was (main at e329c37): NOGQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
+    expect(compile('elementCalls.ts').diagnostics).toEqual([]);
+    expect((await run('elementCalls.ts', 'FirstItem')).value).toBe('user 1');
+    expect((await run('elementCalls.ts', 'ByIndex', 1)).value).toBe('false');
   });
 
   it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
@@ -1321,11 +1527,11 @@ const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // What lazy() makes: NOGQL1055 at the tag, naming the value. (A computed pattern is followed: was NOGQL1055 at 8:58.)
-    const errors = compile('pickedComponentErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
-    expect(errors).toEqual([
-      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which component "<LazyDone>" renders: .*"lazy\(\(\) => import.*Import the component and render it by its name/),
-    ]);
+    // What lazy() makes renders the component its loader loads (was NOGQL1055 at 14:58: see lazyParents.tsx). (A computed pattern
+    // is followed: was NOGQL1055 at 8:58.)
+    expect(compile('pickedComponentErrors.tsx').diagnostics).toEqual([]);
+    const lazyDone = compile('pickedComponentErrors.tsx').operations.find((operation) => operation.name === 'pickedComponentErrors_FromLazyQuery')!.document;
+    expect(lazyDone).toMatch(/\bdone\b/);
     const computed = compile('pickedComponentErrors.tsx').operations.find((operation) => operation.name === 'pickedComponentErrors_FromComputedPatternQuery')!.document;
     expect([/\bdone\b/.test(computed), /\btext\b/.test(computed)]).toEqual([true, true]);
   });

@@ -178,15 +178,20 @@ type $Typename = 'Comment' | 'Todo' | 'ToggleTodoPayload' | 'User';
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer. */
-  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticToggleTodoPayload, $Typename>): globalThis.Promise<ToggleTodoPayload>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticToggleTodoPayload, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<ToggleTodoPayload>;
 }
 
+/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */
+type $OptimisticPatch = ($OptimisticComment & { readonly __typename: 'Comment' }) | ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
+/** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
+type $Patch = $OptimisticPatch;
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string };
 type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };
 type $OptimisticToggleTodoPayload = { readonly __typename?: 'ToggleTodoPayload'; readonly todo?: $OptimisticTodo };
+type $OptimisticComment = { readonly __typename?: 'Comment'; readonly id: string; readonly body?: string; readonly author?: $OptimisticUser };
 
 /**
  * Returns the mutation executor. Call it while rendering and run mutations with it
