@@ -1,0 +1,386 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# AllTodosQuery · query · src/AllTodos.tsx:14 · id add6b114d8df
+query AllTodosQuery {
+  viewer {
+    #@ read at src/AllTodos.tsx:28, src/AllTodos.tsx:52
+    avatar(size: 24)
+    #@ read at src/AllTodos.tsx:52
+    id  # key
+    #@ read at src/AllTodos.tsx:28
+    name
+    #@ read at src/AllTodos.tsx:52
+  }
+}
+
+# AllTodos_deleteTodoMutation · mutation · src/AllTodos.tsx:39 · id 4a334ac139d0
+mutation AllTodos_deleteTodoMutation($id: ID!) {
+  deleteTodo(id: $id)
+}
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo
+# after this mutation: details_todoDetailsQuery: asked again: list of Todo
+# after this mutation: pageQueries_todoCommentsQuery: patched
+# after this mutation: report_allTexts_pageQuery: asked again: list of Todo
+
+# AllTodos_feedPagesQuery · query · src/AllTodos.tsx:16 · id 78ac8c3402ec
+query AllTodos_feedPagesQuery($after: String) {
+  todoPages(after: $after, first: 2) {
+    #@ read at src/AllTodos.tsx:17
+    edges {  # list
+      #@ read at src/AllTodos.tsx:35
+      cursor  # per item of todoPages(after: $after, first: 2).edges
+      #@ read at src/AllTodos.tsx:37
+      node {  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/AllTodos.tsx:38, src/AllTodos.tsx:39
+        author {  # per item of todoPages(after: $after, first: 2).edges
+          #@ read at src/TodoItem.tsx:27, src/TodoItem.tsx:28 · from src/AllTodos.tsx:38 `edge.node`
+          avatar(size: 24)  # per item of todoPages(after: $after, first: 2).edges
+          #@ read at src/TodoItem.tsx:6 · from src/AllTodos.tsx:38 `edge.node`
+          id  # per item of todoPages(after: $after, first: 2).edges · key
+          #@ read at src/TodoItem.tsx:28 · from src/AllTodos.tsx:38 `edge.node`
+          name  # per item of todoPages(after: $after, first: 2).edges
+          #@ read at src/TodoItem.tsx:6 · from src/AllTodos.tsx:38 `edge.node`
+        }
+        id  # per item of todoPages(after: $after, first: 2).edges · key
+        #@ read at src/AllTodos.tsx:39, src/TodoItem.tsx:23 · from src/AllTodos.tsx:38 `edge.node`
+        status  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/TodoItem.tsx:14, src/TodoList.tsx:49 · from src/AllTodos.tsx:38 `edge.node`
+        text  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/TodoItem.tsx:27, src/TodoList.tsx:49 · from src/AllTodos.tsx:38 `edge.node`
+      }
+    }
+    pageInfo {
+      #@ read at src/AllTodos.tsx:18
+      endCursor
+      #@ read at src/AllTodos.tsx:18
+      hasNextPage
+      #@ read at src/AllTodos.tsx:18
+    }
+  }
+}
+
+# AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx:28 · id d43c5367f12b
+mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    author {  # for other queries
+      #@ for other queries (Todo.author): src/TodoDetails.tsx:14, src/TodoDetails.tsx:21, src/TodoItem.tsx:27 and 1 more
+      id  # key
+    }
+    id  # key · for other queries
+    #@ for other queries (Todo.id): src/AllTodos.tsx:39, src/Search.tsx:12, src/TodoDetails.tsx:40 and 6 more
+    status  # for other queries
+    #@ for other queries (Todo.status): src/TodoDetails.tsx:14, src/TodoItem.tsx:14, src/TodoList.tsx:49 and 2 more
+    text  # for other queries
+    #@ for other queries (Todo.text): src/Search.tsx:12, src/TodoDetails.tsx:12, src/TodoDetails.tsx:40 and 4 more
+  }
+}
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+# after this mutation: details_todoDetailsQuery: asked again: list of Todo
+# after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
+# after this mutation: report_allTexts_pageQuery: asked again: list of Todo
+# after this mutation: useViewerQuery: asked again: link to User from Query
+
+# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx:7 · id 25386f605708
+subscription LatestTodo_todoAddedSubscription {
+  todoAdded {
+    author {  # for other queries
+      #@ read at src/TodoItem.tsx:27, src/TodoItem.tsx:28 · for other queries (Todo.author): src/TodoDetails.tsx:14, src/TodoDetails.tsx:21, src/TodoItem.tsx:27 and 1 more
+      avatar(size: 24)
+      #@ read at src/TodoItem.tsx:6
+      id  # key
+      #@ read at src/TodoItem.tsx:28
+      name
+      #@ read at src/TodoItem.tsx:6
+    }
+    id  # key · for other queries
+    #@ read at src/TodoItem.tsx:23 · for other queries (Todo.id): src/AllTodos.tsx:39, src/Search.tsx:12, src/TodoDetails.tsx:40 and 6 more
+    status  # for other queries
+    #@ read at src/TodoItem.tsx:14, src/TodoList.tsx:49 · for other queries (Todo.status): src/TodoDetails.tsx:14, src/TodoItem.tsx:14, src/TodoList.tsx:49 and 2 more
+    text  # for other queries
+    #@ read at src/TodoItem.tsx:27, src/TodoList.tsx:49 · for other queries (Todo.text): src/Search.tsx:12, src/TodoDetails.tsx:12, src/TodoDetails.tsx:40 and 4 more
+  }
+}
+
+# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx:9 · id 4b30479e89d4
+subscription LatestTodo_todoAddedSubscription2 {
+  todoAdded {
+    author {  # for other queries
+      #@ for other queries (Todo.author): src/TodoDetails.tsx:14, src/TodoDetails.tsx:21, src/TodoItem.tsx:27 and 1 more
+      id  # key
+    }
+    id  # key · for other queries
+    #@ for other queries (Todo.id): src/AllTodos.tsx:39, src/Search.tsx:12, src/TodoDetails.tsx:40 and 6 more
+    status  # for other queries
+    #@ for other queries (Todo.status): src/TodoDetails.tsx:14, src/TodoItem.tsx:14, src/TodoList.tsx:49 and 2 more
+    text  # for other queries
+    #@ for other queries (Todo.text): src/Search.tsx:12, src/TodoDetails.tsx:12, src/TodoDetails.tsx:40 and 4 more
+  }
+}
+
+# SearchQuery · query · src/Search.tsx:5 · id 3f99031248d4
+query SearchQuery($text: String!) {
+  search(text: $text) {  # list
+    #@ read at src/Search.tsx:6
+    ... on Todo {
+      id  # per item of search(text: $text) · key
+      #@ read at src/Search.tsx:12
+      text  # per item of search(text: $text)
+      #@ read at src/Search.tsx:12
+    }
+    ... on User {
+      id  # per item of search(text: $text) · key
+      #@ read at src/Search.tsx:12
+      name  # per item of search(text: $text)
+      #@ read at src/Search.tsx:12
+    }
+  }
+}
+
+# TodoDetails_AuthorTodos_feedPagesQuery · query · src/TodoDetails.tsx:31 · id 41a76332e02e
+query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
+  node(id: $id) {  # how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
+    id  # key
+    ... on User {
+      id  # key · how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
+      todoPages(after: $after, first: 2) {
+        #@ read at src/TodoDetails.tsx:33
+        edges {  # list
+          #@ read at src/TodoDetails.tsx:39
+          node {  # per item of todoPages(after: $after, first: 2).edges
+            #@ read at src/TodoDetails.tsx:40
+            id  # per item of todoPages(after: $after, first: 2).edges · key
+            #@ read at src/TodoDetails.tsx:40
+            text  # per item of todoPages(after: $after, first: 2).edges
+            #@ read at src/TodoDetails.tsx:40
+          }
+        }
+        pageInfo {
+          #@ read at src/TodoDetails.tsx:34
+          endCursor
+          #@ read at src/TodoDetails.tsx:34
+          hasNextPage
+          #@ read at src/TodoDetails.tsx:34
+        }
+      }
+    }
+  }
+}
+
+# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx:23 · id 86a7456e9460
+mutation TodoItem_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    author {  # for other queries
+      #@ for other queries (Todo.author): src/TodoDetails.tsx:14, src/TodoDetails.tsx:21, src/TodoItem.tsx:27 and 1 more
+      id  # key
+    }
+    id  # key · in an optimistic value
+    status  # in an optimistic value
+    text  # for other queries
+    #@ for other queries (Todo.text): src/Search.tsx:12, src/TodoDetails.tsx:12, src/TodoDetails.tsx:40 and 4 more
+  }
+}
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+# after this mutation: details_todoDetailsQuery: asked again: list of Todo
+# after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
+# after this mutation: report_allTexts_pageQuery: asked again: list of Todo
+# after this mutation: useViewerQuery: asked again: link to User from Query
+
+# TodoListQuery · query · src/TodoList.tsx:10 · id 6b5e6908aeb0
+query TodoListQuery($limit: Int, $showComments: Boolean!) {
+  todos(limit: $limit) {  # list
+    #@ read at src/TodoList.tsx:12, src/TodoList.tsx:30
+    author {  # per item of todos(limit: $limit)
+      #@ read at src/TodoItem.tsx:27, src/TodoItem.tsx:28 · from src/TodoList.tsx:49 `todo`
+      avatar(size: 24)  # per item of todos(limit: $limit)
+      #@ read at src/TodoItem.tsx:6 · from src/TodoList.tsx:49 `todo`
+      id  # per item of todos(limit: $limit) · key
+      #@ read at src/TodoItem.tsx:28 · from src/TodoList.tsx:49 `todo`
+      name  # per item of todos(limit: $limit)
+      #@ read at src/TodoItem.tsx:6 · from src/TodoList.tsx:49 `todo`
+    }
+    comments(first: 2) @include(if: $showComments) {  # list · per item of todos(limit: $limit)
+      #@ read at src/TodoList.tsx:55
+      author {  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments
+        #@ read at src/TodoList.tsx:57
+        id  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments · key
+        name  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments
+        #@ read at src/TodoList.tsx:57
+      }
+      body  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments
+      #@ read at src/TodoList.tsx:57
+      id  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments · key
+      #@ read at src/TodoList.tsx:56
+    }
+    id  # per item of todos(limit: $limit) · key
+    #@ read at src/TodoItem.tsx:23, src/TodoList.tsx:48, src/TodoList.tsx:50, src/TodoList.tsx:52 and 2 more · from src/TodoList.tsx:49 `todo`
+    status  # per item of todos(limit: $limit)
+    #@ read at src/TodoItem.tsx:14, src/TodoList.tsx:49, src/TodoList.tsx:70, src/TodoList.tsx:71 · from src/TodoList.tsx:49 `todo`
+    text  # per item of todos(limit: $limit)
+    #@ read at src/TodoItem.tsx:27, src/TodoList.tsx:49 · from src/TodoList.tsx:49 `todo`
+  }
+  viewer {
+    #@ read at src/TodoList.tsx:30, src/TodoList.tsx:38, src/TodoList.tsx:41, src/TodoList.tsx:43
+    avatar(size: 24)
+    #@ read at src/TodoList.tsx:43
+    id  # key
+    #@ read at src/TodoDetails.tsx:14, src/TodoItem.tsx:28, src/TodoList.tsx:30
+    name
+    #@ read at src/TodoList.tsx:41
+  }
+}
+
+# TodoList_deleteTodoMutation · mutation · src/TodoList.tsx:52 · id fc9db02953e7
+mutation TodoList_deleteTodoMutation($id: ID!) {
+  deleteTodo(id: $id)
+}
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo
+# after this mutation: details_todoDetailsQuery: asked again: list of Todo
+# after this mutation: pageQueries_todoCommentsQuery: patched
+# after this mutation: report_allTexts_pageQuery: asked again: list of Todo
+
+# TodoList_markDoneMutation · mutation · src/TodoList.tsx:69 · id 9c19130178fa
+mutation TodoList_markDoneMutation($ids: [ID!]!) {
+  markDone(ids: $ids)
+}
+
+# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx:28 · id da9a1cdeb164
+mutation TodoList_onSubmit_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    author {
+      #@ read at src/TodoList.tsx:33
+      id  # key · for other queries
+      #@ for other queries (User.id): src/AllTodos.tsx:28, src/Search.tsx:12, src/TodoDetails.tsx:14 and 3 more
+      name
+      #@ read at src/TodoList.tsx:33
+    }
+    id  # key · for other queries
+    #@ for other queries (Todo.id): src/AllTodos.tsx:39, src/Search.tsx:12, src/TodoDetails.tsx:40 and 6 more
+    status  # for other queries
+    #@ for other queries (Todo.status): src/TodoDetails.tsx:14, src/TodoItem.tsx:14, src/TodoList.tsx:49 and 2 more
+    text
+    #@ read at src/TodoList.tsx:33
+  }
+}
+# after this mutation: AllTodosQuery: asked again: link to User from Query
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+# after this mutation: details_todoDetailsQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)
+# after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
+# after this mutation: report_allTexts_pageQuery: asked again: list of Todo
+# after this mutation: useViewerQuery: asked again: link to User from Query
+
+# details_todoDetailsQuery · query · src/details.ts:4 · id 418b6d9cc253
+query details_todoDetailsQuery($id: ID!) {
+  todo(id: $id) {
+    #@ read at src/details.ts:4
+    author {
+      #@ read at src/TodoDetails.tsx:14, src/TodoDetails.tsx:21
+      id  # key
+      #@ read at src/TodoDetails.tsx:14, src/TodoDetails.tsx:32
+      name
+      #@ read at src/TodoDetails.tsx:14, src/TodoDetails.tsx:43
+      todoPages(after: null, first: 2) {  # first page of TodoDetails_AuthorTodos_feedPagesQuery
+        #@ read at src/TodoDetails.tsx:33
+        edges {  # list
+          #@ read at src/TodoDetails.tsx:39
+          node {  # per item of todoPages(after: null, first: 2).edges
+            #@ read at src/TodoDetails.tsx:40
+            id  # per item of todoPages(after: null, first: 2).edges · key
+            #@ read at src/TodoDetails.tsx:40
+            text  # per item of todoPages(after: null, first: 2).edges
+            #@ read at src/TodoDetails.tsx:40
+          }
+        }
+        pageInfo {
+          #@ read at src/TodoDetails.tsx:34
+          endCursor
+          #@ read at src/TodoDetails.tsx:34
+          hasNextPage
+          #@ read at src/TodoDetails.tsx:34
+        }
+      }
+    }
+    comments(first: 5) {  # list
+      #@ read at src/TodoDetails.tsx:17
+      body  # per item of comments(first: 5)
+      #@ read at src/TodoDetails.tsx:18
+      id  # per item of comments(first: 5) · key
+      #@ read at src/TodoDetails.tsx:18
+    }
+    id  # key
+    status
+    #@ read at src/TodoDetails.tsx:14
+    text
+    #@ read at src/TodoDetails.tsx:12, src/TodoPage.tsx:11
+  }
+}
+
+# pageQueries_todoCommentsQuery · query · src/pageQueries.ts:5 · id 3d8919bf5155
+query pageQueries_todoCommentsQuery($id: ID!) {
+  todo(id: $id) {
+    #@ read at src/pageQueries.ts:5
+    comments(first: 20) {  # list
+      #@ read at src/pageQueries.ts:5
+      body  # per item of comments(first: 20)
+      #@ read at src/TodoPage.tsx:21 · from src/pageQueries.ts:5 `query.todo({ id })?.comments({ first: 20 }) ?...`
+      id  # per item of comments(first: 20) · key
+      #@ read at src/TodoPage.tsx:21 · from src/pageQueries.ts:5 `query.todo({ id })?.comments({ first: 20 }) ?...`
+    }
+    id  # key
+  }
+}
+
+# report_allTexts_pageQuery · query · src/report.ts:10 · id 16f70a27a6f7
+query report_allTexts_pageQuery($after: String) {
+  todoPages(after: $after, first: 2) {
+    #@ read at src/report.ts:11
+    edges {  # list
+      #@ read at src/report.ts:11
+      node {  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/report.ts:12
+        id  # per item of todoPages(after: $after, first: 2).edges · key
+        text  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/report.ts:12
+      }
+    }
+    pageInfo {
+      #@ read at src/report.ts:11
+      endCursor
+      #@ read at src/report.ts:12
+      hasNextPage
+      #@ read at src/report.ts:12
+    }
+  }
+}
+
+# useViewerQuery · query · src/useViewer.ts:8 · id f4912568cc72
+query useViewerQuery {
+  viewer {
+    #@ read at src/useViewer.ts:8
+    avatar(size: 32)
+    #@ read at src/Header.tsx:7
+    id  # key
+    name
+    #@ read at src/Header.tsx:7
+  }
+}

@@ -1,0 +1,155 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# PokemonDetailsQuery · query · src/PokemonDetails.tsx:8 · id 5b795e830805
+query PokemonDetailsQuery($id: Int) {
+  pokemon(limit: 1, where: { id: { _eq: $id } }) {  # list
+    #@ read at src/PokemonDetails.tsx:8
+    height  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    #@ read at src/PokemonDetails.tsx:22
+    id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · key
+    #@ read at src/PokemonDetails.tsx:15
+    name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    #@ read at src/PokemonDetails.tsx:15
+    pokemonabilities {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+      #@ read at src/PokemonDetails.tsx:34
+      ability {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities
+        #@ read at src/PokemonDetails.tsx:35
+        id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities · key
+        name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities
+        #@ read at src/PokemonDetails.tsx:35
+      }
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities · key
+      is_hidden  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities
+      #@ read at src/PokemonDetails.tsx:35
+    }
+    pokemonspecy {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+      #@ read at src/PokemonDetails.tsx:11
+      evolutionchain {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+        #@ read at src/PokemonDetails.tsx:11
+        id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · key
+        pokemonspecies(order_by: [{ order: asc }]) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+          #@ read at src/EvolutionChain.tsx:5 · from src/PokemonDetails.tsx:38 `chain`
+          id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonspecies(order_by: [{ order: asc }]) · key
+          #@ read at src/EvolutionChain.tsx:9, src/EvolutionChain.tsx:10 · from src/PokemonDetails.tsx:38 `chain`
+          name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonspecies(order_by: [{ order: asc }])
+          #@ read at src/EvolutionChain.tsx:10 · from src/PokemonDetails.tsx:38 `chain`
+        }
+      }
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · key
+    }
+    pokemonsprites(limit: 1) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+      #@ read at src/PokemonDetails.tsx:10
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1) · key
+      sprites(path: "other.official-artwork.front_default")  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1)
+      #@ read at src/PokemonDetails.tsx:10
+    }
+    pokemonstats {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+      #@ read at src/PokemonDetails.tsx:26
+      base_stat  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats
+      #@ read at src/StatBar.tsx:7, src/StatBar.tsx:9 · from src/PokemonDetails.tsx:27 `stat`
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats · key
+      #@ read at src/PokemonDetails.tsx:27
+      stat {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats
+        #@ read at src/StatBar.tsx:6 · from src/PokemonDetails.tsx:27 `stat`
+        id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats · key
+        name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats
+        #@ read at src/StatBar.tsx:6 · from src/PokemonDetails.tsx:27 `stat`
+      }
+    }
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+      #@ read at src/PokemonDetails.tsx:19
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }]) · key
+      slot  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }])
+      #@ read at src/PokemonDetails.tsx:20
+      type {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/PokemonDetails.tsx:20
+        id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }]) · key
+        name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/TypeBadge.tsx:4 · from src/PokemonDetails.tsx:20 `slot.type`
+      }
+    }
+    weight  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    #@ read at src/PokemonDetails.tsx:22
+  }
+}
+
+# TeamQuery · query · src/Team.tsx:6 · id f44d36d45e39
+query TeamQuery($ids: [Int!]) {
+  pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) {  # list
+    #@ read at src/Team.tsx:6
+    id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) · key
+    #@ read at src/PokemonCard.tsx:16, src/PokemonCard.tsx:18, src/PokemonCard.tsx:23, src/Team.tsx:10 · from src/Team.tsx:10 `member`
+    name  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
+    #@ read at src/PokemonCard.tsx:18 · from src/Team.tsx:10 `member`
+    pokemonsprites(limit: 1) {  # list · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
+      #@ read at src/PokemonCard.tsx:13 · from src/Team.tsx:10 `member`
+      id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemonsprites(limit: 1) · key
+      sprites(path: "front_default")  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemonsprites(limit: 1)
+      #@ read at src/PokemonCard.tsx:13 · from src/Team.tsx:10 `member`
+    }
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
+      #@ read at src/PokemonCard.tsx:20 · from src/Team.tsx:10 `member`
+      id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }]) · key
+      slot  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }])
+      #@ read at src/PokemonCard.tsx:21 · from src/Team.tsx:10 `member`
+      type {  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/PokemonCard.tsx:21 · from src/Team.tsx:10 `member`
+        id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }]) · key
+        name  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/TypeBadge.tsx:4 · from src/PokemonCard.tsx:21 `slot.type`
+      }
+    }
+  }
+}
+
+# TypeFilterQuery · query · src/TypeFilter.tsx:5 · id 6048494e279b
+query TypeFilterQuery {
+  type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } }) {  # list
+    #@ read at src/TypeFilter.tsx:5
+    id  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } }) · key
+    #@ read at src/TypeFilter.tsx:10
+    name  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } })
+    #@ read at src/TypeFilter.tsx:10, src/TypeFilter.tsx:11
+    pokemontypes_aggregate(where: { pokemon: { is_default: { _eq: true } } }) {  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } })
+      #@ read at src/TypeFilter.tsx:11
+      aggregate {  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } })
+        #@ read at src/TypeFilter.tsx:11
+        count  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } })
+        #@ read at src/TypeFilter.tsx:11
+      }
+    }
+  }
+}
+
+# usePokedexPagesQuery · query · src/usePokedex.ts:15 · id ad077948dc00
+query usePokedexPagesQuery($offset: Int, $pattern: String, $ofType: pokemontype_bool_exp) {
+  pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) {  # list
+    #@ read at src/usePokedex.ts:18
+    id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) · key
+    #@ read at src/PokemonCard.tsx:16, src/PokemonCard.tsx:18, src/PokemonCard.tsx:23, src/PokemonGrid.tsx:29 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+    name  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
+    #@ read at src/PokemonCard.tsx:18 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+    pokemonsprites(limit: 1) {  # list · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
+      #@ read at src/PokemonCard.tsx:13 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+      id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1) · key
+      sprites(path: "front_default")  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1)
+      #@ read at src/PokemonCard.tsx:13 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+    }
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
+      #@ read at src/PokemonCard.tsx:20 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+      id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }]) · key
+      slot  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }])
+      #@ read at src/PokemonCard.tsx:21 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+      type {  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/PokemonCard.tsx:21 · from src/usePokedex.ts:15 `startPages( // One more than shown: a next pa...`
+        id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }]) · key
+        name  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }])
+        #@ read at src/TypeBadge.tsx:4 · from src/PokemonCard.tsx:21 `slot.type`
+      }
+    }
+  }
+}

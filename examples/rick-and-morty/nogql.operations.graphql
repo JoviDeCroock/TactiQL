@@ -1,0 +1,129 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# CharacterList_feedPagesQuery · query · src/CharacterList.tsx:9 · id 9a5abee6dba4
+query CharacterList_feedPagesQuery($page: Int, $filter: FilterCharacter) {
+  characters(filter: $filter, page: $page) {
+    #@ read at src/CharacterList.tsx:10
+    info {
+      #@ read at src/CharacterList.tsx:11, src/CharacterList.tsx:15
+      count
+      #@ read at src/CharacterList.tsx:15
+      next
+      #@ read at src/CharacterList.tsx:11
+    }
+    results {  # list
+      #@ read at src/CharacterList.tsx:14
+      id  # per item of characters(filter: $filter, page: $page).results · key
+      #@ read at src/CharacterCard.tsx:8, src/CharacterList.tsx:19 · from src/CharacterList.tsx:19 `character`
+      image  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx:9 · from src/CharacterList.tsx:19 `character`
+      name  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx:10 · from src/CharacterList.tsx:19 `character`
+      species  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx:13 · from src/CharacterList.tsx:19 `character`
+      status  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx:13 · from src/CharacterList.tsx:19 `character`
+    }
+  }
+}
+
+# EpisodePageQuery · query · src/EpisodePage.tsx:5 · id c501d41c7998
+query EpisodePageQuery($id: ID!) {
+  episode(id: $id) {
+    #@ read at src/EpisodePage.tsx:5
+    air_date
+    #@ read at src/EpisodePage.tsx:12
+    characters {  # list
+      #@ read at src/EpisodePage.tsx:13
+      id  # per item of episode(id: $id).characters · key
+      #@ read at src/CharacterCard.tsx:8, src/EpisodePage.tsx:13 · from src/EpisodePage.tsx:13 `character`
+      image  # per item of episode(id: $id).characters
+      #@ read at src/CharacterCard.tsx:9 · from src/EpisodePage.tsx:13 `character`
+      name  # per item of episode(id: $id).characters
+      #@ read at src/CharacterCard.tsx:10 · from src/EpisodePage.tsx:13 `character`
+      species  # per item of episode(id: $id).characters
+      #@ read at src/CharacterCard.tsx:13 · from src/EpisodePage.tsx:13 `character`
+      status  # per item of episode(id: $id).characters
+      #@ read at src/CharacterCard.tsx:13 · from src/EpisodePage.tsx:13 `character`
+    }
+    episode
+    #@ read at src/EpisodePage.tsx:10
+    id  # key
+    name
+    #@ read at src/EpisodePage.tsx:10
+  }
+}
+
+# LocationPageQuery · query · src/LocationPage.tsx:5 · id e207c3517e89
+query LocationPageQuery($id: ID!) {
+  location(id: $id) {
+    #@ read at src/LocationPage.tsx:5
+    dimension
+    #@ read at src/LocationPage.tsx:11
+    id  # key
+    name
+    #@ read at src/LocationPage.tsx:9
+    residents {  # list
+      #@ read at src/LocationPage.tsx:14
+      id  # per item of location(id: $id).residents · key
+      #@ read at src/CharacterCard.tsx:8, src/LocationPage.tsx:14 · from src/LocationPage.tsx:14 `character`
+      image  # per item of location(id: $id).residents
+      #@ read at src/CharacterCard.tsx:9 · from src/LocationPage.tsx:14 `character`
+      name  # per item of location(id: $id).residents
+      #@ read at src/CharacterCard.tsx:10 · from src/LocationPage.tsx:14 `character`
+      species  # per item of location(id: $id).residents
+      #@ read at src/CharacterCard.tsx:13 · from src/LocationPage.tsx:14 `character`
+      status  # per item of location(id: $id).residents
+      #@ read at src/CharacterCard.tsx:13 · from src/LocationPage.tsx:14 `character`
+    }
+    type
+    #@ read at src/LocationPage.tsx:11
+  }
+}
+
+# queries_characterDetailsQuery · query · src/queries.ts:9 · id b2eac0172ca3
+query queries_characterDetailsQuery($id: ID!) {
+  character(id: $id) {
+    #@ read at src/queries.ts:9
+    episode {  # list
+      #@ read at src/CharacterDetails.tsx:25
+      episode  # per item of character(id: $id).episode
+      #@ read at src/EpisodeRow.tsx:7 · from src/CharacterDetails.tsx:25 `episode`
+      id  # per item of character(id: $id).episode · key
+      #@ read at src/CharacterDetails.tsx:25, src/EpisodeRow.tsx:6 · from src/CharacterDetails.tsx:25 `episode`
+      name  # per item of character(id: $id).episode
+      #@ read at src/EpisodeRow.tsx:7 · from src/CharacterDetails.tsx:25 `episode`
+    }
+    gender
+    #@ read at src/CharacterDetails.tsx:19
+    id  # key
+    image
+    #@ read at src/CharacterDetails.tsx:16
+    location {
+      #@ read at src/CharacterDetails.tsx:22
+      id  # key
+      #@ read at src/LocationLink.tsx:5, src/LocationLink.tsx:6
+      name
+      #@ read at src/LocationLink.tsx:5, src/LocationLink.tsx:6
+    }
+    name
+    #@ read at src/CharacterDetails.tsx:15
+    origin {
+      #@ read at src/CharacterDetails.tsx:22
+      id  # key
+      #@ read at src/LocationLink.tsx:5, src/LocationLink.tsx:6
+      name
+      #@ read at src/LocationLink.tsx:5, src/LocationLink.tsx:6
+    }
+    species
+    #@ read at src/CharacterDetails.tsx:18
+    status
+    #@ read at src/CharacterDetails.tsx:18
+    type
+    #@ read at src/CharacterDetails.tsx:19
+  }
+}

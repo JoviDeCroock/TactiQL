@@ -1,0 +1,53 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# App_ContinentsQuery · query · src/App.tsx:11 · id e66e8d1bbd5e
+query App_ContinentsQuery {
+  continents {  # list
+    #@ read at src/App.tsx:11
+    code  # per item of continents
+    #@ read at src/App.tsx:15
+    name  # per item of continents
+    #@ read at src/App.tsx:16
+  }
+}
+
+# CountryDetailsQuery · query · src/CountryDetails.tsx:9 · id fbb4926d9fb5
+query CountryDetailsQuery($code: ID = "", $code_2: Boolean!) {
+  country(code: $code) @include(if: $code_2) {
+    #@ read at src/CountryDetails.tsx:10
+    capital  # when $code_2
+    #@ read at src/CountryDetails.tsx:20
+    currencies  # list · when $code_2
+    #@ read at src/CountryDetails.tsx:22
+    emoji  # when $code_2
+    #@ read at src/CountryDetails.tsx:16
+    languages {  # list · when $code_2
+      #@ read at src/CountryDetails.tsx:24
+      name  # per item of country(code: $code).languages · when $code_2
+      #@ read at src/CountryDetails.tsx:24
+    }
+    name  # when $code_2
+    #@ read at src/CountryDetails.tsx:16
+    native  # when $code_2
+    #@ read at src/CountryDetails.tsx:16
+    phone  # when $code_2
+    #@ read at src/CountryDetails.tsx:26
+  }
+}
+
+# useCountriesQuery · query · src/useCountries.ts:9 · id f045ae5dbad5
+query useCountriesQuery($continent: String, $namePattern: String) {
+  countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } }) {  # list
+    #@ read at src/useCountries.ts:9
+    code  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+    #@ read at src/App.tsx:26, src/CountryRow.tsx:7 · from src/useCountries.ts:9 `startQuery({ keepPrevious: true }).countries(...`
+    emoji  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+    #@ read at src/CountryRow.tsx:8 · from src/useCountries.ts:9 `startQuery({ keepPrevious: true }).countries(...`
+    name  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+    #@ read at src/CountryRow.tsx:8 · from src/useCountries.ts:9 `startQuery({ keepPrevious: true }).countries(...`
+  }
+}

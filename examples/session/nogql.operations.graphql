@@ -1,0 +1,43 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# Notes_add_addNoteMutation · mutation · src/Notes.tsx:20 · id 2a3a04769831
+mutation Notes_add_addNoteMutation($text: String!) {
+  addNote(text: $text) {
+    note {
+      #@ read at src/Notes.tsx:22
+      id  # key · for other queries
+      #@ for other queries (Note.id): src/Notes.tsx:29
+      text  # for other queries
+      #@ for other queries (Note.text): src/Notes.tsx:29
+    }
+    userErrors {  # list
+      #@ read at src/Notes.tsx:21
+      field  # per item of addNote(text: $text).userErrors
+      #@ read at src/Notes.tsx:21
+      message  # per item of addNote(text: $text).userErrors
+      #@ read at src/Notes.tsx:21
+    }
+  }
+}
+# after this mutation: session_viewerQuery: asked again: list of Note
+
+# session_viewerQuery · query · src/session.ts:26 · id 9deee69bc570
+query session_viewerQuery {
+  viewer {
+    #@ read at src/session.ts:26
+    id  # key
+    name
+    #@ read at src/App.tsx:7, src/Notes.tsx:33
+    notes {  # list
+      #@ read at src/Notes.tsx:28
+      id  # per item of notes · key
+      #@ read at src/Notes.tsx:29
+      text  # per item of notes
+      #@ read at src/Notes.tsx:29
+    }
+  }
+}
