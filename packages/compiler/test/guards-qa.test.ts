@@ -217,4 +217,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     expect(wideKeys('f11')).toEqual([]);
     expect(compiler.transform(module('f11'))!.operations[0]!.document.replace(/\s+/g, ' ').trim()).toBe('query f11_AppQuery { todo { __typename author { __typename id name } id } }');
   });
+
+  it('#15: a helper reading by key (cell<T, K extends keyof T>) given a key that can name six fields warns at the call', () => {
+    expect(wideKeys('f15')).toEqual([
+      `6:10 "cell(todo, k)" can read 6 fields of Todo by "k" (done, id, priority, status, summary, text), so each is selected wherever this is read. ` +
+      "Type the key as the fields it reads ('done' | 'id' | 'priority'), or read each field by name.",
+    ]);
+    // What is selected does not change.
+    expect(compiler.transform(module('f15'))!.operations[0]!.document.replace(/\s+/g, ' ').trim()).toBe('query f15_AppQuery { todo { __typename done id priority status summary text } }');
+    // Five fields, and a literal key: nothing to say.
+    expect(wideKeys('n15')).toEqual([]);
+  });
 });

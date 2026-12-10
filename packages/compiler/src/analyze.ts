@@ -22604,6 +22604,8 @@ export class ModuleAnalysis {
     if (!targets.length) return false;
     const typenames = this.facts.direct(this.typeAt(input.expression));
     const names = new Set<string>();
+    // A key that can name many fields (NOGQL1343): said at the call, beside what is selected, which does not change.
+    let wide: { key: Ast.Node; fields: readonly string[] } | undefined;
     for (const access of accesses) {
       if (!access) {
         this.report('error', codes.slotNotTraceable, input.expression,
@@ -22626,6 +22628,7 @@ export class ModuleAnalysis {
           for (const use of this.usesOf(slot.name as Ast.Identifier)) this.classifyWrite(use, writes);
           const arg = call.arguments[index];
           if (!writes.length && arg) fields = this.computedNames(arg);
+          if (arg && fields && this.literalKey(arg) === undefined && fields.filter((field) => field !== '__typename').length > WIDE_KEY) wide ??= { key: arg, fields };
         }
       }
       if (!fields) {
@@ -22647,6 +22650,13 @@ export class ModuleAnalysis {
         return true;
       }
       this.selectField(targets, typenames, name, input.expression);
+    }
+    if (wide) {
+      const fields = wide.fields.filter((field) => field !== '__typename');
+      this.report('warning', codes.wideKey, call,
+        `"${this.text(call)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(wide.key)}" (${fields.join(', ')}), so each is selected wherever ` +
+        `this is read. Type the key as the fields it reads (${fields.slice(0, 3).map((field) => `'${field}'`).join(' | ')}), or read each field by name.`,
+        { recipe: 'narrow-key' });
     }
     return true;
   }
