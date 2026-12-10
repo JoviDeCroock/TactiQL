@@ -4122,7 +4122,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/countries`](examples/countries/README.md) | The smallest: one screen, a hook that owns a query, an input-object filter built from its arguments, `keepPrevious`; one fixture-client test and one recorded test (React, the public Countries API) |
 | [`examples/pokedex`](examples/pokedex/README.md) | A feed by offset loaded as you scroll, fragment components on every item, aggregates, ids kept in state and found in the data (the team), Graphcache as a second client setup (React, PokéAPI's Hasura schema) |
 | [`examples/rick-and-morty`](examples/rick-and-morty/README.md) | Filters in signals, a feed by page number, a query held as signals (`api.live`) preloaded on hover, `mockLive` in a test (Preact, the Rick and Morty API) |
-| [`examples/todos`](examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
+| [`examples/todos`](examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects and of a count no mutation returns, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
 | [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
@@ -4148,7 +4148,8 @@ Where each feature of this README is shown, by file:
 | Optimistic value of the object a mutation returns, between two literals | [todos/src/TodoItem.tsx](examples/todos/src/TodoItem.tsx#L23), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L14) |
 | Optimistic value through a payload wrapper | [preact/src/TodoItem.tsx](examples/preact/src/TodoItem.tsx#L14) |
 | A mutation's `userErrors` read from a payload wrapper, shown next to the field | [session/src/Notes.tsx](examples/session/src/Notes.tsx#L16-L23), [session/test/Notes.test.tsx](examples/session/test/Notes.test.tsx) |
-| A typed patch of many objects (a scalar result) | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L65-L76) |
+| A typed patch of many objects (a scalar result) | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L71-L80) |
+| `patch` of a value no mutation returns (the root's `openCount`), asked again on success | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L77), [todos/test/App.test.tsx](examples/todos/test/App.test.tsx#L86-L113) |
 | `insert` carrying a list and query data, `remove` | [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](examples/todos/src/TodoList.tsx#L52) |
 | A server action's result applied with `api.accept` | [next/src/app/actions.ts](examples/next/src/app/actions.ts#L10-L14), [next/src/app/todos/[id]/LiveStatus.tsx](examples/next/src/app/todos/[id]/LiveStatus.tsx#L17) |
 | Graphcache with the generated options | [pokedex/src/client.ts](examples/pokedex/src/client.ts#L11-L14) |
@@ -4179,9 +4180,8 @@ Where each feature of this README is shown, by file:
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](examples/worker/test/run.test.ts) |
 
-No example shows yet: [`patch`](#objects-the-result-does-not-return-patch) (the runtime's
-tests do, `packages/runtime/test/patch.ts`), and [values every query can
-compute](#values-every-query-can-compute) in a fragment component.
+No example shows yet [values every query can compute](#values-every-query-can-compute) in a
+fragment component.
 
 ## Packages
 
