@@ -9,7 +9,7 @@ import { Client, cacheExchange, createRequest, fetchExchange, ssrExchange } from
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pipe, subscribe } from 'wonka';
-import { connect, toDocument, type OperationArtifact } from '../src/index.ts';
+import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';
 import { type View, gate, until } from './scenarios.ts';
 
 const query: OperationArtifact = {
@@ -53,7 +53,8 @@ export function matrixScenarios(view: View, bindings: any) {
       const answered = { count: 0 };
       const operations: string[] = [];
       const responses: Record<string, (id: string) => unknown | Promise<unknown>> = {};
-      const exchanges = cache === 'document' ? [cacheExchange] : cache === 'graphcache' ? [graphcache({})] : [];
+      // The app's own client: afterCacheExchange() right after the cache, as one with Graphcache takes it.
+      const exchanges = cache === 'document' ? [cacheExchange, afterCacheExchange()] : cache === 'graphcache' ? [graphcache({}), afterCacheExchange()] : [];
       const client = new Client({
         url: 'http://localhost/graphql',
         preferGetMethod: false,

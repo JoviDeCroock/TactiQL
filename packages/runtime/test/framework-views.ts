@@ -1,4 +1,4 @@
-/** React and Preact views for tests that run the same scenario on both (a Provider, a QueryBoundary and Suspense). */
+/** React and Preact views: a tree under a `Provider` and a `QueryBoundary` that shows `Error: <message>`, in either framework. */
 import { Window } from 'happy-dom';
 import type { Client } from '@urql/core';
 

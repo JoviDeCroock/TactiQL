@@ -8,6 +8,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
+import { afterCacheExchange } from '../src/index.ts';
 import { lineOf, mockClientOf, requestLog } from '../src/testing.ts';
 import { tagOf } from '../src/reasons.ts';
 import { connect as connectSignals } from '../src/signals.ts';
@@ -137,7 +138,7 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     const sent: string[] = [];
     const client = new Client({
       url: 'http://localhost/graphql',
-      exchanges: [graphcache(), fetchExchange],
+      exchanges: [graphcache(), afterCacheExchange(), fetchExchange],
       preferGetMethod: false,
       fetch: async (_url, init) => {
         const { operationName } = JSON.parse(String(init?.body)) as { operationName: string };
