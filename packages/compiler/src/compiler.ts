@@ -31,6 +31,7 @@ import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfi
 import { guardNotes } from './guard-notes.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
@@ -629,6 +630,8 @@ export class Compiler implements AnalysisHost {
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
     if (!project) throw new Error(`nogql: could not load the TypeScript project at ${config.tsconfig}.`);
     this.program = project.program;
+    // What a walk up from a fragment found (scope.ts) is of the program before.
+    forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
