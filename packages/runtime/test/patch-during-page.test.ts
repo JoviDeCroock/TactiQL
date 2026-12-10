@@ -69,11 +69,6 @@ async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
   cpSync(fixture, root, { recursive: true });
-  // The mirror the server of `optimistic.ts` serves, and the page info a `{ previous }` feed reads.
-  const sdl = readFileSync(join(root, 'schema.graphql'), 'utf8')
-    .replace('  todoPages(first: Int!, after: String): TodoConnection!\n', (line) => `${line}  todoHistory(last: Int!, before: String): TodoConnection!\n`)
-    .replace('type PageInfo { hasNextPage: Boolean! endCursor: String }', 'type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }');
-  writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'src', 'History.tsx'), HISTORY);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', signals: true });
   const compiler = await Compiler.create(config);
