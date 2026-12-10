@@ -28,11 +28,18 @@ export interface Payload {
   label?: string;
 }
 
-/** `completed[].errors` as `incremental` entries of the same ids, which urql keeps. */
+/**
+ * `completed[].errors` as `incremental` entries of the same ids, which urql keeps; taken off
+ * `completed`, so that a payload rewritten twice (a fetch wrapped again) brings them once.
+ */
 function withCompletedErrors(payload: Payload): Payload {
   const failed = payload.completed?.filter((entry) => entry.errors?.length);
   if (!failed?.length) return payload;
-  return { ...payload, incremental: [...(payload.incremental ?? []), ...failed.map((entry) => ({ id: entry.id, errors: entry.errors }))] };
+  return {
+    ...payload,
+    incremental: [...(payload.incremental ?? []), ...failed.map((entry) => ({ id: entry.id, errors: entry.errors }))],
+    completed: payload.completed!.map((entry) => ({ id: entry.id })),
+  };
 }
 
 /** Each JSON body of a stream of text, rewritten, between the delimiters the format uses. */
@@ -93,7 +100,7 @@ function eventSegment(segment: string, each: (payload: Payload) => Payload): str
 /**
  * A `fetch` that answers as `fetch` does, with the payloads of a response in parts told to
  * `onPayload` and their `completed[].errors` kept (see above). A response not in parts
- * (`application/json`) is told whole, and passes as it is.
+ * (`application/json`) passes as it is, and is told nothing.
  */
 export function inParts(fetch: typeof globalThis.fetch, onPayload: (payload: Payload) => void): typeof globalThis.fetch {
   return async (input, init) => {

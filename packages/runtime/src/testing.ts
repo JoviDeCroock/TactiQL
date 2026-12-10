@@ -288,6 +288,20 @@ export interface RequestEntry {
    * those it asked again.
    */
   skipped?: { readonly operation: string; readonly variables: Readonly<Record<string, unknown>>; readonly rule: string }[];
+  /**
+   * A query answered in parts (`@defer`, `<Later>`): each part the response announced or
+   * brought, in arrival order, with its `@defer` label and where it arrives (response keys and
+   * list positions). `outcome` once it came: `arrived`, or `failed` (it came as errors only).
+   * A part without one never came (the response is open, or ended without it).
+   */
+  parts?: RequestPart[];
+}
+
+/** A part of a response in parts (see `RequestEntry.parts`). */
+export interface RequestPart {
+  readonly label: string;
+  readonly path: readonly (string | number)[];
+  outcome?: 'arrived' | 'failed';
 }
 
 /** What `requestLog()` returns: the entries so far, in the order the operations were sent to the exchanges. */
@@ -308,6 +322,12 @@ export interface RequestLog extends Array<RequestEntry> {
    * property, not a method: `log.lines()` throws.
    */
   readonly lines: string[];
+  /**
+   * The parts of responses in parts as they came, one line each: `query TodoPageQuery: first part`,
+   * `query TodoPageQuery: TodoPage_Comments at todo` (`… failed` when it came as errors only),
+   * `query TodoPageQuery: complete`. A response in one piece has none. A new array at each read.
+   */
+  readonly parts: string[];
 }
 
 /**
@@ -379,7 +399,49 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     waiting.ready = true;
     printReady();
   };
+  /** The lines of `parts`, in arrival order. */
+  const partLines: string[] = [];
+  /** Per entry of a response in parts: its parts by graphql-js 17's `id`, once its first payload said it has more. */
+  const inParts = new WeakMap<RequestEntry, Map<string, RequestPart>>();
+  const partLine = (entry: RequestEntry, what: string) => {
+    const line = `${entry.kind} ${entry.operation}: ${what}`;
+    partLines.push(line);
+    print?.(line);
+  };
+  const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
+    payload(operation, payload) {
+      const tag = tagOf(operation);
+      const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
+      if (!entry) return;
+      let byPartId = inParts.get(entry);
+      if (!byPartId) {
+        // A response in one piece says nothing of parts.
+        if (!payload.hasNext) return;
+        inParts.set(entry, (byPartId = new Map()));
+        (entry.parts ??= []);
+        partLine(entry, 'first part');
+      }
+      for (const announced of payload.pending ?? []) {
+        const part: RequestPart = { label: announced.label ?? '', path: announced.path };
+        byPartId.set(announced.id, part);
+        entry.parts!.push(part);
+      }
+      for (const each of payload.incremental ?? []) {
+        // graphql-js 17 says a part is done in `completed` (below); the older format brings each part whole.
+        if (each.id !== undefined) continue;
+        const part: RequestPart = { label: each.label ?? '', path: each.path ?? [], outcome: each.data == null && each.errors?.length ? 'failed' : 'arrived' };
+        entry.parts!.push(part);
+        partLine(entry, partName(part));
+      }
+      for (const done of payload.completed ?? []) {
+        const part = byPartId.get(done.id);
+        if (!part || part.outcome) continue;
+        part.outcome = done.errors?.length ? 'failed' : 'arrived';
+        partLine(entry, partName(part));
+      }
+      if (payload.hasNext === false) partLine(entry, 'complete');
+    },
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
       if (entry) (entry.skipped ??= []).push({ operation, variables, rule });
@@ -387,8 +449,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     result(result) {
       const tag = tagOf(result.operation);
       // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
-      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one.
-      const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
+      // network again, as an entry of its own (reason `stale`). So does the cache's answer to an
+      // ask of a key whose request is on its way (a refetch): that request brings the news.
+      // Other stale answers repeat one.
+      const cached = result.stale && (result.operation.context.requestPolicy === 'cache-and-network' || result.operation.context.meta?.cacheOutcome === 'hit');
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
       const outcome = cached ? 'cache' : outcomeOf(result);
       const entry = byId.get(tag.id);
@@ -522,6 +586,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
+      partLines.splice(0);
     } },
     stop: { value: () => {
       subscription.unsubscribe();
@@ -531,6 +596,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (print) printReady();
     } },
     sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
+    parts: { get: () => [...partLines] },
     lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;

@@ -50,4 +50,4 @@ const view: View = {
   },
 };
 
-describe('<Later> (React)', () => laterScenarios(view, bindings, memo));
+describe('<Later> (React)', () => laterScenarios(view, bindings, memo, { readsToEnd: false }));
