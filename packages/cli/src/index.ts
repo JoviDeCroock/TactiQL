@@ -690,7 +690,10 @@ async function run(
       const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
-        const result = compiler.check(files);
+        const checked = compiler.check(files);
+        // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line.
+        const notes = compiler.notes(checked.operations);
+        const result = { ...checked, diagnostics: [...checked.diagnostics, ...notes] };
         const ok = context.report(result.diagnostics);
         // The topics of the agents' guide these files use, and a guide another version wrote.
         const topics = compiler.topics(files);

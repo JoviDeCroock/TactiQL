@@ -383,7 +383,8 @@ export class BuildSession {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
-      notes: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'note'),
+      // Made for a dev server only: a build prints no notes.
+      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
     };
   }
 

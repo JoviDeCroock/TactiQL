@@ -131,14 +131,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     expect(at(rows, 10)).toEqual([]);
   });
 
-  const notes = () => compiler.check().diagnostics
-    .filter((diagnostic) => diagnostic.code === 'NOGQL1342' || diagnostic.code === 'NOGQL1101')
+  const notes = () => compiler.notes(compiler.check().operations)
     .map((diagnostic) => `${diagnostic.severity} ${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.file.slice(root.length + 1)}:${diagnostic.line}:${diagnostic.column}`);
 
-  it('notes a guard dropped around a spread, a list or a field with arguments; a call that could move is NOGQL1101', () => {
+  it('notes a guard dropped around a spread, a list or a field with arguments; a call that could move says the const to declare', () => {
     expect(notes()).toEqual([
       'note NOGQL1342[compute-before] src/guards/rows.tsx:26:24',
-      'warning NOGQL1101[compute-before] src/guards/rows.tsx:35:28',
+      'note NOGQL1342[compute-before] src/guards/rows.tsx:35:28',
       'note NOGQL1342[own-query] src/guards/rows.tsx:47:13',
       'note NOGQL1342[own-query] src/guards/rows.tsx:61:28',
       'note NOGQL1342[own-query] src/guards/rows.tsx:80:58',
@@ -149,7 +148,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
   });
 
   it('says in the note which of the two behaviours state declared after startQuery() has, and that moving the line changes it', () => {
-    const note = compiler.check().diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1342' && diagnostic.line === 26)!;
+    const note = compiler.notes(compiler.check().operations).find((diagnostic) => diagnostic.line === 26)!;
     expect(note.message).toBe(
       '"open" is declared at line 24, after startQuery(), so the query cannot keep it as a condition: what <Details todo={todo} /> reads ' +
       '(text, comments) is fetched whatever it says. Declared before startQuery(), it would be @include: fetched only while it holds, and the ' +
@@ -162,10 +161,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     const text = readFileSync(rows, 'utf8');
     const ignored = text.replace('        if (todo.done) return', '        // nogql-ignore NOGQL1342: shown at once\n        if (todo.done) return');
     try {
-      const result = compiler.transform(rows, ignored)!;
-      const codes = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1342' && diagnostic.file === rows).map((diagnostic) => diagnostic.line);
+      compiler.transform(rows, ignored);
+      const codes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.file === rows).map((diagnostic) => diagnostic.line);
       // OfData's note (line 47, now 48) is gone; the others stay.
-      expect(codes).toEqual([26, 62, 81, 100, 111]);
+      expect(codes).toEqual([26, 35, 62, 81, 100, 111]);
     } finally {
       compiler.transform(rows, text);
     }
@@ -194,11 +193,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
 
 describe("the config's diagnostics", () => {
   it('turns a note off by its code, and refuses a value other than off or a key that is not a code', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1342: 'off', NOGQL1101: 'off' } }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1342: 'off', NOGQL1343: 'off' } }));
     try {
-      const codes = new Set(compiler.check().diagnostics.map((diagnostic) => diagnostic.code));
+      const checked = compiler.check();
+      const codes = new Set([...checked.diagnostics, ...compiler.notes(checked.operations)].map((diagnostic) => diagnostic.code));
       expect(codes.has('NOGQL1342')).toBe(false);
-      expect(codes.has('NOGQL1101')).toBe(false);
+      expect(codes.has('NOGQL1343')).toBe(false);
+      // What the config does not name stays: the String() of a key's value (keyed.tsx).
+      expect(codes.has('NOGQL1096')).toBe(true);
     } finally {
       compiler.close();
     }

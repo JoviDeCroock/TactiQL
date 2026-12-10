@@ -2425,8 +2425,8 @@ export class Compiler implements AnalysisHost {
     if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
-    // What a guard the query cannot keep covers (NOGQL1342): from the linked document, so after it is cached.
-    if (!rejected && !result.problems.length) diagnostics.push(...guardNotes(this, operation, linked));
+    // What a guard the query cannot keep covers (NOGQL1342) is made when asked (`notes`), from the linked document.
+    if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
   }
 
@@ -2769,6 +2769,28 @@ export class Compiler implements AnalysisHost {
     const manifest: Record<string, string> = {};
     for (const operation of operations) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
     return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest };
+  }
+
+  /** The operation each linked query was linked from, for its notes. */
+  private noted = new WeakMap<LinkedOperation, OperationIR>();
+  private notesOf = new WeakMap<LinkedOperation, Diagnostic[]>();
+
+  /**
+   * The notes of operations (NOGQL1342: what a guard the query cannot keep covers is fetched
+   * whatever it says), as the project shows them. Not in `transform` or `check`'s diagnostics:
+   * the code is right as it is, and they cost a walk of every spread, so they are made only for
+   * who asks (`nogql check`, a dev server's save).
+   */
+  notes(operations: readonly LinkedOperation[]): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const operation of operations) {
+      const ir = this.noted.get(operation);
+      if (!ir) continue;
+      let notes = this.notesOf.get(operation);
+      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      out.push(...notes);
+    }
+    return this.shown(unique(out));
   }
 
   /**

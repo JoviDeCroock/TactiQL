@@ -303,7 +303,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     const compiler = await compilerFor(key);
     exported ??= exportsOf(readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'));
     const source = programOf(recipe, text, exported);
-    return { source, result: compiler.transform(path, source, { verify: true })! };
+    const result = compiler.transform(path, source, { verify: true })!;
+    // With the notes of its operations (NOGQL1342), made only when asked: `nogql check` and a dev server ask.
+    return { source, result: { ...result, diagnostics: [...result.diagnostics, ...compiler.notes(result.operations)] } };
   };
 
   it.each(compiled)('$key', async ({ code, recipe, key }) => {

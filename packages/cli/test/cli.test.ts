@@ -1200,6 +1200,7 @@ describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 },
     expect(notes.map((note: { code: string; file: string; range: { start: { line: number } }; recipe: { id: string } }) =>
       `${note.code} ${note.file}:${note.range.start.line} ${note.recipe.id}`)).toEqual([
       'NOGQL1342 src/guards/rows.tsx:26 compute-before',
+      'NOGQL1342 src/guards/rows.tsx:35 compute-before',
       'NOGQL1342 src/guards/rows.tsx:47 own-query',
       'NOGQL1342 src/guards/rows.tsx:61 own-query',
       'NOGQL1342 src/guards/rows.tsx:80 own-query',
@@ -1208,22 +1209,21 @@ describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 },
       'NOGQL1342 src/guards/rows.tsx:110 compute-before',
     ]);
     // `detailed={todo.done}`: where it is passed, and the guard it decides.
-    expect(notes[3]).toMatchObject({
+    expect(notes[4]).toMatchObject({
       message: expect.stringContaining('"todo.done", passed for "detailed", is query data'),
       related: [expect.objectContaining({ file: 'src/guards/Details.tsx', message: 'the guard "detailed" it decides' })],
     });
-    // A call that could move before the query starts: NOGQL1101, a warning with that fix.
-    expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'NOGQL1101')).toEqual([expect.objectContaining({
-      severity: 'warning',
-      message: expect.stringMatching(/^"isAdmin\(\)" cannot be decided when the query starts, so what <Details todo=\{todo\} \/> reads \(text, comments\) is fetched for every item of todos regardless: .* \(const ok = isAdmin\(\);\)/),
-      recipe: expect.objectContaining({ id: 'compute-before' }),
-    })]);
+    // A call that could move before the query starts: the note writes the const to declare.
+    expect(notes[1]).toMatchObject({
+      message: expect.stringMatching(/^"isAdmin\(\)" is a call, which the query does not make where it starts, so the query cannot keep it as a condition: what <Details todo=\{todo\} \/> reads \(text, comments\) is fetched for every item of todos whatever it says\. .*\(const ok = isAdmin\(\);\)/),
+    });
+    expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'NOGQL1101')).toEqual([]);
   });
 
   it('check: prints the notes and counts them', async () => {
     const { status, stderr, stdout } = await run('check');
     expect(status).toBe(0);
-    expect(stdout + stderr).toContain('0 error(s), 7 warning(s), 7 note(s)');
+    expect(stdout + stderr).toContain('0 error(s), 6 warning(s), 8 note(s)');
     expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note NOGQL1342: "open" is declared at line 24, after startQuery\(\)/);
   });
 

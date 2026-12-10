@@ -2017,16 +2017,13 @@ const entries = {
     ],
   },
   NOGQL1101: {
-    title: 'A call in a guard cannot be decided when the query starts (warning)',
+    title: 'A guard around a root field cannot be decided when the query starts (warning)',
     rule: 'Compute the condition before the query starts',
     explanation:
       'A query whose every root field is excluded by its conditions sends no request. A condition is evaluated where the ' +
       'query starts; one that cannot be (a function call, a value computed after the query starts) is left out, so the ' +
       'field is fetched regardless: the data is there whenever the read happens, but the request is sent even when the ' +
-      'condition is false. Said of a call around a root field, and around a component, a hook or function given the data, a ' +
-      'list or a field with arguments below it (what it covers is fetched for every item of a list it is in): called into a ' +
-      'const before the query starts, it is @include. This is a warning, not an error: the code works, it only sends more ' +
-      'than it needs to. A guard that cannot move before the query starts (query data, state declared after it) is NOGQL1342, a note.',
+      'condition is false. This is a warning, not an error: the code works, it only sends more than it needs to.',
     recipes: [
       {
         id: 'compute-before',
@@ -3063,7 +3060,9 @@ const entries = {
       'data (a query cannot depend on its own answer), state declared after startQuery(), a call, a child component\'s own ' +
       'state, a value a parent passes for a child\'s prop that is any of these. The code works; this note says what it costs ' +
       'when the guard covers a component, a hook or function given the data, a list, or a field with arguments, for every ' +
-      'item of a list it is in. A guard on whether an object is there, and one around a single field, are not noted. Asked on ' +
+      'item of a list it is in (a call that could move before startQuery() says how: const ok = isAdmin();). A guard on whether ' +
+      'an object is there, a type check, a module constant and one around a single field are not noted. Notes are made by ' +
+      'nogql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
       'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard).',
     recipes: [
       {

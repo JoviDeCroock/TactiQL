@@ -1017,13 +1017,14 @@ code works either way; what changes is what is fetched, for every item of a list
 | A prop | `{detailed && <Details todo={todo} />}` | `@include`: only while it holds | — |
 | State declared before `startQuery()` | `const [open] = useState(false); const q = startQuery();` | `@include`; the query is asked again when it flips | — |
 | State declared after `startQuery()` | `const q = startQuery(); const [open] = useState(false);` | whatever it says | note NOGQL1342, with the line it is declared on and what moving it does |
-| A call | `{isAdmin() && <Admin todo={todo} />}` | whatever it says | warning NOGQL1101 when the call could move before `startQuery()` (`const ok = isAdmin();`); otherwise note NOGQL1342 |
+| A call | `{isAdmin() && <Admin todo={todo} />}` | whatever it says | note NOGQL1342, with `const ok = isAdmin();` before `startQuery()` when the call could move there (around a root field: warning NOGQL1101) |
 | Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id` | whatever it says, for every item | note NOGQL1342 |
 | A child's own state, or its prop given query data | `open` in `Details`; `<Toggled detailed={todo.done} />` | whatever it says | note NOGQL1342, at the value passed for a prop |
 | Around a hook or function given the data | `todo.done ? summary(todo) : null` | whatever it says | note NOGQL1342 |
 | Around a list, or a field with arguments | `{open && todo.comments({ first: 3 }).map(...)}` | whatever it says | note NOGQL1342 |
 | Around one field | `{todo.done && <s>{todo.text}</s>}` | whatever it says | — |
 | Whether an object is there | `{todo && <Details todo={todo} />}` | nothing to keep: no object, no fields | — |
+| A type check, a module constant | `isUser(result) ? <Person value={result} /> : null`, `SETTINGS.detailed && ...` | the type check is `... on User`; a constant is the same in every query | — |
 
 Every guard that is left out, noted or not, is said where its fields are asked about: `nogql print
 --fields` names it on every field it covers (`ignoredGuard`, with its place, why, the element or call
@@ -3703,7 +3704,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1098 | The listener of `api.watch()` is not written inline | Write `(state) => ...` in the call |
 | NOGQL1099 | A subscription of `connect(client)` is not read with `for await` | Loop over the events: `for await (const event of api.subscription.field())` |
 | NOGQL1100 | `errorsOf()` is given a query not started with `partial: true` | Start it with `startQuery({ partial: true })`, or handle the error in a `QueryBoundary` |
-| NOGQL1101 | A call in a guard cannot be decided when the query starts, around a root field or around a component, a list or a field with arguments below it (warning) | Compute the condition into a `const` before `startQuery()` |
+| NOGQL1101 | A guard around a root field cannot be decided when the query starts (warning) | Compute the condition into a `const` before `startQuery()` |
 | NOGQL1102 | `startQuery()` is called in a function that is neither a component nor a hook (warning) | Name the function `use...` and call it while rendering; outside of rendering use `defineQuery()` and `connect()` |
 | NOGQL1110 | A plain object passed to a component that reads fields with arguments | Wrap the fixture in `mock()` from `@nogql/runtime/testing` |
 | NOGQL1120 | A method of `connect(client)` is taken off it instead of called on it | Call it on the object: `api.fetch(definition, arg)`, not `const { fetch } = api` |

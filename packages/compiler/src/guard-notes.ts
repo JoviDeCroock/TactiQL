@@ -11,7 +11,8 @@ import { droppedIn, type WhyDroppedGuard } from './why.ts';
 
 /** The notes of an operation: one per guard it drops around something that costs. */
 export function guardNotes(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): Diagnostic[] {
-  if (operation.kind !== 'query') return [];
+  // (A definition's guards are its readers': what it returns is read where they are.)
+  if (operation.kind !== 'query' || ir.definition) return [];
   const out: Diagnostic[] = [];
   for (const { guard, fields } of droppedIn(compiler, ir, operation)) {
     // Where it is decided: the value a parent passes for a child's prop, else the guard.
@@ -21,18 +22,11 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
     const shown = fields.slice(0, 4).join(', ') + (fields.length > 4 ? `, and ${fields.length - 4} more` : '');
     const what = guard.around.spread !== undefined ? `what ${guard.around.text} reads (${shown})` : `"${guard.around.text}"`;
     const whom = guard.list ? ` for every item of ${guard.list}` : '';
-    // A call that could move before the query starts is NOGQL1101, a warning with that fix (said already of a root field).
+    // A call that could move before the query starts: that fix, written out (of a root field it is NOGQL1101, said already).
     const fix = guard.why === 'a call' && !guard.passed && guard.file === ir.file ? analysis.movableGuardFix(ir, guard.start, guard.end) : undefined;
-    if (fix) {
-      if (!analysis.diagnostics.some((diagnostic) => diagnostic.code === codes.rootGuardNotDecided && diagnostic.start === guard.start)) {
-        out.push(analysis.diagnostic('warning', codes.rootGuardNotDecided, guard.start, guard.end,
-          `"${guard.text}" cannot be decided when the query starts, so ${what} is fetched${whom} regardless: ${operation.name} asks for it even when it is false. ${fix}`,
-          { recipe: 'compute-before' }));
-      }
-      continue;
-    }
+    if (fix && analysis.diagnostics.some((diagnostic) => diagnostic.code === codes.rootGuardNotDecided && diagnostic.start === guard.start)) continue;
     const subject = guard.passed ? `"${guard.passed.text}", passed for "${guard.text}",` : `"${guard.text}"`;
-    const { reason, recipe, instead } = cause(guard);
+    const { reason, recipe, instead } = fix ? { reason: 'a call, which the query does not make where it starts', recipe: 'compute-before' as const, instead: `${fix} ` } : cause(guard);
     const diagnostic = analysis.diagnostic('note', codes.guardDropped, at.start, at.end,
       `${subject} is ${reason}, so the query cannot keep it as a condition: ${what} is fetched${whom} whatever it says. ${instead}` +
       `${instead ? 'Or give' : 'Give'} the part its own query by id (a second request, only where it is shown), or keep it with // nogql-ignore ${codes.guardDropped} on the line before.`,

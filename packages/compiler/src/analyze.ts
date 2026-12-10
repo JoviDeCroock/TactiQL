@@ -3112,6 +3112,28 @@ export class ModuleAnalysis {
    * data`, a local declared after the call that starts it, `a call`, a fragment's own state
    * (`start` undefined: in a fragment's function, where nothing is computed before).
    */
+  /**
+   * A literal, or a module-level `const` (or a member of one, `SETTINGS.detailed`) of this module that
+   * nothing assigns: a guard on it is the same in every query, never a guard the query drops.
+   */
+  private moduleConstant(node: Ast.Node): boolean {
+    const k = this.kind;
+    node = this.skipOuter(node);
+    if (node.kind === k.StringLiteral || node.kind === k.NumericLiteral || node.kind === k.TrueKeyword || node.kind === k.FalseKeyword ||
+        node.kind === k.NullKeyword || node.kind === k.NoSubstitutionTemplateLiteral) return true;
+    while (node.kind === k.PropertyAccessExpression) node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile() !== this.sourceFile) return false;
+    const list = declaration.parent;
+    if (!list || !(list.flags & this.host.backend.ast.NodeFlags.Const) || list.parent?.parent?.kind !== k.SourceFile) return false;
+    // An object it holds that a write may change (`SETTINGS.detailed = false`) is not constant.
+    const name = (declaration as Ast.VariableDeclaration).name;
+    if (name.kind !== k.Identifier) return false;
+    const text = (name as Ast.Identifier).text.replace(/\$/g, '\\$');
+    return !new RegExp(`\\b${text}(\\.[\\w$]+)+\\s*(=[^=]|\\+\\+|--|[-+*/%&|^]=)`).test(this.sourceFile.text);
+  }
+
   private guardReason(guard: Ast.Node, scope: Ast.Node | undefined, start: number | undefined): string {
     const k = this.kind;
     let data = false;
@@ -3122,7 +3144,8 @@ export class ModuleAnalysis {
       if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
       if (node.kind === k.Identifier) {
         const declaration = this.declarationOf(node);
-        if (declaration && scope && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
+        // (A parameter is not state declared later: a definition's argument, an item's index.)
+        if (declaration && scope && declaration.kind !== k.Parameter && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
           late ??= declaration;
         }
       }
@@ -3132,7 +3155,7 @@ export class ModuleAnalysis {
     if (data) return 'query data';
     if (late) return start === undefined ? 'local state' : `declared at line ${this.lineOf(late)}, after ${this.startCallee(start)}`;
     if (call) return 'a call';
-    return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
+    return start === undefined ? 'not a parameter or a value every query computes' : 'a value the query cannot compute where it starts';
   }
 
   /**
@@ -3218,10 +3241,20 @@ export class ModuleAnalysis {
         if (operatorToken.kind === k.AmpersandAmpersandToken || operatorToken.kind === k.BarBarToken) return onItself(left) && onItself(right);
         if (operatorToken.kind === k.InKeyword || operatorToken.kind === k.InstanceOfKeyword) return true;
         const sides = [this.skipOuter(left), this.skipOuter(right)];
+        // A module constant compared (`MODE === 'full'`): the same in every query, nothing to keep.
+        if (sides.every((side) => this.moduleConstant(side))) return true;
         if (sides.some((side) => side.kind === k.PropertyAccessExpression && (side as Ast.PropertyAccessExpression).name.text === '__typename')) return true;
         const empty = sides.findIndex((side) => side.kind === k.NullKeyword || (side.kind === k.Identifier && (side as Ast.Identifier).text === 'undefined'));
         return empty >= 0 && isObject(sides[1 - empty]!);
       }
+      // A type predicate (`isUser(result)`): the document's type condition (`... on User`).
+      if (test.kind === k.CallExpression) {
+        const signature = this.signatureOf(test as Ast.CallExpression);
+        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve() as Ast.SignatureDeclaration | undefined;
+        if (declaration?.type?.kind === k.TypePredicate) return true;
+      }
+      // A module constant (`SETTINGS.detailed`): the same in every query, nothing to keep.
+      if (this.moduleConstant(test)) return true;
       return (test.kind === k.Identifier || test.kind === k.PropertyAccessExpression || test.kind === k.ElementAccessExpression) && isObject(test);
     };
     // Where the walk stops: the function that starts the query (or a definition's or page's
