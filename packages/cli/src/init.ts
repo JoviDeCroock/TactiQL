@@ -104,17 +104,22 @@ export function QueryRoot({ children }: { children: ${preact ? 'ComponentChildre
 
 /**
  * `client.ts` for a project with Graphcache: the urql client with the generated options
- * spread into `cacheExchange()`, where the app's own `updates` go.
+ * spread into `cacheExchange()`, where the app's own `updates` go, and nogql's
+ * `afterCacheExchange()` right after it (it sees what the cache forwards).
  */
 function clientSource(cache: string): string {
   return `import { Client, fetchExchange } from '@urql/core';
 import { cacheExchange } from '@urql/exchange-graphcache';
+import { afterCacheExchange } from '@nogql/runtime';
 import { graphcache } from './${cache}';
 
-/** Pass it to urql's Provider. graphcache (generated): possibleTypes and keys; updates and the rest are yours. */
+/**
+ * Pass it to urql's Provider. graphcache (generated): possibleTypes and keys; updates and the rest are yours.
+ * afterCacheExchange() right after the cache: nogql asks a query once when Graphcache drops its own ask of it.
+ */
 export const client = new Client({
   url: '/graphql',
-  exchanges: [cacheExchange({ ...graphcache, updates: {} }), fetchExchange],
+  exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange],
 });
 `;
 }
@@ -232,13 +237,15 @@ interface UrqlSetup {
   client: string[];
   /** Modules that set up Graphcache's `cacheExchange`. */
   graphcache: string[];
+  /** Of those, the ones that have nogql's `afterCacheExchange()`. */
+  observed: string[];
   /** Of those, the ones that already import the generated Graphcache options. */
   spreads: string[];
 }
 
 /** Where the app already has urql: its Provider, its client and Graphcache. */
 function findUrql(root: string, generated: readonly string[]): UrqlSetup {
-  const found: UrqlSetup = { provider: [], client: [], graphcache: [], spreads: [] };
+  const found: UrqlSetup = { provider: [], client: [], graphcache: [], observed: [], spreads: [] };
   for (const file of sourceFiles(root)) {
     if (generated.includes(file)) continue;
     const text = readFileSync(file, 'utf8');
@@ -250,6 +257,7 @@ function findUrql(root: string, generated: readonly string[]): UrqlSetup {
     if (own && (own[1] === 'Client' ? /\bnew Client\s*\(/ : /\bcreateClient\s*\(/).test(text)) found.client.push(file);
     if (text.includes('@urql/exchange-graphcache')) {
       found.graphcache.push(file);
+      if (text.includes('afterCacheExchange')) found.observed.push(file);
       if (/from\s+['"][^'"]*graphql\.cache(\.[cm]?[jt]s)?['"]/.test(text)) found.spreads.push(file);
     }
   }
@@ -526,6 +534,15 @@ export async function initProject(context: Context, options: InitOptions): Promi
     decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cacheExchange.`);
   } else if (graphcache && urql.graphcache.length) {
     decisions.push(`Graphcache: spread the generated options into the app's cacheExchange in ${show(urql.graphcache)}: cacheExchange({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
+  }
+  // The app's own Graphcache client: nogql sees what the cache forwards only through its exchange right after it.
+  const unobserved = urql.graphcache.filter((file) => !urql.observed.includes(file));
+  if (graphcache && unobserved.length) {
+    decisions.push(
+      `Graphcache: add afterCacheExchange() from '@nogql/runtime' right after the cacheExchange in ${show(unobserved)}: ` +
+        'exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]. Graphcache drops its own ask of a ' +
+        "query when it misses while another query's answer passes; with it nogql sees that and asks the query once. Not edited.",
+    );
   }
 
   // The Vite plugin.

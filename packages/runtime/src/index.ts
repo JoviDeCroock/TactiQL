@@ -126,6 +126,7 @@ export type { NullableShape, OptimisticShape };
 import { TEMPORARY_KEY } from './again.ts';
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 export { connect, defineQuery, isDefinition } from './client.ts';
+export { afterCacheExchange } from './reasons.ts';
 export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
