@@ -398,7 +398,9 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
       kind: 'read',
       ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
     }));
-    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain('# 2 fields are fetched whatever their guard says\n');
+    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain(
+      '# 2 fields are fetched whatever their guard says:\n#   fetched whatever "isTokenValid()" says (a call, src/policy.tsx:36): 2 fields\n',
+    );
   });
 
   it('print --fields: exits 1 only when the operation asked for could not be built or is not there', async () => {

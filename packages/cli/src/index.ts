@@ -26,6 +26,7 @@ import {
   callsOnLine,
   why,
   whyLine,
+  guardedFields,
   ambientText,
   type WhyCall,
   writeSchemaModule,
@@ -51,6 +52,7 @@ import {
   type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
+  type WhyGuarded,
 } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
@@ -1104,7 +1106,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     // Why a field no read selected is there is commented (never sent).
     const fields = fieldsOf(operation);
     const ignored = fields.ignoredGuards
-      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says\n`
+      ? `# ${fields.ignoredGuards} field${fields.ignoredGuards === 1 ? ' is' : 's are'} fetched whatever their guard says:\n` +
+        fields.guards.map(({ guard, paths }) => `#   ${ignoredGuardLine(context, guard)}: ${paths.length === 1 ? paths[0] : `${paths.length} fields`}\n`).join('')
       : '';
     const after = afterOf(operation);
     const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
@@ -1159,6 +1162,9 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
   // A line without reads: what is on it instead.
   const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  // A guard at the position that an operation does not keep: what it does not decide.
+  const guarded = guardedFields(compiler, path!, Number(line), column === undefined ? undefined : Number(column));
+  const guardedJson = guarded.length ? { guarded: guarded.map((entry) => ({ ...entry, guard: displayGuard(context, entry.guard), fields: entry.fields.map((field) => ({ ...field, file: context.display(field.file) })) })) } : {};
   if (brief) {
     const rows = results.flatMap((result) => briefRows(result, (file) => context.display(file)));
     if (context.json) {
@@ -1168,11 +1174,13 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         reads: rows,
         ...(calls.length ? { calls } : {}),
+        ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
-      if (!results.length) console.log(formatCalls(where, calls));
+      if (!results.length && !guarded.length) console.log(formatCalls(where, calls));
+      if (guarded.length) console.log(formatGuarded(context, guarded));
       for (const row of rows) {
         const at = row.kind === 'argument'
           ? row.variable ? `${row.operation} $${row.variable.name} = ${row.variable.expr}${row.ambient ? ' (ambient)' : ''}` : `${row.operation} ${row.literal}`
@@ -1193,18 +1201,46 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
         ...(calls.length ? { calls } : {}),
+        ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), scope: questionScope(compiler) });
+      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
-    if (!results.length) console.log(formatCalls(where, calls));
-    else console.log(results.map((result) => formatWhy(context, result)).join('\n\n'));
+    const guards = guarded.length ? formatGuarded(context, guarded) : '';
+    if (!results.length) console.log(guards || formatCalls(where, calls));
+    else if (column !== undefined && results[0]!.kind === 'none' && guards) console.log(guards);
+    else console.log([...results.map((result) => formatWhy(context, result)), ...(guards ? [guards] : [])].join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/**
+ * What a guard does not decide (`guardedAt`): `"open" (src/List.tsx:26) is not kept by the
+ * query (declared at line 24, after startQuery()): query List fetches, whatever it says: ...`.
+ */
+function formatGuarded(context: Context, guarded: readonly WhyGuarded[]): string {
+  const lines: string[] = [];
+  const byGuard = new Map<string, WhyGuarded[]>();
+  for (const entry of guarded) {
+    const key = `${entry.guard.file}:${entry.guard.start}`;
+    byGuard.set(key, [...(byGuard.get(key) ?? []), entry]);
+  }
+  for (const entries of byGuard.values()) {
+    const { guard } = entries[0]!;
+    const given = guard.passed ? `, given ${guard.passed.text} at ${context.display(guard.passed.file)}:${guard.passed.line}` : '';
+    lines.push(`${context.display(guard.file)}:${guard.line}:${guard.column}: "${guard.text}" is a guard the query cannot compute where it starts (${guard.why}${given}).`);
+    for (const entry of entries) {
+      const every = entry.guard.list ? ` for every item of ${entry.guard.list}` : '';
+      const shown = entry.fields.slice(0, 6).map((field) => field.path);
+      const more = entry.fields.length > shown.length ? `, and ${entry.fields.length - shown.length} more` : '';
+      lines.push(`  query ${entry.operation} fetches${every}, whatever it says: ${shown.join(', ')}${more}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 /** What `why` says about a line without reads: its calls, or that there is nothing. */
@@ -1292,6 +1328,7 @@ function whyJson(context: Context, result: WhyResult) {
     operations: result.operations.map((inclusion) => ({
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+      ...(inclusion.dropped ? { dropped: inclusion.dropped.map((guard) => displayGuard(context, guard)) } : {}),
       conditions: inclusion.conditions.map((conditions) =>
         conditions.map((condition) => ({
           ...condition,
@@ -1309,13 +1346,39 @@ function whyJson(context: Context, result: WhyResult) {
   };
 }
 
+/**
+ * A guard an operation drops, as `print` and `why` say it: `for every item of todos whatever
+ * "todo.done" says (query data, src/List.tsx:14), around <Details todo={todo} />`.
+ */
+function ignoredGuardLine(
+  context: Context,
+  guard: { text: string; file: string; line: number; why: string; list?: string | undefined; site?: { text: string } | undefined; around?: { text: string; spread?: string } | undefined; passed?: { text: string; file: string; line: number } | undefined },
+): string {
+  const every = guard.list ? `for every item of ${guard.list} ` : '';
+  const site = guard.site?.text ?? (guard.around?.spread !== undefined ? guard.around.text : undefined);
+  const where = `${context.display(guard.file)}:${guard.line}`;
+  const why = guard.passed ? `${where}, given ${guard.passed.text} at ${context.display(guard.passed.file)}:${guard.passed.line}: ${guard.why}` : `${guard.why}, ${where}`;
+  return `fetched ${every}whatever "${guard.text}" says (${why})${site ? `, around ${site}` : ''}`;
+}
+
+/** A guard's files (its own, the site's, where its value is passed) as the CLI shows them. */
+function displayGuard<T extends { file: string; site?: { file: string } | undefined; around?: { file: string } | undefined; passed?: { file: string } | undefined }>(context: Context, guard: T): T {
+  return {
+    ...guard,
+    file: context.display(guard.file),
+    ...(guard.site ? { site: { ...guard.site, file: context.display(guard.site.file) } } : {}),
+    ...(guard.around ? { around: { ...guard.around, file: context.display(guard.around.file) } } : {}),
+    ...(guard.passed ? { passed: { ...guard.passed, file: context.display(guard.passed.file) } } : {}),
+  };
+}
+
 /** A row of `print --json --fields`, its files as the CLI shows them. */
 function fieldJson(context: Context, row: FieldRow) {
   const display = <T extends { file: string }>(value: T): T => ({ ...value, file: context.display(value.file) });
   return {
     ...row,
     because: row.because.map((entry) =>
-      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: display(entry.ignoredGuard) } : {}) } : entry),
+      'file' in entry ? { ...display(entry), ...(entry.ignoredGuard ? { ignoredGuard: displayGuard(context, entry.ignoredGuard) } : {}) } : entry),
   };
 }
 
@@ -1353,6 +1416,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
       }
+      for (const guard of inclusion.dropped ?? []) lines.push(`    ${ignoredGuardLine(context, guard)}`);
       if (!inclusion.conditions.length) continue;
       lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
       for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {

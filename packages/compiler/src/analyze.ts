@@ -755,6 +755,15 @@ interface HoistedGuard {
   nullish?: true;
 }
 
+/**
+ * What `nogql print --fields` and `why` say of a read or a spread's place: the function it is
+ * in, and the guards around it the query may not keep (see `ModuleAnalysis.readContext`).
+ */
+export interface GuardContext {
+  function: string | undefined;
+  guards: { start: number; end: number; text: string; why: string; positive: boolean; argument?: true }[];
+}
+
 interface OperationMeta {
   call: Ast.CallExpression;
   callStart: number;
@@ -3057,43 +3066,120 @@ export class ModuleAnalysis {
    * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
    * for a fragment), with why. Asks only; records nothing.
    */
-  readContext(offset: number): { function: string | undefined; guards: { start: number; end: number; text: string; why: string; positive: boolean }[] } {
-    const k = this.kind;
+  readContext(offset: number, arguments_ = false): GuardContext {
     const read = this.readAt(offset);
     if (!read) return { function: undefined, guards: [] };
-    let access: Ast.Node | undefined;
+    const access = this.nodeAt(read.start, read.end);
+    if (!access) return { function: undefined, guards: [] };
+    return this.guardContext(access, read.lands.map((land) => land.root), arguments_);
+  }
+
+  /**
+   * The guards around the place a root spreads a fragment (`open && <Details todo={todo} />`,
+   * a hook or function given the data), as `readContext` says them of a read: what is in
+   * them is selected whatever they say, unless the document keeps them. A guard that is a
+   * parameter of a fragment's function is in the list with `argument` (the fragment keeps it
+   * as an argument; whether an operation does depends on what its caller passes).
+   */
+  siteContext(root: RootIR, start: number, end: number): GuardContext {
+    const site = this.nodeAt(start, end);
+    if (!site) return { function: undefined, guards: [] };
+    return this.guardContext(site, [root], true);
+  }
+
+  /**
+   * Why a guard (or a value passed for one) cannot be computed where a query starts: `query
+   * data`, a local declared after the call that starts it, `a call`, a fragment's own state
+   * (`start` undefined: in a fragment's function, where nothing is computed before).
+   */
+  private guardReason(guard: Ast.Node, scope: Ast.Node | undefined, start: number | undefined): string {
+    const k = this.kind;
+    let data = false;
+    let call = false;
+    let late: Ast.Node | undefined;
+    const visit = (node: Ast.Node) => {
+      if (this.readAt(node.getStart(this.sourceFile))) data = true;
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
+      if (node.kind === k.Identifier) {
+        const declaration = this.declarationOf(node);
+        if (declaration && scope && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
+          late ??= declaration;
+        }
+      }
+      if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
+    };
+    visit(guard);
+    if (data) return 'query data';
+    if (late) return start === undefined ? 'local state' : `declared at line ${this.lineOf(late)}, after ${this.startCallee(start)}`;
+    if (call) return 'a call';
+    return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
+  }
+
+  /**
+   * Why a value a root passes at a range (a fragment's guard argument, `detailed={todo.done}`)
+   * cannot be computed where the query starts, as `guardReason` says it.
+   */
+  passedReason(root: RootIR, start: number, end: number): string | undefined {
+    const node = this.nodeAt(start, end);
+    if (!node) return undefined;
+    if (root.kind === 'operation') {
+      const meta = this.operationMeta.get(root);
+      return meta ? this.guardReason(node, meta.boundary, meta.callStart) : undefined;
+    }
+    return this.guardReason(node, this.fragmentFns.get(root), undefined);
+  }
+
+  /** The call that starts a query at an offset, as written: `startQuery()`. */
+  private startCallee(start: number): string {
+    for (const meta of this.operationMeta.values()) if (meta.callStart === start) return `${this.text(meta.call.expression)}()`;
+    return 'the query starts';
+  }
+
+  /**
+   * Where a spread's data is handed over, as a reader would name the place: the JSX element
+   * whose attribute it is (its opening tag), the call it is an argument of, or itself.
+   */
+  handedAt(start: number, end: number): { start: number; end: number } {
+    const k = this.kind;
+    const node = this.nodeAt(start, end);
+    if (!node) return { start, end };
+    let up = node.parent;
+    while (up && (up.kind === k.ParenthesizedExpression || up.kind === k.AsExpression || up.kind === k.NonNullExpression)) up = up.parent;
+    if (up?.kind === k.JsxExpression) up = up.parent;
+    if (up?.kind === k.JsxAttribute || up?.kind === k.JsxSpreadAttribute) {
+      const element = up.parent?.parent;
+      if (element && (element.kind === k.JsxSelfClosingElement || element.kind === k.JsxOpeningElement)) return { start: element.getStart(this.sourceFile), end: element.end };
+    }
+    if (up?.kind === k.CallExpression && (up as Ast.CallExpression).arguments.some((argument) => this.skipOuter(argument) === this.skipOuter(node))) {
+      return { start: up.getStart(this.sourceFile), end: up.end };
+    }
+    return { start, end };
+  }
+
+  /** The outermost node with exactly this range. */
+  private nodeAt(start: number, end: number): Ast.Node | undefined {
+    let found: Ast.Node | undefined;
     const find = (node: Ast.Node): void => {
-      if (read.start < node.pos || read.end > node.end) return;
-      if (node.getStart(this.sourceFile) === read.start && node.end === read.end) access = node;
+      if (found || start < node.pos || end > node.end) return;
+      if (node.getStart(this.sourceFile) === start && node.end === end) {
+        found = node;
+        return;
+      }
       node.forEachChild(find);
     };
     find(this.sourceFile);
-    if (!access) return { function: undefined, guards: [] };
+    return found;
+  }
+
+  private guardContext(access: Ast.Node, roots: readonly RootIR[], arguments_ = false): GuardContext {
+    const k = this.kind;
     let fn: FnNode | undefined;
     for (let node = access.parent; node && !fn; node = node.parent) if (this.isFnNode(node)) fn = node;
     const name = fn && this.functionName(fn);
     // The function local state is looked for in: where the walk stops (see below).
     let scope: Ast.Node | undefined = fn;
     // Why a guard cannot be computed where the query starts, as the compiler tells them apart.
-    const reason = (guard: Ast.Node, start: number | undefined): string => {
-      let data = false;
-      let call = false;
-      let local = false;
-      const visit = (node: Ast.Node) => {
-        if (this.readAt(node.getStart(this.sourceFile))) data = true;
-        if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
-        if (node.kind === k.Identifier) {
-          const declaration = this.declarationOf(node);
-          if (declaration && scope && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) local = true;
-        }
-        if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
-      };
-      visit(guard);
-      if (data) return 'query data';
-      if (local) return start === undefined ? 'local state' : 'computed after the query starts';
-      if (call) return 'a call';
-      return start === undefined ? 'not a parameter or a value every query computes' : 'cannot be computed where the query starts';
-    };
+    const reason = (guard: Ast.Node, start: number | undefined): string => this.guardReason(guard, scope, start);
     // A guard on whether an object is there, or which type it is, is none the query could
     // have kept: `if (!pokemon) return`, `todo.author && todo.author.name`, and narrowings
     // the document has as a type condition (`result.__typename === 'Todo'`, `'text' in result`).
@@ -3126,8 +3212,7 @@ export class ModuleAnalysis {
     const owners: FnNode[] = [];
     let start: number | undefined;
     let guarded = false;
-    for (const land of read.lands) {
-      const root = land.root;
+    for (const root of roots) {
       if (root.kind === 'operation') {
         const meta = this.operationMeta.get(root);
         if (root.operation !== 'query' || !meta) continue;
@@ -3161,7 +3246,7 @@ export class ModuleAnalysis {
       const own = this.isFnNode(fnNode) ? this.functionName(fnNode as FnNode) : undefined;
       return own ? `${own}()` : 'a callback';
     };
-    const guards: { start: number; end: number; text: string; why: string; positive: boolean }[] = [];
+    const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
     const add = (guard: Ast.Node, positive: boolean, at: Ast.Node) => {
       if (onItself(guard)) return;
@@ -3174,7 +3259,12 @@ export class ModuleAnalysis {
         let test = this.skipOuter(guard);
         while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
         const owner = owners.find((each) => within(at, each));
-        if (owner && test.kind !== k.BinaryExpression && (this.slotOf(test, owner) || this.ambientOf(test))) return;
+        if (owner && test.kind !== k.BinaryExpression && this.ambientOf(test)) return;
+        const slot = owner && test.kind !== k.BinaryExpression ? this.slotOf(test, owner) : undefined;
+        if (slot) {
+          if (arguments_) guards.push({ ...range, text: this.text(guard), why: 'an argument of the fragment', positive, argument: true });
+          return;
+        }
       }
       const why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
       guards.push({ ...range, text: this.text(guard), why, positive });
