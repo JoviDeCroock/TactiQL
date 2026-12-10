@@ -1771,7 +1771,7 @@ export function createPages(host: PagesHost) {
       owners.set(feed, site);
       site.draft = feed;
     }
-    feed.partial = partial;
+    // `partial` is set as the render commits (below): a render a transition leaves pending must not change it.
     feed.stableUnder = options?.stableUnder;
     const current = feed;
     // What this render made of the feed, committed with it: a render React does not commit
