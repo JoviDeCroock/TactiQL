@@ -202,7 +202,7 @@ const tagging = new WeakMap<Client, Tagging>();
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
   // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
-  const ledger = keepLedger(client);
+  const ledger = keepLedger(client, () => observing.has(client));
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
@@ -365,7 +365,9 @@ function unobserved(state: Tagging, operation: Operation, own: Tag): void {
         'Graphcache drops such an ask when it misses while another query\'s answer passes, and then nothing is sent: its readers ' +
         'wait for good. nogql asks it once when it can see what the cache forwards: add afterCacheExchange() from ' +
         "'@nogql/runtime' right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] " +
-        '(connect(options) does it by itself).',
+        '(connect(options) does it by itself). Without it nogql cannot tell either which request an answer is for (Graphcache ' +
+        'hands every answer out as the latest request of its query and variables): an answer from before a mutation that comes ' +
+        'while the mutation\'s re-ask is on its way shows, lets go of optimistic values and settles a refetch() as if from after it.',
     );
   }, unobservedAfter);
 }
@@ -461,15 +463,15 @@ export function requestOnItsWay(client: Client, key: number): boolean {
 
 /**
  * The answer of the key's `network-only` request on its way, when one is that was sent
- * after this client's last write: what `refetch` takes instead of sending another (urql
- * shares a request of a key on its way, but not after it handed the key's last result out
- * again as stale, as it does to a reader that already shows one). `undefined` (now, or as
- * the promise's value) when none is, or when urql let go of it before its answer: then the
- * caller asks itself. A request from before the write is not shared: what it answers may
- * not show the write (see ledger.ts).
+ * after this client's last write (or after `since`, a patch's tick): what `refetch` takes
+ * instead of sending another (urql shares a request of a key on its way, but not after it
+ * handed the key's last result out again as stale, as it does to a reader that already
+ * shows one). `undefined` (now, or as the promise's value) when none is, or when urql let go
+ * of it before its answer: then the caller asks itself. A request from before the write is
+ * not shared: what it answers may not show the write (see ledger.ts).
  */
-export function answerOnItsWay(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
-  return answerSince(client, key);
+export function answerOnItsWay(client: Client, key: number, since?: number): Promise<OperationResult | undefined> | undefined {
+  return answerSince(client, key, since);
 }
 
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {

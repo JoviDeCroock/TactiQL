@@ -59,7 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince } from './ledger.ts';
+import { now, passedSince, stamp } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -368,7 +368,10 @@ interface Store {
    */
   readonly reexecuting: Map<number, Overlay[]>;
   notifying: boolean;
-  /** Counts patches: when each typename was last patched, and when each key last had data from the network. */
+  /**
+   * The client's ledger tick (ledger.ts `stamp`) of the latest patch; by it, when each typename
+   * was last patched, and when each key last had data from the network.
+   */
   tick: number;
   readonly patchedAt: Map<string, number>;
   /**
@@ -1724,8 +1727,9 @@ export function outdated(client: Client, key: number, typenames: readonly string
 }
 
 /**
- * How many patches the client's queries saw so far: a first load compares it before and
- * after its request (see `awaitResult` and the hooks' first load in bindings.ts).
+ * The ledger tick of the client's latest patch (0 before any): a first load compares it
+ * before and after its request (see `awaitResult` and the hooks' first load in bindings.ts),
+ * and a request on its way sent after it is as new as the patch (`api.fetch`).
  */
 export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
@@ -1783,7 +1787,7 @@ function patched(store: Store, types: Iterable<string>, fields: Iterable<Entity>
   for (const [view, decided] of store.decided) {
     for (const [key, data] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames, data)) decided.add(key);
   }
-  const tick = ++store.tick;
+  const tick = (store.tick = stamp(store.client));
   for (const type of types) store.patchedAt.set(type, tick);
   for (const entity of fields) {
     for (const field of entity.fields.keys()) {

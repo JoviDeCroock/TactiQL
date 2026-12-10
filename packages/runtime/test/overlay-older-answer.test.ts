@@ -70,10 +70,11 @@ const cases = caches.flatMap(([name, exchanges]) => (['api.fetch', 'refetch(live
 const blind = (name: string, by: string) => name === 'Graphcache, no afterCacheExchange' && by === 'refetch(live)';
 const title = 'an older answer that comes first lets go of neither the optimistic value nor the patch (%s, older request: %s)';
 
-it.each(cases.filter(([name, by]) => !blind(name, by)))(title, (_name, by, exchanges) => scenario(by, exchanges));
-it.fails.each(cases.filter(([name, by]) => blind(name, by)))(title, (_name, by, exchanges) => scenario(by, exchanges));
+it.each(cases.filter(([name, by]) => !blind(name, by)))(title, (name, by, exchanges) => scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'));
+it.fails.each(cases.filter(([name, by]) => blind(name, by)))(title, (name, by, exchanges) => scenario(by, exchanges, name === 'Graphcache, no afterCacheExchange'));
 
-async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => readonly Exchange[]): Promise<void> {
+/** `unordered`: Graphcache without `afterCacheExchange()`, which hands every answer out as the latest request's. */
+async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => readonly Exchange[], unordered: boolean): Promise<void> {
   const state = { title: 'before', commentCount: 1 };
   const held: { request: number; release: () => void }[] = [];
   let requests = 0;
@@ -121,9 +122,12 @@ async function scenario(by: 'api.fetch' | 'refetch(live)', exchanges: () => read
     held.shift()!.release();
     await sleep(20);
     expect({ shown: text(), overlays: overlayCount(client) }, log.lines.join('\n')).toEqual({ shown: 'after 2', overlays: 1 });
-    // A fetch from before asks again for itself (its answer is older than the patch); the
-    // mounted view asks nothing more while the re-ask, sent after the patch, is on its way.
-    expect(log.lines.slice(5), log.lines.join('\n')).toEqual(by === 'api.fetch' ? ['query TicketQuery (stale: patch)'] : []);
+    // Nothing more is asked while the re-ask, sent after the patch, is on its way: not by the
+    // mounted view, and not by a fetch from before, whose answer is older than the patch (it
+    // shares the re-ask: the older answer that came first left that one on its way). Without
+    // `afterCacheExchange()`, Graphcache hands the older answer out as the re-ask's: the re-ask
+    // is taken for answered, and the fetch asks for itself.
+    expect(log.lines.slice(5), log.lines.join('\n')).toEqual(by === 'api.fetch' && unordered ? ['query TicketQuery (stale: patch)'] : []);
     // A second reader mounts while the re-ask is on its way: the cache answers it with what the
     // older answer wrote, which lets go of nothing either (it asks again for itself, the cache's
     // data being older than the patch).
