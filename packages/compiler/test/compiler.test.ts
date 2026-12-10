@@ -4863,6 +4863,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
   });
+
+  it('produces a persisted operation manifest for the soundness fixtures, a project of their own', async () => {
+    // The fixtures only soundness.test.ts reads (fixtures/soundness): out of the app, so a check of the app does not pay for them.
+    const own = await Compiler.create(resolveConfig({ root: join(root, '..', 'soundness'), schema: 'schema.graphql', backend, keyFields: false }));
+    try {
+      const { operations, manifest } = own.check();
+      expect(operations.length).toBeGreaterThan(1000);
+      for (const operation of operations) {
+        expect(manifest[operation.id]).toBe(operation.sent);
+        expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
+      }
+    } finally {
+      own.close();
+    }
+  });
 });
 
 describe('schema module', () => {
