@@ -836,6 +836,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('follows every function a const Map or list holds through iterating it, and names an iterable it cannot see into (QA8 #5, #6)', async () => {
+    // Was (main at 0207e71): ValuesFrom, SpreadMap, FromMap, SpreadValues and SpreadEntries compiled with no diagnostic and a query of
+    // neither field; ForOf, ForOfValues, ForOfEntries, ListValues and ListEntries selected text only (the first function, as the
+    // checker types the value). Each threw at a read.
+    expect(compile('qa8MapReaders.ts').diagnostics).toEqual([]);
+    for (const fn of exported('qa8MapReaders.ts')) {
+      expect([fn, (await runProgram('qa8MapReaders.ts', 'qa8MapReaders.ts', fn)).value]).toEqual([fn, ['todo 1', 'false']]);
+    }
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).

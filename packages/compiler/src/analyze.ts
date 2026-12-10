@@ -18118,6 +18118,11 @@ export class ModuleAnalysis {
     }
     const param = this.paramPathOf(node);
     if (param) return { ...none, params: [{ ...param, path: [...param.path, ELEMENT] }] };
+    // `[...handlers]`, `for (const [key, fn] of handlers)` of a `const` Map written out: its pairs as written.
+    if (node.kind === k.Identifier || node.kind === k.PropertyAccessExpression) {
+      const pairs = this.mapValues(node, undefined, 'pair');
+      if (pairs) return pairs;
+    }
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
       if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file) {
@@ -18143,7 +18148,21 @@ export class ModuleAnalysis {
       for (const value of picked.values) state = merge(state, this.elementValues(this.skipOuter(value), depth + 1));
       return state;
     }
-    return this.isListValue(node) ? { ...none, unknown: node } : none;
+    // Any other list, Map, Set or iterator: what it hands out is out of sight. (Not "nothing": a call of what it holds
+    // would select nothing then, see `spreadCallees`.)
+    return this.isListValue(node) || this.isIterable(node) ? { ...none, unknown: node } : none;
+  }
+
+  /** Whether a value may hand out items when iterated, other than a string: a Map, a Set, an iterator, a generator, anything with `[Symbol.iterator]`. */
+  private isIterable(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.checker.getNonNullableType(this.typeAt(node));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => {
+      if (member.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
+      if (member.flags & TypeFlags.StringLike || !(member.flags & TypeFlags.Object)) return false;
+      return this.checker.getPropertiesOfType(member).some((property) => /^__@(?:iterator|asyncIterator)\b/.test(property.name) || property.name === 'next');
+    });
   }
 
   /**
@@ -18177,7 +18196,15 @@ export class ModuleAnalysis {
     if (this.isGlobalObject(member.receiver, 'Array') && member.name === 'from' && call.arguments[0]) {
       return mapped(call.arguments[0], call.arguments[1]);
     }
+    // `handlers.values()`, `handlers.entries()`, `handlers.keys()` of a `const` Map written out.
+    if ((member.name === 'values' || member.name === 'entries' || member.name === 'keys') && !call.arguments.length) {
+      const held = this.mapValues(member.receiver, undefined, member.name === 'values' ? 1 : member.name === 'keys' ? 0 : 'pair');
+      if (held) return held;
+    }
     if (!this.isListValue(member.receiver)) return undefined;
+    // `list.values()`: its elements; `list.keys()`: numbers. (`list.entries()`: pairs, see `valuesAlong`.)
+    if (member.name === 'values' && !call.arguments.length) return this.propertyValues(member.receiver, ELEMENT, depth + 1);
+    if (member.name === 'keys' && !call.arguments.length) return none;
     if (SAME_ELEMENTS.has(member.name)) {
       let state = this.propertyValues(member.receiver, ELEMENT, depth + 1);
       if (member.name === 'concat') {
@@ -18233,7 +18260,26 @@ export class ModuleAnalysis {
     return `"${name}" is ${how} at ${this.host.position(node)} (\`${this.foreignText(node)}\`)`;
   }
 
-  private mapValues(receiver: Ast.Node, key: Ast.Node): PropertyValues | undefined {
+  private mapValues(receiver: Ast.Node, key: Ast.Node | undefined, part: 0 | 1 | 'pair' = 1): PropertyValues | undefined {
+    const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    const entries = this.constMapEntries(receiver);
+    if (!entries || !('pairs' in entries)) return entries;
+    const keys = key && this.keysOf(key, key, false);
+    const out: PropertyValues = { ...none, values: [] };
+    for (const { pair, key: literal, parts } of entries.pairs) {
+      if (keys && literal !== undefined && !keys.includes(literal)) continue;
+      out.values.push(part === 'pair' ? pair : parts[part]!);
+    }
+    return out;
+  }
+
+  /**
+   * The entries of a `const` Map of the project written out (`new Map([['text', renderText], ...])`) that only reads
+   * use (`get`, `has`, `size`, what lists its entries, iterating it: `for…of`, a spread, `Array.from`), here or, exported,
+   * in every module that can name it: each pair as written, with its key when that is a literal. `unknown` (with why)
+   * for one changed, handed on or not written out; undefined for anything that is no such `const`.
+   */
+  private constMapEntries(receiver: Ast.Node): { pairs: { pair: Ast.Node; key: string | undefined; parts: readonly Ast.Node[] }[] } | PropertyValues | undefined {
     const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
     const node = this.skipOuter(receiver);
@@ -18261,19 +18307,33 @@ export class ModuleAnalysis {
     const use = exported ? this.host.mapUse(variable as Ast.VariableDeclaration) : this.mapUseIn(variable as Ast.VariableDeclaration);
     if (use === 'unseen') return { ...none, unknown: node };
     if (use) return this.lostKept(use.node, `${this.usedAt(label, use.changed ? 'changed' : 'handed on', use.node)}, so the functions it holds are not all the ones written where it is declared`);
-    const keys = this.keysOf(key, key, false);
-    const out: PropertyValues = { ...none, values: [] };
+    const pairs: { pair: Ast.Node; key: string | undefined; parts: readonly Ast.Node[] }[] = [];
     for (const element of (entries as Ast.ArrayLiteralExpression).elements) {
       const pair = this.skipOuter(element);
       const parts = pair.kind === k.ArrayLiteralExpression ? (pair as Ast.ArrayLiteralExpression).elements : undefined;
       if (!parts || parts.length !== 2 || parts.some((part) => part.kind === k.SpreadElement)) return this.lostKept(element, `${this.usedAt(label, 'given an entry', element)} the compiler does not see written out`);
       const written = this.skipOuter(parts[0]!);
-      const literal = written.kind === k.StringLiteral || written.kind === k.NoSubstitutionTemplateLiteral || written.kind === k.NumericLiteral
+      const key = written.kind === k.StringLiteral || written.kind === k.NoSubstitutionTemplateLiteral || written.kind === k.NumericLiteral
         ? (written as Ast.StringLiteral).text : undefined;
-      if (keys && literal !== undefined && !keys.includes(literal)) continue;
-      out.values.push(parts[1]!);
+      pairs.push({ pair, key, parts });
     }
-    return out;
+    return { pairs };
+  }
+
+  /** Whether an expression is iterated where it is written, and only read: `for (… of it)`, `[...it]`, `Array.from(it)` (whose mapping function is followed like any callback). */
+  private iteratedAt(reference: Ast.Node): boolean {
+    const k = this.kind;
+    let node = reference;
+    while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+    const parent = node.parent;
+    if (!parent) return false;
+    if (parent.kind === k.ForOfStatement) return same((parent as Ast.ForOfStatement).expression, node);
+    if (parent.kind === k.SpreadElement) return parent.parent?.kind === k.ArrayLiteralExpression;
+    if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node)) {
+      const member = this.calleeMember((parent as Ast.CallExpression).expression);
+      return member?.name === 'from' && this.isGlobalObject(member.receiver, 'Array');
+    }
+    return false;
   }
 
   /**
@@ -18290,6 +18350,8 @@ export class ModuleAnalysis {
       if (parent?.kind === k.ExportSpecifier) continue;
       const method = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, reference) ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
       if (method !== undefined && MAP_READS.has(method)) continue;
+      // Iterated: `for (const [key, fn] of handlers)`, `[...handlers]`, `Array.from(handlers)`.
+      if (this.iteratedAt(reference)) continue;
       const use = method !== undefined && parent.parent?.kind === k.CallExpression ? parent.parent : this.callAround(reference) ?? reference;
       return { node: use, changed: method === 'set' || method === 'delete' || method === 'clear' };
     }
@@ -19950,6 +20012,16 @@ export class ModuleAnalysis {
           out.unknown ??= values.unknown;
           return;
         }
+        if (member?.name === 'entries' && !call.arguments.length && this.isListValue(member.receiver)) {
+          // `list.entries()`: `[index, item]`.
+          const [index, ...below] = after;
+          if (index === undefined || index === '0') return;
+          const values = this.propertyValues(member.receiver, ELEMENT, depth + 1);
+          for (const value of values.values) walk(value, below, depth + 1);
+          for (const param of values.params) out.params.push({ ...param, path: [...param.path, ...below] });
+          out.unknown ??= values.unknown;
+          return;
+        }
       }
       const name = segment !== ELEMENT && /^\d+$/.test(segment) && this.isListValue(node) ? ELEMENT : segment;
       const found = this.propertyValues(node, name, depth);
@@ -20424,8 +20496,12 @@ export class ModuleAnalysis {
     const own = returned.kind === this.kind.CallExpression && !this.isExternalCall(returned as Ast.CallExpression)
       ? this.calleeBodies(returned as Ast.CallExpression).find((fn) => fn.getSourceFile() === returned.getSourceFile() && fn.pos <= returned.pos && returned.end <= fn.end)
       : undefined;
+    const iterated = !this.isFunctionLiteral(unknown) && !this.isListValue(returned) && this.isIterable(returned) &&
+      !this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(returned))).length;
     const why = this.isFunctionLiteral(unknown)
       ? `the function ${what} gets it from the call it is handed to, which the compiler does not follow back to what is passed`
+      : iterated
+        ? `what ${what} hands out when iterated is out of sight (the compiler follows the items of a list or a \`const\` Map written out that only reads use)`
       : own
         ? `${what} is a call of "${this.functionName(own) ?? 'the function'}" in itself, and the compiler follows what a call returns only ${CALLS_DEEP} calls deep`
       : returned.kind === this.kind.CallExpression || returned.kind === this.kind.NewExpression
