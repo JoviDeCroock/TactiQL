@@ -92,6 +92,8 @@ export interface User {
   readonly id: string;
   readonly name: string;
   avatar(args: { size: number }): string;
+  /** What the user is doing now, from a presence service that can be down: null, with an error at its path, when it is. */
+  readonly status: string | null;
   /** The todos this user wrote, a page at a time: `first` after the cursor `after`. */
   todoPages(args: { first: number; after?: string | null }): TodoConnection;
 }
@@ -202,19 +204,21 @@ type $Typename = 'Comment' | 'PageInfo' | 'Todo' | 'TodoConnection' | 'TodoEdge'
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a todo, written by the viewer, on top of the list. */
-  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
+  addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
   /** Marks an open todo done, or a done one open again. */
-  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
+  toggleTodo(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
   /** Marks the todos done. True when any of them was open. */
-  markDone(args: { ids: readonly string[] }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<boolean>;
+  markDone(args: { ids: readonly string[] }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<boolean>;
   /** Deletes a todo. True when there was one to delete. */
-  deleteTodo(args: { id: string }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<boolean>;
+  deleteTodo(args: { id: string }, options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<boolean>;
 }
 
 /** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */
 type $OptimisticPatch = ($OptimisticComment & { readonly __typename: 'Comment' }) | ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
+/** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
+type $Patch = $OptimisticPatch;
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
-type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string };
+type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string; readonly status?: string | null };
 type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };
 type $OptimisticComment = { readonly __typename?: 'Comment'; readonly id: string; readonly body?: string; readonly author?: $OptimisticUser };
 

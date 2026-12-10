@@ -48,7 +48,7 @@ export const getServiceApi = cache(() =>
 - **A mutation as the member** is a server action whose api is made the same way (`await getApi()`).
 - **Signing out**: a server action deletes the cookie, then `window.location.assign('/login')` loads the page in
   full, so the tab's client starts again, empty. A tab that holds its own token switches accounts without a
-  load with `connect(signal)` (below).
+  load with `connect(signal)` (below); a new client's `<Hydrate>` restores no payload without `connect({ session })`.
 
 ## Prerendered pages
 

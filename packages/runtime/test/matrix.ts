@@ -9,7 +9,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connect, toDocument, type OperationArtifact } from '../src/index.ts';
-import { type View, until } from './scenarios.ts';
+import { type View, gate, until } from './scenarios.ts';
 
 const query: OperationArtifact = {
   kind: 'query',
@@ -102,9 +102,16 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(bounded(client, h(Screen, { id: 'A' }), true));
       await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick'));
       expect(requests).toEqual(['A']);
+      // The retry's answer is held until the test has looked: one request, the boundary pending.
+      const held = gate();
+      responses.A = async (id) => (await held.promise, partial(id));
       retry!();
-      await wait(480);
-      expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick');
+      await until(() => expect(requests).toEqual(['A', 'A']));
+      expect(view.text()).toBe('loading');
+      held.release();
+      await until(() => expect(view.text()).toContain('QueryError ReviewQuery failed at user.nick: bad nick'));
+      // Nothing more comes: the failure is the retry's answer, not a reason to ask again.
+      await wait(100);
       expect(requests).toEqual(['A', 'A']);
       responses.A = healthy;
       retry!();
@@ -262,7 +269,7 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     it('isStale reports that an object returned by a definition is being retained', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678 };
       function Definition({ id }: { id: string }) {
         const value = bindings.startQuery(def, id, { keepPrevious: true });
@@ -271,10 +278,14 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (id: string) => bounded(client, h(Definition, { id }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:false'));
-      responses.B = async id => { await wait(150); return healthy(id); };
+      // B's answer is held until the test has looked: A's data is kept, and stale.
+      const held = gate();
+      responses.B = async id => (await held.promise, healthy(id));
       view.render(tree('B'));
-      await wait(60);
+      await until(() => expect(requests).toContain('B'));
+      await wait(10);
       expect(view.text()).toBe('A:true');
+      held.release();
       await until(() => expect(view.text()).toBe('B:false'));
     });
 
@@ -336,9 +347,9 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     // Forced: the refetch is called while a request for the same data is on its way (as
-    // Graphcache's own, when it asks again for a partial read). urql lets the refetch share
-    // it or sends one more (when the key has a result to hand out again): either way the
-    // refetch takes an answer the server gives after the call, and sends at most one request.
+    // Graphcache's own, when it asks again for a partial read). The refetch shares it, also
+    // where urql would send one more (when the key has a result to hand out again, React's
+    // document cache): it takes the answer of that request, given after the call.
     it.skipIf(cache === 'none')('a refetch while a request for its data is on its way takes an answer given after the call', async () => {
       const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
@@ -367,14 +378,69 @@ export function matrixScenarios(view: View, bindings: any) {
         await wait(0);
         release();
         await expect(refreshed).rejects.toThrow('held nick');
-        expect(requests.length).toBeLessThanOrEqual(before + 1);
+        // It took the answer of the request on its way: nothing more was sent.
+        expect(requests.length).toBe(before);
       } finally {
         release();
       }
     });
 
+    // Forced: a refetch answered with neither data nor errors is no longer on its way: the
+    // next refetch asks, and does not wait for it.
+    it('a refetch after one answered with neither data nor errors asks itself', async () => {
+      const { client, responses, requests } = server();
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      let handle: object;
+      function Definition({ id }: { id: string }) {
+        handle = {};
+        return String(bindings.startQuery(def, id, {}, handle));
+      }
+      view.render(bounded(client, h(Definition, { id: 'A' })));
+      await until(() => expect(view.text()).toBe('A'));
+      responses.A = () => ({ data: null });
+      await bindings.refetch(handle!).catch(() => undefined);
+      responses.A = healthy;
+      const before = requests.length;
+      const second = bindings.refetch(handle!).then(() => 'answered');
+      expect(await Promise.race([second, wait(500).then(() => 'waiting')])).toBe('answered');
+      expect(requests.length).toBe(before + 1);
+    });
+
+    // Forced: the request on its way is let go of before its answer (its last reader left,
+    // and urql tears it down): the refetch asks itself, and takes that answer.
+    it.skipIf(cache === 'none')('a refetch whose request on its way is let go of asks itself', async () => {
+      const { client, responses, requests } = server();
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      let handle: object;
+      function Definition({ id }: { id: string }) {
+        handle = {};
+        const value = bindings.startQuery(def, id, {}, handle);
+        return String(value);
+      }
+      const held = gate();
+      try {
+        view.render(bounded(client, h(Definition, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('A'));
+        view.unmount();
+        responses.A = async (id) => (await held.promise, healthy(id, 'held'));
+        const sent = requests.length;
+        const reader = client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).subscribe(() => {});
+        await until(() => expect(requests.length).toBe(sent + 1));
+        const refreshed = bindings.refetch(handle!);
+        await wait(0);
+        expect(requests.length).toBe(sent + 1);
+        reader.unsubscribe();
+        responses.A = (id) => healthy(id, 'own');
+        await refreshed;
+        expect(requests.length).toBe(sent + 2);
+        expect((client.readQuery(toDocument(query), { id: 'A' })?.data as any)?.user_12345678.nick).toBe('own');
+      } finally {
+        held.release();
+      }
+    });
+
     it('isStale of a handle is true while keepPrevious keeps a scalar of the previous argument', async () => {
-      const { client, responses } = server();
+      const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
       function Definition({ id }: { id: string }) {
         const handle = {};
@@ -384,10 +450,14 @@ export function matrixScenarios(view: View, bindings: any) {
       const tree = (id: string) => bounded(client, h(Definition, { id }));
       view.render(tree('A'));
       await until(() => expect(view.text()).toBe('A:false'));
-      responses.B = async (id) => { await wait(150); return healthy(id); };
+      // B's answer is held until the test has looked: A's scalar is kept, and stale.
+      const held = gate();
+      responses.B = async (id) => (await held.promise, healthy(id));
       view.render(tree('B'));
-      await wait(60);
+      await until(() => expect(requests).toContain('B'));
+      await wait(10);
       expect(view.text()).toBe('A:true');
+      held.release();
       await until(() => expect(view.text()).toBe('B:false'));
     });
 

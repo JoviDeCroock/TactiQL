@@ -1484,7 +1484,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
           "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
           "21:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see an optimistic value: it selects every field an optimistic value writes.",
-          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "remove" or "insert", and the compiler has to see an optimistic value, objects to remove or an insert: it selects every field an optimistic value writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
+          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { patch: { __typename: 'Todo', id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "patch", "remove" or "insert", and the compiler has to see an optimistic value, a patch, objects to remove or an insert: it selects every field an optimistic value writes, it checks which objects and fields a patch writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
         ]
       `);
   });
@@ -5018,13 +5018,15 @@ describe('schema module', () => {
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
-        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo | null>;
+        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
+        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo | null>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
       type $OptimisticPatch = ($OptimisticTodo & { readonly __typename: 'Todo' });
+      /** What \`patch\` takes on any mutation: objects that say their type, and the root's own values. */
+      type $Patch = $OptimisticPatch | { readonly __typename: 'Query'; readonly hello?: string | null };
       /** What \`optimistic\` takes per object: its key fields, and the fields to show while the mutation runs. */
       type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string };
 
@@ -5077,15 +5079,17 @@ describe('schema module', () => {
     );
     expect(code.slice(code.indexOf('export interface $Mutation'), code.indexOf('/**\n * Returns the mutation executor'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
-        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename>): globalThis.Promise<Todo>;
-        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename>): globalThis.Promise<Node | null>;
-        rename(options?: $MutationOptions<never, $Typename>): globalThis.Promise<readonly Todo[]>;
-        log(options?: $MutationOptions<never, $Typename>): globalThis.Promise<Log | null>;
-        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename>): globalThis.Promise<number>;
+        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
+        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Node | null>;
+        rename(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<readonly Todo[]>;
+        log(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Log | null>;
+        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
       type $OptimisticPatch = ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
+      /** What \`patch\` takes on any mutation: objects that say their type, and the root's own values. */
+      type $Patch = $OptimisticPatch | { readonly __typename: 'Query'; readonly hello?: string | null };
       /** What \`optimistic\` takes per object: its key fields, and the fields to show while the mutation runs. */
       type $OptimisticUser = { readonly __typename?: 'User'; readonly key: string; readonly id?: string; readonly name?: string | null };
       type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly key: string; readonly id?: string; readonly text?: string; readonly tags?: readonly string[]; readonly owner?: $OptimisticUser | null };
@@ -5117,7 +5121,7 @@ describe('schema module', () => {
       type Subscription { stringEnum: R }
     `);
     expect(code).toContain('export type R = \'RED\';');
-    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename>): globalThis.Promise<Promise>;');
+    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Promise>;');
     expect(code).toContain(
       '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions<$Typename>): $R | undefined;',
     );

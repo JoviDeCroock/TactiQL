@@ -41,6 +41,8 @@ type User implements Node {
   id: ID!
   name: String!
   avatar(size: Int!): String!
+  """What the user is doing now, from a presence service that can be down: null, with an error at its path, when it is."""
+  status: String
   """The todos this user wrote, a page at a time: `first` after the cursor `after`."""
   todoPages(first: Int!, after: String): TodoConnection!
 }

@@ -10,6 +10,8 @@ type Query {
   board(name: String!): Board
   boards: [Board!]!
   maybeTodos(limit: Int): [Todo]!
+  """How many todos are not done."""
+  openCount: Int!
 }
 
 """A board has no id: later pages of its lists need the config's refetch or refetchFrom."""
@@ -42,6 +44,7 @@ type Todo implements Node {
   id: ID!
   text: String!
   done: Boolean!
+  commentCount: Int!
   author: User
   comments(first: Int): [Comment!]!
   tags: [String!]!

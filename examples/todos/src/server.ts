@@ -11,6 +11,11 @@ function createUser(id: string, name: string) {
     id,
     name,
     avatar: ({ size }: { size: number }) => `https://i.pravatar.cc/${size}?u=${name.toLowerCase()}`,
+    // The presence service knows Ada; for Grace it is down: her status is null, with an error at its path.
+    status: () => {
+      if (name === 'Grace') throw new Error('The presence service is down');
+      return 'Writing the compiler';
+    },
     todoPages: ({ first, after }: { first: number; after?: string | null }): TodoPage =>
       pageOf(todos.filter((todo) => todo.author === user), first, after),
   };

@@ -61,7 +61,12 @@ export interface BuildMessage {
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
-type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] };
+/**
+ * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
+ * module introduces: a dev server prints a note once, on the save that brings it, not again
+ * on every rebuild while it stays (`nogql check` lists them all).
+ */
+type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[] };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -118,6 +123,7 @@ export class BuildSession {
     this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
+    this.notesOf.clear();
     for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
   }
 
@@ -176,7 +182,19 @@ export class BuildSession {
     if (!result) return undefined;
     this.hand(id, code, result);
     if (result.errors.length) this.failed = true;
-    return result;
+    return { ...result, notes: this.introduced(id, result.notes) };
+  }
+
+  /** The notes of each module's last compile handed out, by place and text (see `SessionResult`). */
+  private notesOf = new Map<string, Set<string>>();
+
+  /** The notes a module's compile has that its last one did not. */
+  private introduced(id: string, notes: readonly Diagnostic[]): Diagnostic[] {
+    // By text, not offset: a line added above it does not make it new.
+    const key = (note: Diagnostic) => `${note.code}\0${note.file}\0${note.message}`;
+    const before = this.notesOf.get(id);
+    this.notesOf.set(id, new Set(notes.map(key)));
+    return notes.filter((note) => !before?.has(key(note)));
   }
 
   /**
@@ -364,7 +382,9 @@ export class BuildSession {
     return {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
-      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error'),
+      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
+      // Made for a dev server only: a build prints no notes.
+      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
     };
   }
 

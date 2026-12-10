@@ -60,9 +60,10 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadMore(): Promise<void>;
   }
-  export interface MutationOptions<Optimistic = never, Typename extends string = string> {
+  export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
     context?: object;
     optimistic?: Optimistic;
+    patch?: Patch;
     refetch?: false | readonly Typename[];
     remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[];
     insert?: {
