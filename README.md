@@ -1556,9 +1556,13 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   passed to a component, is not (NOGQL1066): a child that needs to refresh its parent's
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
-  in, and two refetches at once share one request. The fresh data shows in the next
-  render; a variable read before the `await` keeps its old value: after
-  `await refetch(query)`, `query` is still the data of the render that called it.
+  in. A refetch called while a request for the same data is on its way (another refetch, a
+  poll, the cache asking again, a `network-only` fetch elsewhere) shares it: it takes that
+  request's answer, which the server gives after the call, and sends nothing; when urql
+  lets go of that request before its answer (its last reader left), the refetch asks
+  itself. The fresh data shows in the next render; a variable read before the `await`
+  keeps its old value: after `await refetch(query)`, `query` is still the data of the
+  render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
   last good data stays. Only a first load throws, to a `QueryBoundary`; its retry (or
   mounting the component again a moment later) sends the request again.

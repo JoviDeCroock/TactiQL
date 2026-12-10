@@ -347,9 +347,9 @@ export function matrixScenarios(view: View, bindings: any) {
     });
 
     // Forced: the refetch is called while a request for the same data is on its way (as
-    // Graphcache's own, when it asks again for a partial read). urql lets the refetch share
-    // it or sends one more (when the key has a result to hand out again): either way the
-    // refetch takes an answer the server gives after the call, and sends at most one request.
+    // Graphcache's own, when it asks again for a partial read). The refetch shares it, also
+    // where urql would send one more (when the key has a result to hand out again, React's
+    // document cache): it takes the answer of that request, given after the call.
     it.skipIf(cache === 'none')('a refetch while a request for its data is on its way takes an answer given after the call', async () => {
       const { client, responses, requests } = server();
       const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
@@ -378,9 +378,43 @@ export function matrixScenarios(view: View, bindings: any) {
         await wait(0);
         release();
         await expect(refreshed).rejects.toThrow('held nick');
-        expect(requests.length).toBeLessThanOrEqual(before + 1);
+        // It took the answer of the request on its way: nothing more was sent.
+        expect(requests.length).toBe(before);
       } finally {
         release();
+      }
+    });
+
+    // Forced: the request on its way is let go of before its answer (its last reader left,
+    // and urql tears it down): the refetch asks itself, and takes that answer.
+    it.skipIf(cache === 'none')('a refetch whose request on its way is let go of asks itself', async () => {
+      const { client, responses, requests } = server();
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      let handle: object;
+      function Definition({ id }: { id: string }) {
+        handle = {};
+        const value = bindings.startQuery(def, id, {}, handle);
+        return String(value);
+      }
+      const held = gate();
+      try {
+        view.render(bounded(client, h(Definition, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('A'));
+        view.unmount();
+        responses.A = async (id) => (await held.promise, healthy(id, 'held'));
+        const sent = requests.length;
+        const reader = client.query(toDocument(query), { id: 'A' }, { requestPolicy: 'network-only' }).subscribe(() => {});
+        await until(() => expect(requests.length).toBe(sent + 1));
+        const refreshed = bindings.refetch(handle!);
+        await wait(0);
+        expect(requests.length).toBe(sent + 1);
+        reader.unsubscribe();
+        responses.A = (id) => healthy(id, 'own');
+        await refreshed;
+        expect(requests.length).toBe(sent + 2);
+        expect((client.readQuery(toDocument(query), { id: 'A' })?.data as any)?.user_12345678.nick).toBe('own');
+      } finally {
+        held.release();
       }
     });
 

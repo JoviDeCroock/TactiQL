@@ -148,6 +148,13 @@ interface Tagging {
   owed: Set<number>;
   /** The client's own `reexecuteOperation`. */
   reexecute: (operation: Operation) => void;
+  /**
+   * Query keys whose `network-only` request went out (a refetch, a poll, the cache asking
+   * again, another reader's fetch) and is on its way: until a fresh answer from the network
+   * for the key, or until urql lets go of the key (its teardown). With what waits for that
+   * answer (see `answerOnItsWay`): `undefined` when it will not come.
+   */
+  onItsWay: Map<number, Set<(result: OperationResult | undefined) => void>>;
 }
 
 export interface Listener {
@@ -172,8 +179,15 @@ export function tagRequests(client: Client): void {
   const state: Tagging = {
     next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
+    onItsWay: new Map(),
   };
   tagging.set(client, state);
+  // What goes out: urql passes on an operation of a key it has on its way already only when
+  // the key's last result was handed out again as stale (see `answerOnItsWay`).
+  pipe(client.operations$, subscribe((operation: Operation) => {
+    if (operation.kind === 'teardown') settleOnItsWay(state, operation.key, undefined);
+    else if (operation.kind === 'query' && operation.context.requestPolicy === 'network-only' && !state.onItsWay.has(operation.key)) state.onItsWay.set(operation.key, new Set());
+  }));
   client.executeRequestOperation = ((operation: Operation) => {
     if (operation.kind === 'teardown') return execute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
@@ -282,6 +296,32 @@ export function operationOf(source: unknown): Operation | undefined {
 }
 
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
+/** A result the network gave (not a read of the cache): data or an error, not a cache hit. */
+function answersNetwork(result: OperationResult): boolean {
+  const read = result.operation.context.meta?.cacheOutcome;
+  return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';
+}
+
+/** The key's request on its way answered (or was let go of: `undefined`). */
+function settleOnItsWay(state: Tagging, key: number, result: OperationResult | undefined): void {
+  const waiting = state.onItsWay.get(key);
+  if (!waiting) return;
+  state.onItsWay.delete(key);
+  for (const resolve of waiting) resolve(result);
+}
+
+/**
+ * The answer of the key's `network-only` request on its way, when one is: what `refetch`
+ * takes instead of sending another (urql shares a request of a key on its way, but not
+ * after it handed the key's last result out again as stale, as it does to a reader that
+ * already shows one). `undefined` (now, or as the promise's value) when none is, or when
+ * urql let go of it before its answer: then the caller asks itself.
+ */
+export function answerOnItsWay(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
+  const waiting = tagging.get(client)?.onItsWay.get(key);
+  return waiting && new Promise((resolve) => waiting.add(resolve));
+}
+
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
   const seen = new WeakSet<object>();
   const report = (result: OperationResult) => {
@@ -290,6 +330,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     const answering = tagOf(result.operation);
     if (answering && !result.stale) state.answered.add(answering);
     const { key } = result.operation;
+    if (!result.stale && !result.hasNext && result.operation.kind === 'query' && answersNetwork(result)) settleOnItsWay(state, key, result);
     // A `cache-only` read that missed fetched nothing.
     if (!result.stale) {
       if (result.operation.context.requestPolicy !== 'cache-only') state.fetched.add(key);
