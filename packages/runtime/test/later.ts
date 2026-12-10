@@ -89,9 +89,14 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     shownTexts.push(`comments ${todo.comments.map((comment) => comment.body).join(',')}`);
     return h('ul', null, ...todo.comments.map((comment) => h('li', null, comment.body)));
   }
-  function TodoPage({ id }: { id: string }) {
+  /** What a page passes on: its query's options, and its `<Later>`'s `has` (the comments' fields unless given). */
+  interface PageOptions {
+    query?: { pollInterval?: number; keepPrevious?: boolean };
+    has?: string[][];
+  }
+  function TodoPage({ id, options }: { id: string; options?: PageOptions }) {
     renders.page++;
-    const data = bindings.startQuery(todoPage, { id });
+    const data = bindings.startQuery(todoPage, { id }, options?.query);
     const mutate = bindings.startMutation();
     shown = { data, refetch: () => bindings.refetch(data), mutate };
     const todo = data.todo;
@@ -106,14 +111,14 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         {
           pending: h(Pending, null),
           fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
-          $parts: [{ label: 'TodoPage_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+          $parts: [{ label: 'TodoPage_Comments', of: todo, has: options?.has ?? [['comments', '*', 'body'], ['comments', '*', 'id']] }],
         },
         h(Comments, { todo }),
       ),
     );
   }
-  const page = (client: unknown, id = 't1') =>
-    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id })));
+  const page = (client: unknown, id = 't1', options?: PageOptions) =>
+    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id, options })));
   /** Clicks the fallback's retry. */
   const click = () => view.reset();
 
@@ -265,7 +270,70 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       });
     });
 
+    describe('a <Later> whose part tells nothing by its fields (has: [])', () => {
+      it('pending until its response is complete, then its children: one request', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = (request) => (request === 0 ? comments.promise : undefined);
+        view.render(page(clientOf(server), 't1', { has: [] }));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+        comments.release();
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it('its response complete with errors under its object: the fallback with them; retry shows the part', async () => {
+        reset();
+        const server = createDeferServer();
+        server.failComments = (request) => request === 0;
+        view.render(page(clientOf(server), 't1', { has: [] }));
+        await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+        click();
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        expect(server.requests).toHaveLength(2);
+      });
+    });
+
     describe('after the first load', () => {
+      it('a poll shows what it brings once complete: the comments on screen stay, no pending', async () => {
+        reset();
+        const server = createDeferServer();
+        const polled = gate();
+        server.hold = (request) => (request === 1 ? polled.promise : undefined);
+        view.render(page(clientOf(server), 't1', { query: { pollInterval: 30 } }));
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        const pending = renders.pending;
+        server.todos[0]!.text = 'renamed';
+        server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+        // The poll's first payload is in (its text): nothing of it shows.
+        await until(() => expect(server.payloads[1]).toHaveLength(1));
+        expect(view.text()).toBe('first;viewer me;hello');
+        polled.release();
+        await until(() => expect(view.text()).toBe('renamed;viewer me;new'));
+        expect(shownTexts).not.toContain('renamed (no comments yet)');
+        expect(renders.pending).toBe(pending);
+      });
+
+      it('keepPrevious with new variables: the previous todo stays until the new one\'s response is complete, no pending', async () => {
+        reset();
+        const server = createDeferServer();
+        const second = gate();
+        server.hold = (request) => (request === 1 ? second.promise : undefined);
+        const client = clientOf(server);
+        view.render(page(client, 't1', { query: { keepPrevious: true } }));
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        const pending = renders.pending;
+        view.render(page(client, 't2', { query: { keepPrevious: true } }));
+        // The new todo's first payload is in (its text): the previous todo stays.
+        await until(() => expect(server.payloads[1]).toHaveLength(1));
+        expect(view.text()).toBe('first;viewer me;hello');
+        second.release();
+        await until(() => expect(view.text()).toBe('second;viewer me;hiyo'));
+        expect(shownTexts).not.toContain('second (no comments yet)');
+        expect(renders.pending).toBe(pending);
+        expect(server.requests).toHaveLength(2);
+      });
       it('unmounted mid-stream: the request is torn down with its last reader; mounted again, what a document cache kept of it is no answer: one request (stale: parts; mount without a cache)', async () => {
         reset();
         const server = createDeferServer();
