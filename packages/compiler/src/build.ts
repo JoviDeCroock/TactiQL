@@ -446,7 +446,7 @@ export class BuildSession {
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
       // Made for a dev server only: a build prints no notes.
-      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
+      notes: this.mode.serve ? [...this.compiler!.notes(result.operations), ...this.compiler!.cacheLifeNotes(id)] : [],
     };
   }
 

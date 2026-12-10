@@ -125,6 +125,7 @@ export const codes = {
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
   visitorWithoutVisitor: 'NOGQL1270',
+  privateCacheNotPrefetched: 'NOGQL1271',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
   nestedNoRefetchPath: 'NOGQL1165',
@@ -2344,6 +2345,27 @@ const entries = {
         title: "Write the fields one by one instead of spreading",
         before: "const draft = { text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), ...draft } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+    ],
+  },
+  NOGQL1271: {
+    title: "A private cache's entry stale too soon to be prefetched (note)",
+    topic: 'server-components',
+    rule: "Give a 'use cache: private' that fetches a stale of 30 seconds or more",
+    explanation:
+      "A <Link prefetch> to a route with Partial Prefetching (a runtime prefetch) renders it as the visitor ahead of the " +
+      "navigation, and holds what cookies and caches give. Next.js leaves a cache entry whose stale is under 30 seconds out " +
+      "of every prefetch (MIN_PREFETCHABLE_STALE): a 'use cache: private' function that runs a definition (api.fetch, " +
+      "api.preload) with such a cacheLife is asked when the visitor navigates, as if it were not cached. The note says the " +
+      "stale where the compiler reads it: a number written in the call, a profile of Next.js or of next.config's cacheLife, " +
+      "or, without a cacheLife() call, the default profile (experimental.staleTimes.static). Only a dev server says it, once " +
+      "per place.",
+    recipes: [
+      {
+        id: 'stale-30',
+        title: 'Keep the entry 30 seconds or more',
+        before: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 10 });",
+        after: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 30 });",
       },
     ],
   },
