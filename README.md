@@ -1014,10 +1014,15 @@ operation.
   characters of the persisted id (the manifest stays the one list of ids). Never edit it.
 - **Keeping it current.** `nogql codegen` writes it (it compiles the project, and writes
   nothing while there are errors); the Vite plugin while the dev server or a watch build runs,
-  `@nogql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, and an esbuild context's
-  rebuilds), and `withNogql()` in `next dev` with webpack. None writes a file that would be the
-  same. `nogql check` of the whole project fails when it is stale (NOGQL1340) and names the
-  command. After a merge conflict in it, run `nogql codegen`: it never reads the old file.
+  `@nogql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, esbuild), and
+  `withNogql()` in `next dev` with webpack. A dev server writes it once saves settle, from the
+  modules the save compiled again: the operations made of a changed module are made again, the
+  others kept; only the first write, and the one after a schema change or a module with
+  errors, checks the whole project. esbuild does not say whether a context watches, so
+  `--watch` and `serve` write it from the first rebuild on: after the first save, not at
+  start (`nogql codegen` does that). None writes a file that would be the same. `nogql check`
+  of the whole project fails when it is stale (NOGQL1340) and names the command. After a
+  merge conflict in it, run `nogql codegen`: it never reads the old file.
 - **Which projects.** `nogql init` writes `snapshot: true` in a new config. A project without
   the setting keeps a snapshot when the file is there: `nogql codegen --snapshot` writes it the
   first time, and until then `nogql check` notes that command (it does not fail).
