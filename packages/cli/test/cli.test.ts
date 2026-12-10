@@ -977,13 +977,14 @@ describe('nogql agents', () => {
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
     // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
     // and sign-in with a signal of clients (connect(session), NOGQL1245). Then the index of
-    // topics at the top (9 lines: its heading and one line per topic); the topics themselves
+    // topics at the top (10 lines: its heading and one line per topic, client-state the
+    // seventh); the topics themselves
     // are printed on their own (`nogql agents <topic>`), each with its own budget below.
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(393);
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(394);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
   });
