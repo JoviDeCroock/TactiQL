@@ -6,13 +6,14 @@
  * The browser is happy-dom running the client bundle Next serves: hydration, clicks, and the
  * requests the tab makes (the GraphQL server's log, `GET /graphql`).
  */
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -24,7 +25,101 @@ const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
 process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
 const timings: string[] = [];
+
+/*
+ * What a run owns, and how a run puts back what an earlier one left: a run killed before its
+ * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, tsconfig.json entries,
+ * Next.js's types of routes gone, and servers running, which made the next run fail. A run
+ * starts by healing: it restores what the journal holds (the files it edited, as they were),
+ * stops the servers it lists, and removes what it generates.
+ */
+/** Files and directories the run writes and removes: fixtures and routes added by tests. */
+const GENERATED = ['src/app/e2e', 'src/app/added', 'src/app/island', 'src/app/unchecked', 'src/app/layout.cc.tsx', 'src/app/graphql/route.cc.ts'];
+/** The originals of the committed files a run changes, and the servers it started (gitignored, as `.next-e2e-*`). */
+const JOURNAL = join(root, '.next-e2e-journal');
+const journalOf = (file: string) => join(JOURNAL, 'files', file.replaceAll('/', '__'));
+const pidsDir = join(JOURNAL, 'pids');
+
+/** Keeps a committed file's text before the run changes it, once. */
+function journal(file: string): void {
+  const kept = journalOf(file);
+  if (existsSync(kept)) return;
+  mkdirSync(dirname(kept), { recursive: true });
+  writeFileSync(kept, readFileSync(join(root, file), 'utf8'));
+}
+
+/** Puts a journaled file back as it was. */
+function unjournal(file: string): void {
+  const kept = journalOf(file);
+  if (!existsSync(kept)) return;
+  writeFileSync(join(root, file), readFileSync(kept, 'utf8'));
+  unlinkSync(kept);
+}
+
+/** A process and everything it started, deepest first (Next.js's server and its workers run under `next`). */
+function treeOf(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    children.set(parent!, [...(children.get(parent!) ?? []), child!]);
+  }
+  const all = [pid];
+  for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
+  return all.reverse();
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+function killTree(pid: number): void {
+  for (const each of treeOf(pid)) {
+    try {
+      process.kill(each, 'SIGKILL');
+    } catch {}
+  }
+}
+
+function heal(): void {
+  // The servers an earlier run started and left: only a `next` of this example, by its command.
+  if (existsSync(pidsDir)) {
+    for (const name of readdirSync(pidsDir)) {
+      const pid = Number(name);
+      let command = '';
+      try {
+        command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+      } catch {}
+      if (command.includes(nextBin)) killTree(pid);
+      rmSync(join(pidsDir, name), { force: true });
+    }
+  }
+  const filesDir = join(JOURNAL, 'files');
+  if (existsSync(filesDir)) for (const name of readdirSync(filesDir)) unjournal(name.replaceAll('__', '/'));
+  // A run of before the journal: its entries in tsconfig.json.
+  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
+  const kept = config.include.filter((entry) => !entry.startsWith('.next-e2e-'));
+  if (kept.length !== config.include.length) writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ ...config, include: kept }, null, 2) + '\n');
+  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+  // Next.js's types of routes the last run generated and removed: a build type-checks them.
+  for (const dir of readdirSync(root).filter((name) => name.startsWith('.next-e2e-') && name !== '.next-e2e-journal')) {
+    rmSync(join(root, dir, 'types'), { recursive: true, force: true });
+    rmSync(join(root, dir, 'dev', 'types'), { recursive: true, force: true });
+  }
+}
+heal();
+
+/** What `git status` says of the files a run touches, before it touches them: the same after it. */
+const TOUCHED = ['src', 'tsconfig.json', 'nogql.operations.graphql'];
+const status = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...TOUCHED], { cwd: root, encoding: 'utf8' });
+const statusBefore = status();
+
 // Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
+journal('tsconfig.json');
 const tsconfig = readFileSync(join(root, 'tsconfig.json'), 'utf8');
 const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfig);
 /**
@@ -596,6 +691,44 @@ export default function MemberCached() {
   return <main><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
 }
 `,
+  // A runtime prefetch (Cache Components builds): a route of the visitor's flagged api that
+  // opts into Partial Prefetching; a prefetch renders what cookies and private caches give.
+  'member-prefetched/page.cc.tsx': `import { Suspense } from 'react';
+import { cookies } from 'next/headers';
+import { cacheLife } from 'next/cache';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { kind } from '../kinds/kind';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { me } from '../private/viewer';
+
+export const prefetch = 'partial';
+
+/** What a runtime prefetch renders: 'use cache: private' (kept for this visitor, at least 30 s for a prefetch). */
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const api = await getMemberApi(true);
+  const viewer = await api.fetch(me);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="server">{viewer.name}</p>
+      <p id="cached-kind">{kind()}</p>
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+async function Kind() {
+  await cookies();
+  return <p id="kind">{kind()}</p>;
+}
+
+export default function MemberPrefetched() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Kind /><Private /></Suspense></main>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -881,6 +1014,8 @@ const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
   'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
 };
 
+for (const path of [FIXTURES_DIR, ...Object.keys(CACHE_COMPONENTS_ROUTES)]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
+
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
     mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
@@ -888,7 +1023,8 @@ function writeFixtures(): void {
   }
   for (const [file, text] of Object.entries(CACHE_COMPONENTS_ROUTES)) writeFileSync(join(root, file), text);
 }
-writeFixtures();
+// Before the first test (not as the file loads): a run whose -t matches nothing writes none.
+beforeAll(writeFixtures);
 
 /** GraphQL requests the browser (happy-dom) sent, by operation name. */
 const browserRequests: string[] = [];
@@ -974,10 +1110,14 @@ async function freePort(): Promise<number> {
 }
 
 /** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
-function env(distDir: string): NodeJS.ProcessEnv {
-  const { NODE_ENV: _, ...rest } = process.env;
+/**
+ * `NOGQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
+ * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
+ */
+function env(distDir: string, { plain = false }: { plain?: boolean } = {}): NodeJS.ProcessEnv {
+  const { NODE_ENV: _, NOGQL_E2E: __, ...rest } = process.env;
   const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
-  return { ...rest, ...cacheComponents, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  return { ...rest, ...cacheComponents, ...(plain ? {} : { NOGQL_E2E: '1' }), NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -1016,12 +1156,39 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, attempt = 1): Promise<Server> {
+/**
+ * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
+ * or the built @nogql/next changed since it was made: Turbopack ran cached loader tasks again with
+ * the options they were cached with, so a dev server after a change of withNogql's options ran
+ * the loader with both (two sessions in one worker, one of them keeping the committed snapshot
+ * current although next.config.ts said `snapshot: false`).
+ */
+function freshCacheOf(distDir: string): void {
+  const hash = createHash('sha256');
+  for (const file of [join(root, 'next.config.ts'), ...['index.js', 'loader.js'].map((name) => join(root, '..', '..', 'packages', 'next', 'dist', name))]) hash.update(readFileSync(file));
+  const stamp = hash.digest('hex');
+  // In the cache directory: next dev empties the rest of <distDir>/dev as it starts.
+  const cache = join(root, distDir, 'dev', 'cache');
+  const file = join(cache, 'nogql-e2e-stamp');
+  if (existsSync(file) && readFileSync(file, 'utf8') === stamp) return;
+  rmSync(cache, { recursive: true, force: true });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, stamp);
+}
+
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
-  if (command === 'dev') includeTypesOf(distDir);
-  const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
+  if (command === 'dev') {
+    includeTypesOf(distDir);
+    freshCacheOf(distDir);
+  }
+  const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir, options) });
+  // In the journal while it runs: a run killed before it stops this server stops it next time.
+  mkdirSync(pidsDir, { recursive: true });
+  const pidFile = join(pidsDir, String(child.pid));
+  writeFileSync(pidFile, '');
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
   child.stderr!.on('data', (chunk) => (output += chunk));
@@ -1032,8 +1199,19 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     async stop() {
       running.delete(server);
       runningDev.delete(server);
+      // The whole tree: a webpack dev server's child outlived `next` for seconds, compiling
+      // what the next test wrote (as a developer's server would, snapshot and all).
+      const tree = child.exitCode === null ? treeOf(child.pid!) : [];
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
+      const deadline = Date.now() + 5_000;
+      while (tree.some(alive) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const pid of tree.filter(alive)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+      }
+      rmSync(pidFile, { force: true });
       restoreTsconfig();
     },
   };
@@ -1044,7 +1222,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   if (child.exitCode !== null) {
     await server.stop();
     // Another process took the port between the check and the start: once more, on another.
-    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, attempt + 1);
+    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, options, attempt + 1);
     throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
   }
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
@@ -1103,8 +1281,9 @@ function edit(file: string, from: string, to: string): { restore(): void } {
   const path = join(root, file);
   const before = readFileSync(path, 'utf8');
   if (!before.includes(from)) throw new Error(`${file} lacks ${from}`);
+  journal(file);
   writeFileSync(path, before.replace(from, to));
-  return { restore: () => writeFileSync(path, before) };
+  return { restore: () => unjournal(file) };
 }
 
 /** Author.tsx, a client component given a snapshot by a server component, reads one more field. */
@@ -1238,6 +1417,7 @@ export default function ShelledPage() {
 }
 
 const UNCHECKED = 'src/app/unchecked';
+for (const path of [ADDED, ISLAND, UNCHECKED]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
 const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
 function addUnchecked(): { remove(): void } {
   const dir = join(root, UNCHECKED);
@@ -1407,13 +1587,41 @@ afterEach(async () => {
 
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
-  rmSync(join(root, ADDED), { recursive: true, force: true });
-  rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
-  for (const file of Object.keys(CACHE_COMPONENTS_ROUTES)) rmSync(join(root, file), { force: true });
-  rmSync(join(root, UNCHECKED), { recursive: true, force: true });
-  rmSync(join(root, ISLAND), { recursive: true, force: true });
+  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
   restoreTsconfig();
+  unjournal('tsconfig.json');
   console.log(timings.join('\n'));
+  // Everything the run touched is as it found it: git says the same of those files.
+  expect(status()).toBe(statusBefore);
+});
+
+describe('the operations snapshot the example commits', () => {
+  it('is current (nogql check), and next dev of the plain example leaves it as it is, with Turbopack and with webpack', async () => {
+    const file = 'nogql.operations.graphql';
+    const committed = readFileSync(join(root, file), 'utf8');
+    journal(file);
+    // The example as a developer has it: none of the run's routes.
+    for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+    try {
+      const check = spawnSync(process.execPath, [join(root, '..', '..', 'packages', 'cli', 'bin', 'nogql.js'), 'check'], { cwd: root, encoding: 'utf8' });
+      expect(check.status, check.stdout + check.stderr).toBe(0);
+      expect(check.stdout + check.stderr).not.toMatch(/NOGQL134\d/);
+      for (const bundler of ['turbopack', 'webpack'] as const) {
+        const server = await serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true });
+        try {
+          for (const path of ['/', '/todos/t1']) expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200);
+          // Turbopack writes once its compiles settle (300 ms), webpack after each emit.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        } finally {
+          await server.stop();
+        }
+        expect(readFileSync(join(root, file), 'utf8'), bundler).toBe(committed);
+      }
+    } finally {
+      unjournal(file);
+      writeFixtures();
+    }
+  });
 });
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
@@ -1831,6 +2039,45 @@ function cacheComponentsBuild(bundler: Bundler): Promise<string> {
 
 describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
   const distDir = `.next-e2e-cc-build-${bundler}`;
+  it("a runtime prefetch (<Link prefetch> to a route with Partial Prefetching) renders each visitor's flagged api as themselves; nothing of one reaches another or a shared cache", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    // What Next.js's router sends for a per-link prefetch at runtime (`next-router-prefetch: 2`):
+    // happy-dom reports no link in view, so the test sends it.
+    const tree = ['', { children: ['e2e', { children: ['member-prefetched', { children: ['__PAGE__', {}] }] }] }, null, 'refetch'];
+    const ask = async (member: string, prefetch: boolean) => {
+      const headers: Record<string, string> = { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': encodeURIComponent(JSON.stringify(tree)) };
+      if (prefetch) headers['next-router-prefetch'] = '2';
+      const response = await fetch(`${server.url}/e2e/member-prefetched`, { headers });
+      return { status: response.status, body: await response.text() };
+    };
+    const field = (body: string, id: string) => new RegExp(`"id":"${id}","children":"(\\w+)"`).exec(body)?.[1];
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        const other = member === 'alice' ? 'bob' : 'alice';
+        await clear(server);
+        const prefetched = await ask(member, true);
+        expect(prefetched.status, member).toBe(200);
+        // The render for this visitor's prefetch, and the private cache in it.
+        expect([field(prefetched.body, 'kind'), field(prefetched.body, 'cached-kind')], member).toEqual(['private', 'private']);
+        expect(field(prefetched.body, 'server'), member).toBe(member);
+        expect(prefetched.body, member).not.toContain(other);
+        // Asked as this visitor every time: no server cache answered the last one's prefetch.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+        // The navigation after it, as the request.
+        const navigation = await ask(member, false);
+        expect([field(navigation.body, 'kind'), field(navigation.body, 'server')], member).toEqual(['request', member]);
+        expect(navigation.body, member).not.toContain(other);
+      }
+      // Nothing of a visitor in what the server keeps for everyone.
+      const kept = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []);
+      for (const file of kept(join(root, distDir, 'cache'))) expect(readFileSync(file, 'latin1'), file).not.toMatch(/"name":"(alice|bob)"/);
+      expect(server.output()).not.toMatch(/nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
 
   it("'use cache: private' around a flagged <Hydrate> renders each visitor as themselves, asking once; a shared 'use cache' around a fetch as the visitor is refused", async () => {
     await cacheComponentsBuild(bundler);

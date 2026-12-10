@@ -19,6 +19,9 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 
+/** `@defer` as graphql-js 17 declares it: what `later: 'defer'` adds to an SDL without it. */
+export const DEFER_DIRECTIVE = 'directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT';
+
 /** Schema lookups the analyzer needs, memoized by type name. */
 export class SchemaModel {
   readonly schema: GraphQLSchema;
@@ -39,8 +42,19 @@ export class SchemaModel {
     return new SchemaModel(buildSchema(sdl, { assumeValidSDL: false }));
   }
 
-  static fromFiles(files: readonly string[]): SchemaModel {
-    return SchemaModel.fromSDL(files.map((file) => readFileSync(file, 'utf8')).join('\n\n'));
+  /**
+   * `later: 'defer'` (the config's): the server answers `@defer` although its SDL does not
+   * declare it, so the directive is declared here (documents are validated with it).
+   */
+  static fromFiles(files: readonly string[], later?: 'defer'): SchemaModel {
+    const sdl = files.map((file) => readFileSync(file, 'utf8')).join('\n\n');
+    const model = SchemaModel.fromSDL(later === 'defer' && !/\bdirective\s+@defer\b/.test(sdl) ? `${sdl}\n\n${DEFER_DIRECTIVE}\n` : sdl);
+    return model;
+  }
+
+  /** Whether documents can ask for a response in parts: the schema has `@defer` (the SDL's, or the config's `later: 'defer'`). */
+  get canDefer(): boolean {
+    return !!this.schema.getDirective('defer');
   }
 
   type(name: string): GraphQLNamedType | undefined {

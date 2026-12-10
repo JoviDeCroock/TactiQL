@@ -106,9 +106,10 @@ function nogqlProcess(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// The first test analyses the whole fixture app (about 20 s on a busy machine); the others
-// answer from the compiler it left, in about a second each: four times the first.
-describe('nogql CLI', { timeout: 90_000 }, () => {
+// The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
+// the others answer from the compiler it left, in about a second each. The limits are the
+// shared ones (vitest.shared.ts).
+describe('nogql CLI', () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', async () => {
     const { status, json } = await nogql('check', '--json');
     expect(status).toBe(1);
@@ -1092,8 +1093,9 @@ describe('nogql agents', () => {
     mutations: 115,
     'client-state': 120,
     testing: 185,
-    // The header runs a definition the details panel shares: its file, and the fixture of what that panel reads.
-    'later-parts': 115,
+    // <Later> and its document first; then, for a server without @defer, the header that runs a definition the
+    // details panel shares: its file, and the fixture of what that panel reads.
+    'later-parts': 160,
     // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
   };
@@ -1206,7 +1208,7 @@ describe('nogql agents', () => {
   });
 });
 
-describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () => {
+describe('nogql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   function topicsProject(): string {
     const dir = mkdtempSync(join(scratch, 'topics-'));
@@ -1302,7 +1304,7 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
   });
 });
 
-describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 }, () => {
+describe('a guard the query cannot keep (fixtures/guards)', () => {
   const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
   const guardsConfig = join(scratch, 'nogql.guards.config.json');
   writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));

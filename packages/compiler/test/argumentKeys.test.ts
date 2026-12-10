@@ -252,7 +252,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
       inline: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false })),
       native: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' })),
     };
-  }, 240_000);
+  });
   afterAll(() => {
     compilers.inline.close();
     compilers.native.close();

@@ -62,6 +62,44 @@ function missedByName(compiler: Compiler, operations: readonly LinkedOperation[]
 
 const describeOperations = (operations: readonly LinkedOperation[]) => operations.map((operation) => `${operation.name} ${operation.file}\n${operation.document}`);
 
+/**
+ * For every module of the project with fragments, the operations that include them found by
+ * walking up from it (`compiler`, asked nothing before) against the whole project's (`whole`,
+ * `all`): the modules compared, those that differ, and those answered from the whole project.
+ */
+function includesByWalking(whole: Compiler, all: readonly LinkedOperation[], compiler: Compiler, root: string) {
+  let modules = 0;
+  const differ: string[] = [];
+  const fromProject: string[] = [];
+  for (const file of whole.sourceFiles()) {
+    const analysis = whole.analyze(file);
+    if (!analysis || analysis.file !== file || !analysis.fragments.size) continue;
+    modules++;
+    const includes = (operation: LinkedOperation) => operation.fragments.some((fragment) => fragment.file === file);
+    resetQuestionScope(compiler);
+    const fragments = [...compiler.analyze(file)!.fragments.values()];
+    const found = operationsIncluding(compiler, fragments).filter(includes).map((operation) => operation.name);
+    const expected = all.filter(includes).map((operation) => operation.name);
+    if (JSON.stringify(found) !== JSON.stringify(expected)) differ.push(`${file}: ${found.join(', ')} instead of ${expected.join(', ')}`);
+    if (questionScope(compiler) === 'project') fromProject.push(file.slice(root.length + 1));
+  }
+  return { modules, differ, fromProject };
+}
+
+/** The function of every fragment of the project that the modules whose text can name it (`compiler`) leave out. */
+function functionsMissed(whole: Compiler, compiler: Compiler): string[] {
+  const missed: string[] = [];
+  for (const file of whole.sourceFiles()) {
+    const analysis = whole.analyze(file);
+    if (!analysis || analysis.file !== file) continue;
+    for (const fragment of analysis.fragments.values()) {
+      const name = analysis.ownerOf(fragment).function;
+      if (name && !modulesNamingFunction(compiler, name).includes(file)) missed.push(`${name} in ${file}`);
+    }
+  }
+  return missed;
+}
+
 describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of the project, on %s', (backend) => {
   const config = resolveConfig({ root: app, schema: 'schema.graphql', backend });
   let whole: Compiler;
@@ -105,40 +143,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
   });
 
   it('find the operations that include the fragments of each module by walking up from it', async () => {
-    const compiler = await fresh();
-    let modules = 0;
-    const differ: string[] = [];
-    const fromProject: string[] = [];
-    for (const file of whole.sourceFiles()) {
-      const analysis = whole.analyze(file);
-      if (!analysis || analysis.file !== file || !analysis.fragments.size) continue;
-      modules++;
-      const includes = (operation: LinkedOperation) => operation.fragments.some((fragment) => fragment.file === file);
-      resetQuestionScope(compiler);
-      const fragments = [...compiler.analyze(file)!.fragments.values()];
-      const found = operationsIncluding(compiler, fragments).filter(includes).map((operation) => operation.name);
-      const expected = all.filter(includes).map((operation) => operation.name);
-      if (JSON.stringify(found) !== JSON.stringify(expected)) differ.push(`${file}: ${found.join(', ')} instead of ${expected.join(', ')}`);
-      if (questionScope(compiler) === 'project') fromProject.push(file.slice(app.length + 1));
-    }
-    expect(modules).toBeGreaterThan(200);
+    const { modules, differ, fromProject } = includesByWalking(whole, all, await fresh(), app);
+    expect(modules).toBeGreaterThan(150);
     expect(differ).toEqual([]);
     // A module declaring globals is seen without an import: the walk cannot be complete.
     expect(fromProject).toEqual(['src/soundness/declaredGlobalImpl.ts']);
   });
 
   it('look for the function of a fragment in the modules whose text can name it', async () => {
-    const compiler = await fresh();
-    const missed: string[] = [];
-    for (const file of whole.sourceFiles()) {
-      const analysis = whole.analyze(file);
-      if (!analysis || analysis.file !== file) continue;
-      for (const fragment of analysis.fragments.values()) {
-        const name = analysis.ownerOf(fragment).function;
-        if (name && !modulesNamingFunction(compiler, name).includes(file)) missed.push(`${name} in ${file}`);
-      }
-    }
-    expect(missed).toEqual([]);
+    expect(functionsMissed(whole, await fresh())).toEqual([]);
   });
 
   it.each([
@@ -167,6 +180,47 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       }
     },
   );
+});
+
+// The fixtures only soundness.test.ts reads are a project of their own (fixtures/soundness), so a check of the
+// app does not pay for them: the questions above whose answers are compared module by module, asked of it too.
+describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of the soundness fixtures, on %s', (backend) => {
+  const own = join(here, 'fixtures', 'soundness');
+  const config = resolveConfig({ root: own, schema: 'schema.graphql', backend });
+  let whole: Compiler;
+  let all: readonly LinkedOperation[];
+  const scoped: Compiler[] = [];
+  const fresh = async () => {
+    const compiler = await Compiler.create(config);
+    scoped.push(compiler);
+    return compiler;
+  };
+
+  beforeAll(async () => {
+    whole = await Compiler.create(config);
+    answerFromProject(whole);
+    all = whole.check().operations;
+  });
+  afterAll(() => {
+    whole.close();
+    for (const compiler of scoped) compiler.close();
+  });
+
+  it('find every operation of a name, or containing it, among the modules whose text can make it', async () => {
+    expect(all.length).toBeGreaterThan(1000);
+    expect(missedByName(await fresh(), all)).toEqual([]);
+  });
+
+  it('find the operations that include the fragments of each module by walking up from it', async () => {
+    const { modules, differ, fromProject } = includesByWalking(whole, all, await fresh(), own);
+    expect(modules).toBeGreaterThan(100);
+    expect(differ).toEqual([]);
+    expect(fromProject).toEqual([]);
+  });
+
+  it('look for the function of a fragment in the modules whose text can name it', async () => {
+    expect(functionsMissed(whole, await fresh())).toEqual([]);
+  });
 });
 
 describe('a module that may name a function by a key its text need not spell', () => {

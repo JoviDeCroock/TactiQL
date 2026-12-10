@@ -95,7 +95,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
     diagnostics = compiler.check().diagnostics;
-  }, 240_000);
+  });
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });

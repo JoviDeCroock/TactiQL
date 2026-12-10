@@ -20,6 +20,8 @@ import { persistedHash, toDocument } from '../src/index.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const PROJECTS = {
   'the fixture app': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app'), keyFields: false },
+  // The fixtures only the compiler's soundness.test.ts reads, a project of their own (out of the app, so its checks cost less).
+  'the soundness fixtures': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'soundness'), keyFields: false },
   'examples/todos': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined },
 } as const;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');

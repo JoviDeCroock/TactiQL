@@ -76,6 +76,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1340/turn-off': 'a nogql.config.ts change',
   'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
   'NOGQL1341/turn-off': 'a nogql.config.ts change',
+  'NOGQL1347/config-later': "a nogql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */
@@ -342,8 +343,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the fixture app on %s', (backend) => {
-  it('names the recipe for its cause wherever a code with several causes is reported', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  // And the fixtures only soundness.test.ts reads, a project of their own (fixtures/soundness).
+  it.each([['the app', root], ['the soundness fixtures', join(root, '..', 'soundness')]])('names the recipe for its cause wherever a code with several causes is reported in %s', async (_, project) => {
+    const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend }));
     try {
       const unchosen = compiler.check().diagnostics.filter((diagnostic) =>
         (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && diagnostic.recipe === undefined);

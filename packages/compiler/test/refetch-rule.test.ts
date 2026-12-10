@@ -29,7 +29,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     operations = compiler.check().operations;
-  }, 240_000);
+  });
   afterAll(() => compiler.close());
 
   const places = (name: string) => compactPlaces(operations.find((operation) => operation.name === name)!.places!);
