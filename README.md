@@ -3074,6 +3074,9 @@ fragment Details_todo on Todo { id text }
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
   those of the component's own query. The object may come from either side of `??` or `?:`,
   in parentheses or with `!` (`startQuery(primary ?? secondary)`).
+- `startQuery(todo, { keepPrevious: true })` keeps the previous data of the same object only.
+  Handed another object, the component suspends until that one is in (or shows what the cache
+  has of it), as without the option: one object's data never shows under another.
 - While `todo` is an optimistic object not yet on the server (its key from `temporaryId()`),
   nothing is sent and the component suspends until the mutation's answer gives it its key; it
   waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away
