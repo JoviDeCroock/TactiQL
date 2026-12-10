@@ -2,16 +2,43 @@
   "name": "@nogql/cli",
   "version": "0.0.0",
   "description": "nogql command line: schema codegen, checking and persisted operation manifests",
-  "type": "module",
+  "keywords": [
+    "graphql",
+    "urql",
+    "typescript",
+    "compiler"
+  ],
   "license": "MIT",
-  "bin": { "nogql": "./bin/nogql.js" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "bugs": {
+    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+  },
+  "type": "module",
+  "bin": {
+    "nogql": "./bin/nogql.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
-  "files": ["dist", "bin", "agents.md", "topics"],
+  "files": [
+    "dist",
+    "src",
+    "bin",
+    "agents.md",
+    "topics"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "dependencies": {
     "@nogql/compiler": "workspace:*"
   }

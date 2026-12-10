@@ -1,0 +1,272 @@
+/**
+ * `nogql init` in an existing app that uses urql: what it finds, what it writes, what it
+ * leaves to the app, and that running it again or with --dry-run writes nothing.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = join(here, '..', 'bin', 'nogql.js');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-init-')));
+
+const SCHEMA = `type Query {
+  books: [Book!]!
+  book(id: ID!): Book
+}
+
+type Mutation {
+  addBook(title: String!): Book!
+}
+
+type Book {
+  id: ID!
+  title: String!
+  year: Int
+}
+`;
+
+/** A Vite + React app on urql, as create-vite writes it: a solution tsconfig, its own client and Provider. */
+function urqlApp(name: string, files: Record<string, string> = {}): string {
+  const dir = join(scratch, name);
+  const all: Record<string, string> = {
+    'package.json': JSON.stringify({
+      name,
+      private: true,
+      type: 'module',
+      dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0', '@nogql/runtime': '*' },
+      devDependencies: { '@nogql/cli': '*', '@nogql/compiler': '*', '@nogql/vite-plugin': '*', typescript: '~5.9.3', vite: '^8.0.0' },
+    }, null, 2),
+    'schema.graphql': SCHEMA,
+    'tsconfig.json': '{\n  "files": [],\n  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]\n}\n',
+    'tsconfig.app.json': `{
+  "compilerOptions": {
+    /* Bundler mode */
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+  },
+  "include": ["src"]
+}
+`,
+    'tsconfig.node.json': '{ "compilerOptions": { "module": "ESNext", "moduleResolution": "bundler", "noEmit": true }, "include": ["vite.config.ts"] }\n',
+    'vite.config.ts': "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n  plugins: [react()],\n});\n",
+    'src/client.ts': "import { cacheExchange, Client, fetchExchange } from 'urql';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });\n",
+    'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport { Provider } from 'urql';\nimport { App } from './App';\nimport { client } from './client';\n\ncreateRoot(document.getElementById('root')!).render(\n  <Provider value={client}>\n    <App />\n  </Provider>,\n);\n",
+    'src/App.tsx': 'export function App() {\n  return <main />;\n}\n',
+    ...files,
+  };
+  for (const [path, text] of Object.entries(all)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  // The repository's packages, as the app's node_modules would have them.
+  const modules = join(dir, 'node_modules', '@nogql');
+  mkdirSync(modules, { recursive: true });
+  for (const pkg of ['runtime', 'compiler']) {
+    spawnSync('ln', ['-s', join(here, '..', '..', pkg), join(modules, pkg)]);
+  }
+  return dir;
+}
+
+function init(dir: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, [bin, 'init', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  return { ...result, json: args.includes('--json') && result.stdout ? JSON.parse(result.stdout) : undefined };
+}
+
+/** Every file under `dir` (node_modules aside) with its text, to compare before and after. */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (at: string) => {
+    for (const entry of readdirSync(at)) {
+      if (entry === 'node_modules') continue;
+      const path = join(at, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else out[relative(dir, path)] = readFileSync(path, 'utf8');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+describe('nogql init in an app that uses urql', () => {
+  it('finds the schema, the tsconfig, the Vite config and the Provider; writes what is missing; prints the first component', async () => {
+    const dir = urqlApp('app');
+    const { status, stdout, stderr } = init(dir);
+    expect(stderr).toBe('');
+    expect(status).toBe(0);
+    expect(stdout).toContain('- Schema: schema.graphql (found in the project).');
+    expect(stdout).toContain('- tsconfig: tsconfig.app.json (tsconfig.json only references it; it includes src/graphql.ts).');
+    expect(stdout).toContain("- urql: the app renders urql's Provider in src/main.tsx with the client of src/client.ts. NoGQL screens run under it as it is");
+    expect(stdout).toContain('no second client is added.');
+    expect(stdout).toContain('- Vite: added nogql() first in the plugins of vite.config.ts, and its import.');
+    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("  tsconfig: 'tsconfig.app.json',\n");
+    expect(readFileSync(join(dir, 'vite.config.ts'), 'utf8')).toBe(
+      "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\nimport nogql from '@nogql/vite-plugin';\n\n" +
+        'export default defineConfig({\n  plugins: [nogql(), react()],\n});\n',
+    );
+    // The app's own files are left as they are; no second client.
+    expect(readFileSync(join(dir, 'src/client.ts'), 'utf8')).toContain('new Client(');
+    expect(readFileSync(join(dir, 'tsconfig.json'), 'utf8')).toContain('"files": []');
+    expect(stdout).toContain('Wrote nogql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n');
+
+    // The first component, on the schema's first query field: it compiles as it is.
+    expect(stdout).toContain('Write a component, src/Books.tsx, and render it under your urql Provider, inside <QueryRoot>:');
+    const json = init(dir, '--json', '--dry-run').json;
+    expect(json.component.code).toBe(
+      "import { startQuery } from './graphql';\n\nexport function Books() {\n  const query = startQuery();\n  const books = query.books;\n" +
+        '  return (\n    <ul>\n      {books.map((book) => (\n        <li key={book.id}>{book.title}</li>\n      ))}\n    </ul>\n  );\n}\n',
+    );
+    writeFileSync(join(dir, 'src/Books.tsx'), json.component.code);
+    const check = spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' });
+    expect(check.stdout).toContain('1 operation(s) OK');
+    expect(check.status).toBe(0);
+  });
+
+  it('prints a component with the first field\'s required arguments as props', () => {
+    const dir = urqlApp('args', { 'schema.graphql': 'type Query { book(id: ID!, lang: String = "en"): Book }\ntype Book { id: ID! title: String! }\n' });
+    const json = init(dir, '--json').json;
+    expect(json.component.code).toBe(
+      "import { startQuery } from './graphql';\n\nexport function BookView({ id }: { id: string }) {\n  const query = startQuery();\n  const book = query.book({ id });\n" +
+        '  if (book == null) return <p>Not found</p>;\n  return <p>{book.title}</p>;\n}\n',
+    );
+    writeFileSync(join(dir, 'src/BookView.tsx'), json.component.code);
+    expect(spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+  });
+
+  it('run again, writes nothing', () => {
+    const dir = urqlApp('twice');
+    expect(init(dir).status).toBe(0);
+    const before = snapshot(dir);
+    const again = init(dir);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain('- Config: nogql.config.ts exists; using it as it is.');
+    expect(again.stdout).toContain('- Vite: vite.config.ts already has @nogql/vite-plugin.');
+    expect(again.stdout).toContain('- QueryRoot: src/QueryRoot.tsx exists; left as it is.');
+    expect(again.stdout).toContain('Nothing to write: the project already has everything init writes.');
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it('--dry-run prints the decisions and writes nothing', () => {
+    const dir = urqlApp('dry');
+    const before = snapshot(dir);
+    const dry = init(dir, '--dry-run');
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toMatch(/^Dry run: nothing is written\.\n/);
+    expect(dry.stdout).toContain('- Config: would write nogql.config.ts (schema, output src/graphql.ts, tsconfig tsconfig.app.json).');
+    expect(dry.stdout).toContain('Would write src/graphql.ts\n');
+    expect(dry.stdout).toContain('Would edit vite.config.ts\n');
+    expect(snapshot(dir)).toEqual(before);
+    // The same decisions as the run that writes them.
+    const run = init(dir);
+    const decisions = (text: string) => text.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.replace(/would write|would add/g, (verb) => (verb === 'would add' ? 'added' : 'wrote')));
+    expect(decisions(run.stdout)).toEqual(decisions(dry.stdout));
+  });
+
+  it('leaves a Vite config it cannot edit safely to the app, and prints the two lines', () => {
+    const config = "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig(({ mode }) => ({\n" +
+      "  plugins: mode === 'test' ? [react()] : [react(), inspect()],\n}));\n";
+    const dir = urqlApp('vite-manual', { 'vite.config.ts': config });
+    const { status, stdout } = init(dir);
+    expect(status).toBe(0);
+    expect(stdout).toContain(
+      "- Vite: vite.config.ts not edited (it has no plugins: [...] array). Add these two lines yourself:\n      import nogql from '@nogql/vite-plugin';\n      plugins: [nogql(), react()]  // nogql() first",
+    );
+    expect(readFileSync(join(dir, 'vite.config.ts'), 'utf8')).toBe(config);
+    const two = "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()], worker: { plugins: [] } };\n";
+    const other = urqlApp('vite-two', { 'vite.config.ts': two });
+    expect(init(other).stdout).toContain('- Vite: vite.config.ts not edited (it has 2 plugins arrays).');
+    expect(readFileSync(join(other, 'vite.config.ts'), 'utf8')).toBe(two);
+  });
+
+  it('without a schema file, says how to introspect the endpoint', () => {
+    const dir = urqlApp('no-schema');
+    spawnSync('rm', [join(dir, 'schema.graphql')]);
+    const { status, stderr } = init(dir);
+    expect(status).toBe(2);
+    expect(stderr).toContain('nogql init --schema https://your.api/graphql');
+    expect(stderr).toContain('--header "Authorization: Bearer $TOKEN"');
+  });
+});
+
+describe('nogql init --schema <url>', () => {
+  let server: Server;
+  let url: string;
+  const TOKEN = 'secret-token-1234';
+  beforeAll(async () => {
+    // graphql is the compiler's dependency; a server that answers introspection with it.
+    const graphql = createRequire(join(here, '..', '..', 'compiler', 'package.json'))('graphql') as typeof import('graphql');
+    const schema = graphql.buildSchema(SCHEMA);
+    server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
+        return;
+      }
+      const { query } = JSON.parse(body);
+      const result = await graphql.graphql({ schema, source: query });
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    url = `http://127.0.0.1:${(server.address() as { port: number }).port}/graphql`;
+  });
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  /** Async: the endpoint is served by this process. */
+  function initAsync(dir: string, ...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [bin, 'init', ...args], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (data) => (stdout += data));
+      child.stderr.on('data', (data) => (stderr += data));
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+  }
+
+  it('introspects the endpoint into schema.graphql, with a header that is written nowhere', async () => {
+    const dir = urqlApp('endpoint');
+    spawnSync('rm', [join(dir, 'schema.graphql')]);
+    const refused = await initAsync(dir, '--schema', url);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(`nogql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`);
+
+    const { status, stdout, stderr } = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
+    expect(stderr).toBe('');
+    expect(status).toBe(0);
+    expect(stdout).toContain(`- Schema: introspected ${url} with 1 header(s) from the command line, written nowhere; wrote its SDL to schema.graphql.`);
+    const sdl = readFileSync(join(dir, 'schema.graphql'), 'utf8');
+    expect(sdl).toContain('type Book {\n  id: ID!\n  title: String!\n  year: Int\n}');
+    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'schema.graphql'");
+    expect(readFileSync(join(dir, 'src/graphql.ts'), 'utf8')).toContain('export interface Book');
+    for (const [file, text] of Object.entries(snapshot(dir))) expect(text, file).not.toContain(TOKEN);
+
+    // Again: the SDL is the same, nothing is written.
+    const again = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
+    expect(again.stdout).toContain('schema.graphql is up to date.');
+    expect(again.stdout).toContain('Nothing to write');
+  });
+
+  it('--dry-run introspects and writes nothing', async () => {
+    const dir = urqlApp('endpoint-dry');
+    spawnSync('rm', [join(dir, 'schema.graphql')]);
+    const before = snapshot(dir);
+    const { status, stdout } = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`, '--dry-run');
+    expect(status).toBe(0);
+    expect(stdout).toContain('would write its SDL to schema.graphql');
+    expect(stdout).toContain('Would write schema.graphql\n');
+    expect(stdout).toContain('Write a component, src/Books.tsx');
+    expect(snapshot(dir)).toEqual(before);
+  });
+});

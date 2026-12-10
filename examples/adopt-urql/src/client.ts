@@ -1,0 +1,26 @@
+import { cacheExchange, Client, fetchExchange } from 'urql';
+import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
+import { graphcache } from './graphql.cache';
+
+/**
+ * The app's urql client, as it was before NoGQL: its own exchanges. NoGQL's screen runs on it
+ * as it is. `cache: 'graphcache'` is the other setup an urql app has: Graphcache with the
+ * app's resolvers and updates; `nogql init` asked to spread the generated keys in (`graphcache`).
+ */
+export function createClient(fetch: typeof globalThis.fetch, { cache = 'document' }: { cache?: 'document' | 'graphcache' } = {}): Client {
+  const caching = cache === 'graphcache'
+    ? graphcacheExchange({
+        ...graphcache,
+        resolvers: { Query: { book: (_parent, args) => ({ __typename: 'Book', id: args.id as string }) } },
+        updates: {
+          Mutation: {
+            addBook(_result, args, cache) {
+              cache.invalidate('Query', 'books');
+              cache.invalidate({ __typename: 'Author', id: args.authorId as string }, 'books');
+            },
+          },
+        },
+      })
+    : cacheExchange;
+  return new Client({ url: '/graphql', exchanges: [caching, fetchExchange], fetch, preferGetMethod: false });
+}
