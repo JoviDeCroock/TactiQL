@@ -267,7 +267,7 @@ export interface AnalysisHost {
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType: Map<string, Passed | undefined>;
-  readonly writesByType: Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>;
+  readonly writesByType: Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>;
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
   testOnlyForDispatch(file: string): boolean;
   /** `file:line:column` of a node anywhere in the project, for messages. */
@@ -17949,7 +17949,9 @@ export class ModuleAnalysis {
       // and what the project writes there afterwards (`r.render = f`, `Circle.prototype.render = f`, a prototype set).
       const found = this.classMember(this.classesOf(this.skipOuter((node as Ast.NewExpression).expression)), name);
       if (found) {
-        const written = this.writtenMembers(node as Ast.NewExpression, name, depth, binding);
+        // `render = (todo) => ...`: a field each instance holds itself, which nothing written onto a prototype reaches.
+        const own = found !== 'unknown' && !Array.isArray(found) && (found as Ast.Node).parent?.kind === k.PropertyDeclaration;
+        const written = this.writtenMembers(node as Ast.NewExpression, name, depth, binding, own);
         if (found === 'unknown') return { ...none, unknown: node };
         return { ...none, values: [...(Array.isArray(found) ? found : [found as Ast.Node]), ...written.values], unknown: written.unknown, definite: !written.values.length && !written.unknown };
       }
@@ -20364,6 +20366,19 @@ export class ModuleAnalysis {
     const returned = this.skipOuter(unknown);
     // A member written onto a value, or a prototype set on one, with what the compiler does not follow (see `writtenMembers`).
     const written = this.memberWrite(returned);
+    // `C.prototype.render = f` in a function given `C: any`: the class it writes onto cannot be told.
+    const onto = written && returned.kind !== this.kind.CallExpression ? this.calleeMember(returned)?.receiver
+      : written ? (returned as Ast.CallExpression).arguments[0] : undefined;
+    const prototypeOf = onto && this.calleeMember(this.skipOuter(onto))?.name === 'prototype' ? this.calleeMember(this.skipOuter(onto))!.receiver : undefined;
+    if (written && prototypeOf && this.isLoose(this.withoutNullish(this.typeAt(prototypeOf)))) {
+      const name = prototypeOf.getSourceFile().fileName === this.file ? this.text(prototypeOf) : this.foreignText(prototypeOf);
+      this.report('error', codes.callbackUnbound, call.expression,
+        `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
+        `query, but ${what} writes "${written}" onto the prototype of "${name}", whose type says nothing (\`any\`), so it may be this class's. ` +
+        `Give "${name}" the type of the classes it is given (\`${name}: typeof View\`), or declare the method in a class and make an instance of it ` +
+        '(`class Done extends View { override render(todo: Todo) { ... } }`).', { recipe: 'declare-method-in-class' });
+      return;
+    }
     if (written) {
       this.report('error', codes.callbackUnbound, call.expression,
         `Cannot see which functions "${callee}" may be: it is called with schema data, and what those functions read has to be added to the ` +
@@ -20663,7 +20678,16 @@ export class ModuleAnalysis {
     };
     // `{ render, done: f, ...more }`: each property it gives, and any name for a spread or a source not written out.
     const given = (source: Ast.Node, each: (name: string, value: Ast.Node) => void) => {
-      const literal = this.skipOuter(source);
+      let literal = this.skipOuter(source);
+      // `Object.assign(View.prototype, replacement)` of a `const` of this module written out that nothing writes into.
+      if (literal.kind === k.Identifier) {
+        const variable = this.declarationOf(literal);
+        const initializer = variable?.kind === k.VariableDeclaration && variable.getSourceFile().fileName === this.file &&
+          this.isConstName((variable as Ast.VariableDeclaration).name) ? (variable as Ast.VariableDeclaration).initializer : undefined;
+        if (initializer && this.skipOuter(initializer).kind === k.ObjectLiteralExpression && !this.assignedWrite(variable as Ast.VariableDeclaration)) {
+          literal = this.skipOuter(initializer);
+        }
+      }
       if (literal.kind !== k.ObjectLiteralExpression) return unknown(ANY_MEMBER);
       for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
         const name = property.kind === k.SpreadAssignment ? undefined : this.nameOfProperty((property as Ast.PropertyAssignment).name);
@@ -20774,7 +20798,7 @@ export class ModuleAnalysis {
    * holds (`Object.setPrototypeOf(r, Derived.prototype)`, `r.__proto__ = proto`). `unknown`: a
    * write whose value the compiler cannot tell.
    */
-  private writtenMembers(instance: Ast.NewExpression, name: string, depth: number, binding?: Ast.Node): PropertyValues {
+  private writtenMembers(instance: Ast.NewExpression, name: string, depth: number, binding?: Ast.Node, own = false): PropertyValues {
     const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
     // Any module may write one, also one this module does not reach through imports (see `Compiler.dependenciesOf`).
@@ -20788,10 +20812,16 @@ export class ModuleAnalysis {
     if (this.isLoose(type)) return none;
     const chain = this.classesOf(this.skipOuter(instance.expression));
     // Where each applies: the prototype of a class, a binding, or any value of a type.
-    const scoped = entries.map((entry) => {
+    const scoped = entries.map((entry): { entry: Member; classes?: readonly Ast.ClassLikeDeclaration[]; declared?: Ast.Node; onPrototype?: boolean } => {
       const holder = this.skipOuter(entry.holder);
       const access = this.calleeMember(holder);
-      if (access?.name === 'prototype') return { entry, classes: this.classesOf(this.skipOuter(access.receiver)) };
+      // `View.prototype`: that class's. (`C.prototype` of a parameter or a loop's binding, `for (const C of [View, Other])`:
+      // the prototype of any class of its type, below.)
+      if (access?.name === 'prototype') {
+        const classes = this.classesOf(this.skipOuter(access.receiver));
+        if (classes.length) return { entry, classes, onPrototype: true };
+        return { entry, onPrototype: true };
+      }
       // A binding that holds an object made there (`const r = new Base()`): its writes are its own. An alias (`const s = r`)
       // or anything else may be any value of its type.
       const declared = holder.kind === k.Identifier ? this.declarationOf(holder) : undefined;
@@ -20806,17 +20836,29 @@ export class ModuleAnalysis {
     if (!byType) {
       const holders = typed.map(({ entry }) => this.withoutNullish(this.typeAt(this.skipOuter(entry.holder))));
       const assignable = this.host.batch(holders.map((holder) => this.checker.isTypeAssignableTo.gen(holder, type)));
-      byType = { values: typed.filter((_, index) => assignable[index] && !this.isLoose(holders[index]!)).map(({ entry }) => entry.member) };
+      // (A value whose type says nothing, `any`, is any value: not taken for one of this type; but a prototype of one,
+      // `(C as any).prototype.render = f`, may be this class's: what it writes is unknown, see below.)
+      byType = {
+        values: typed.filter((_, index) => assignable[index] && !this.isLoose(holders[index]!)).map(({ entry }) => entry.member),
+        loose: typed.filter((scope, index) => scope.onPrototype && this.isLoose(holders[index]!)).map(({ entry }) => entry.member),
+      };
       this.host.writesByType.set(key, byType);
     }
     const out: PropertyValues = { ...none };
-    for (const { entry, classes, declared } of scoped) {
+    for (const { entry, classes, declared, onPrototype } of scoped) {
+      const loose = byType.loose?.some((member) => same(member, entry.member));
       const applies = classes ? classes.length > 0 && chain.some((cls) => same(cls, classes[0]!))
         : declared ? !!binding && same(declared, binding)
-        : byType.values.some((member) => same(member, entry.member));
+        : loose || byType.values.some((member) => same(member, entry.member));
       if (!applies) continue;
       const named = entry.member.kind === k.CallExpression ? undefined : this.calleeMember(entry.member)?.name;
       const prototype = named === PROTOTYPE || (entry.member.kind === k.CallExpression && this.calleeMember((entry.member as Ast.CallExpression).expression)?.name === 'setPrototypeOf');
+      // An instance's own field is what it holds, whatever is written onto a prototype, its own or one it is given.
+      if (own && (onPrototype || prototype)) continue;
+      if (loose) {
+        out.unknown ??= entry.member;
+        continue;
+      }
       if (!prototype) {
         if (entry.value) out.values.push(entry.value);
         else out.unknown ??= entry.member;

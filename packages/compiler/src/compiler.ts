@@ -423,7 +423,7 @@ export class Compiler implements AnalysisHost {
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
   /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
-  readonly writesByType = new Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>();
+  readonly writesByType = new Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>();
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();

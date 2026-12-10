@@ -808,6 +808,34 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
   });
 
+  // QA pass 8 (FINDINGS-qa8-compiler.md): each program as the finding writes it, and its neighbours, run as a bundle runs them.
+  it('follows a method another module replaces through a value that is no class name: a loop, forEach, for…in, a helper (QA8 #3, #12)', async () => {
+    // Was (main at 0207e71): every reader compiled with no diagnostic and a query of text only; each threw at the read of done.
+    // (Unrelated, #13: NOGQL1055 on main, see the next test. Own and OwnSet, #25: fetched done too.)
+    expect(compile('qa8ProtoReaders.ts').diagnostics).toEqual([]);
+    const expected = { Loop: 'false', Each: 'false', In: 'false', Help: 'false', HelpAssign: 'false', Unrelated: 'todo 1', Own: 'todo 1', OwnSet: 'todo 1' };
+    for (const [fn, value] of Object.entries(expected)) {
+      expect([fn, (await runProgram('qa8ProtoReaders.ts', 'qa8ProtoReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+    // Onto the prototype of a value whose type says nothing (`C: any`): NOGQL1055 naming the write and the parameter to type.
+    expect(compile('qa8ProtoLooseReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '5:10 NOGQL1055[declare-method-in-class] Cannot see which functions "qaLoose.showLoose" may be: it is called with schema data, and what those ' +
+        'functions read has to be added to the query, but "C.prototype.showLoose" (qa8ProtoLoose.ts:8:3) writes "showLoose" onto the prototype of "C", ' +
+        'whose type says nothing (`any`), so it may be this class\'s. Give "C" the type of the classes it is given (`C: typeof View`), or declare the ' +
+        'method in a class and make an instance of it (`class Done extends View { override render(todo: Todo) { ... } }`).',
+    ]);
+  });
+
+  it('keeps a method that Object.assign of a const of other members leaves alone, and one an instance field shadows (QA8 #13, #25)', () => {
+    // Was (main at 0207e71): Unrelated NOGQL1055 ("writes \"a member\""); Own and OwnSet selected done, which nothing reads.
+    const docs = documents('qa8ProtoReaders.ts');
+    expect(docs.qa8ProtoReaders_UnrelatedQuery).toMatch(/\btext\b/);
+    expect(docs.qa8ProtoReaders_UnrelatedQuery).not.toMatch(/\bdone\b/);
+    for (const name of ['qa8ProtoReaders_OwnQuery', 'qa8ProtoReaders_OwnSetQuery']) {
+      expect([name, /\bdone\b/.test(docs[name]!), /\btext\b/.test(docs[name]!)]).toEqual([name, false, true]);
+    }
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
