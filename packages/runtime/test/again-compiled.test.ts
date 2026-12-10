@@ -5,7 +5,7 @@
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import { buildSchema, execute, parse } from 'graphql';
+import { buildSchema, defaultFieldResolver, execute, parse, type GraphQLFieldResolver } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { afterCacheExchange } from '../src/index.ts';
@@ -24,17 +24,18 @@ const sdl = /* GraphQL */ `
   interface Node { id: ID! }
   type Comment { id: ID! body: String! }
   type User implements Node { id: ID! name: String! }
-  type Todo implements Node { id: ID! text: String! author: User! comments(first: Int): [Comment!]! }
+  type Todo implements Node { id: ID! text: String! note: String author: User! comments(first: Int): [Comment!]! }
   type Query { node(id: ID!): Node todo(id: ID!): Todo todos: [Todo!]! }
   type Mutation { addTodo(text: String!): Todo! removeTodo(id: ID!): Todo setAuthor(id: ID!, name: String!): Todo }
 `;
 /** graphql-js's execute() refuses a schema that declares @defer. */
 const schema = buildSchema(sdl.replace(/^\s*directive @defer.*$/m, ''));
 
-const app = `import { QueryBoundary, isStale, refetch, startMutation, startQuery, temporaryId, type Todo } from './graphql';
+const app = `import { QueryBoundary, errorsOf, isStale, refetch, startMutation, startQuery, temporaryId, type Todo } from './graphql';
 
 export const handles: {
   refetchMore?: () => Promise<void>;
+  refetchNoted?: () => Promise<void>;
   add?: (text: string) => Promise<unknown>;
   remove?: (id: string) => Promise<unknown>;
   setAuthor?: (id: string, name: string) => Promise<unknown>;
@@ -49,6 +50,27 @@ export function Details({ todo }: { todo: Todo }) {
 export function KeptDetails({ todo }: { todo: Todo }) {
   const more = startQuery(todo, { keepPrevious: true });
   return <p>{todo.text} by {more.author.name}{isStale(more) ? ' (stale)' : ''};</p>;
+}
+
+export function Noted({ todo }: { todo: Todo }) {
+  const more = startQuery(todo, { partial: true });
+  handles.refetchNoted = () => refetch(more);
+  const errors = errorsOf(more);
+  return <p>{todo.text}: {more.note ?? 'no note'}{errors.length ? \` (\${errors.map((error) => \`\${error.path?.join('.')}: \${error.message}\`).join(', ')})\` : ''}{isStale(more) ? ' (stale)' : ''};</p>;
+}
+
+export function Fresh({ todo }: { todo: Todo }) {
+  const more = startQuery(todo, { requestPolicy: 'network-only' });
+  return <p>{todo.text} by {more.author.name};</p>;
+}
+
+export function Pick({ id, show }: { id: string; show: 'noted' | 'fresh' | 'details' | 'none' }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return <p>none</p>;
+  if (show === 'noted') return <Noted todo={todo} />;
+  if (show === 'fresh') return <Fresh todo={todo} />;
+  if (show === 'details') return <Details todo={todo} />;
+  return <p>{todo.text};</p>;
 }
 
 export function Selected({ id, kept }: { id: string; kept?: boolean }) {
@@ -93,11 +115,19 @@ function createServer() {
     /** An answer waits on this after the server computed it. */
     hold: (_request: Request, _number: number): Promise<void> | undefined => undefined,
     failAdd: false,
+    /** Todos whose `note` fails (a field's error, with the rest of the data). */
+    notesFail: new Set<string>(),
     client(cache: 'document cache' | 'Graphcache'): Client {
       return new Client({ url: 'http://localhost/graphql', exchanges: [cache === 'Graphcache' ? graphcache() : documentCache, afterCacheExchange(), fetchExchange], fetch: fetch as never, preferGetMethod: false });
     },
   };
   let added = 0;
+  const fieldResolver: GraphQLFieldResolver<unknown, unknown> = (source, args, context, info) => {
+    if (info.parentType.name !== 'Todo' || info.fieldName !== 'note') return defaultFieldResolver(source, args, context, info);
+    const { id } = source as { id: string };
+    if (server.notesFail.has(id)) throw new Error(`No note for ${id}`);
+    return `note of ${id}`;
+  };
   const rootValue = {
     todos: () => server.todos,
     todo: ({ id }: { id: string }) => server.todos.find((todo) => todo.id === id) ?? null,
@@ -124,7 +154,7 @@ function createServer() {
     const request = { operation: body.operationName, variables: body.variables ?? {} };
     const number = server.requests.push(request) - 1;
     await new Promise((resolve) => setTimeout(resolve, 1));
-    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables, typeResolver: () => 'Todo' });
+    const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: request.variables, typeResolver: () => 'Todo', fieldResolver });
     const answer = JSON.parse(JSON.stringify(result));
     await server.hold(request, number);
     return Response.json(answer);
@@ -156,7 +186,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
   }, 300_000);
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
-    it('A1 the same object in two mounted components: how many requests (README: "One request per mounted component")', async () => {
+    it('A1 the same object in two mounted components: one request for both (README: "One request per object shown")', async () => {
       await project();
       const server = createServer();
       const client = server.client(cache);
@@ -165,8 +195,8 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       try {
         await until(() => expect(view.text()).toBe('one by Ada;one by Ada;'));
         await tasks(10);
-        // Both show the same data; what is sent is one request for both (urql shares the key), or one each.
-        expect(details(server).length).toBeLessThanOrEqual(2);
+        // Both show the same data, from one request: urql shares the key.
+        expect(details(server)).toEqual(['App_DetailsQuery(t1)']);
         expect(log.sent.filter((line) => /Details/.test(line)).length, log.lines.join(' | ')).toBe(details(server).length);
       } finally {
         log.stop();
@@ -271,6 +301,80 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         await exports.handles.setAuthor('t1', 'Barbara');
         await until(() => expect(view.text()).toBe('one by Barbara;two by Grace;'));
         await tasks(10);
+      } finally {
+        log.stop();
+        view.unmount();
+      }
+    }, 300_000);
+
+    it('A9 startQuery(todo, { partial: true }): errorsOf(more) lists a field\'s error in field names, isStale(more) is false, a refetch replaces both', async () => {
+      const { exports } = await project();
+      const server = createServer();
+      server.notesFail.add('t2');
+      const view = await mount(server.client(cache), 'Pick', { id: 't1', show: 'noted' });
+      try {
+        await until(() => expect(view.text()).toBe('one: note of t1;'));
+        view.show('Pick', { id: 't2', show: 'noted' });
+        await until(() => expect(view.text()).toBe('two: no note (node.note: No note for t2);'));
+        server.notesFail.delete('t2');
+        await exports.handles.refetchNoted();
+        await until(() => expect(view.text()).toBe('two: note of t2;'));
+      } finally {
+        view.unmount();
+      }
+    }, 300_000);
+
+    it('A10 startQuery(todo, { requestPolicy }) takes the query options: a remount follows network-only, cache-first reads the cache', async () => {
+      await project();
+      const server = createServer();
+      const sent = (name: string) => server.requests.filter((request) => request.operation === name).length;
+      const view = await mount(server.client(cache), 'Pick', { id: 't1', show: 'fresh' });
+      try {
+        await until(() => expect(view.text()).toBe('one by Ada;'));
+        view.show('Pick', { id: 't1', show: 'details' });
+        await until(() => expect(view.text()).toBe('one by Ada;'));
+        await tasks(10);
+        // Graphcache has what Details reads of t1 from Fresh's answer: a cache-first mount reads it.
+        const details = cache === 'Graphcache' ? 0 : 1;
+        expect([sent('App_FreshQuery'), sent('App_DetailsQuery')]).toEqual([1, details]);
+        view.show('Pick', { id: 't1', show: 'none' });
+        await until(() => expect(view.text()).toBe('one;'));
+        view.show('Pick', { id: 't1', show: 'fresh' });
+        await until(() => expect(sent('App_FreshQuery')).toBe(2));
+        await until(() => expect(view.text()).toBe('one by Ada;'));
+        view.show('Pick', { id: 't1', show: 'none' });
+        await until(() => expect(view.text()).toBe('one;'));
+        view.show('Pick', { id: 't1', show: 'details' });
+        await until(() => expect(view.text()).toBe('one by Ada;'));
+        await tasks(10);
+        expect([sent('App_FreshQuery'), sent('App_DetailsQuery')]).toEqual([2, details]);
+      } finally {
+        view.unmount();
+      }
+    }, 300_000);
+
+    // urql's document cache lets go of every result of the mutation's types: a row that mounts again asks for it there.
+    it.skipIf(cache === 'document cache')('A8 rows that mount again after a mutation the refetch rule leaves them alone for: nothing is asked (no `stale: patch`)', async () => {
+      const { exports } = await project();
+      const server = createServer();
+      const client = server.client(cache);
+      const log = requestLog(client);
+      const view = await mount(client, 'List');
+      try {
+        await until(() => expect(view.text()).toBe('one by Ada;two by Grace;'));
+        await settle();
+        // t1's author: its result carries every field t1's row shows of it, and t2's row holds none of its objects.
+        expect(await exports.handles.setAuthor('t1', 'Barbara')).toBe('Barbara');
+        await until(() => expect(view.text()).toBe('one by Barbara;two by Grace;'));
+        await tasks(10);
+        view.show('Selected', { id: 't1' });
+        await until(() => expect(view.text()).toBe('one by Barbara;'));
+        log.clear();
+        const before = details(server).length;
+        view.show('List');
+        await until(() => expect(view.text()).toBe('one by Barbara;two by Grace;'));
+        await tasks(20);
+        expect(details(server).slice(before), log.lines.join(' | ')).toEqual([]);
       } finally {
         log.stop();
         view.unmount();

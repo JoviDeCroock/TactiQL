@@ -1953,7 +1953,10 @@ updates them.
   `Query.openCount` every query that reads `openCount`. `nogql print <mutation>` says which. Data is as new as the moment its request went
   to the network: a preload sent before the patch, Graphcache's answers and data server
   rendering restored count as older. When that request fails, the next mount asks again.
-  A query that is on screen while the patch happens shows the patch instead.
+  A query that is on screen while the patch happens shows the patch instead. A mutation's
+  result (with the default `refetch`) makes older only what the refetch rule would ask again
+  on screen: a query that holds none of its objects, or whose data shows the values it
+  returns, mounts without a request, as it stays when it is on screen.
 - **A failure.** A mutation that fails, with no data, refetches nothing (urql would
   otherwise refetch every query of its types, every loaded page of a feed included). One
   that rejects with partial data (a field's resolver threw) still refetches the queries
@@ -3061,9 +3064,9 @@ fragment Details_todo on Todo { id text }
   type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
   Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
   fits; a type with no key at all is NOGQL1348 too: read it from the object itself.
-- One request per mounted component. Behind a guard (`{todo.done && <Details todo={todo} />}`,
-  even on query data) a row asks only when it shows the part: this is the way to fetch a part only
-  where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
+- One request per object shown: two components mounted with the same object share it. Behind a
+  guard (`{todo.done && <Details todo={todo} />}`, even on query data) a row asks only when it
+  shows the part: this is the way to fetch a part only where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
   notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
   read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
