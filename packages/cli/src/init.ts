@@ -232,12 +232,15 @@ interface UrqlSetup {
   client: string[];
   /** Modules that set up Graphcache's `cacheExchange`. */
   graphcache: string[];
+  /** Of those, the ones that already import the generated Graphcache options. */
+  spreads: string[];
 }
 
 /** Where the app already has urql: its Provider, its client and Graphcache. */
-function findUrql(root: string): UrqlSetup {
-  const found: UrqlSetup = { provider: [], client: [], graphcache: [] };
+function findUrql(root: string, generated: readonly string[]): UrqlSetup {
+  const found: UrqlSetup = { provider: [], client: [], graphcache: [], spreads: [] };
   for (const file of sourceFiles(root)) {
+    if (generated.includes(file)) continue;
     const text = readFileSync(file, 'utf8');
     const urql = /from\s+['"](urql|@urql\/core|@urql\/preact|@nogql\/runtime\/(react|preact))['"]/.test(text);
     if (!urql && !text.includes('@urql/exchange-graphcache')) continue;
@@ -245,7 +248,10 @@ function findUrql(root: string): UrqlSetup {
     // `new Client(...)`, or urql's own `createClient` (not an app function of that name).
     const own = /import\s*\{[^}]*\b(Client|createClient)\b[^}]*\}\s*from\s+['"](urql|@urql\/core|@urql\/preact)['"]/.exec(text);
     if (own && (own[1] === 'Client' ? /\bnew Client\s*\(/ : /\bcreateClient\s*\(/).test(text)) found.client.push(file);
-    if (text.includes('@urql/exchange-graphcache')) found.graphcache.push(file);
+    if (text.includes('@urql/exchange-graphcache')) {
+      found.graphcache.push(file);
+      if (/from\s+['"][^'"]*graphql\.cache(\.[cm]?[jt]s)?['"]/.test(text)) found.spreads.push(file);
+    }
   }
   return found;
 }
@@ -491,7 +497,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
   }
 
   // urql: the app's own Provider and client, if it has them. NoGQL runs on them as they are.
-  const urql = findUrql(cwd);
+  const urql = findUrql(cwd, generatedFiles(config, model).map(({ path }) => path));
   const show = (files: string[]) => files.map((file) => relative(cwd, file).split(sep).join('/')).join(', ');
   if (urql.provider.length) {
     decisions.push(
@@ -508,6 +514,8 @@ export async function initProject(context: Context, options: InitOptions): Promi
   if (graphcache && !urql.client.length && !existsSync(client)) {
     write(client, clientSource(basename(cache).replace(/\.[cm]?ts$/, '')));
     decisions.push(`urql: no client found; ${dryRun ? 'would write' : 'wrote'} ${relative(cwd, client)} with Graphcache and the generated keys.`);
+  } else if (graphcache && urql.spreads.length) {
+    decisions.push(`Graphcache: ${show(urql.spreads)} already spreads the generated options (${relative(cwd, cache)}) into its cacheExchange.`);
   } else if (graphcache && urql.graphcache.length) {
     decisions.push(`Graphcache: spread the generated options into the app's cacheExchange in ${show(urql.graphcache)}: cacheExchange({ ...graphcache, ...yours }), graphcache from ${relative(cwd, cache)} (keys and possibleTypes for every type). Not edited: the app's options are its own.`);
   }
