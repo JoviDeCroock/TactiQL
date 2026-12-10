@@ -151,6 +151,33 @@ export function mutationResultTypes(schema: SchemaModel, document: string, entit
 }
 
 /**
+ * The keyed types every result of a mutation names (beside those it returns itself): reached
+ * from what it returns through fields that are non-null and not lists, on concrete types
+ * (`addTodo { author { id } }` with `author: User!`). A query that can hold one is asked by
+ * urql's document cache whatever the data: no "when the result names a User". None where the
+ * document has `@include` or `@skip`, which the compiler does not follow here.
+ */
+export function namedResultTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  if (/@(include|skip)\b/.test(document)) return [];
+  const { operation, collect } = selectionsOf(schema, document);
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return [];
+  const types = new Set<string>();
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[], top: boolean) => {
+    for (const nodes of collect(sets, owner).values()) {
+      const field = schema.field(owner, nodes[0]!.name.value);
+      // The mutation's own field may be null (its error): what it returns counts as returned, as `mutationResultTypes` has it.
+      if (!field || (!top && !isNonNullType(field.type)) || isList(field.type)) continue;
+      const named = getNamedType(field.type).name;
+      if (schema.isAbstract(named)) continue;
+      if (entities[named]?.keys.length && !top) types.add(named);
+      visit(named, nodes.map((node) => node.selectionSet), false);
+    }
+  };
+  visit(schema.mutationType, [operation.selectionSet], true);
+  return sorted(types);
+}
+
+/**
  * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
  * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
  */
@@ -335,7 +362,31 @@ export interface AfterMutation {
    * `startPages(..., { stableUnder })` would have to name for it to be left alone; or the
    * ones it is paged by (`pagedBy`), which no `stableUnder` makes stable.
    */
-  readonly feed?: { readonly stableUnder: readonly string[] } | { readonly pagedBy: readonly string[] };
+  readonly feed?: { readonly stableUnder: readonly string[]; readonly declared?: FeedStable | undefined } | { readonly pagedBy: readonly string[] };
+}
+
+/** A feed's `stableUnder` as its `startPages()` call writes it (`none`: it has none); unset where the compiler cannot read it. */
+export type FeedStable = readonly string[] | 'none';
+
+/**
+ * What a feed asked for its list alone says (see `stays` in the runtime's rule): definite where
+ * its call writes its `stableUnder` (none: asked as any list), else the data decides.
+ */
+export function feedNote(feed: NonNullable<AfterMutation['feed']>): { readonly may: boolean; readonly text: string; readonly when?: string } {
+  if ('pagedBy' in feed) return { may: false, text: `a feed paged by ${feed.pagedBy.join(', ')}: asked whatever its stableUnder says` };
+  const fields = feed.stableUnder.join(', ');
+  const declared = feed.declared;
+  if (declared === 'none') return { may: false, text: `a feed without stableUnder: one naming ${fields} would leave it alone` };
+  if (declared) {
+    const missing = feed.stableUnder.filter((field) => !declared.includes(field));
+    if (missing.length) {
+      const when = `when the result has an item the feed has not loaded, or its ${missing.join(' or ')} is not what the feed shows`;
+      return { may: true, when, text: `a feed whose stableUnder does not name ${missing.join(', ')}: asked ${when}` };
+    }
+    const when = 'when the result has an item the feed has not loaded';
+    return { may: true, when, text: `a feed whose stableUnder names ${fields}: asked ${when}` };
+  }
+  return { may: true, when: `unless its stableUnder names ${fields}`, text: `a feed: left alone where its stableUnder names what of ${fields} the mutation changes` };
 }
 
 /** The keyed objects a mutation's result can hold, as its artifact lists them. */
@@ -363,8 +414,9 @@ const resultNames = (type: string) => `when the result names ${/^[AEIO]/.test(ty
 export function afterMutation(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
-  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly stableUnder?: FeedStable | undefined }[],
   directResultTypes: readonly string[] = [],
+  namedTypes: readonly string[] = [],
 ): AfterMutation[] {
   const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
     !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
@@ -386,7 +438,8 @@ export function afterMutation(
       const open = places?.open.get(type);
       // A type the mutation does not return itself (`assignee`'s Member) is in the result only
       // when its data has one: urql's document cache asks by the types it finds there.
-      const named = directResultTypes.length && !directResultTypes.includes(type) ? { when: resultNames(type) } : {};
+      // One every result names (a non-null link of what it returns) is there whatever the data.
+      const named = directResultTypes.length && !directResultTypes.includes(type) && !namedTypes.includes(type) ? { when: resultNames(type) } : {};
       if (!places) {
         why.push({ rule: `returns ${type}`, type, ...named });
         continue;
@@ -421,7 +474,7 @@ export function afterMutation(
     const always = why.filter((each) => !each.when?.startsWith('when it holds'));
     const linked = [...new Set(always.map((each) => each.type))];
     const onlyLinks = linked.length > 0 && linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
-    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities, onlyLinked) });
+    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities, onlyLinked, query.stableUnder) });
   }
   return out;
 }
@@ -435,6 +488,7 @@ function feedOf(
   why: readonly { readonly rule: string; readonly type: string }[],
   entities: ResultEntities | undefined,
   onlyLinked: (type: string, entity: ResultEntities[string]) => boolean,
+  declared?: FeedStable | undefined,
 ): Pick<AfterMutation, 'feed'> {
   if (!pagedBy) return {};
   const items = new Set(why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type));
@@ -453,7 +507,7 @@ function feedOf(
     for (const field of entity.fields) if (!entity.keys.includes(field)) fields.add(field);
   }
   const paged = sorted([...fields].filter((field) => pagedBy.includes(field)));
-  return { feed: paged.length ? { pagedBy: paged } : { stableUnder: sorted(fields) } };
+  return { feed: paged.length ? { pagedBy: paged } : { stableUnder: sorted(fields), ...(declared ? { declared } : {}) } };
 }
 
 /** The lines `nogql print <mutation>` prints after the document. */
@@ -474,9 +528,7 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
       groups.set(reason.when ?? '', rules);
     }
     const parts = [...groups].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0)).map(([when, rules]) => `${when ? `${when}: ` : ''}${rules.join(', ')}`);
-    const feed = !row.feed ? ''
-      : 'pagedBy' in row.feed ? ` (a feed paged by ${row.feed.pagedBy.join(', ')}: asked whatever its stableUnder says)`
-        : ` (a feed: left alone where its stableUnder names what of ${row.feed.stableUnder.join(', ')} the mutation changes)`;
+    const feed = row.feed ? ` (${feedNote(row.feed).text})` : '';
     lines.push(`#   ${row.query}: asked again${parts[0]!.startsWith('when ') ? ' ' : ': '}${parts.join('; ')}${feed}`);
   }
   if (others) lines.push(`#   (${others} other quer${others === 1 ? 'y holds' : 'ies hold'} none of its types: never asked again)`);
@@ -533,12 +585,95 @@ export function patchReaches(
   });
 }
 
+/**
+ * A list a mutation call inserts into, as `nogql print` and the request log name it:
+ * `Query.todos` (a root list, with `key` its response key: the arguments it is read with),
+ * `Ticket.comments` (a list of an object), or `the feed` (`insert: { into: feed }`).
+ */
+export interface InsertTarget {
+  readonly list: string;
+  /** The type of its items. */
+  readonly type: string;
+  /** A root list's response key (`todos_63f06fd0`): the queries that select it hold the list. */
+  readonly key?: string | undefined;
+  /** `into: feed`: the pages operations of the feed, where the compiler follows it to its every `startPages()`. */
+  readonly feeds?: readonly string[] | undefined;
+}
+
+/**
+ * The lists of a call's inserts (the compiler's checks of them), once each. `feedsOf` names the
+ * pages operations a feed comes from, or nothing where the compiler cannot follow it to each.
+ */
+export function insertTargets<Check extends { readonly field: string; readonly type: string; readonly parents: readonly string[]; readonly key?: string | undefined; readonly feed?: unknown }>(
+  checks: readonly Check[],
+  root: string,
+  feedsOf: (check: Check) => readonly string[] | undefined = () => undefined,
+): InsertTarget[] {
+  const out = new Map<string, InsertTarget>();
+  for (const check of checks) {
+    const feeds = check.feed ? feedsOf(check) : undefined;
+    const target: InsertTarget = check.feed
+      ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}) }
+      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}) };
+    out.set(`${target.list} ${target.key ?? ''} ${target.feeds?.join() ?? ''}`, target);
+  }
+  return [...out.values()];
+}
+
+/** The response keys a query's document selects at its root (`todos_63f06fd0`, `viewer`). */
+const rootKeysOf = (() => {
+  const known = new Map<string, ReadonlySet<string>>();
+  return (document: string): ReadonlySet<string> => {
+    let keys = known.get(document);
+    if (!keys) {
+      keys = new Set();
+      try {
+        for (const definition of parse(document).definitions) {
+          if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
+          for (const selection of definition.selectionSet.selections) if (selection.kind === Kind.FIELD) (keys as Set<string>).add(selection.alias?.value ?? selection.name.value);
+        }
+      } catch { /* not a document: no keys */ }
+      known.set(document, keys);
+    }
+    return keys;
+  };
+})();
+
+/**
+ * Why a query is asked again for a list the call inserts into, as the runtime asks it (`inserts
+ * into Query.todos`): a root list where the query selects it with the same arguments; a list of
+ * an object, or the feed, where the query can hold it (the data and the feed decide).
+ */
+export function insertReasons(targets: readonly InsertTarget[], query: { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly document?: string | undefined }): { asked: 'yes' | 'may'; why: string }[] {
+  const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
+  for (const target of targets) {
+    if (target.key !== undefined) {
+      if (query.document && rootKeysOf(query.document).has(target.key)) reasons.push({ asked: 'yes', why: `inserts into ${target.list}` });
+    } else if (target.list === 'the feed') {
+      // A feed the compiler follows to its startPages(): that one, no other.
+      if (target.feeds) {
+        if (target.feeds.includes(query.name)) reasons.push({ asked: 'yes', why: 'inserts into the feed' });
+      } else if (query.pagedBy && query.typenames.includes(target.type)) reasons.push({ asked: 'may', why: `inserts into the feed (when it is the feed the call inserts into)` });
+    } else if (query.places?.open.get(target.type)?.lists.has(target.list)) {
+      const parent = target.list.slice(0, target.list.lastIndexOf('.'));
+      reasons.push({ asked: 'may', why: `inserts into ${target.list} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call inserts into)` });
+    }
+  }
+  return reasons;
+}
+
 /** What a mutation call says about what is asked again after it: its `refetch`, and whether it inserts into a list. */
 export interface PatchCall {
   readonly refetch?: RefetchOption | undefined;
   readonly inserts?: boolean | undefined;
+  /** The lists it inserts into: a query that holds one is asked again, whatever `refetch` says. */
+  readonly insertsInto?: readonly InsertTarget[] | undefined;
   /** The types of the objects its `remove` takes out of lists: a query that holds one is asked again. */
   readonly removes?: readonly string[] | undefined;
+  /** The types its `remove: { from: feed }` takes out of that feed only: the feed is asked again, no other query. */
+  readonly removesFromFeed?: readonly string[] | undefined;
+  /** The pages operations of those feeds, where the compiler follows each to its `startPages()`. */
+  readonly removesFromFeeds?: readonly string[] | undefined;
 }
 
 /** Whether a query that shows a field of the patch is asked again once the mutation succeeds, and why. */
@@ -635,9 +770,9 @@ export interface LaterMount {
  */
 export function laterMount(entities: ResultEntities | undefined, call: PatchCall, reaches: readonly PatchReach[]): LaterMount | undefined {
   // A call that says nothing beyond its result: urql's document cache lets go of what it would ask, as without nogql.
-  if (!reaches.length && !call.refetch && !call.removes?.length && !call.inserts) return undefined;
+  if (!reaches.length && !call.refetch && !call.removes?.length && !call.removesFromFeed?.length && !call.inserts) return undefined;
   const types = new Set(Object.entries(entities ?? {}).filter(([type, entity]) => countsAsReturned(type, entity)).map(([type]) => type));
-  for (const type of call.removes ?? []) types.add(type);
+  for (const type of [...(call.removes ?? []), ...(call.removesFromFeed ?? [])]) types.add(type);
   if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
   const fields = reaches.filter((reach) => reach.queries.length && !types.has(reach.field.split('.')[0]!)).map((reach) => reach.field);
   return types.size || fields.length || call.inserts ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}) } : undefined;
@@ -675,24 +810,26 @@ export function mutationAsks(
     readonly entities?: ResultEntities | undefined;
     readonly typenames: readonly string[];
     readonly directResultTypes?: readonly string[] | undefined;
+    readonly namedResultTypes?: readonly string[] | undefined;
   },
-  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly document?: string | undefined }[],
   reaches: readonly PatchReach[] = [],
 ): MutationAsk[] {
   const refetch = call.refetch ?? { kind: 'none' as const };
-  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' || call.inserts ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes) : [];
+  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' || call.inserts ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes, call.namedResultTypes) : [];
   const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
   return queries.map((query) => {
     const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
     const row = rows.find((each) => each.query === query.name);
     // What the cache's rule asks: every query of the result's types where the rule does not apply.
     // A feed asked for its list alone is left alone where its stableUnder names what the mutation changes: the data decides.
-    const feed = row?.feed ? ('pagedBy' in row.feed ? `a feed paged by ${row.feed.pagedBy.join(', ')}` : `a feed: left alone where its stableUnder names what of ${row.feed.stableUnder.join(', ')} the mutation changes`) : undefined;
+    // Definite where its call writes its stableUnder (none: asked as any list).
+    const feed = row?.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
     const ruled: { asked: 'yes' | 'may'; why: string }[] = row
       ? row.outcome === 'asked'
         ? row.why.map((why) => ({
-            asked: why.when || (feed && !('pagedBy' in row.feed!)) ? 'may' as const : 'yes' as const,
-            why: why.when ? `${why.rule} (${why.when})` : feed && !('pagedBy' in row.feed!) ? `${why.rule} (${feed})` : why.rule,
+            asked: why.when || feed?.may ? 'may' as const : 'yes' as const,
+            why: why.when ? `${why.rule} (${why.when})` : feed ? `${why.rule} (${feed.text})` : why.rule,
           }))
         // In the request log's words (`Ticket.assignee changed`).
         : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result moves it to an object it has only the key of)` }))
@@ -702,6 +839,13 @@ export function mutationAsks(
     // `remove`: a query that holds the removed object is asked again, by the runtime's words.
     for (const type of call.removes ?? []) {
       if (query.typenames.includes(type)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
+    }
+    // `remove: { from: feed }`: that feed alone.
+    for (const type of call.removesFromFeed ?? []) {
+      if (!query.pagedBy || !query.typenames.includes(type)) continue;
+      // A feed the compiler follows: that one, where it holds the object (as a remove from every list).
+      if (!call.removesFromFeeds) ruled.push({ asked: 'may', why: `${type} removed (when it is the feed the call removes from)` });
+      else if (call.removesFromFeeds.includes(query.name)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
     }
     if (refetch.kind === 'none') reasons.push(...ruled);
     // What the patch asks of this query: with a list of types in `refetch`, that list says it alone.
@@ -718,6 +862,8 @@ export function mutationAsks(
     }
     if (call.inserts && refetch.kind !== 'none') reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}: the call inserts into a list, which is asked whatever refetch says` })));
     for (const ask of patched) reasons.push({ asked: ask.asked as 'yes' | 'may', why: ask.why });
+    // The lists the call inserts into: asked whatever `refetch` says.
+    reasons.push(...insertReasons(call.insertsInto ?? [], query));
     const asked = reasons.some((reason) => reason.asked === 'yes') ? 'yes' : reasons.length ? 'may' : 'no';
     return { query: query.name, asked, why: [...new Set(reasons.filter((reason) => asked !== 'yes' || reason.asked === 'yes').map((reason) => reason.why))] };
   });

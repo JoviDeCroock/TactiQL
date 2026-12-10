@@ -120,7 +120,12 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       // `refetch: false`: nothing asks the new variables again; the patch holds them until newer data.
       await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Query', openCount: 1 }, refetch: false });
       await until(() => expect(view.text()).toBe('open: 1;'));
-      // What the screen shows from here on, sampled.
+      // What the screen shows from here on: every node added (a fallback shown for a moment
+      // only is seen too), and the text, sampled.
+      const observer = new (globalThis.window as unknown as { MutationObserver: typeof MutationObserver }).MutationObserver((records) => {
+        for (const each of records) for (const node of each.addedNodes) texts.push(node.textContent ?? '');
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       const sampling = setInterval(record, 1);
       try {
         held.release();
@@ -128,11 +133,11 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
         record();
       } finally {
         clearInterval(sampling);
+        observer.disconnect();
       }
       expect(view.text()).toBe('open: 1;');
-      // (React with Graphcache sometimes shows the boundary's fallback beside it while the
-      // answer from before is asked again: the first load's renewal suspends; not this test's.)
-      expect(texts.filter((text) => text.includes('open: 2'))).toEqual([]);
+      // Nor the boundary's fallback over the data on screen while the answer from before is asked again.
+      expect(texts.filter((text) => text !== 'open: 1;' && text !== 'open: 1' && text !== ';' && text !== '')).toEqual([]);
     });
 
     it("two mutations patch the same field; the first fails while the second runs: the second's value shows, then the server's", async () => {

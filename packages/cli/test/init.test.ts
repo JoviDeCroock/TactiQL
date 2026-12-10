@@ -144,6 +144,18 @@ describe('nogql init in an app that uses urql', () => {
     expect(spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
   });
 
+  it('a Next.js app: the next steps show one api per request naming the visitor\'s session', () => {
+    const dir = urqlApp('next-app');
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    manifest.dependencies.next = '^15.0.0';
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+    const { status, stdout } = init(dir, '--dry-run');
+    expect(status).toBe(0);
+    expect(stdout).toContain("connect({ url, fetchOptions, session: (await cookies()).get('session-id')?.value })");
+    expect(stdout).toContain("connect({ url: '/graphql', session })");
+    expect(init(urqlApp('not-next'), '--dry-run').stdout).not.toContain('session-id');
+  });
+
   it('run again, writes nothing', () => {
     const dir = urqlApp('twice');
     expect(init(dir).status).toBe(0);

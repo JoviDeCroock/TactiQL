@@ -2824,6 +2824,7 @@ function confirm(
   for (const inserted of overlay.inserts) types.add(inserted.type);
   const fields = [...entities].filter(([key]) => !returned.has(key)).map(([, entity]) => entity);
   if (types.size || fields.length) patched(store, types, fields);
+  const written = new Set([...types, ...fields.map((entity) => entity.typename)]);
   if (!changes(overlay)) {
     if (pending) {
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
@@ -2848,8 +2849,9 @@ function confirm(
         if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
       }
     }
-    // A key loading to replace what a view shows (`keepPrevious`) may answer with data from before.
-    if (!shows && !replacing(store, types).length) return;
+    // A key loading to replace what a view shows (`keepPrevious`), or a feed's later page on its
+    // way, may answer with data from before: of the result's types, or of what `patch` writes.
+    if (!shows && !replacing(store, written).length) return;
     activate(store);
     store.overlays.push(overlay);
     store.overlays.sort(bySeq);
@@ -2859,7 +2861,7 @@ function confirm(
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
   for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
-  for (const key of replacing(store, types)) if (!shown.has(key)) overlay.held.add(key);
+  for (const key of replacing(store, written)) if (!shown.has(key)) overlay.held.add(key);
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
@@ -2867,10 +2869,37 @@ function confirm(
     if (overlay.inserts.some((inserted) => hasList(store, inserted, key, data))) overlay.lists.add(key);
     else if (!before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
   }
+  leftByRemove(store, overlay, data, shown);
   if (!pending) shadow(store, overlay);
   for (const later of covered) resettle(store, later);
   update(store);
   recheck(store, overlay, shown);
+}
+
+/**
+ * A `remove` (from every list) whose result has none of the types it removes (`deleteTodo`
+ * answers `true`): the cache's rule is not asked, and so says nothing. The queries on screen
+ * that can hold a type it removes, but hold none of the objects it removes, are not asked for
+ * it; the request log says so (`it holds no Todo the call removes`), as `nogql print` says
+ * they are asked when they do. Where the result has one, the cache's rule decides and says.
+ */
+function leftByRemove(store: Store, overlay: Overlay, data: unknown, shown: ReadonlyMap<number, unknown>): void {
+  const types = new Set([...overlay.removed.values()].map((entity) => entity.typename));
+  if (!types.size) return;
+  const returned = typenamesIn(data);
+  if ([...types].some((type) => returned.has(type))) return;
+  const said = new Set<number>();
+  for (const view of store.views) {
+    for (const [key] of view.shown()) {
+      if (said.has(key) || overlay.lists.has(key) || contains(shown.get(key), overlay.removed, store.typenames)) continue;
+      const held = [...types].filter((type) => view.typenames?.includes(type));
+      const asked = store.variables.get(key);
+      const name = held.length && asked?.document ? nameOfDocument(asked.document) : undefined;
+      if (!name) continue;
+      said.add(key);
+      skippedBy(store.client, overlay.why?.after, name, asked!.variables ?? {}, `it holds no ${held.join(', ')} the call removes`);
+    }
+  }
 }
 
 /** The keys views load to show in place of what they show, of queries that can contain one of the types. */

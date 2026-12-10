@@ -124,7 +124,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
         // Development: one note, saying why.
         const notes = warn.mock.calls.map((call) => String(call[0])).filter((message) => message.includes('did not restore'));
         expect(notes).toHaveLength(1);
-        expect(notes[0]).toMatch(/first arrived after the page's client changed.*connect\(\).*\{ session \}/s);
+        expect(notes[0]).toMatch(/first arrived after the page's client changed.*connect\(\{ url, session: sessionId \}\) for the api the server renders with and for the browser's client/s);
         act(() => root.unmount());
       } finally {
         warn.mockRestore();
@@ -368,7 +368,7 @@ describe.each(caches)('a Provider switch on a route without <Hydrate>: %s', (nam
         await show(app(bob, pageOf(viewerFor('Alice (server)'))));
         await settle();
         expect({ shown: container.textContent, requests }).toEqual({ shown: 'Bob', requests: ['Bob:LateFriendQuery', 'Bob:LateViewerQuery'] });
-        expect(notes(warn)).toEqual([expect.stringMatching(/first arrived after the page's client changed.*connect\(\).*\{ session \}/s)]);
+        expect(notes(warn)).toEqual([expect.stringMatching(/first arrived after the page's client changed.*connect\(\{ url, session: sessionId \}\) for the api the server renders with and for the browser's client/s)]);
       } finally {
         warn.mockRestore();
       }

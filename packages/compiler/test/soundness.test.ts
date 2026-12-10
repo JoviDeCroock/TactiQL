@@ -19,9 +19,10 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never);
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
+import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 /**
@@ -129,117 +130,8 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
  * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
  * each helper run once as a module whose exports the imports name.
  */
-/**
- * JSX as calls of `$h(type, props, ...children)`, for `runProgram`: the tags its fixtures write (elements, fragments,
- * attributes written out or `{expression}`, spread attributes, text and `{expression}` children). Strings and comments are
- * copied as they are; a `<` starts a tag where an expression may start (after `(`, `,`, `=`, `?`, `:`, `{`, `[`, `=>`,
- * `&&`, `||`, `return`) and a letter or `>` follows it.
- */
-const jsxToCalls = (source: string): string => {
-  let out = '';
-  let i = 0;
-  const skipString = (at: number): number => {
-    const quote = source[at]!;
-    let j = at + 1;
-    while (j < source.length && source[j] !== quote) j += source[j] === '\\' ? 2 : 1;
-    return j + 1;
-  };
-  /** The end of the `{...}` that starts at `at` (after its `}`). */
-  const balanced = (at: number): number => {
-    let depth = 0;
-    let j = at;
-    while (j < source.length) {
-      const c = source[j]!;
-      if (c === "'" || c === '"' || c === '`') { j = skipString(j); continue; }
-      if (c === '{') depth++;
-      if (c === '}' && --depth === 0) return j + 1;
-      j++;
-    }
-    throw new Error(`unbalanced { at ${at}`);
-  };
-  const startsTag = (at: number): boolean => {
-    if (!/[A-Za-z>]/.test(source[at + 1] ?? '')) return false;
-    const before = source.slice(0, at).trimEnd();
-    // (Nothing before it: the value of an attribute, `pending={<Title todo={todo} />}`.)
-    return before === '' || (/(?:[(,=?:{[]|=>|&&|\|\||\breturn)$/.test(before) && !/[<>!=]=$/.test(before));
-  };
-  const element = (at: number): [string, number] => {
-    let j = at + 1;
-    let name = '';
-    while (/[\w$.]/.test(source[j]!)) name += source[j++];
-    const attributes: string[] = [];
-    const children: string[] = [];
-    let closed = false;
-    for (;;) {
-      while (/\s/.test(source[j]!)) j++;
-      if (source.startsWith('/>', j)) { j += 2; closed = true; break; }
-      if (source[j] === '>') { j++; break; }
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`...(${jsxToCalls(source.slice(j + 1, end - 1).trim().replace(/^\.\.\./, ''))})`);
-        j = end;
-        continue;
-      }
-      let attribute = '';
-      while (/[\w$-]/.test(source[j]!)) attribute += source[j++];
-      if (source[j] !== '=') { attributes.push(`${JSON.stringify(attribute)}: true`); continue; }
-      j++;
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`${JSON.stringify(attribute)}: (${jsxToCalls(source.slice(j + 1, end - 1))})`);
-        j = end;
-      } else {
-        const end = skipString(j);
-        attributes.push(`${JSON.stringify(attribute)}: ${source.slice(j, end)}`);
-        j = end;
-      }
-    }
-    if (!closed) {
-      for (;;) {
-        if (source.startsWith('</', j)) { j = source.indexOf('>', j) + 1; break; }
-        if (source[j] === '{') {
-          const end = balanced(j);
-          const inner = source.slice(j + 1, end - 1).trim();
-          if (inner && !inner.startsWith('/*')) children.push(`(${jsxToCalls(inner)})`);
-          j = end;
-        } else if (source[j] === '<') {
-          const [code, end] = element(j);
-          children.push(code);
-          j = end;
-        } else {
-          let text = '';
-          while (j < source.length && source[j] !== '{' && source[j] !== '<') text += source[j++];
-          const kept = text.replace(/\s+/g, ' ').trim();
-          if (kept) children.push(JSON.stringify(kept));
-        }
-      }
-    }
-    const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
-    // <Later>'s children render when their part of the response came: a function, see `JSX_RUNTIME`.
-    if (name === 'Later') return [`$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`, j];
-    return [`$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`, j];
-  };
-  while (i < source.length) {
-    const c = source[i]!;
-    if (c === "'" || c === '"' || c === '`') {
-      const end = skipString(i);
-      out += source.slice(i, end);
-      i = end;
-    } else if (source.startsWith('//', i)) {
-      const end = source.indexOf('\n', i);
-      out += source.slice(i, end < 0 ? source.length : end);
-      i = end < 0 ? source.length : end;
-    } else if (c === '<' && startsTag(i)) {
-      const [code, end] = element(i);
-      out += code;
-      i = end;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-};
+// JSX as calls of `$h(type, props, ...children)`, for `runProgram`: see jsxCalls.ts (the TypeScript parser finds it).
+afterAll(closeJsxParser);
 
 /**
  * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
@@ -945,6 +837,162 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
   });
 
+  // QA9: the checker's declaration taken for the function a value-callee runs, place by place (see oracleMatrix.test.ts).
+  it('runs a parameter\'s default where the argument passed may be undefined, as well as what is passed (QA9)', async () => {
+    // Was (merge/an-8 at 113e9e0): done only, silently (the default has a fragment since QA8 #4, and only the argument was
+    // followed); main at 65e8e9c7: NOGQL1001 at each default's read.
+    expect(compile('qa9Defaults.ts').diagnostics).toEqual([]);
+    for (const fn of ['MaybeGiven', 'MaybeAliased', 'MaybeApplied']) {
+      expect([fn, (await run('qa9Defaults.ts', fn, true)).value, (await run('qa9Defaults.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
+
+  it('follows every function of a const Map through map.forEach (QA9)', async () => {
+    // Was (main at 65e8e9c7): NOGQL1055 at the call in the callback.
+    expect(compile('qa9MapForEach.ts').diagnostics).toEqual([]);
+    expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
+    expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
+  });
+
+  it('reads what each function a value-callee may be returns, not what the first one does (QA9)', async () => {
+    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap NOGQL1001 (the candidates are typed through an alias, so
+    // the checker names no function); typed by inference instead, the second's result fetched only `author { __typename }`.
+    // MethodAlias (a method a prototype write replaces, read into a const) selected the comment's author without its name.
+    expect(compile('qa9Returned.ts').diagnostics).toEqual([]);
+    for (const fn of ['Aliased', 'Keyed', 'EitherObject']) {
+      expect([fn, (await run('qa9Returned.ts', fn, true)).value, (await run('qa9Returned.ts', fn, false)).value]).toEqual([fn, 'user 1', 'user 9']);
+    }
+    expect([(await run('qa9Returned.ts', 'FromMap', true)).value, (await run('qa9Returned.ts', 'FromMap', false)).value]).toEqual(['user 2', 'user 9']);
+    expect((await run('qa9Returned.ts', 'MethodAlias')).value).toBe('user 2');
+    expect(documents('qa9Returned.ts').qa9Returned_MethodAliasQuery).toMatch(/comments[^}]*author \{[^}]*\bname\b/);
+  });
+
+  it('runs every function a pattern binding or a helper writing into a const may hold (QA9)', async () => {
+    // Was (main at 65e8e9c7): the first function only, silently: Destructured selected text (qaMakeText, which the checker
+    // names), WrittenByHelper text (qaSetHeldDone's write into the object through its parameter unseen).
+    expect(compile('qa9Callees.ts').diagnostics).toEqual([]);
+    for (const fn of ['Destructured', 'WrittenByHelper']) {
+      expect([fn, (await run('qa9Callees.ts', fn, true)).value, (await run('qa9Callees.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
+
+  it('reads what the action of each hook a value may be returns (QA9)', async () => {
+    // Was (main at 65e8e9c7): useQaAddDone's mutation selected nothing, silently: the run was useQaAdd's only.
+    expect(compile('qa9Actions.ts').diagnostics).toEqual([]);
+    expect([(await run('qa9Actions.ts', 'EitherHook', true)).value, (await run('qa9Actions.ts', 'EitherHook', false)).value]).toEqual(['a', 'b']);
+  });
+
+  it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
+    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
+    // selected, refused as NOGQL1350 (below). Written with await or .then, each way the member leaves
+    // the action is followed: the caller's reads are selected under it.
+    const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
+    const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
+    for (const name of ['Then_addTodoMutation', 'Destructured_addTodoMutation', 'InObject_addTodoMutation']) expect([name, docs[name]]).toEqual([name, expect.stringMatching(author)]);
+    expect(docs.useAddDone_addTodoMutation).toContain('addTodo(done: true, text: $text) { __typename author { __typename name } }');
+    expect(docs.useAdd_addTodoMutation).toContain('addTodo(text: $text) { __typename text }');
+    expect(docs.ListItem_addTodosMutation).toContain('addTodos(texts: $texts) { __typename text }');
+    expect(docs.Optional_updateTodoMutation).toContain('{ __typename author { __typename name } }');
+    expect(docs.Deeper_addTodoMutation).toContain('author { __typename todoPages_cfae54d3: todoPages(first: 1) { __typename edges { __typename } } }');
+    const runs: unknown[] = [];
+    for (const [fn, ...args] of [['Member'], ['Narrowed', true], ['Narrowed', false], ['Then'], ['Destructured'], ['InObject'], ['Deeper']] as [string, ...unknown[]][]) {
+      runs.push([fn, ...args, (await run('actionMembers.ts', fn, ...args)).value]);
+    }
+    expect(runs).toEqual([
+      ['Member', 'user 9'], ['Narrowed', true, 'x'], ['Narrowed', false, 'user 9'], ['Then', 'user 9'], ['Destructured', 'user 9'], ['InObject', ['user 9', 'o']], ['Deeper', 1],
+    ]);
+  });
+
+  it("refuses a member read off a mutation call's promise, naming it (NOGQL1350, AN's audit)", () => {
+    const result = compile('actionMembersRefused.ts');
+    const found = result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.match(/^"([^"]+)"/)?.[1]}`);
+    expect(found).toEqual([
+      '7:38 NOGQL1350 author',
+      '18:50 NOGQL1350 0',
+      '19:48 NOGQL1350 author',
+      '21:13 NOGQL1350 author',
+      '21:21 NOGQL1350 text',
+      '24:55 NOGQL1350 author',
+      '29:10 NOGQL1350 done',
+    ]);
+    expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
+      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
+  it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
+    // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
+    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
+    // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
+    // what it yields, followed now, both functions' reads in its query.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    const generated = compile('qa9Refused.ts').operations.find((operation) => operation.name === 'qa9Refused_GeneratedQuery')?.document ?? '';
+    expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
+  });
+
+  it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
+    // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
+    // only addFirst, the function the checker names), and AnyEither compiled without NOGQL1160, fetching no done: both silent.
+    const result = compile('valueCalleeSites.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 NOGQL1160']);
+    const fill = result.operations.find((operation) => operation.name === 'valueCalleeSites_FillEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(fill).toMatch(/viewer \{ __typename todos \{ __typename (id )?text/);
+    // A hook a value names, reading a context: each hook's context, the reads in each provider's query (as before: pinned).
+    const context = result.operations.find((operation) => operation.name === 'valueCalleeSites_ContextEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(context).toMatch(/todos\(limit: 1\) \{ __typename (id )?text/);
+    expect(context).toMatch(/viewer \{ __typename (id )?todos \{ __typename (id )?text/);
+  });
+
+  it("takes a type predicate's check around a read as the document's own condition: nogql why lists no guard dropped there", () => {
+    // With isDone declared to return boolean, why lists `isDone(todo)` as a guard the query drops (checked: 1 dropped).
+    expect(errors('guardPredicate.ts')).toEqual([]);
+    const text = whyFile(compilerOf('guardPredicate.ts'), file('guardPredicate.ts'))!.find((result) => result.read?.text === 'todo.text')!;
+    expect(text.operations.length).toBeGreaterThan(0);
+    expect(text.operations.map((inclusion) => inclusion.dropped?.length ?? 0)).toEqual(text.operations.map(() => 0));
+  });
+
+  // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name
+  // (was, on AN's tree alone: both reads fetched with the first part and NOGQL1345).
+  it('defers a component a parameter names inside <Later> as one rendered by name', () => {
+    const result = compile('laterParameterTag.tsx');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
+    const each = result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.document ?? '';
+    expect((each.match(/@defer/g) ?? []).length).toBe(2);
+    // A part per component the parameter may be, labelled after it (AP-b afbd0d4f with AN's following).
+    expect(result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.parts?.map((part) => part.label)).toEqual([
+      'laterParameterTag_EachLater_ReadDone', 'laterParameterTag_EachLater_ReadText',
+    ]);
+  });
+
+  it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
+    const docs = documents('qa9Proof.tsx');
+    for (const name of ['qa9Proof_useQaOpenPagesQuery', 'qa9Proof_useQaDonePagesQuery', 'qa9Proof_useQaFirstQuery', 'qa9Proof_useQaSecondQuery']) {
+      expect([name, /\btext\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+    }
+    for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2']) expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+  });
+
+  it('keeps a hoisted value that can throw behind a call of a value that may be a function that throws (QA9)', () => {
+    // Was (main at 65e8e9c7): Reassigned and Passed hoisted `1n / n` to the query start, silently: the checker names qaQuiet
+    // for the `let`, a function type for the parameter, neither of which throws; Passed(0n) threw a RangeError, not 'zero input'.
+    expect(errors('qa9Throwing.ts')).toEqual(['23:27 NOGQL1015', '30:27 NOGQL1015']);
+    // Either of two functions that cannot throw: the value is a variable of the query, as before.
+    const either = compile('qa9Throwing.ts').operations.find((operation) => operation.name === 'qa9Throwing_EitherQuietQuery');
+    expect(either?.document).toContain('$limit');
+  });
+
+  it('keeps a hoisted value that can throw behind a library call, a function declared without code, a getter or a read of what `!` asserts (QA10)', () => {
+    // Was (main at 114d2fa0): each of these but AssertBefore hoisted `1n / n` to the query start, silently: a library call
+    // was taken not to throw, and a function or getter declared without code too. JsonBefore compiled to
+    // `startQuery(..., { limit: 1n / n > 0n ? 1 : 2 })` before `JSON.parse(raw)`: JsonBefore('not json', 0n) threw a RangeError, not a SyntaxError.
+    expect(errors('qa10Library.ts')).toEqual([
+      '16:27 NOGQL1015', '21:34 NOGQL1015', '26:38 NOGQL1015', '31:35 NOGQL1015', '36:27 NOGQL1015', '41:27 NOGQL1015', '46:31 NOGQL1015', '51:35 NOGQL1015',
+    ]);
+    // Math's of numbers, Array.isArray, Number.isInteger and Object.is cannot throw: the value is a variable of the query, as before.
+    const quiet = compile('qa10Library.ts').operations.find((operation) => operation.name === 'qa10Library_QuietBeforeQuery');
+    expect(quiet?.document).toContain('$limit');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
@@ -990,6 +1038,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       laterParts_PendingReadsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_PendingReads_Comments") ...laterParts_Title_todo }'),
       laterParts_EitherBranchQuery: expect.stringContaining('...laterParts_Details_todo @include(if: $not_open) ...laterParts_Details_todo @include(if: $open) @defer(label: "laterParts_EitherBranch_Details")'),
       laterParts_UnionPartQuery: expect.stringContaining('...laterParts_Found_item @defer(label: "laterParts_UnionPart_Found")'),
+      // A feed's rows (step 2): the pages operation has the part; a nested feed's page one is the parent's, later pages the pages operation's.
+      laterParts_FeedRows_feedPagesQuery: expect.stringContaining('node { __typename text ...laterParts_Comments_todo @defer(label: "laterParts_FeedRows_Comments") }'),
+      laterParts_NestedFeedQuery: expect.stringContaining('...laterParts_Row_todo'),
+      laterParts_NestedFeed_feedPagesQuery: expect.stringContaining('...laterParts_Row_todo'),
     });
     // A part that brings a field under @include: nothing tells it is in but the response being complete.
     expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_GuardedInside_Done", of: todo, has: [] }]}');
@@ -1006,6 +1058,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PendingReads: [[{ id: '1' }], 'todo 1', 'comment 0comment 1'],
       EitherBranch: [[{ id: '2', open: true }], '…', 'todo 2done'],
       UnionPart: [[], '…', 'todo 1user 2'],
+      FeedRows: [[], 'todo 1…todo 2…todo 3…', 'todo 1comment 0comment 1todo 2comment 0comment 1todo 3comment 0comment 1'],
+      NestedFeed: [[], 'user 0todo 01…todo 02…todo 03…', 'user 0todo 01comment 0comment 1todo 02comment 0comment 1todo 03comment 0comment 1'],
     };
     try {
       for (const [fn, [args, first, all]] of Object.entries(expected)) {

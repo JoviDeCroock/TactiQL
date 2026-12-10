@@ -6,7 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mutationResultTypes } from '../src/refetch-rule.ts';
+import { mutationAsks, mutationResultTypes, namedResultTypes } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -42,7 +42,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes);
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes);
     return { rows, lines: afterMutationLines('setStatus', rows, queries.length - rows.length) };
   };
 
@@ -111,8 +111,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   places_PinnedQuery: asked again: list of Ticket; when the result names a Member: link to Member from Ticket",
         "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
         "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names a Member: link to Member from Query",
-        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed: left alone where its stableUnder names what of assignee, customer, internalNote, number, priority, status, subject, updatedAt the mutation changes)",
-        "#   places_FoundQuery: asked again: list of Ticket; when the result names a Customer: list of Customer",
+        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, internalNote, number, priority, status, subject, updatedAt would leave it alone)",
+        "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
         "#   ViewerBadgeQuery: Member only named by the result",
         "#   places_WatchersQuery: Member only named by the result (where it holds none of the objects it reads)",
@@ -266,6 +266,41 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     const keyOnly = afterMutation({ Todo: { keys: ['id'], fields: [] } }, ['Todo'], [feed('AllPagesQuery', 'first: 2', ['after', 'first'])], ['Todo']);
     expect(keyOnly[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
     expect(keyOnly[0]!.feed).toBeUndefined();
+  });
+
+  it("a feed's stableUnder as its startPages() call writes it decides: none asks it as any list (yes), one naming each field the result carries leaves it alone where it holds the item (may)", () => {
+    const result = { Todo: { keys: ['id'], fields: ['done', 'text'] } };
+    const call = { entities: result, typenames: ['Todo'] };
+    const declared = (stableUnder: readonly string[] | 'none' | undefined) => {
+      const query = { ...feed('AllPagesQuery', 'first: 2', ['after', 'first']), ...(stableUnder ? { stableUnder } : {}) };
+      return { row: afterMutation(result, ['Todo'], [query])[0]!, ask: mutationAsks(call, [query])[0]! };
+    };
+    const none = declared('none');
+    expect(none.row.feed).toEqual({ stableUnder: ['done', 'text'], declared: 'none' });
+    expect(none.ask).toEqual({ query: 'AllPagesQuery', asked: 'yes', why: ['list of Todo (a feed without stableUnder: one naming done, text would leave it alone)'] });
+    expect(declared(['done', 'text']).ask).toEqual({ query: 'AllPagesQuery', asked: 'may', why: ['list of Todo (a feed whose stableUnder names done, text: asked when the result has an item the feed has not loaded)'] });
+    expect(declared(['done']).ask).toEqual({ query: 'AllPagesQuery', asked: 'may', why: ["list of Todo (a feed whose stableUnder does not name text: asked when the result has an item the feed has not loaded, or its text is not what the feed shows)"] });
+    // A stableUnder the compiler cannot read: as before.
+    expect(declared(undefined).ask.why).toEqual(['list of Todo (a feed: left alone where its stableUnder names what of done, text the mutation changes)']);
+  });
+
+  it('a type every result names (a non-null link of what it returns) is asked for whatever the data; a nullable one when the result names one', () => {
+    const document = 'mutation M { setDone(id: "t1") { __typename id done author { __typename id } } }';
+    const entities = { Todo: { keys: ['id'], fields: ['author', 'done'] }, User: { keys: ['id'], fields: [] } };
+    expect(namedResultTypes(schema, document, entities)).toEqual(['User']);
+    expect(namedResultTypes(schema, 'mutation M { setDone(id: "t1") { __typename id author @include(if: false) { __typename id } } }', entities)).toEqual([]);
+    const nullable = SchemaModel.fromSDL(`
+      type Query { todo(id: ID!): Todo }
+      type Mutation { setDone(id: ID!): Todo! }
+      type Todo { id: ID!, done: Boolean!, author: User, team: [User!]! }
+      type User { id: ID!, name: String! }
+    `);
+    expect(namedResultTypes(nullable, 'mutation M { setDone(id: "t1") { __typename id author { __typename id } team { __typename id } } }', entities)).toEqual([]);
+    const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
+    authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { viewer: todoPages(first: 1) { __typename edges { __typename node { __typename id author { __typename id name } } } } }', keyFields);
+    const reasons = (named: readonly string[]) => afterMutation(entities, ['Todo', 'User'], [authors], ['Todo'], named)[0]!.why.map((reason) => `${reason.when ?? ''}${reason.rule}`);
+    expect(reasons([])).toEqual(['list of Todo', 'when the result names a Userlink to User from Todo']);
+    expect(reasons(['User'])).toEqual(['list of Todo', 'link to User from Todo']);
   });
 
   it("only the result's own types count as returned: an insert's parent object, which the call's options add, does not", () => {

@@ -24,8 +24,8 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   }
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names a User: link to User from Query, Todo
-# after this mutation: Viewer_viewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Query, Todo
+# after this mutation: Viewer_viewerQuery: asked again: link to User from Query
 
 # AllTodos_feedPagesQuery · query · src/AllTodos.tsx › AllTodos · id 0fc03707eb6a
 query AllTodos_feedPagesQuery($offset: Int) {
@@ -86,8 +86,8 @@ mutation TodoItem_toggleTodoMutation($id: ID!) {
   }
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names a User: link to User from Query, Todo
-# after this mutation: Viewer_viewerQuery: asked again: when the result names a User: link to User from Query
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Query, Todo
+# after this mutation: Viewer_viewerQuery: asked again: link to User from Query
 
 # TodoListQuery · query · src/TodoList.tsx › TodoList · id 28a9af017b3c
 query TodoListQuery($limit: Int, $comments: Int = 2, $detailed: Boolean!) {
