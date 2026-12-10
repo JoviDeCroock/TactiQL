@@ -690,6 +690,44 @@ export default function MemberCached() {
   return <main><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
 }
 `,
+  // A runtime prefetch (Cache Components builds): a route of the visitor's flagged api that
+  // opts into Partial Prefetching; a prefetch renders what cookies and private caches give.
+  'member-prefetched/page.cc.tsx': `import { Suspense } from 'react';
+import { cookies } from 'next/headers';
+import { cacheLife } from 'next/cache';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { kind } from '../kinds/kind';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { me } from '../private/viewer';
+
+export const prefetch = 'partial';
+
+/** What a runtime prefetch renders: 'use cache: private' (kept for this visitor, at least 30 s for a prefetch). */
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const api = await getMemberApi(true);
+  const viewer = await api.fetch(me);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="server">{viewer.name}</p>
+      <p id="cached-kind">{kind()}</p>
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+async function Kind() {
+  await cookies();
+  return <p id="kind">{kind()}</p>;
+}
+
+export default function MemberPrefetched() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Kind /><Private /></Suspense></main>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -1976,6 +2014,45 @@ function cacheComponentsBuild(bundler: Bundler): Promise<string> {
 
 describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
   const distDir = `.next-e2e-cc-build-${bundler}`;
+  it("a runtime prefetch (<Link prefetch> to a route with Partial Prefetching) renders each visitor's flagged api as themselves; nothing of one reaches another or a shared cache", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    // What Next.js's router sends for a per-link prefetch at runtime (`next-router-prefetch: 2`):
+    // happy-dom reports no link in view, so the test sends it.
+    const tree = ['', { children: ['e2e', { children: ['member-prefetched', { children: ['__PAGE__', {}] }] }] }, null, 'refetch'];
+    const ask = async (member: string, prefetch: boolean) => {
+      const headers: Record<string, string> = { cookie: `member=${member}`, rsc: '1', 'next-router-state-tree': encodeURIComponent(JSON.stringify(tree)) };
+      if (prefetch) headers['next-router-prefetch'] = '2';
+      const response = await fetch(`${server.url}/e2e/member-prefetched`, { headers });
+      return { status: response.status, body: await response.text() };
+    };
+    const field = (body: string, id: string) => new RegExp(`"id":"${id}","children":"(\\w+)"`).exec(body)?.[1];
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        const other = member === 'alice' ? 'bob' : 'alice';
+        await clear(server);
+        const prefetched = await ask(member, true);
+        expect(prefetched.status, member).toBe(200);
+        // The render for this visitor's prefetch, and the private cache in it.
+        expect([field(prefetched.body, 'kind'), field(prefetched.body, 'cached-kind')], member).toEqual(['private', 'private']);
+        expect(field(prefetched.body, 'server'), member).toBe(member);
+        expect(prefetched.body, member).not.toContain(other);
+        // Asked as this visitor every time: no server cache answered the last one's prefetch.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+        // The navigation after it, as the request.
+        const navigation = await ask(member, false);
+        expect([field(navigation.body, 'kind'), field(navigation.body, 'server')], member).toEqual(['request', member]);
+        expect(navigation.body, member).not.toContain(other);
+      }
+      // Nothing of a visitor in what the server keeps for everyone.
+      const kept = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []);
+      for (const file of kept(join(root, distDir, 'cache'))) expect(readFileSync(file, 'latin1'), file).not.toMatch(/"name":"(alice|bob)"/);
+      expect(server.output()).not.toMatch(/nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
 
   it("'use cache: private' around a flagged <Hydrate> renders each visitor as themselves, asking once; a shared 'use cache' around a fetch as the visitor is refused", async () => {
     await cacheComponentsBuild(bundler);
