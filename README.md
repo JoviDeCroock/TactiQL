@@ -1645,7 +1645,8 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   (`startQuery()`, a definition, a feed's first page), `api.live()`, `api.watch()` and
   `api.fetch()`: the data they show or resolve with is never older than the mutation's
   result (a component's first load and `api.fetch()` ask once more when it would be,
-  reason `stale`, cause `patch`).
+  reason `stale`, cause `patch`; `api.fetch()` takes instead the answer of a request of the
+  same data sent after the patch that is on its way, such as the mutation's refetch).
 - Data kept on screen while something else loads (`keepPrevious`, a live query's data
   while new variables load, the data a failed refresh kept) is the server's data with the
   values pending now, in components, `api.live()` and `api.watch()` alike: a value taken back leaves it
@@ -2815,7 +2816,7 @@ query queries_todoQuery($id: ID!) {
 | `api.` | |
 | --- | --- |
 | `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise: the answer to a request sent after this client's last mutation as of the call, not one urql shares from before it); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `flags[key]`, `'wide' in flags`, `settings.page?.limit`, and `this.limit`, `this.#limit` or `#limit in this` where the function is an arrow in a method, an accessor or a field of a class or an object literal) are copied at the call, so calls in flight at once each get their own (an argument that is an input object or a list is copied as deep as its input type goes, a type that holds itself included, so changing it while the request is in flight changes neither what is sent nor what the result is read with; an object it uses whole, `Object.keys(flags)`, passed to a function or with a method called on it (`this.#describe()`), is the object itself: a condition on its properties fetches the field regardless, and an argument read from it is an error that says to read it into a `const` before the call) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
@@ -4207,6 +4208,15 @@ how the cache learns about a mutation.
   page's query with every page merged, so the pages `startPages()` chains by their cursors
   no longer hold what it asked for. Use `startPages()` on a field without
   `relayPagination()`, and drop that field's resolver when moving a feed over.
+- **A request already on its way**: urql sends no query of a query and variables it has on
+  its way; whoever asks again gets that request's answer. nogql keeps that, except where the
+  answer would predate a mutation: a mutation's refetch is sent also while a request from
+  before it is on its way (urql 6.0.4 would drop it: nogql asks urql for the key once with
+  `cache-first`, which lets go of it, and then sends the `network-only` ask), and
+  `refetch(query)` and `api.fetch()` take a request on its way only when it was sent after this
+  client's last mutation. Requests on their way are told apart one by one: an older answer
+  that comes first leaves the newer request shareable, and with `afterCacheExchange()` an
+  older answer that comes after a newer one is dropped (`superseded`).
 - **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
   sends 20 requests after each mutation that returns its type. Keep
   feeds that grow long on fields a frequent mutation does not return, or use Graphcache

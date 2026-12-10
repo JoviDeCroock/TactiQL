@@ -2,13 +2,18 @@
  * Which answer is new enough (see ledger.ts), against a plain oracle. Random interleavings on
  * one query and variables: refetches (`refetch(live)`), fetches elsewhere (`api.fetch`,
  * `network-only`), mutations (`refetch: false`, or `refetch: ['Todo']`, which asks the
- * mounted reader again), and the server's answers released in any order. The server answers
- * a query from its state when the request arrives (`v<mutations run>#<request>`) and holds
- * the answer until the test releases it. Wherever it ends:
+ * mounted reader again; one with a `patch` of `Todo.done`, which makes a fetch's answer from
+ * before it older than the patch), and the server's answers released in any order. The
+ * server answers a query from its state when the request arrives (`v<mutations run>#<request>`)
+ * and holds the answer until the test releases it. Wherever it ends:
  *
  * - the screen (`live.data`) shows the answer of the request sent last;
  * - every awaited `refetch()` resolved with data at least as new as every mutation this
- *   client had sent before the call (its answer is to a request sent after them).
+ *   client had sent before the call (its answer is to a request sent after them), and every
+ *   `api.fetch()` as new as every mutation settled before the call;
+ * - a fetch whose answer is older than a patch asks again (`stale: patch`) only when no
+ *   request sent after the latest mutation settled is on its way: an older answer that came
+ *   first leaves the newer request on its way, to be shared.
  *
  * The document cache and Graphcache, each with `afterCacheExchange()` after the cache, as `connect()`
  * lists it. A fixed seed, so a failure is a case to replay.
@@ -16,10 +21,11 @@
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
-import { afterCacheExchange } from '../src/reasons.ts';
+import { afterCacheExchange, tagOf } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { requestLog } from '../src/testing.ts';
 import { sleep } from './framework-views.ts';
@@ -30,7 +36,7 @@ const definition: CompiledDefinition = {
     kind: 'query',
     name: 'NewestQuery',
     id: 'newest-query',
-    document: 'query NewestQuery { todo { __typename id text } }',
+    document: 'query NewestQuery { todo { __typename id text done } }',
     typenames: ['Todo'],
   },
   variables: () => [{}, undefined],
@@ -38,6 +44,16 @@ const definition: CompiledDefinition = {
 };
 
 const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', document: 'mutation Bump { bump }', typenames: [] };
+
+/** Marks the todo done, with a `patch` of `Todo.done`: a fetch's answer from before it is older than the patch. */
+const mark: OperationArtifact = {
+  kind: 'mutation',
+  name: 'Mark',
+  id: 'mark',
+  document: 'mutation Mark { mark { __typename id } }',
+  typenames: ['Todo'],
+  patch: { keys: {}, typed: { Todo: { keys: { Todo: ['id'] } } } },
+};
 
 /** A small generator with a fixed seed (mulberry32). */
 function random(seed: number) {
@@ -64,8 +80,15 @@ it.each([
   const rng = random(20261210);
   for (let run = 0; run < 40; run++) {
     let version = 0;
+    let marks = 0;
     let requests = 0;
     const held: { request: number; release: () => void }[] = [];
+    const released = new Set<number>();
+    const releaseOne = () => {
+      const [one] = held.splice(Math.floor(rng.pick([0, 0.5, 0.99]) * held.length), 1);
+      released.add(one!.request);
+      one!.release();
+    };
     const client = new Client({
       url: 'http://localhost/graphql',
       exchanges: [cache(), afterCacheExchange(), fetchExchange],
@@ -74,22 +97,39 @@ it.each([
         const body = JSON.parse(String(init?.body)) as { query: string };
         if (body.query.includes('mutation')) {
           version++;
-          return Response.json({ data: { bump: true } });
+          if (!body.query.includes('Mark')) return Response.json({ data: { bump: true } });
+          marks++;
+          return Response.json({ data: { mark: { __typename: 'Todo', id: 't1' } } });
         }
         const request = ++requests;
         const text = `v${version}#${request}`;
+        const done = marks > 0;
         // The first load answers at once; every later one waits for the test.
         if (request > 1) await new Promise<void>((release) => held.push({ request, release }));
-        return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text } } });
+        return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text, done } } });
       },
     });
     const log = requestLog(client);
+    // The requests that go to the network, in the order they are sent (after the first load,
+    // request #n is the (n-1)th of them): with the mutations settled when each was sent.
+    let settled = 0;
+    const forwarded: { request: number; settled: number }[] = [];
+    const failures: string[] = [];
+    const watching = pipe(client.operations$, subscribe((operation) => {
+      if (operation.kind !== 'query' || operation.context.requestPolicy !== 'network-only') return;
+      const request = forwarded.length + 2;
+      const own = tagOf(operation);
+      if (own?.reason === 'stale' && own.cause?.name === 'patch' && settled > 0) {
+        const covering = forwarded.find((each) => each.settled === settled && !released.has(each.request));
+        if (covering) failures.push(`#${request} asked again (stale: patch) while #${covering.request}, sent after the latest mutation settled, was on its way`);
+      }
+      forwarded.push({ request, settled });
+    }));
     const api = connect(client);
     const live = api.live(definition);
     const shown = () => (live.data.peek() as { text: string } | undefined)?.text;
     const stop = effect(() => void live.data.value);
     const replay: string[] = [];
-    const failures: string[] = [];
     const pending: Promise<unknown>[] = [];
     let sent = 0;
     const open = new Set<string>();
@@ -101,7 +141,7 @@ it.each([
       for (let wait = 0; wait < 50 && !shown(); wait++) await sleep(1);
       expect(shown(), `first load (run ${run})`).toBe('v0#1');
       for (let step = 0; step < 12; step++) {
-        const what = rng.pick(['refetch', 'refetch', 'fetch', 'mutate', 'mutate', 'release', 'release', 'flow'] as const);
+        const what = rng.pick(['refetch', 'refetch', 'fetch', 'fetch', 'mutate', 'mark', 'release', 'release', 'flow'] as const);
         replay.push(what);
         if (what === 'refetch') {
           const writes = sent;
@@ -110,18 +150,26 @@ it.each([
             if (!got || got.version < writes) failures.push(`refetch after ${writes} writes resolved showing ${shown()}`);
           }, () => {}));
         } else if (what === 'fetch') {
-          pending.push(label(`fetch@${step}`, api.fetch(definition, { requestPolicy: 'network-only' })).catch(() => {}));
-        } else if (what === 'mutate') {
+          const writes = settled;
+          pending.push(label(`fetch@${step}`, api.fetch(definition, { requestPolicy: 'network-only' })).then((todo) => {
+            const got = parse((todo as { text: string }).text);
+            if (!got || got.version < writes) failures.push(`fetch after ${writes} settled writes resolved with ${(todo as { text: string }).text}`);
+          }, () => {}));
+        } else if (what === 'mutate' || what === 'mark') {
           sent++;
-          pending.push(label(`mutate@${step}`, api.mutation(bump, 'bump', {}, { refetch: rng.chance(0.5) ? false : ['Todo'] })).catch(() => {}));
+          const refetchOption = rng.chance(0.5) ? false : ['Todo'];
+          const running = what === 'mark'
+            ? api.mutation(mark, 'mark', {}, { patch: { __typename: 'Todo', id: 't1', done: true }, refetch: refetchOption })
+            : api.mutation(bump, 'bump', {}, { refetch: refetchOption });
+          pending.push(label(`${what}@${step}`, running).catch(() => {}).finally(() => settled++));
         } else if (what === 'release' && held.length) {
-          held.splice(Math.floor(rng.pick([0, 0.5, 0.99]) * held.length), 1)[0]!.release();
+          releaseOne();
         }
         await sleep(rng.pick([0, 1, 3]));
       }
       // Everything answers, in any order, until nothing more is asked.
       for (let rounds = 0; rounds < 200 && (held.length || rounds < 5); rounds++) {
-        if (held.length) held.splice(Math.floor(rng.pick([0, 0.5, 0.99]) * held.length), 1)[0]!.release();
+        if (held.length) releaseOne();
         await sleep(2);
       }
       const timeout = sleep(2000).then(() => 'timeout');
@@ -129,9 +177,12 @@ it.each([
       await sleep(5);
       const context = `run ${run}: ${replay.join(' ')}`;
       expect(failures, context).toEqual([]);
+      // Each request the server got was sent as one of these (the oracle's numbering holds).
+      expect(forwarded.length + 1, context).toBe(requests);
       expect(parse(shown())?.request, `the screen shows ${shown()}, the last request was #${requests} (${context})`).toBe(requests);
     } finally {
       for (const each of held.splice(0)) each.release();
+      watching.unsubscribe();
       stop();
       live.dispose();
     }
