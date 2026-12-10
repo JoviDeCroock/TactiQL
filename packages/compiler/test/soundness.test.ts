@@ -2598,6 +2598,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(quiet?.document).toContain('$limit');
   });
 
+  it('takes a callback a project function runs with an object the caller passed to write that object', async () => {
+    // Was: each compiled with $n hoisted, and the development check threw at the read. What the callback writes under its
+    // parameter landed on an object the caller cannot name. Now the helper's body says which of its parameters reach which
+    // of the callback's (called by name, through a property, with .call, handed on, for each element of a list it got).
+    // RingHead and RingMember: handed around a ring of helpers first, entered at either.
+    expect(errors('callbackParamWrites.ts')).toEqual(
+      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map((at) => `${at} NOGQL1004`));
+    // An object the helper makes, another argument, another name: the value sent is the one read.
+    for (const name of ['LocalObject', 'OtherObject', 'OtherName']) {
+      const p = { n: 2, child: undefined, items: [] };
+      const { sent } = await run('callbackParamWritesFine.ts', name, p, { n: 3, child: undefined, items: [] });
+      expect([name, sent]).toEqual([name, [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }]]);
+    }
+    // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is NOGQL1004 now.
+    expect(errors('callbacksRunErrors.ts')).toEqual(
+      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} NOGQL1004`));
+  });
+
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
     // The review's false rejections, its snippets that compiled already, and more of the
     // same kind. Each runs with the development check on, which compares every argument at
@@ -2713,7 +2731,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         caught++;
       }
     }
-    expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 21);
+    // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are NOGQL1004 now (callbacksRunErrors.ts).
+    expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 21);
   });
 
   it('catches at the read a write to what a computed signal out of sight is computed from', async () => {

@@ -584,9 +584,33 @@ export interface FieldWrites {
   readonly writes: readonly FieldWrite[];
   /** Parameters (and paths into them) the function calls before it returns: callbacks it runs right away. */
   readonly callsNow: readonly { readonly index: number; readonly path: readonly string[] }[];
+  /**
+   * The functions it is handed that it calls, now or later, and with what (see `HandedRun`):
+   * what such a function writes under its parameters lands on what the caller passed.
+   */
+  readonly runs?: readonly HandedRun[];
   /** Functions still being summarized whose unfinished summary this one used: it is not kept. */
   readonly pending?: ReadonlySet<string>;
 }
+
+/**
+ * A call a function makes of a function it is handed: parameter `index` (at `path` in
+ * it, `options.cb`), called with `args` by position. Each argument is under a parameter
+ * of the function, or a module-level binding, or undefined: an object its callers cannot
+ * name (one it makes, or one it cannot tell). A function it hands on to a project
+ * function or an array method that calls it counts, with what those call it with.
+ */
+export interface HandedRun {
+  readonly index: number;
+  readonly path: readonly string[];
+  readonly args: readonly (HandedArg | undefined)[];
+  /** May run after the function returns: inside a function it makes, after it first suspends, in a generator. */
+  readonly later?: true;
+}
+
+export type HandedArg =
+  | { readonly param: number; readonly path: readonly string[] }
+  | { readonly binding: string; readonly path: readonly string[] };
 
 export interface FieldWrite {
   readonly names: PropertyNames;
@@ -8902,6 +8926,9 @@ export class ModuleAnalysis {
     const self = call.kind === k.NewExpression ? undefined : target?.receiver;
     const callees = this.calleeBodies(call);
     for (const fn of callees) this.summaryWrites(fn, call, self, args, site, later, call.kind === k.NewExpression, pending, add);
+    // A function the call is handed that a callee runs with objects it was given: what it
+    // writes under its parameters lands on those (`apply(p, (v) => v.n++)` writes `p.n`).
+    for (const fn of callees) this.runWrites(fn, call, args, site, later, pending, add);
     // `new C()` also runs the field initializers of `C` and of the classes it extends.
     if (call.kind === k.NewExpression) {
       for (const made of this.classesOf(callee)) this.summaryWrites(made as unknown as FnNode, call, undefined, [], site, later, true, pending, add);
@@ -8955,6 +8982,63 @@ export class ModuleAnalysis {
       const place = write.target && 'binding' in write.target ? { place: { root: write.target.binding, path: write.target.path } } : {};
       add(write.names, undefined, at, site, later || !!write.later, { inner: write.text, ...place });
     }
+  }
+
+  /**
+   * What the functions handed to a call of `callee` write under their parameters, where
+   * the callee runs them with objects it was given (see `HandedRun`): on the arguments of
+   * the call those are, at the path below them. A parameter the callee runs a function
+   * with an object its callers cannot name is not one of them: such a write is an
+   * object's this module cannot name (see `handedWrites`), as before.
+   */
+  private runWrites(
+    callee: FnNode,
+    call: Ast.CallExpression | Ast.NewExpression,
+    args: readonly Ast.Node[],
+    site: Ast.Node | undefined,
+    later: boolean,
+    pending: Set<string>,
+    add: (names: PropertyNames, receiver: Ast.Node | undefined, at: Ast.Node, site: Ast.Node | undefined, later: boolean, extra?: Partial<FieldSite>) => void,
+  ): void {
+    const k = this.kind;
+    const runs = this.host.fieldWritesFor(callee).runs;
+    if (!runs?.length) return;
+    const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+    for (const run of runs) {
+      // Behind a spread, which argument is the function is not known.
+      if (spread >= 0 && spread <= run.index) continue;
+      const value = args[run.index];
+      if (!value) continue;
+      for (const fn of this.functionsAt(value, run.path)) {
+        const summary = this.host.fieldWritesFor(fn);
+        for (const key of summary.pending ?? []) pending.add(key);
+        for (const write of summary.writes) {
+          const target = write.target;
+          if (write.assumed || !target || !('param' in target)) continue;
+          const last = target.rest ? Math.max(run.args.length - 1, target.param) : target.param;
+          for (let index = target.param; index <= last; index++) {
+            const passed = run.args[index];
+            if (!passed) continue;
+            const path = [...passed.path, ...target.path];
+            const when = later || !!run.later || !!write.later;
+            if ('binding' in passed) {
+              add(write.names, undefined, call, site, when, { inner: write.text, place: { root: passed.binding, path } });
+              continue;
+            }
+            for (const { receiver, path: below } of this.argumentsFor(callee, args, { param: passed.param, path })) {
+              add(write.names, receiver, call, site, when, { inner: write.text, path: below });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** The project functions at `path` below a value (`{ cb: (v) => ... }` at `cb`), as `functionsOf` finds them. */
+  private functionsAt(value: Ast.Node, path: readonly string[]): FnNode[] {
+    let values: Ast.Node[] = [value];
+    for (const step of path) values = values.flatMap((held) => this.propertyValues(held, step).values);
+    return values.flatMap((held) => this.functionsOf(held));
   }
 
   /**
@@ -9205,7 +9289,10 @@ export class ModuleAnalysis {
         const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
         merged.set(id, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
       }
-      const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(pending.size ? { pending } : {}) };
+      const runs = this.runsIn(fn, pending);
+      // What it hands on may come back to it (a ring): its own unfinished summary is not a reason to drop this one.
+      pending.delete(key);
+      const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(runs.length ? { runs } : {}), ...(pending.size ? { pending } : {}) };
       if (!pending.size) this.fieldSummaries.set(key, out);
       else provisionalWrites.set(fn, out);
       return out;
@@ -9361,6 +9448,88 @@ export class ModuleAnalysis {
     };
     fn.body.forEachChild(visit);
     return out;
+  }
+
+  /**
+   * The calls `fn` makes of functions it is handed (see `HandedRun`): a parameter it calls
+   * (`done(box)`, `options.cb(box)`, `done.call(self, box)`), or one it hands to an array
+   * method of a list (with an element) or to a project function that calls it (with what
+   * that one calls it with, as `fn` passed it). Anywhere in `fn`: in a function it makes
+   * or after it first suspends, later.
+   */
+  private runsIn(fn: FnNode, pending: Set<string>): HandedRun[] {
+    const k = this.kind;
+    if (!fn.body) return [];
+    const out = new Map<string, HandedRun>();
+    const push = (run: HandedRun) => {
+      const id = JSON.stringify(run);
+      if (!out.has(id)) out.set(id, run);
+    };
+    const own = (expression: Ast.Node) => {
+      const node = this.skipOuter(expression);
+      if (node.kind !== k.Identifier && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return undefined;
+      return this.ownParamPath(node, fn);
+    };
+    // What a value passed is, as callers of `fn` can name it.
+    const handed = (arg: Ast.Node | undefined, path: readonly string[] = []): HandedArg | undefined => {
+      if (!arg || arg.kind === k.SpreadElement) return undefined;
+      const place = this.placeOf(arg, path);
+      const held = place && this.rootDeclarations.get(place.root);
+      if (!place || !held) return undefined;
+      if (held.kind === k.Parameter) {
+        const index = fn.parameters.findIndex((parameter) => same(parameter, held));
+        return index >= 0 && !(held as Ast.ParameterDeclaration).dotDotDotToken ? { param: index, path: place.path } : undefined;
+      }
+      return this.scopeNode(held).kind === k.SourceFile ? { binding: place.root, path: place.path } : undefined;
+    };
+    // From a spread on, which argument is which is not counted.
+    const passedAll = (args: readonly Ast.Node[]) => {
+      const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+      return args.map((arg, index) => (spread >= 0 && index >= spread ? undefined : handed(arg)));
+    };
+    const laterAt = (node: Ast.Node) => !same(this.functionOf(node), fn) || this.afterSuspension(fn, node);
+    const visit = (node: Ast.Node) => {
+      if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
+        const call = node as Ast.CallExpression;
+        const later = laterAt(call) ? { later: true as const } : {};
+        const args = call.arguments ?? [];
+        const invoked = this.invokedBy(call);
+        const called = invoked ? own(invoked.fn) : node.kind === k.CallExpression ? own(call.expression) : undefined;
+        if (called) push({ ...called, args: invoked ? (invoked.args ? passedAll(invoked.args) : []) : passedAll(args), ...later });
+        const spread = args.findIndex((arg) => arg.kind === k.SpreadElement);
+        args.forEach((arg, index) => {
+          const passed = spread >= 0 && index >= spread ? undefined : own(arg);
+          if (!passed) return;
+          const member = this.calleeMember(call.expression);
+          if (index === 0 && member && ARRAY_CALLBACKS.has(member.name ?? '') && this.isListValue(member.receiver)) {
+            const element = handed(member.receiver, ['*']);
+            const list = handed(member.receiver);
+            const name = member.name!;
+            const given = name.startsWith('reduce') ? [undefined, element, undefined, list]
+              : name === 'sort' || name === 'toSorted' ? [element, element]
+              : [element, undefined, list];
+            push({ ...passed, args: given, ...later });
+            return;
+          }
+          for (const callee of this.calleeBodies(call)) {
+            const summary = this.host.fieldWritesFor(callee);
+            for (const key of summary.pending ?? []) pending.add(key);
+            for (const run of summary.runs ?? []) {
+              if (run.index !== index) continue;
+              const through = run.args.map((inner) => {
+                if (!inner || 'binding' in inner) return inner;
+                if (spread >= 0 && spread <= inner.param) return undefined;
+                return handed(args[inner.param], inner.path);
+              });
+              push({ index: passed.index, path: [...passed.path, ...run.path], args: through, ...(run.later ? { later: true as const } : later) });
+            }
+          }
+        });
+      }
+      node.forEachChild(visit);
+    };
+    fn.body.forEachChild(visit);
+    return [...out.values()];
   }
 
   /**
