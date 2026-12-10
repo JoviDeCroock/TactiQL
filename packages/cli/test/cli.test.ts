@@ -867,6 +867,33 @@ describe('nogql print', () => {
     expect(text).toContain('# typenames: PageInfo, Todo, TodoConnection, TodoEdge, User\n');
     expect(text).not.toContain('no operation includes it');
   });
+
+  it('says a feed is read from its end ({ previous }); --json gives its direction', () => {
+    const dir = mkdtempSync(join(scratch, 'previous-'));
+    mkdirSync(join(dir, 'src'));
+    cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
+    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { messages(channel: ID!, last: Int!, before: String): MessageConnection! }\n' +
+      'type Message { id: ID! text: String! }\ntype MessageConnection { edges: [MessageEdge!]! pageInfo: PageInfo! }\n' +
+      'type MessageEdge { cursor: String! node: Message! }\ntype PageInfo { hasPreviousPage: Boolean! startCursor: String }\n');
+    writeFileSync(join(dir, 'src', 'Chat.tsx'), `import { startPages } from './graphql';
+
+export function Chat({ channel }: { channel: string }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
+}
+`);
+    const text = nogqlIn(dir, 'print', 'src/Chat.tsx');
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain('# typenames: Message, MessageConnection, MessageEdge, PageInfo\n' +
+      '# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded\n');
+    const { json } = nogqlIn(dir, 'print', 'src/Chat.tsx', '--json');
+    expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
+  });
 });
 
 describe('nogql transform', () => {

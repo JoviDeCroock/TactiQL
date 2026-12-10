@@ -405,6 +405,8 @@ class Context {
       typenames: operation.typenames,
       // A query whose every root field is conditional sends nothing when this holds.
       ...(operation.skip ? { notSentWhen: skipCondition(operation.skip, expressionsOf(operation)) } : {}),
+      // A feed read from its end (`{ previous }`); a feed without it reads forward.
+      ...(operation.direction ? { direction: operation.direction } : {}),
       // The pages operation of a list whose first page is selected in `parent` (a query or fragment).
       ...(operation.feed ? { firstPageWith: operation.feed.parent, refetch: { type: operation.feed.type, via: operation.feed.via, ...(operation.feed.path ? { path: operation.feed.path } : {}) } } : {}),
       // A feed read again by each parent's path: never sent itself; the pages operation of each route is.
@@ -1227,6 +1229,9 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
+    if (operation.direction === 'previous') {
+      lines.push('# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded');
+    }
     if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
     if (operation.derived) {
       // Never sent: each query that selects page one has a pages operation of its own.

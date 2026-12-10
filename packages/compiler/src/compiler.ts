@@ -139,6 +139,11 @@ export interface LinkedOperation {
   /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
   pagedBy?: readonly string[] | undefined;
   /**
+   * A feed read from its end (`{ previous }`): its pages operation asks page one (the newest
+   * entries) and then the page before the first loaded. A feed without it reads forward.
+   */
+  direction?: 'previous' | undefined;
+  /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
    */
@@ -2596,6 +2601,7 @@ export class Compiler implements AnalysisHost {
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)
         ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
         : undefined,
+      ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
       ...(test ? { test: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,

@@ -11,7 +11,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -114,6 +114,21 @@ export function Send({ channel }: { channel: string }) {
   );
 }
 `,
+  // A function that returns what is not the page parameter: the same error either way, at the function that is wrong.
+  'Returns.tsx': `import { startPages } from './graphql';
+
+export function Returns({ channel }: { channel: string }) {
+  const back = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => page.edges.length },
+  );
+  const forth = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 20, after }),
+    (page) => page.edges.length,
+  );
+  return <p>{back.pages.length + forth.pages.length}</p>;
+}
+`,
   'Both.tsx': `import { definePages, startPages } from './graphql';
 
 export function Both() {
@@ -193,6 +208,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     `);
   });
 
+  it('marks the pages operation of a { previous } feed with its direction (what nogql print shows); a forward feed has none', () => {
+    const operations = compiler.check().operations;
+    const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
+    expect(operations.filter((candidate) => candidate.direction).map((candidate) => candidate.name).sort()).toEqual(['Chat_feedPagesQuery', 'Returns_backPagesQuery', 'Send_feedPagesQuery', 'queries_historyPagesQuery']);
+    expect(direction('queries_todosPagesQuery')).toBe('next');
+  });
+
+  it('prints a fixture whose page one says there is a page before it, and whose earlier page is empty and says there is none (print --fixture)', () => {
+    const code = screenFixtureOf(compiler, 'Chat', { files: [src('Chat.tsx')] })!.code;
+    type Page = { edges: { cursor: string; node: { text: string } }[]; pageInfo: { hasPreviousPage: boolean; startCursor: string | null } };
+    const fixture = new Function('mockClient', `return ${code};`)((value: object) => value) as { query: { messages: (args: { channel: string; before: string | null }) => Page } };
+    const first = fixture.query.messages({ channel: 'general', before: null });
+    expect(first.edges.length).toBeGreaterThan(0);
+    expect(first.pageInfo).toEqual({ hasPreviousPage: true, startCursor: expect.any(String) });
+    // What loadPrevious() is answered: nothing more, so the feed's hasPrevious turns false.
+    expect(fixture.query.messages({ channel: 'general', before: first.pageInfo.startCursor })).toEqual({ edges: [], pageInfo: { hasPreviousPage: false, startCursor: null } });
+  });
+
   it('passes the object to the runtime as written, and a definition names its direction', () => {
     const chat = compiler.transform(src('Chat.tsx'))!;
     expect(chat.diagnostics).toEqual([]);
@@ -218,7 +251,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     void code;
   });
 
-  it('types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile', { timeout: compileLimit(12) }, () => {
+  it('types the feed by its direction: loadMore() on a { previous } feed and loadPrevious() on a forward one do not compile; a { previous } function of the wrong type is the error next gives', { timeout: compileLimit(12) }, () => {
     let output = '';
     try {
       output = execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { cwd: root, encoding: 'utf8' });
@@ -228,8 +261,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     // The project's own modules (Both.tsx is wrong on purpose, see NOGQL1295), not the runtime's sources it is mapped to.
     const errors = output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line) && !line.startsWith('src/Both.tsx')).map((line) => line.replace(/^src\//, ''));
     expect(errors).toEqual([
+      expect.stringMatching(/^Returns\.tsx\(6,27\): error TS2769/),
+      expect.stringMatching(/^Returns\.tsx\(10,5\): error TS2769/),
       expect.stringMatching(/^Wrong\.tsx\(7,45\): error TS2339: Property 'loadMore' does not exist on type 'PreviousPages</),
       expect.stringMatching(/^Wrong\.tsx\(7,67\): error TS2339: Property 'loadPrevious' does not exist on type 'Pages</),
     ]);
+    // What each says: the return type, not that the other direction's key is missing (one signature for both, not an overload each).
+    const said = (at: string) => output.slice(output.indexOf(`src/${at}`)).split(/\n(?=\S)/)[0]!;
+    for (const at of ['Returns.tsx(6,27)', 'Returns.tsx(10,5)']) {
+      expect(said(at)).toMatch(/Type 'number' is not assignable to type 'string'\./);
+      expect(said(at)).not.toMatch(/does not exist|'next'|'previous'/);
+    }
   });
 });

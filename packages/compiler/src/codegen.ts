@@ -433,6 +433,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += 'type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;\n';
     out += '/** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */\n';
     out += 'type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;\n';
+    // One signature for both directions (not an overload each): a function that returns the wrong type is then
+    // reported where it is, `next` or `previous`, rather than by the last overload, which names the other direction.
+    out += '/** What follows the page function: `next` (a function, or `{ next }`), or `{ previous }` for a list read from its end. */\n';
+    out += 'type $Paging<F extends (...args: any) => unknown> = $Then<F> | { next: $Then<F> } | { previous: $Then<F> };\n';
+    out += '/** `Next` for a feed that pages forward, `Previous` for one given `{ previous }`. */\n';
+    out += 'type $ByDirection<T, Next, Previous> = T extends { previous: unknown } ? Previous : Next;\n';
     out += '\n/**\n';
     out += ' * A list defined outside components with `definePages()`, read page by page: `R` is what its page\n';
     out += ' * function returns for one page, `P` the argument it takes after the page parameter. Read it with\n';
@@ -452,8 +458,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += ' * returns the parameter of the page before a page.\n';
     out += ' */\n';
     out += `export const ${DEFINE_PAGES}: {\n` +
-      `  <F extends (query: ${query}, param: never, arg: never) => unknown>(page: F, then: { previous: $Then<F> }): ${PREVIOUS_PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>;\n` +
-      `  <F extends (query: ${query}, param: never, arg: never) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }): ${PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>;\n` +
+      `  <F extends (query: ${query}, param: never, arg: never) => unknown, T extends $Paging<F>>(page: F, next: T): ` +
+      `$ByDirection<T, ${PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>, ${PREVIOUS_PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>>;\n` +
       `} = $${DEFINE_PAGES} as never;\n`;
     if (hooks) {
       out += '\n/**\n';
@@ -481,16 +487,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * `definePages()` and its argument, reads that list.\n';
       out += ' */\n';
       // `{ previous }` reads the list from its end: `PreviousPages`, with `hasPrevious` and `loadPrevious()` (no `loadMore()`).
-      const next = '$Then<F> | { next: $Then<F> }';
-      const previous = '{ previous: $Then<F> }';
       const nested = `$PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }`;
       out += `export const ${START_PAGES}: {\n` +
         `  <R, P extends $Params>(definition: ${PREVIOUS_PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;\n` +
         `  <R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): ${pages}<R>;\n` +
-        `  <F extends (query: ${query}) => unknown>(page: F, then: ${previous}, options?: $PagesOptions): $PreviousPages<ReturnType<F>>;\n` +
-        `  <F extends (query: ${query}) => unknown>(page: F, next: ${next}, options?: $PagesOptions): ${pages}<ReturnType<F>>;\n` +
-        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, then: ${previous}, options?: ${nested}): $PreviousPages<ReturnType<F>>;\n` +
-        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: ${next}, options?: ${nested}): ${pages}<ReturnType<F>>;\n` +
+        `  <F extends (query: ${query}) => unknown, T extends $Paging<F>>(page: F, next: T, options?: $PagesOptions): ` +
+        `$ByDirection<T, ${pages}<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;\n` +
+        `  <S extends object, F extends (source: S) => unknown, T extends $Paging<F>>(source: S, page: F, next: T, options?: ${nested}): ` +
+        `$ByDirection<T, ${pages}<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;\n` +
         `} = $${START_PAGES} as never;\n`;
       out += '\n/**\n';
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';

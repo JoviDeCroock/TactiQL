@@ -621,7 +621,9 @@ function print(value: Value, indent: string, echo: ReadonlySet<string> = new Set
  * A field selected with arguments the operation sends as variables, as a function of them:
  * `({ id }) => ({ id, ... })`. A feed's page field ends: its first page (the page function's
  * default) has the rows, with `hasNextPage: true`, and every later page has none, its
- * `hasNextPage` false and its `next`/`endCursor` null, so "load more" ends after one page.
+ * `hasNextPage` false and its `next`/`endCursor` null, so "load more" ends after one page. A
+ * feed read from its end (`{ previous }`) ends the same way through `hasPreviousPage` and
+ * `startCursor`: page one is the newest, and `loadPrevious()` gets an empty page that has none before it.
  */
 function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, indent: string): string {
   const plain: Value = { kind: 'object', fields: value.fields, list: value.list };
@@ -640,7 +642,7 @@ function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, inden
   return `${head} (${later} ? ${lastPage} : ${firstPage})`;
 }
 
-/** A feed's first page (more after it) or its last (no rows, nothing after it), read off the fixture's value. */
+/** A feed's first page (more after it, or before it) or its last (no rows, nothing past it), read off the fixture's value. */
 function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
   if (which === 'last' && value.list) return { kind: 'leaf', text: '[]', list: 0 };
   if (value.kind === 'leaf') {
@@ -648,9 +650,9 @@ function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
   }
   const fields = new Map<string, Value>();
   for (const [key, field] of value.fields) {
-    if (field.kind === 'leaf' && field.boolean && /^has(Next|More)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
-    else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor)$/i.test(key) && !field.list) {
-      fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^next/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
+    if (field.kind === 'leaf' && field.boolean && /^has(Next|More|Previous)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
+    else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor|previous|previousPage|previousCursor|startCursor)$/i.test(key) && !field.list) {
+      fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^(next|previous)/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
     } else if (field.kind === 'object' && !field.args) fields.set(key, pageOf(field, which, next));
     else fields.set(key, field);
   }

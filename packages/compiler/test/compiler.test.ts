@@ -5023,10 +5023,8 @@ describe('schema module', () => {
       export const startPages: {
         <R, P extends $Params>(definition: $PreviousPagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;
         <R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): Pages<R>;
-        <F extends (query: Query) => unknown>(page: F, then: { previous: $Then<F> }, options?: $PagesOptions): $PreviousPages<ReturnType<F>>;
-        <F extends (query: Query) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions): Pages<ReturnType<F>>;
-        <S extends object, F extends (source: S) => unknown>(source: S, page: F, then: { previous: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $PreviousPages<ReturnType<F>>;
-        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+        <F extends (query: Query) => unknown, T extends $Paging<F>>(page: F, next: T, options?: $PagesOptions): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
+        <S extends object, F extends (source: S) => unknown, T extends $Paging<F>>(source: S, page: F, next: T, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
       } = $startPages as never;
 
       /**
@@ -5080,7 +5078,7 @@ describe('schema module', () => {
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
     expect(clash).not.toMatch(/export type Pages\b/);
-    expect(clash).toMatch(/\): \$Pages<ReturnType<F>>;/);
+    expect(clash).toMatch(/: \$ByDirection<T, \$Pages<ReturnType<F>>, \$PreviousPages<ReturnType<F>>>;/);
   });
 
   it('exports a type for each custom scalar the config types', () => {

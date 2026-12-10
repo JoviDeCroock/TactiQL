@@ -109,6 +109,10 @@ type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) 
 type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;
 /** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */
 type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;
+/** What follows the page function: `next` (a function, or `{ next }`), or `{ previous }` for a list read from its end. */
+type $Paging<F extends (...args: any) => unknown> = $Then<F> | { next: $Then<F> } | { previous: $Then<F> };
+/** `Next` for a feed that pages forward, `Previous` for one given `{ previous }`. */
+type $ByDirection<T, Next, Previous> = T extends { previous: unknown } ? Previous : Next;
 
 /**
  * A list defined outside components with `definePages()`, read page by page: `R` is what its page
@@ -135,8 +139,7 @@ export interface $PreviousPagesDefinition<R, P extends $Params = []> extends $Pa
  * returns the parameter of the page before a page.
  */
 export const definePages: {
-  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, then: { previous: $Then<F> }): $PreviousPagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
-  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }): $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
+  <F extends (query: Query, param: never, arg: never) => unknown, T extends $Paging<F>>(page: F, next: T): $ByDirection<T, $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>>, $PreviousPagesDefinition<ReturnType<F>, $FeedParamsOf<F>>>;
 } = $definePages as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */

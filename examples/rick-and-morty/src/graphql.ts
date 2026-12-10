@@ -189,6 +189,10 @@ type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) 
 type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;
 /** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */
 type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;
+/** What follows the page function: `next` (a function, or `{ next }`), or `{ previous }` for a list read from its end. */
+type $Paging<F extends (...args: any) => unknown> = $Then<F> | { next: $Then<F> } | { previous: $Then<F> };
+/** `Next` for a feed that pages forward, `Previous` for one given `{ previous }`. */
+type $ByDirection<T, Next, Previous> = T extends { previous: unknown } ? Previous : Next;
 
 /**
  * A list defined outside components with `definePages()`, read page by page: `R` is what its page
@@ -215,8 +219,7 @@ export interface $PreviousPagesDefinition<R, P extends $Params = []> extends $Pa
  * returns the parameter of the page before a page.
  */
 export const definePages: {
-  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, then: { previous: $Then<F> }): $PreviousPagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
-  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }): $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
+  <F extends (query: Query, param: never, arg: never) => unknown, T extends $Paging<F>>(page: F, next: T): $ByDirection<T, $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>>, $PreviousPagesDefinition<ReturnType<F>, $FeedParamsOf<F>>>;
 } = $definePages as never;
 
 /**
@@ -247,10 +250,8 @@ export type Pages<T> = $Pages<T>;
 export const startPages: {
   <R, P extends $Params>(definition: $PreviousPagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;
   <R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): Pages<R>;
-  <F extends (query: Query) => unknown>(page: F, then: { previous: $Then<F> }, options?: $PagesOptions): $PreviousPages<ReturnType<F>>;
-  <F extends (query: Query) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions): Pages<ReturnType<F>>;
-  <S extends object, F extends (source: S) => unknown>(source: S, page: F, then: { previous: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $PreviousPages<ReturnType<F>>;
-  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+  <F extends (query: Query) => unknown, T extends $Paging<F>>(page: F, next: T, options?: $PagesOptions): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
+  <S extends object, F extends (source: S) => unknown, T extends $Paging<F>>(source: S, page: F, next: T, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
 } = $startPages as never;
 
 /**

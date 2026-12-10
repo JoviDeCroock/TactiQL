@@ -25311,6 +25311,11 @@ export class ModuleAnalysis {
     return pages?.kind === 'pages' || (pages?.kind === 'definition' && pages.next !== undefined);
   }
 
+  /** Whether `operation` is the pages operation of a feed read from its end (`{ previous }`). */
+  isPreviousFeed(operation: OperationIR): boolean {
+    return this.isFeed(operation) && this.operationMeta.get(operation)?.pages?.previous === true;
+  }
+
   /**
    * The development check of a read whose arguments hoist values: `q.todos({ limit: p.n })`
    * compiles to `q[$nogqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`
