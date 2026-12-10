@@ -104,6 +104,7 @@ export interface Edit {
 
 export const EDITS = {
   utility: { file: join('f0', 'util0.ts'), from: 'slice(0, 80)', to: 'slice(0, 81)', what: 'a utility module: no document changes' },
+  component: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.id}', what: 'a leaf component reads one more field, one its query already fetches for identity' },
   leaf: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: "{format0(text)} {todo.note({ locale: 'en' })}", what: "a leaf component reads a field with arguments: its page's query changes" },
   sharedField: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.tags.join()}', what: "a leaf component reads a field no query selected: its page's query, and every mutation result of the type (mutationResults: 'shared')" },
   hook: { file: join('f0', 'use0.ts'), from: 'return startQuery().viewer;', to: 'return startQuery().viewer;\n  // edited', what: 'a module of hooks: no document changes' },

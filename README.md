@@ -233,8 +233,9 @@ modules and nothing else.
 
 An edit costs what it changes, not the size of the app. What each module's queries and
 fragments select is kept from one edit to the next (type and field names, nothing of the
-type checker's), with the files it was computed from, and computed again only for the
-modules a change can alter; the shared fields of a type are put together from those. On
+type checker's) and computed again only for the modules a change can alter; the shared
+fields of a type are put together from those, and a mutation or subscription whose
+document read them is compiled again when one of those lists changes. On
 the bench's app (`packages/compiler/bench`), saving a utility module or a leaf component
 costs the same number of type checker requests at 200 modules as at 800 (about 250); a
 component every page renders costs in proportion to the documents that change; a global

@@ -12,7 +12,7 @@
  * synchronous round trip, so the count is the number to watch: it does not depend on
  * how busy the machine is.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -32,7 +32,7 @@ const runs = Number(values.runs);
 const backend = values.backend as BackendName;
 
 
-const root = mkdtempSync(join(tmpdir(), 'nogql-bench-'));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-bench-')));
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]!;
 try {
   generate(root, features);

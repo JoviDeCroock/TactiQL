@@ -104,6 +104,7 @@ export class BuildSession {
   private handed = new Map<string, Handed>();
   /** The modules handed out, by each file their output depends on (see `Compiler.dependencyOf`). */
   private dependents = new Map<string, Set<string>>();
+  private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
@@ -137,6 +138,7 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
     for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
@@ -300,6 +302,9 @@ export class BuildSession {
     this.missing = compiler.missingPackages();
     // What it extends now.
     if (options) for (const file of compiler.tsconfigFiles()) if (!this.seen.has(file)) this.remember(file);
+    // A changed import can bring an existing file outside tsconfig.include into
+    // the program. Its next edit also has to be visible to rebuild().
+    if (this.watchingSharedReads) this.watchProjectFiles();
     return this.affected(changes.map((change) => change.file), { reached, everything });
   }
 
@@ -330,6 +335,7 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.watchingSharedReads = false;
     this.seen.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
     this.missing = compiler.missingPackages();
@@ -362,11 +368,13 @@ export class BuildSession {
     });
     for (const [id, last] of this.handed) {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
-      // What it read of the fields the project's queries select: kept per module, so asking
-      // again analyzes only the modules the change can change.
-      else if (last.depends.shared.some((read) => compiler.sharedFields(read.type).join() !== read.fields.join())) candidates.add(id);
       // A module that starts writing a member under a name it looked up across the project.
       else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
+    }
+    // A query in an unrelated module can change the fields returned by a mutation
+    // or subscription even when there is no import between them.
+    for (const [id, operations] of this.operations) {
+      if (!candidates.has(id) && operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
     }
     // What the server runs can reach a module through values, which no import records.
     for (const id of compiler.serverChanges()) if (this.handed.has(id)) candidates.add(id);
@@ -488,11 +496,11 @@ export class BuildSession {
     this.remember(id);
     // The files whose change can change it, for `rebuild` to look at: those it lists, the
     // modules importing those whose importers it searched, every one for a module computed
-    // from the whole project (or what its queries select). A file first seen now: one whose time is known is brought
-    // up to date by `changed`.
+    // from the whole project (one whose operations read the shared fields of a type: see
+    // `hand`). A file first seen now: one whose time is known is brought up to date by `changed`.
     const compiler = this.compiler!;
     const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
-    const watched = result.depends.anything || result.depends.shared.length ? compiler.projectFiles() : [...result.dependencies, ...importers];
+    const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
     for (const file of watched) if (!this.seen.has(file)) this.remember(file);
     return {
       ...result,
@@ -515,6 +523,12 @@ export class BuildSession {
       modules.add(id);
     }
     this.operations.set(id, result.operations);
+    if (!this.watchingSharedReads && result.operations.some((operation) => this.compiler!.readsSharedFields(operation))) {
+      // rebuild() receives no watcher event. A reader outside the loaded bundle can
+      // still change this document; remember its timestamp before the first edit.
+      this.watchProjectFiles();
+      this.watchingSharedReads = true;
+    }
   }
 
   private forget(id: string): void {

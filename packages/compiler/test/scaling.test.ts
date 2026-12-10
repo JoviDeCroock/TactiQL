@@ -38,11 +38,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
   };
 
   /** Counts the synchronous round trips to the checker process from here on. */
-  const countRequests = (compiler: Compiler) => {
+  const countRequests = (compiler: Compiler, method?: string) => {
     const counter = { requests: 0 };
     const transport = (compiler as unknown as { api: { client: { transport: { requestSync: (...args: unknown[]) => unknown } } } }).api.client.transport;
     const send = transport.requestSync.bind(transport);
-    transport.requestSync = (...args: unknown[]) => (counter.requests++, send(...args));
+    transport.requestSync = (...args: unknown[]) => {
+      if (method === undefined || method === args[0]) counter.requests++;
+      return send(...args);
+    };
     return counter;
   };
 
@@ -261,6 +264,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       transport.requestSync = (...args: unknown[]) => (requests++, send(...args));
       for (let n = 0; n < 20; n++) compiler.analyze(join(root, 'src', `util${n}.ts`));
       expect(requests / 20).toBeLessThan(15);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  it('resolves imported query aliases in a batch during a full check', async () => {
+    const aliases = Array.from({ length: 32 }, (_, i) => `open${i}`);
+    const { compiler } = await compilerFor({
+      'queries.ts': `import { ${aliases.map((name) => `startQuery as ${name}`).join(', ')} } from './graphql';\n` +
+        aliases.map((name, i) => `export function query${i}() { return ${name}().viewer?.name; }`).join('\n'),
+    });
+    try {
+      const individual = countRequests(compiler, 'getAliasedSymbol');
+      const result = compiler.check();
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(aliases.length);
+      expect(individual.requests).toBeLessThan(4);
     } finally {
       compiler.close();
     }

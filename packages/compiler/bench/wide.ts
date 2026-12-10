@@ -1,7 +1,7 @@
 /**
  * How often a module's output is recorded as depending on the whole project (`anything`:
- * any change compiles it again), against the modules that read the shared fields of a
- * type instead (`shared`: compiled again only when that list changes) and those that
+ * any change compiles it again), against the modules whose operations read the shared
+ * fields of a type instead (compiled again only when that list changes: `sharedReads`) and those that
  * looked up members by name (`names`: compiled again when a module starts writing one),
  * for a project on disk or the bench's generated app.
  *
@@ -37,7 +37,7 @@ try {
       if (!result) continue;
       modules++;
       if (result.depends.anything) anything.push(relative(root, file));
-      else if (result.depends.shared.length) shared.push(relative(root, file));
+      else if (result.operations.some((operation) => compiler.readsSharedFields(operation))) shared.push(relative(root, file));
       if (result.depends.names.length) named++;
     }
     console.log(`${generated ? `the bench app (${values.features} features)` : relative(process.cwd(), root) || '.'}: ${modules} modules, ${anything.length} depend on anything, ${shared.length} on the shared fields of a type, ${named} looked up members by name`);
