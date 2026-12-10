@@ -385,6 +385,26 @@ export function matrixScenarios(view: View, bindings: any) {
       }
     });
 
+    // Forced: another query's answer moves the user the screen reads to one whose fields the
+    // cache lacks. Graphcache asks the screen's query again by itself, misses inside its loop
+    // guard and sends nothing (urql handed the last result out again as stale): nogql asks it
+    // once, the request the cache meant to send, and the screen shows the server's data.
+    it.skipIf(cache !== 'graphcache').each([['a component', false], ["a feed's page", true]] as const)(
+      "%s whose query the cache's own dropped ask left waiting is asked once",
+      async (_, feed) => {
+        const { client, responses, operations } = server();
+        const moved: OperationArtifact = { ...query, id: 'moved', name: 'MovedQuery', document: 'query MovedQuery($id: ID!) { user_12345678: user(id: $id) { __typename id } }' };
+        view.render(bounded(client, feed ? h(Feed, { id: 'A' }) : h(Screen, { id: 'A' })));
+        await until(() => expect(view.text()).toBe('A:ok::false'));
+        // The server's user for A is B now.
+        responses.A = () => healthy('B');
+        await client.query(toDocument(moved), { id: 'A' }, { requestPolicy: 'network-only' }).toPromise();
+        await until(() => expect(view.text()).toBe('B:ok::false'));
+        const asked = feed ? 'ReviewFeedQuery' : 'ReviewQuery';
+        expect(operations).toEqual([asked, 'MovedQuery', asked]);
+      },
+    );
+
     // Forced: a refetch answered with neither data nor errors is no longer on its way: the
     // next refetch asks, and does not wait for it.
     it('a refetch after one answered with neither data nor errors asks itself', async () => {
