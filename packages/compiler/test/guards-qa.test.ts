@@ -181,4 +181,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       '15:10 [compute-before] "open" is declared at line 14, after startQuery()',
     ]);
   });
+
+  it('#23: a prop beside query data in one guard is kept on the spread (@include), and only the query data is said', () => {
+    const said = surfaces('f23', at('f23', 'todo.text'), [at('f23', 'open &&'), at('f23', 'todo.done')]);
+    expect(said).toEqual({
+      documents: ['query f23_AppQuery($open: Boolean!) { todo { __typename done @include(if: $open) id ...f23_Details_todo @include(if: $open) } } fragment f23_Details_todo on Todo { __typename id text }'],
+      fields: ['todo.text: todo.done @8:18 (query data)'],
+      summary: ['todo.done @8:18: todo.text'],
+      read: ['f23_AppQuery: todo.done @8:18 (query data)'],
+      guard: ['f23_AppQuery: todo.done (query data): todo.text'],
+      notes: ['NOGQL1342 @8:18 [own-query]'],
+      dev: { first: ['NOGQL1342 @8:18'], again: 0 },
+    });
+  });
+
+  it('#23: an early exit on !open || todo.done, three parts, and the same in a fragment: each part the query computes is kept', () => {
+    const documents = compiler.transform(module('n23'))!.operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim());
+    expect(documents).toEqual([
+      'query n23_ExitQuery($open: Boolean!) { todo { __typename done @include(if: $open) id ...n23_Details_todo @include(if: $open) } } fragment n23_Details_todo on Todo { __typename id text }',
+      'query n23_ThreeQuery($open: Boolean!, $include: Boolean!) { todo { __typename done @include(if: $open) id ...n23_Details_todo @include(if: $include) } } fragment n23_Details_todo on Todo { __typename id text }',
+      'query n23_InFragmentQuery($open: Boolean!) { todo { __typename id ...n23_Row_todo_6d130b6f } } fragment n23_Details_todo on Todo { __typename id text } fragment n23_Row_todo_6d130b6f on Todo { __typename done @include(if: $open) id ...n23_Details_todo @include(if: $open) }',
+    ]);
+    expect(notesOf('n23')).toEqual([
+      '7:16 [own-query] "todo.done" is query data, and a query cannot depend on its own answer',
+      '13:18 [own-query] "todo.done" is query data, and a query cannot depend on its own answer',
+      '17:23 [own-query] "todo.done" is query data, and a query cannot depend on its own answer',
+    ]);
+  });
 });

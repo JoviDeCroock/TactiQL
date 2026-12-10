@@ -5240,6 +5240,20 @@ export class ModuleAnalysis {
         positive = !positive;
         expression = this.skipOuter((expression as Ast.PrefixUnaryExpression).operand);
       }
+      // `open && todo.done && <Details />` holding is each part holding: the parts the query can compute
+      // are kept (`@include(if: $open)`), the others dropped, which only widens. Not when what it cannot
+      // compute only tests that an object is there (`props && todo && ...`): that guard is kept whole, as before.
+      if (!nullish && !this.canHoist(expression, operation, 'guard')) {
+        const parts = this.partsOf(expression, positive);
+        const lost = parts.filter((part) => !this.canHoist(this.skipOuter(part), operation, 'guard'));
+        if (parts.length > 1 && lost.some((part) => !this.existenceTest(part))) {
+          for (const part of parts.reverse()) {
+            if (this.canHoist(this.skipOuter(part), operation, 'guard')) guard(part, positive);
+            else blocked = expression; // (said as written: "ready && p.opts")
+          }
+          return;
+        }
+      }
       if (this.canHoist(expression, operation, 'guard')) hoisted.push(nullish ? { expression, positive, nullish } : { expression, positive });
       else blocked = expression; // the outermost one, since the walk goes outwards
     };
@@ -5283,6 +5297,28 @@ export class ModuleAnalysis {
     // Reads outside the function that starts the query cannot be tied to its guards.
     if (meta.boundary && !node) return undefined;
     return { hoisted: hoisted.reverse(), blocked, unmodeled, before };
+  }
+
+  /** The parts of `a && b && c` holding (positive), or of `a || b` failing: each must. */
+  private partsOf(expression: Ast.Node, positive: boolean): Ast.Node[] {
+    const inner = this.skipOuter(expression);
+    if (inner.kind === this.kind.BinaryExpression && (inner as Ast.BinaryExpression).operatorToken.kind === (positive ? this.kind.AmpersandAmpersandToken : this.kind.BarBarToken)) {
+      return [...this.partsOf((inner as Ast.BinaryExpression).left, positive), ...this.partsOf((inner as Ast.BinaryExpression).right, positive)];
+    }
+    return [expression];
+  }
+
+  /** A test that an object is there (`todo`, `p.user`, `!viewer`): a value typed as an object, or null or undefined. */
+  private existenceTest(node: Ast.Node): boolean {
+    const k = this.kind;
+    let test = this.skipOuter(node);
+    while (test.kind === k.PrefixUnaryExpression && (test as Ast.PrefixUnaryExpression).operator === k.ExclamationToken) test = this.skipOuter((test as Ast.PrefixUnaryExpression).operand);
+    if (test.kind !== k.Identifier && test.kind !== k.PropertyAccessExpression && test.kind !== k.ElementAccessExpression) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(test);
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    return present.length > 0 && present.every((member) => !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)));
   }
 
   /**
