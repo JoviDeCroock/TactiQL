@@ -120,9 +120,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     expect(sent.map(lineOf)[0]).toBe('mutation setStatus');
     // Asked again, by name, with the rule that asked.
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
-      TimelineQuery: 'reads Ticket.timeline',
-      BellMenuQuery: 'link to Ticket',
-      ViewerBadgeQuery: 'link to Member (Member only named by the result)',
+      // `nogql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
+      TimelineQuery: 'reads Ticket.timeline(first:)',
+      BellMenuQuery: 'link to Ticket from Notification',
+      ViewerBadgeQuery: 'link to Member from Query (Member only named by the result)',
     });
     expect(sent).toHaveLength(4);
     // What a rule where a link does not count as returned would save: the result names the

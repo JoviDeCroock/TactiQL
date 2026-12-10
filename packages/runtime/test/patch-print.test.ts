@@ -74,7 +74,7 @@ async function compile() {
       return mutationAsks({ ...operation, entities: undefined, typenames: [], directResultTypes: undefined }, queries, reaches).map((verdict) => {
         const lists = (LISTS[verdict.query] ?? []).filter((type) => operation.typenames.includes(type));
         return lists.length && verdict.asked === 'no'
-          ? { ...verdict, asked: 'may' as const, why: [`Graphcache's own: a list of ${lists.join(', ')}, asked when the result is one it has not seen`] }
+          ? { ...verdict, asked: 'may' as const, why: [`it can hold ${lists.join(', ')} (Graphcache's own: a list of it, asked when the result is one it has not seen)`] }
           : verdict;
       });
     };
@@ -109,7 +109,7 @@ for (const name of ['Ticket', 'Tickets', 'CommentCount', 'OpenCount', 'Comments'
 const { Calls } = await project.load<{ Calls: Calls }>('calls.ts');
 
 /** The scenarios of `patch.ts`, by the call of `calls.tsx` each makes, and how its mutation ends. */
-const scenarios: { name: string; call: string; refetch?: false | readonly 'Ticket'[]; ends?: 'fails' | 'twice'; overAsks?: string }[] = [
+const scenarios: { name: string; call: string; refetch?: false | readonly 'Ticket'[]; ends?: 'fails' | 'twice' }[] = [
   { name: 'alone, on a mutation that returns an object', call: 'alone' },
   { name: 'beside optimistic', call: 'besideOptimistic' },
   { name: 'beside insert', call: 'besideInsert' },
@@ -124,11 +124,7 @@ const scenarios: { name: string; call: string; refetch?: false | readonly 'Ticke
   { name: 'with refetch a variable that is false', call: 'refetchVariable', refetch: false },
   { name: "with refetch a variable that is ['Ticket']", call: 'refetchVariable', refetch: ['Ticket'] },
   { name: 'a failure', call: 'alone', ends: 'fails' },
-  // Open: the second of two calls that patch the same field, settling, asks the queries that
-  // hold the patched type again whether they read the field or not (`TicketQuery`, which reads
-  // no `commentCount`, with no rule in the log), on both caches. Print, about one call, says
-  // they are not asked; the run time's per-type staleness is what differs.
-  { name: "a second mutation's patch while the first is on its way", call: 'alone', ends: 'twice', overAsks: 'Ticket' },
+  { name: "a second mutation's patch while the first is on its way", call: 'alone', ends: 'twice' },
 ];
 
 /** The lists each query of the fixture holds, by the type of their items. */
@@ -199,19 +195,17 @@ describe('nogql print <mutation> against the request log, for each patch scenari
           const sent = asked(log);
           log.stop();
 
-          const holds = (query: string, type: string) => project.operations.find((each) => each.name === query)?.typenames.includes(type) ?? false;
           for (const verdict of verdicts) {
             const was = sent.has(verdict.query);
             const say = scenario.ends === 'fails' ? 'no' : verdict.asked;
             rows.push(`${scenario.name} | ${verdict.query}: ${say}${say === 'no' || !verdict.why.length ? '' : ` (${verdict.why.join('; ')})`}`);
             if (say === 'yes') expect(was, `${verdict.query}: print says it is asked (${verdict.why.join('; ')}); the log does not`).toBe(true);
-            // Open: see `overAsks` above.
-            if (say === 'no' && !(scenario.overAsks && holds(verdict.query, scenario.overAsks))) {
-              expect(was, `${verdict.query}: print says it is not asked; the log says it was (${sent.get(verdict.query)})`).toBe(false);
-            }
+            if (say === 'no') expect(was, `${verdict.query}: print says it is not asked; the log says it was (${sent.get(verdict.query)})`).toBe(false);
           }
           // No request print does not know of: every query the mutation asked is one of the project's.
           expect([...sent.keys()].filter((name) => !verdicts.some((verdict) => verdict.query === name))).toEqual([]);
+          // And each says why, in words a person can read (`cause.rule`, or `stale: patch`).
+          expect([...sent].filter(([, rule]) => rule === '-').map(([name]) => name)).toEqual([]);
         } finally {
           root.unmount();
         }

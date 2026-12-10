@@ -238,6 +238,18 @@ export function answerSince(client: Client, key: number): Promise<OperationResul
   });
 }
 
+/**
+ * With `afterCacheExchange()`: whether the newest network answer it passed for the key (the
+ * one the cache now holds) answers a request sent after `since`. `undefined` when it passed
+ * none: no such exchange (an app's own client), or no answer of the key yet. A normalized cache
+ * hands an answer out with the latest operation it saw for the key, so only this exchange,
+ * which sees each answer with the operation that was sent, knows which request it answers.
+ */
+export function passedSince(client: Client, key: number, since: number): boolean | undefined {
+  const tick = ledgers.get(client)?.passed.get(key);
+  return tick === undefined ? undefined : tick > since;
+}
+
 /** Whether a `network-only` request of the key sent after this client's last write is on its way. */
 export function onItsWaySince(client: Client, key: number): boolean {
   const ledger = ledgers.get(client);
