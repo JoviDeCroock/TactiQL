@@ -2486,7 +2486,10 @@ export function App() {
   why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
   restores through to the client's exchanges, which a urql `new Client` fixes when it is
   made (under `<Hydrate>` one throws, naming this fix). Give them `{ session }` to have
-  what the server renders after a switch restored too ([Server components](#server-components)).
+  what the server renders after a switch restored too ([Server components](#server-components)):
+  without it, a `<Hydrate>` that mounts under another client than the tab's last `<Hydrate>`
+  had restores nothing that names no session, also after routes without one, and its readers
+  ask the new client.
 
 Feeds (`startPages()`) as signals come next.
 
@@ -2619,10 +2622,14 @@ fragment Author_todo on Todo { author { id name } id }
   session on the server and in the browser (a random id kept with the session, never a
   credential nor derived from one): a payload and a script name it, and only a client of
   that session restores them, after a switch, from the back/forward cache or from what the
-  router kept. Without it, a switch is seen while a `<Hydrate>` of the old client is
-  mounted, or through `connect(signal)`; a plain Provider that changes while no
-  `<Hydrate>` is mounted (a sign-out page between) is not seen, and a route the router
-  prefetched for the old account would be restored into the new one: give `session` then.
+  router kept. Without it, a switch is seen through `connect(signal)`, and when a
+  `<Hydrate>` mounts under another client than the tab's last `<Hydrate>` had, also with
+  routes without one between (a sign-out page): a route the router prefetched for the old
+  account is not restored, and its readers ask the new client. A client made again for the
+  same account (a layout that remounts it, a hot reload that runs its module again) is a
+  switch too, and asks again; StrictMode's second mount and a hot reload that keeps state
+  keep the client and cost nothing. Not seen: a switch before the tab's first `<Hydrate>`
+  (the old account mounted none); give `session` then.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
   the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
