@@ -3142,11 +3142,18 @@ export class ModuleAnalysis {
     let data = false;
     let call = false;
     let late: Ast.Node | undefined;
+    const followed = new Set<Ast.Node>();
     const visit = (node: Ast.Node) => {
       if (this.readAt(node.getStart(this.sourceFile))) data = true;
       if (node.kind === k.CallExpression || node.kind === k.NewExpression) call = true;
       if (node.kind === k.Identifier) {
         const declaration = this.declarationOf(node);
+        // `const open = todo.done`: what it is computed from (query data stays query data, whatever it is named).
+        if (declaration?.kind === k.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer && declaration.getSourceFile() === this.sourceFile &&
+            (declaration as Ast.VariableDeclaration).name.kind === k.Identifier && !followed.has(declaration) && followed.size < 8) {
+          followed.add(declaration);
+          visit((declaration as Ast.VariableDeclaration).initializer!);
+        }
         // (A parameter is not state declared later: a definition's argument, an item's index.)
         if (declaration && scope && declaration.kind !== k.Parameter && declaration.getSourceFile() === this.sourceFile && within(declaration, scope) && (start === undefined || declaration.end > start)) {
           late ??= declaration;

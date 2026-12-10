@@ -161,4 +161,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     // A note for the reader (a spread); a scalar read alone is said in print --fields and why only.
     expect(notesOf('n10').filter((note) => /^4[4-9]|^5/.test(note))).toEqual(['44:11 [own-query] "todo.done" is query data, and a query cannot depend on its own answer']);
   });
+
+  it('#17: a const computed from query data is query data, not a value to move before startQuery()', () => {
+    const said = surfaces('f17', at('f17', 'todo.text'), [at('f17', 'open &&')]);
+    expect(said).toEqual({
+      documents: ['query f17_AppQuery { todo { __typename done id ...f17_Details_todo } } fragment f17_Details_todo on Todo { __typename id text }'],
+      fields: ['todo.text: open @9:10 (query data)'],
+      summary: ['open @9:10: todo.text'],
+      read: ['f17_AppQuery: open @9:10 (query data)'],
+      guard: ['f17_AppQuery: open (query data): todo.text'],
+      notes: ['NOGQL1342 @9:10 [own-query]'],
+      dev: { first: ['NOGQL1342 @9:10'], again: 0 },
+    });
+  });
+
+  it('#17: through two consts, query data; a const of a prop and a call declared after startQuery(): moving it before is the fix', () => {
+    expect(notesOf('n17')).toEqual([
+      '9:10 [own-query] "open" is query data, and a query cannot depend on its own answer',
+      '15:10 [compute-before] "open" is declared at line 14, after startQuery()',
+    ]);
+  });
 });
