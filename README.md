@@ -250,7 +250,9 @@ prints every decision it takes. It finds the schema (else `nogql init --schema <
 introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
 nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
 `tsconfig.app.json` is followed), adds `nogql()` to `vite.config.ts` when the edit is
-unambiguous and prints the two lines otherwise, and finds the app's urql `Provider` and
+unambiguous and prints the two lines otherwise, adds the generated files to the
+`globalIgnores([...])` of an ESLint config that has one (as create-vite's does; ESLint's default
+settings warn about their `/* eslint-disable */` otherwise) and says to elsewhere, and finds the app's urql `Provider` and
 client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
 `graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
 the app already has, and prints the first component to write, on the schema's first query

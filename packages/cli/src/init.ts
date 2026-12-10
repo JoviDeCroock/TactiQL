@@ -264,6 +264,30 @@ function findUrql(root: string, generated: readonly string[]): UrqlSetup {
   return found;
 }
 
+const ESLINT_CONFIGS = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.ts', 'eslint.config.mts', 'eslint.config.cjs', 'eslint.config.cts'];
+
+/**
+ * Adds the generated files to the one `globalIgnores([...])` of the ESLint config (what
+ * create-vite's config has): ESLint reports the generated module's /* eslint-disable *\/ as
+ * unused under its default settings, and the module is not the app's to lint.
+ */
+export function eslintEdit(root: string, paths: string[]): ViteEdit {
+  const name = ESLINT_CONFIGS.find((candidate) => existsSync(join(root, candidate)));
+  if (!name) return { kind: 'none' };
+  const text = readFileSync(join(root, name), 'utf8');
+  const missing = paths.filter((path) => !text.includes(path));
+  if (!missing.length) return { kind: 'has', file: name };
+  const ignores = [...text.matchAll(/\bglobalIgnores\(\s*\[([^\]]*)\]/g)];
+  if (ignores.length !== 1) return { kind: 'manual', file: name, why: ignores.length ? `it has ${ignores.length} globalIgnores([...])` : 'it has no globalIgnores([...])' };
+  const [match] = ignores;
+  const items = match![1]!;
+  const quote = /"/.test(items) && !/'/.test(items) ? '"' : "'";
+  const added = missing.map((path) => `${quote}${path}${quote}`).join(', ');
+  const body = items.trim() ? `${items.replace(/,?(\s*)$/, (_all, space: string) => `, ${added}${space}`)}` : added;
+  const start = match!.index! + match![0].length - items.length - 1;
+  return { kind: 'edit', file: name, text: `${text.slice(0, start)}${body}${text.slice(start + items.length)}` };
+}
+
 type ViteEdit =
   | { kind: 'none' }
   | { kind: 'has'; file: string }
@@ -562,8 +586,14 @@ export async function initProject(context: Context, options: InitOptions): Promi
   }
 
   // ESLint reports the generated module's /* eslint-disable */ as unused under its default settings.
-  if (['eslint.config.js', 'eslint.config.mjs', 'eslint.config.ts', 'eslint.config.cjs'].some((name) => existsSync(join(cwd, name)))) {
-    decisions.push(`ESLint: add ${relative(cwd, config.output)} and ${relative(cwd, companionPath(config.output, 'testing'))} to its ignores (generated; not edited).`);
+  const lintIgnored = [config.output, companionPath(config.output, 'testing')].map((path) => relative(cwd, path).split(sep).join('/'));
+  const eslint = eslintEdit(cwd, lintIgnored);
+  if (eslint.kind === 'has') decisions.push(`ESLint: ${eslint.file} already ignores ${lintIgnored.join(' and ')}.`);
+  else if (eslint.kind === 'edit') {
+    write(join(cwd, eslint.file), eslint.text, edited);
+    decisions.push(`ESLint: ${dryRun ? 'would add' : 'added'} ${lintIgnored.join(' and ')} (generated) to the globalIgnores of ${eslint.file}.`);
+  } else if (eslint.kind === 'manual') {
+    decisions.push(`ESLint: ${eslint.file} not edited (${eslint.why}). Add ${lintIgnored.join(' and ')} to its ignores (generated).`);
   }
 
   if (options.agents) {

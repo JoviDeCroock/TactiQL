@@ -157,6 +157,22 @@ describe('nogql init in an app that uses urql', () => {
     expect(snapshot(dir)).toEqual(before);
   });
 
+  // ESLint (9 and 10, default settings) reports the generated module's /* eslint-disable */ as
+  // unused: create-vite's config gets the generated files in its globalIgnores.
+  it('adds the generated files to the globalIgnores of the ESLint config, or says to', () => {
+    const config = "import js from '@eslint/js'\nimport { defineConfig, globalIgnores } from 'eslint/config'\n\nexport default defineConfig([\n  globalIgnores(['dist']),\n  { files: ['**/*.{ts,tsx}'], extends: [js.configs.recommended] },\n])\n";
+    const dir = urqlApp('eslint', { 'eslint.config.js': config });
+    const first = init(dir);
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain('- ESLint: added src/graphql.ts and src/graphql.testing.ts (generated) to the globalIgnores of eslint.config.js.');
+    expect(readFileSync(join(dir, 'eslint.config.js'), 'utf8')).toBe(config.replace("globalIgnores(['dist'])", "globalIgnores(['dist', 'src/graphql.ts', 'src/graphql.testing.ts'])"));
+    expect(init(dir).stdout).toContain('- ESLint: eslint.config.js already ignores src/graphql.ts and src/graphql.testing.ts.');
+
+    const other = urqlApp('eslint-other', { 'eslint.config.mjs': 'export default [{ rules: {} }];\n' });
+    expect(init(other).stdout).toContain('- ESLint: eslint.config.mjs not edited (it has no globalIgnores([...])). Add src/graphql.ts and src/graphql.testing.ts to its ignores (generated).');
+    expect(readFileSync(join(other, 'eslint.config.mjs'), 'utf8')).toBe('export default [{ rules: {} }];\n');
+  });
+
   it('--dry-run prints the decisions and writes nothing', () => {
     const dir = urqlApp('dry');
     const before = snapshot(dir);
