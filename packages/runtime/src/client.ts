@@ -227,9 +227,10 @@ export function completeResult(source: ResultSource, asked?: RequestPolicy): Pro
  * cache's copy of a first payload is not one (urql's document cache keeps the first payload
  * of a stream torn down midway: nothing more comes to it). The request stays read here until
  * its response is complete, or until `stop()` (a reader of the call site took over): letting
- * go after the first payload would tear the stream down.
+ * go after the first payload would tear the stream down. What comes after its answer, while it
+ * reads, goes to `later` (a call site without a hook of its own hears of the parts there).
  */
-export function firstPart(source: ResultSource, asked?: RequestPolicy): { promise: Promise<OperationResult | undefined>; stop(): void } {
+export function firstPart(source: ResultSource, asked?: RequestPolicy, later?: (result: OperationResult) => void): { promise: Promise<OperationResult | undefined>; stop(): void } {
   const own = operationOf(source);
   const answers = (result: OperationResult) =>
     !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) &&
@@ -249,7 +250,7 @@ export function firstPart(source: ResultSource, asked?: RequestPolicy): { promis
         if (!answered && answers(result)) {
           answered = true;
           resolve(answerOf(result));
-        }
+        } else if (answered && !result.stale) later?.(answerOf(result));
         if (answered && !result.hasNext && !result.stale) stop();
       }),
     );
@@ -1013,8 +1014,9 @@ export function connect(client: Client | ConnectOptions): Api {
       // After a failure the cache is not read (see `readCache`): it may hold an older result.
       const failedBefore = !!networkErrors.get(client)?.has(key);
       const cached = readCache(client, query, variables, context);
-      // What a cache has of the query in part is not in the cache (see `cachePartial`).
-      if (cached && cached.data != null && !cached.error && !cachePartial(cached)) {
+      // What a cache has of the query in part is not in the cache (see `cachePartial`), nor the first
+      // payloads of a response in parts it kept (`hasNext`: a stream torn down midway, see parts.ts).
+      if (cached && cached.data != null && !cached.error && !cachePartial(cached) && !cached.hasNext) {
         // Found: the next render reads it, even one whose policy asks the network.
         recordPreload(client, key, now());
         trackDefinition(client, key);

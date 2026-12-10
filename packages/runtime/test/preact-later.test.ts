@@ -58,4 +58,4 @@ const view: View = {
   },
 };
 
-describe('<Later> (Preact)', () => laterScenarios(view, bindings, memo, { readsToEnd: false }));
+describe('<Later> (Preact)', () => laterScenarios(view, bindings, memo));

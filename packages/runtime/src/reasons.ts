@@ -161,6 +161,12 @@ interface Tagging {
    */
   onItsWay: Map<number, Set<(result: OperationResult | undefined) => void>>;
   /**
+   * Keys whose response in parts ended on the network (its last payload, or its stream cut) while
+   * the results of it still say `hasNext`: Graphcache does, for as long as its cache lacks a deferred
+   * field (a part that failed, or did not come). Their latest result is the answer.
+   */
+  partsEnded: Set<number>;
+  /**
    * What the cache forwarded, as `afterCacheExchange()` saw it: by tag; and the keys of
    * queries forwarded, until a fresh answer from the network or their teardown. Empty for
    * a client without that exchange (see `observing`).
@@ -211,7 +217,7 @@ export function tagRequests(client: Client): void {
   const state: Tagging = {
     next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
-    onItsWay: new Map(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
+    onItsWay: new Map(), partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false,
   };
   tagging.set(client, state);
@@ -449,6 +455,8 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
     const own = operation.context.fetch;
     context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => {
+      if ('data' in payload) state.partsEnded.delete(result.key);
+      else if (payload.hasNext === false || payload.ended) state.partsEnded.add(result.key);
       for (const listener of state.listeners) listener.payload?.(result, payload);
     });
   }
@@ -556,7 +564,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     if (answering && !result.stale) state.answered.add(answering);
     const { key } = result.operation;
     if (operation.kind === 'mutation' && !result.hasNext) state.mutating.delete(tagOf(operation)?.id ?? -1);
-    if (!result.stale && !result.hasNext && result.operation.kind === 'query' && answersNetwork(result)) {
+    if (!result.stale && (!result.hasNext || state.partsEnded.has(key)) && result.operation.kind === 'query' && answersNetwork(result)) {
       settleOnItsWay(state, key, result);
       state.sending.delete(key);
       // The answer of an ask for a dropped one (Graphcache hands it to the newest operation of the

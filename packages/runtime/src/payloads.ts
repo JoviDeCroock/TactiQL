@@ -26,6 +26,8 @@ export interface Payload {
   /** The older format: one part per payload, by `path` and `label`. */
   path?: readonly (string | number)[];
   label?: string;
+  /** Not sent: told when the stream ended after a payload with `hasNext: true` (the connection was cut). */
+  ended?: true;
 }
 
 /**
@@ -43,7 +45,7 @@ function withCompletedErrors(payload: Payload): Payload {
 }
 
 /** Each JSON body of a stream of text, rewritten, between the delimiters the format uses. */
-function rewriteStream(body: ReadableStream<Uint8Array>, delimiter: string, rewrite: (segment: string) => string): ReadableStream<Uint8Array> {
+function rewriteStream(body: ReadableStream<Uint8Array>, delimiter: string, rewrite: (segment: string) => string, ended: () => void): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = '';
@@ -61,6 +63,7 @@ function rewriteStream(body: ReadableStream<Uint8Array>, delimiter: string, rewr
       flush(controller) {
         buffer += decoder.decode();
         if (buffer) controller.enqueue(encoder.encode(rewrite(buffer)));
+        ended();
       },
     }),
   );
@@ -106,9 +109,16 @@ export function inParts(fetch: typeof globalThis.fetch, onPayload: (payload: Pay
   return async (input, init) => {
     const response = await fetch(input, init);
     const type = response.headers.get('Content-Type') ?? '';
+    // Whether the last payload said more comes: a stream that ends then was cut.
+    let more = false;
     const each = (payload: Payload) => {
+      if (payload.hasNext !== undefined) more = payload.hasNext;
       onPayload(payload);
       return withCompletedErrors(payload);
+    };
+    const ended = () => {
+      if (more) onPayload({ ended: true });
+      more = false;
     };
     let body: ReadableStream<Uint8Array> | undefined;
     if (/multipart\/mixed/i.test(type) && response.body) {
@@ -119,9 +129,9 @@ export function inParts(fetch: typeof globalThis.fetch, onPayload: (payload: Pay
         const rest = first ? segment.slice(boundary.length + 2) : segment;
         const rewritten = multipartSegment(rest, each);
         return first ? `--${boundary}${rewritten}` : rewritten;
-      });
+      }, ended);
     } else if (/text\/event-stream/i.test(type) && response.body) {
-      body = rewriteStream(response.body, '\n\n', (segment) => eventSegment(segment, each));
+      body = rewriteStream(response.body, '\n\n', (segment) => eventSegment(segment, each), ended);
     }
     if (!body) return response;
     return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });

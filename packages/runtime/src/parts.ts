@@ -68,8 +68,27 @@ const places_ = new WeakMap<object, Place[]>();
 interface Response {
   result: OperationResult | undefined;
   open: boolean;
+  /**
+   * Whether its response from the network still streams, as its payloads say (see payloads.ts):
+   * false once one said `hasNext: false`, or the stream ended after one that said more (cut).
+   * A normalized cache (Graphcache) says `hasNext` of a result for as long as its cache lacks a
+   * deferred field, also once nothing more comes: this says whether something may.
+   */
+  streaming?: boolean;
+  /** The payloads its stream brought, and the results urql made of them (one each; payloads are told ahead of urql). */
+  payloads?: number;
+  results?: number;
+  /** Its stream ended and urql made a result of each payload: whatever a result says of `hasNext`, nothing more comes. */
+  settled?: boolean;
+  /** What the cache said of its latest result (`cacheOutcome`): Graphcache reads one lacking a part's fields as `partial`. */
+  read?: string | undefined;
 }
 const responses = new WeakMap<Client, Map<number, Response>>();
+
+/** Follows the client's responses in parts from now on: before a request with parts is sent, so its first payload is seen. */
+export function followParts(client: Client): void {
+  follow(client);
+}
 
 function follow(client: Client): Map<number, Response> {
   let byKey = responses.get(client);
@@ -80,21 +99,77 @@ function follow(client: Client): Map<number, Response> {
       result: (result) => {
         const response = result.operation.kind === 'query' && !result.stale ? known.get(result.operation.key) : undefined;
         if (!response) return;
-        response.result = result;
+        // A normalized cache (Graphcache) reads the data again without the errors its parts came
+        // with: those stay until the network answers again (urql's document cache keeps them).
+        const read = result.operation.context.meta?.cacheOutcome;
+        const lost = (read === 'hit' || read === 'partial') && !result.error && response.result?.error;
+        response.result = lost ? { ...result, error: response.result!.error } : result;
         response.open = true;
+        response.read = read;
+        // Each reader of the request hears the same result: counted once.
+        if (read !== 'hit' && read !== 'partial' && response.payloads !== undefined && !counted.has(result)) {
+          counted.add(result);
+          response.results = (response.results ?? 0) + 1;
+        }
+        settle(response);
+      },
+      payload: (operation, payload) => {
+        if (operation.kind !== 'query') return;
+        let response = known.get(operation.key);
+        if (!response) known.set(operation.key, (response = { result: undefined, open: true }));
+        // A first payload (it has `data`) starts a response; the last one, or the end of a cut stream, ends it.
+        if ('data' in payload) Object.assign(response, { streaming: !!payload.hasNext, settled: false, payloads: 1, results: 0 });
+        else if (payload.ended) response.streaming = false;
+        else {
+          response.payloads = (response.payloads ?? 0) + 1;
+          if (payload.hasNext === false) response.streaming = false;
+        }
+        settle(response);
       },
     });
     // urql lets go of a request when its last reader leaves: no part of it comes after that.
     pipe(client.operations$, subscribe((operation: Operation) => {
       const response = operation.kind === 'teardown' ? known.get(operation.key) : undefined;
-      if (response) response.open = false;
+      if (response) Object.assign(response, { open: false, streaming: undefined });
     }));
   }
   return byKey;
 }
 
+/** What `stuck` said, by client: once per request, part and case. */
+const said = new WeakMap<Client, Set<string>>();
+
+/**
+ * Development: a `<Later>` that waits for good on Graphcache. Graphcache reads a query whose
+ * cache lacks a deferred field as `partial` with `hasNext: true`, also when no response of it is
+ * on its way (its part failed, or its stream was left midway), and urql's client sends no other
+ * request of a key until a result of it says it is complete (urql 6.0.4, Graphcache 9.0.3).
+ */
+function stuck(place: Place, response: Response, what: 'waits for' | 'retried'): void {
+  if (process.env.NODE_ENV === 'production' || response.read !== 'partial' || !response.result?.hasNext || response.streaming === true) return;
+  let seen = said.get(place.client);
+  if (!seen) said.set(place.client, (seen = new Set()));
+  const id = `${place.key} ${place.label} ${what}`;
+  if (seen.has(id)) return;
+  seen.add(id);
+  console.warn(
+    `nogql: <Later> ${what} the part ${place.label} of ${place.artifact.name}, and no response of ${place.artifact.name} is on its way: ` +
+      'Graphcache reads it as still coming for as long as its cache lacks the part\'s fields (the part failed, or its response was left ' +
+      `midway), and urql sends no other request of ${place.artifact.name} until a result says it is complete, so ` +
+      (what === 'retried' ? 'this retry sends nothing. ' : 'it stays pending. ') +
+      'urql\'s document cache does not have this: on Graphcache, a part that can fail is better a query of its own.',
+  );
+}
+
+/** Results counted for `Response.results`. */
+const counted = new WeakSet<OperationResult>();
+
+const settle = (response: Response) => {
+  response.settled = response.streaming === false && (response.results ?? 0) >= (response.payloads ?? 0);
+};
+
 /** Whether a part of this request may still come. */
-const coming = (response: Response | undefined) => !!response?.open && (!response.result || !!response.result.hasNext);
+const coming = (response: Response | undefined) => !!response?.open && !response.settled && (!response.result || !!response.result.hasNext);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -188,6 +263,12 @@ export function pageError(error: CombinedError | undefined): CombinedError | und
   return own ?? undefined;
 }
 
+/** The errors of the place's response that came under its object, in the part's fields (any field when the part names none). */
+function partErrors(place: Place, part: LaterPart): GraphQLError[] {
+  const response = responses.get(place.client)?.get(place.key);
+  return (response?.result?.error?.graphQLErrors ?? []).filter((error) => isPartError(error) && under(error.path, place.path, firstKeys(part.has)));
+}
+
 export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: 'failed'; error: Error };
 
 /**
@@ -214,7 +295,7 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       }
       const response = responses.get(place.client)?.get(place.key);
       // What came under this object, in the part's fields (any field when the part names none it can tell by).
-      const errors = (response?.result?.error?.graphQLErrors ?? []).filter((error) => isPartError(error) && under(error.path, place.path, firstKeys(part.has)));
+      const errors = partErrors(place, part);
       if (present && part.has.length) {
         // In: a nullable field that failed is null, and fails the part unless the call site shows partial data.
         if (errors.length && !place.partial) failed = partFailed(place, errors);
@@ -222,6 +303,7 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       }
       if (coming(response)) {
         pending = true;
+        stuck(place, response!, 'waits for');
         return;
       }
       // An entry that can tell nothing by its fields (`has: []`) is in once the response is complete, unless it failed.
@@ -241,12 +323,15 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
   const asked = new Set<() => void>();
   for (const part of parts ?? []) {
     walk(part.of, part.path ?? [], [], (object) => {
-      if (part.has.length && arrived(object, part.has)) return;
-      for (const place of places_.get(object) ?? []) {
+      const places = places_.get(object) ?? [];
+      // In, and without errors under it: nothing to ask again for this object.
+      if (part.has.length && arrived(object, part.has) && !places.some((place) => partErrors(place, part).length)) return;
+      for (const place of places) {
+        const response = responses.get(place.client)?.get(place.key);
+        if (response) stuck(place, response, 'retried');
         asked.add(place.retry);
         // Asked again: pending until its first answer.
-        const response = responses.get(place.client)?.get(place.key);
-        if (response) Object.assign(response, { result: undefined, open: true });
+        if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined });
       }
     });
   }

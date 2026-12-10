@@ -325,7 +325,8 @@ export interface RequestLog extends Array<RequestEntry> {
   /**
    * The parts of responses in parts as they came, one line each: `query TodoPageQuery: first part`,
    * `query TodoPageQuery: TodoPage_Comments at todo` (`… failed` when it came as errors only),
-   * `query TodoPageQuery: complete`. A response in one piece has none. A new array at each read.
+   * `query TodoPageQuery: complete`, or `query TodoPageQuery: ended without TodoPage_Comments at todo`
+   * when its stream ended before (a connection cut). A response in one piece has none. A new array at each read.
    */
   readonly parts: string[];
 }
@@ -441,6 +442,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         partLine(entry, partName(part));
       }
       if (payload.hasNext === false) partLine(entry, 'complete');
+      // The stream ended after a payload that said more comes (a connection cut).
+      if (payload.ended) {
+        const missing = entry.parts!.filter((part) => !part.outcome).map(partName);
+        partLine(entry, `ended${missing.length ? ` without ${missing.join(', ')}` : ''}`);
+      }
     },
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
