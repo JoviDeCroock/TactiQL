@@ -161,6 +161,12 @@ interface Hydration {
    * takes nothing nobody restored yet, unless its session names this client's.
    */
   successor: boolean;
+  /**
+   * In the browser: the clients whose `<Hydrate>` boundaries were mounted at the same time as
+   * one of this one's (two Providers on one page: a nested layout, a widget). Neither replaced
+   * the other: a boundary of a companion mounted is no switch (see `nameTab`).
+   */
+  companions: Set<Hydration>;
   /** Development: what this client refused was said once (see `noteRefused`). */
   noted: boolean;
   /** The server renders that stream what this client fetched (see `openStream`). */
@@ -342,6 +348,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     streams: new WeakSet(),
     session,
     successor: false,
+    companions: new Set(),
     noted: false,
     renders: 0,
     fetched: new Map(),
@@ -576,10 +583,13 @@ const ownerOf = (owner: WeakRef<Hydration> | null): Hydration | undefined => own
 
 /**
  * Whether a payload is this client's. One that names its session (`connect({ session })`)
- * is the client's of that session. Otherwise it is the client's that took its request
- * first, or, the first time it is seen, the client of the boundary now, unless that client
- * became the page's after another one: nothing shows it was rendered for this one (it may
- * be a navigation the last account started), so it is nobody's and the readers ask.
+ * is the client's of that session. Otherwise it is the client's it was first restored into:
+ * the first time it is seen, the client of the boundary that renders it, unless that client
+ * became the page's after another one. Such a client takes only a payload of a server request
+ * it took before: nothing else shows it was rendered for this one (it may be a navigation the
+ * last account started), so it is nobody's and the readers ask. Two clients on the page at
+ * once (companions, see `nameTab`) each take the payloads of their own boundaries, also of one
+ * server request.
  */
 export function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload, 'results' | 'request' | 'session'>, tab?: string): boolean {
   if (onServer()) return true;
@@ -594,15 +604,15 @@ export function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload
     return mine;
   }
   let owner = payloadOwners.get(results);
-  if (owner === undefined && request !== undefined) owner = requestOwners.get(request);
   if (owner === undefined) {
-    owner = hydration.successor ? null : new WeakRef(hydration);
-    if (request !== undefined) requestOwners.set(request, owner);
+    const took = request === undefined ? undefined : requestOwners.get(request);
+    owner = !hydration.successor ? new WeakRef(hydration) : took !== undefined && ownerOf(took) === hydration ? took : null;
+    if (request !== undefined && took === undefined) requestOwners.set(request, owner);
   }
   payloadOwners.set(results, owner);
   if (ownerOf(owner) === hydration) return true;
   if (owner === null && hydration.successor && Object.keys(results).length) {
-    noteRefused(hydration, 'it first arrived after the page\'s client changed (another account, a sign-out), and nothing shows it was rendered for this client');
+    noteRefused(hydration, 'it first arrived after the page\'s client changed (another account, a sign-out: another client of the tab was the page\'s before), and nothing shows it was rendered for this client');
   }
   return false;
 }
@@ -899,8 +909,8 @@ function streamedList(): Streamed[] {
   return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
 }
 
-/** Scripts some client of their tab took as its own (see `claimStreamed`). */
-const claimedStreams = new WeakSet<object>();
+/** Scripts some client of their tab took as its own, and which (see `claimStreamed`). */
+const claimedStreams = new WeakMap<object, Hydration>();
 
 /**
  * What the server's HTML pass streamed was fetched for the client the page was rendered
@@ -920,25 +930,39 @@ function claimStreamed(hydration: Hydration): void {
       if (entry.session !== hydration.session) continue;
     } else {
       const owner = request === undefined ? undefined : requestOwners.get(request);
-      if (owner !== undefined ? ownerOf(owner) !== hydration : hydration.successor) continue;
+      const taker = owner === undefined ? undefined : ownerOf(owner);
+      if (owner !== undefined ? taker !== hydration && !(taker && sharesWith(hydration, taker)) : hydration.successor) continue;
     }
-    claimedStreams.add(entry);
+    claimedStreams.set(entry, hydration);
     hydration.streams.add(entry);
     if (request !== undefined && !ownerOf(requestOwners.get(request) ?? null)) requestOwners.set(request, new WeakRef(hydration));
   }
 }
 
-/** The scripts whose results this client takes. */
+/**
+ * Whether two clients take from each other's scripts: neither became the page's after another
+ * one (two Providers of the page's first render, or companions). Each result goes to the
+ * first of them that reads its key.
+ */
+const sharesWith = (hydration: Hydration, other: Hydration): boolean =>
+  hydration.companions.has(other) || (!hydration.successor && !other.successor);
+
+/** The scripts whose results this client takes: its own, and those of a client it shares with. */
 function ownStreamed(hydration: Hydration): Streamed[] {
   if (onServer() || !hydration.tabs.size) return [];
   claimStreamed(hydration);
-  return streamedList().filter((entry) => hydration.streams.has(entry));
+  return streamedList().filter((entry) => {
+    if (hydration.streams.has(entry)) return true;
+    const taker = claimedStreams.get(entry);
+    return !!taker && taker !== hydration && hydration.tabs.has(entry.tab) && sharesWith(hydration, taker);
+  });
 }
 
 /** Development: a script of the tab holds a result for this key that is not this client's (see `noteRefused`). */
 function noteRefusedStreamed(hydration: Hydration, key: number): void {
   if (process.env.NODE_ENV === 'production' || hydration.noted) return;
-  const refused = streamedList().find((entry) => entry.results[key] && hydration.tabs.has(entry.tab) && !hydration.streams.has(entry));
+  const own = ownStreamed(hydration);
+  const refused = streamedList().find((entry) => entry.results[key] && hydration.tabs.has(entry.tab) && !own.includes(entry));
   if (!refused) return;
   noteRefused(hydration, refused.session !== undefined && hydration.session !== undefined
     ? 'what the HTML pass streamed names another session (connect({ session }))'
@@ -995,6 +1019,15 @@ const mountedBoundaries = new Map<string, Map<Client, number>>();
 export function mountBoundary(client: Client, tab: string): () => void {
   let clients = mountedBoundaries.get(tab);
   if (!clients) mountedBoundaries.set(tab, (clients = new Map()));
+  // Boundaries of other clients mounted now stay mounted beside this one: the page has both
+  // (a client the app swapped unmounted its boundaries before this one mounts).
+  const hydration = hydrations.get(client);
+  for (const other of clients.keys()) {
+    const companion = other === client ? undefined : hydrations.get(other);
+    if (!hydration || !companion) continue;
+    hydration.companions.add(companion);
+    companion.companions.add(hydration);
+  }
   clients.set(client, (clients.get(client) ?? 0) + 1);
   lastBoundary.set(tab, new WeakRef(client));
   return () => {
@@ -1011,13 +1044,17 @@ export function mountBoundary(client: Client, tab: string): () => void {
  * another client of the tab is mounted; or the tab's last boundary had another one, also
  * after it unmounted: a Provider whose client the app swapped on a route without one): from
  * now on it takes only what was restored into it, or names its session (see `successor`).
+ * A companion (a client whose boundaries were mounted beside this one's: two Providers on
+ * one page) is no other client here: neither replaced the other.
  */
 export function nameTab(client: Client, tab: string, replaced = false): void {
   const hydration = hydrations.get(client);
   if (!hydration) return;
   const mounted = mountedBoundaries.get(tab);
-  const last = lastBoundary.get(tab);
-  if (replaced || (mounted && [...mounted.keys()].some((other) => other !== client)) || (last && last.deref() !== client)) hydration.successor = true;
+  const last = lastBoundary.get(tab)?.deref();
+  // Another client: one whose boundaries were never mounted beside this one's.
+  const other = (candidate: Client | undefined) => candidate !== client && !(candidate && hydration.companions.has(hydrations.get(candidate)!));
+  if (replaced || (mounted && [...mounted.keys()].some(other)) || (lastBoundary.has(tab) && other(last))) hydration.successor = true;
   hydration.tabs.add(tab);
   claimStreamed(hydration);
 }
