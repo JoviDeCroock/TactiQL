@@ -4,7 +4,8 @@
  * a prototype write, ...) × every way a function leaves it (a call, an alias, a pattern, iteration, a spread, `Array.from`,
  * an iterator's `.next().value`, `forEach`, a helper, a return, ...). Each cell is a module whose `Cell` hands one todo to
  * two candidates that read different fields (`reads`), or that return different parts of it which `Cell` then reads
- * (`returns`): its document must have both, or the compiler must refuse it. No third outcome.
+ * (`returns`): its document must have both, or the compiler must refuse it. No third outcome. Containers include a
+ * function typed any the candidates pass through; `throughCells` sends the data itself through one.
  */
 
 export interface Container {
@@ -86,6 +87,12 @@ export function containersFor(kind: Kind): Container[] {
     one: 'orText(flag ? undefined : fb)',
     all: '[orText(), orText(fb)]',
   },
+  // Through a function typed any: on purpose, an import that does not resolve, a name its module does not export, a
+  // package declared without types (`untypedModules`). What comes back is any, whatever it holds.
+  { name: 'anyTyped', defs: 'const passAny: any = (value: unknown) => value;', one: `passAny(flag ? ${A} : ${B})`, all: `passAny([${A}, ${B}])` },
+  { name: 'unresolved', defs: "import { passOn } from './qa-nowhere';", one: `passOn(flag ? ${A} : ${B})`, all: `passOn([${A}, ${B}])` },
+  { name: 'noExport', defs: "import { qaPassOn } from '../graphql';", one: `qaPassOn(flag ? ${A} : ${B})`, all: `qaPassOn([${A}, ${B}])` },
+  { name: 'untypedPackage', defs: "import { passOn } from 'qa-untyped';", one: `passOn(flag ? ${A} : ${B})`, all: `passOn([${A}, ${B}])` },
   {
     name: 'prototype',
     defs: `class Shows { show(todo: Todo) { return ${kind.a}; } }\nexport function patch() { Shows.prototype.show = ${B}; }`,
@@ -93,6 +100,51 @@ export function containersFor(kind: Kind): Container[] {
     all: '[new Shows().show]',
   },
   ];
+}
+
+/** Files the cells' project needs beside them: a package declared without types (`untypedPackage`, `throughCells`). */
+export const untypedModules: Record<string, string> = { 'untyped.d.ts': "declare module 'qa-untyped';\n" };
+
+/**
+ * The other direction: schema data handed to a function typed any, and what comes back read (`v.text`, `v.done`). Typed
+ * any, what comes back is no schema data to the checker, so the reads cannot be followed: both reads, or an error.
+ * Forms: on purpose, an import that does not resolve, a name its module does not export, a package declared without types
+ * (by name and through a namespace). Shapes: how the data goes in, and where what comes back is read.
+ */
+export const through: Kind = { name: 'through', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+
+export function throughCells(): Cell[] {
+  const forms = [
+    { name: 'anyTyped', defs: 'const keep: any = (value: unknown) => value;' },
+    { name: 'unresolved', defs: "import { keep } from './qa-nowhere';" },
+    { name: 'noExport', defs: "import { qaKeep as keep } from '../graphql';" },
+    { name: 'untypedPackage', defs: "import { keep } from 'qa-untyped';" },
+    { name: 'untypedNamespace', defs: "import * as untyped from 'qa-untyped';\nconst keep = untyped.keep;" },
+  ];
+  const read = (v: string) => `return [${v}.text, ${v}.done];`;
+  const shapes = [
+    { name: 'value', body: `const v = keep(todo);\n  ${read('v')}` },
+    { name: 'callback', body: `const v = keep(() => todo);\n  ${read('v')}` },
+    { name: 'list', body: `const v = keep([todo]);\n  ${read('v[0]')}` },
+    { name: 'object', body: `const v = keep({ todo });\n  ${read('v.todo')}` },
+    { name: 'spread', body: `const v = keep(...[todo]);\n  ${read('v')}` },
+    { name: 'deps', body: `const v = keep(() => 1, [todo]);\n  ${read('v')}` },
+    { name: 'call', body: `const v = keep.call(undefined, todo);\n  ${read('v')}` },
+    { name: 'construct', body: `const v = new keep(todo);\n  ${read('v')}` },
+    { name: 'inline', body: 'return [keep(todo).text, keep(todo).done];' },
+    { name: 'givenBack', body: 'const out: unknown[] = [];\n  keep(todo, (t: Todo) => out.push(t.text, t.done));\n  return out;' },
+    { name: 'givenBackAny', body: 'const out: unknown[] = [];\n  keep(todo, (t: any) => out.push(t.text, t.done));\n  return out;' },
+    { name: 'givenBackNamed', defs: 'const out: unknown[] = [];\nfunction note(t: Todo) {\n  out.push(t.text, t.done);\n}', body: 'keep(todo, note);\n  return out;' },
+    { name: 'awaited', async: true, body: `const v = await keep(todo);\n  ${read('v')}` },
+    { name: 'hook', defs: 'function useKept() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  return keep(() => todo);\n}', body: `const v = useKept();\n  ${read('v')}`, own: true },
+    { name: 'helper', defs: 'function kept(todo: Todo) {\n  return keep(todo);\n}', body: `const v = kept(todo);\n  ${read('v')}` },
+  ];
+  return forms.flatMap((form) => shapes.map((shape) => {
+    const start = shape.own ? '' : '  const todo = startQuery().todos({ limit: 1 })[0]!;\n';
+    const source = `import { startQuery, type Todo } from '../graphql';\n${form.defs}\n${shape.defs ?? ''}\n\n` +
+      `export ${shape.async ? 'async ' : ''}function Cell() {\n${start}  ${shape.body}\n}\n`;
+    return { name: `through_${form.name}_${shape.name}`, kind: through, source };
+  }));
 }
 
 export interface Way {

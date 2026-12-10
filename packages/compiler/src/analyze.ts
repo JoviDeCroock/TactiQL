@@ -23828,6 +23828,79 @@ export class ModuleAnalysis {
   }
 
   /**
+   * A call of a callee typed any (an import that does not resolve, a name its module does not export, a module declared
+   * without types, a value typed any) handed schema data, as an argument or as what a function it is given returns, where
+   * what it returns is used, or where it is given a function literal with a parameter typed any it may call with the data
+   * (NOGQL1160): typed any, that data cannot be followed back to the query, and the fields read from it are not fetched.
+   * (Otherwise what the callee may read of the data is NOGQL1096's.)
+   */
+  private checkUntypedCalls(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const holds = (node: Ast.Node) => this.carriedAt(node).length > 0 || this.typeHolds(this.withoutNullish(this.typeAt(node)));
+    const valueOf = (argument: Ast.Node) => this.skipOuter(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument);
+    const hands = (argument: Ast.Node): boolean => {
+      const value = valueOf(argument);
+      if (this.isFunctionLiteral(value)) return this.returnsOf(value).some((returned) => holds(returned));
+      return holds(value);
+    };
+    // A function literal whose parameter is typed any (`(t) => t.text` too): the callee may call it with the data.
+    const takesAny = (argument: Ast.Node) => {
+      const value = valueOf(argument);
+      return this.isFunctionLiteral(value) && value.parameters.some((parameter) => !!(this.typeAt(parameter).flags & TypeFlags.Any));
+    };
+    for (const node of calls) {
+      if (node.kind !== k.CallExpression && node.kind !== k.NewExpression) continue;
+      const call = node as Ast.CallExpression;
+      const callee = this.skipOuter(call.expression);
+      if (callee.kind === k.SuperKeyword || callee.kind === k.ImportKeyword) continue;
+      if (!(this.typeAt(callee).flags & TypeFlags.Any)) continue;
+      const input = (call.arguments ?? []).find(hands);
+      if (!input) continue;
+      // What it returns, kept (not a statement of its own, not `void`), or a function it may hand the data to.
+      let user = call.parent;
+      while (user && (this.isWrapper(user) || user.kind === k.AwaitExpression)) user = user.parent;
+      const used = !!user && user.kind !== k.ExpressionStatement && user.kind !== k.VoidExpression;
+      const back = used ? undefined : (call.arguments ?? []).find(takesAny);
+      if (!used && !back) continue;
+      // (One already says the data is lost there: a cast of what comes back, see `checkErasures`.)
+      const start = call.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= call.end)) continue;
+      const name = this.shortText(callee);
+      const given = valueOf(input);
+      const what = this.isFunctionLiteral(given) ? `what "${this.shortText(given)}" returns` : `"${this.shortText(given)}"`;
+      const where = back ? `what it calls "${this.shortText(valueOf(back))}" with` : `what "${this.shortText(call)}" returns`;
+      this.report('error', codes.typedAny, call,
+        `"${name}" is typed any here (${this.whyAny(callee)}) and is handed schema data, ${what}: ${where} may be that data, ` +
+          'but typed any it cannot be followed back to the query, so the fields read from it are not fetched. ' +
+          `Give "${name}" a type that says what it returns and calls its functions with (fix the import, declare the module's ` +
+          'types, or annotate it), or read the fields before the call and hand those.',
+        { recipe: 'type-callee' });
+    }
+  }
+
+  /** For `checkUntypedCalls`: why a callee is typed any, as far as its import says. */
+  private whyAny(callee: Ast.Node, depth = 0): string {
+    const k = this.kind;
+    const root = this.rootOf(callee);
+    const declaration = root.kind === k.Identifier ? this.symbolAt(root)?.declarations[0]?.resolve() : undefined;
+    // `const keep = untyped.keep`: what it is a copy of.
+    const initializer = declaration?.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).type ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    if (initializer && depth < 4 && this.rootOf(initializer).kind === k.Identifier) return this.whyAny(initializer, depth + 1);
+    let statement: Ast.Node | undefined = declaration;
+    while (statement && statement.kind !== k.ImportDeclaration && statement.kind !== k.SourceFile) statement = statement.parent;
+    if (!declaration || statement?.kind !== k.ImportDeclaration) return `"${this.shortText(callee)}" is a value of type any`;
+    const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
+    const from = this.text(specifier);
+    const module = this.symbolAt(specifier);
+    if (!module) return `the module ${from} it is imported from does not resolve`;
+    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
+    if (ambient) return `the module ${from} is declared without types`;
+    const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
+    return named ? `the module ${from} has no export "${this.text(named)}"` : `what the module ${from} exports is typed any`;
+  }
+
+  /**
    * A parameter of a function of the project, with a body, typed `any` where schema data
    * is passed to it (NOGQL1160): reported at the annotation in this module, else at what is passed.
    */
@@ -24057,6 +24130,7 @@ export class ModuleAnalysis {
     this.sinkFlows(flows);
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
+    this.checkUntypedCalls(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
