@@ -899,6 +899,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect([fn, (await run('qa9Defaults.ts', fn, true)).value, (await run('qa9Defaults.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
     }
   });
+
+  it('follows every function of a const Map through map.forEach (QA9)', async () => {
+    // Was (main at 65e8e9c7): NOGQL1055 at the call in the callback.
+    expect(compile('qa9MapForEach.ts').diagnostics).toEqual([]);
+    expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
+    expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
+  });
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).

@@ -20325,6 +20325,11 @@ export class ModuleAnalysis {
     if (call?.kind === k.CallExpression) {
       const at = (call as Ast.CallExpression).arguments.findIndex((arg) => same(arg, holder));
       const member = this.calleeMember((call as Ast.CallExpression).expression);
+      // `fns.forEach((fn, key, map) => ...)` of a `const` Map written out: its values, its keys, itself.
+      if (at === 0 && member?.name === 'forEach' && this.constMapEntries(member.receiver)) {
+        if (index > 2) return { fns: [], params: [] };
+        return this.functionsAlong(member.receiver, index === 2 ? path : [ELEMENT, index === 0 ? '1' : '0', ...path]);
+      }
       if (at === 0 && member?.name && Object.hasOwn(ELEMENT_PARAMETERS, member.name) && this.isListValue(member.receiver)) {
         const element = ELEMENT_PARAMETERS[member.name]!;
         if (element.includes(index)) return this.functionsAlong(member.receiver, [ELEMENT, ...path]);
