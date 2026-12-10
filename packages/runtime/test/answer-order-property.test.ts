@@ -11,13 +11,14 @@
  *   client had sent before the call (its answer is to a request sent after them).
  *
  * The document cache and Graphcache, each with `afterCacheExchange()` after the cache, as `connect()`
- * lists it. A fixed seed, so a failure is a case to replay.
+ * lists it; a live query, and a live feed of one page (`refetch(feed)` refreshes its pages:
+ * the screen is its page). A fixed seed, so a failure is a case to replay.
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { expect, it } from 'vitest';
-import type { CompiledDefinition } from '../src/client.ts';
+import type { CompiledDefinition, CompiledFeedDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
@@ -35,6 +36,30 @@ const definition: CompiledDefinition = {
   },
   variables: () => [{}, undefined],
   read: (data) => (data as { todo: { text: string } }).todo,
+};
+
+/** A feed of one page of the same todo: the screen is its page. */
+const feedDefinition: CompiledFeedDefinition = {
+  arity: 0,
+  artifact: {
+    kind: 'query',
+    name: 'NewestPagesQuery',
+    id: 'newest-pages-query',
+    document: 'query NewestPagesQuery($after: String) { todos(after: $after) { __typename id text } }',
+    typenames: ['Todo'],
+  },
+  variables: (param) => [{ after: param ?? null }, param ?? null],
+  read: (data) => (data as { todos: { text: string }[] }).todos[0],
+  next: () => null,
+  pages: true,
+};
+
+/** The feed's page fetched elsewhere: the same request. */
+const feedPage: CompiledDefinition = {
+  arity: 0,
+  artifact: feedDefinition.artifact,
+  variables: () => [{ after: null }, undefined],
+  read: (data) => data,
 };
 
 const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', document: 'mutation Bump { bump }', typenames: [] };
@@ -57,10 +82,12 @@ const parse = (text: string | undefined) => {
   return match ? { version: Number(match[1]), request: Number(match[2]) } : undefined;
 };
 
-it.each([
+const caches = [
   ['document cache', (): Exchange => cacheExchange],
   ['Graphcache', (): Exchange => graphcache({ keys: { Todo: (todo) => String(todo.id) } })],
-] as const)('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)', async (_name, cache) => {
+] as const;
+
+it.each(caches.flatMap(([name, cache]) => (['query', 'feed'] as const).map((target) => [name, target, cache] as const)))('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s, a live %s)', async (_name, target, cache) => {
   const rng = random(20261210);
   for (let run = 0; run < 40; run++) {
     let version = 0;
@@ -80,14 +107,15 @@ it.each([
         const text = `v${version}#${request}`;
         // The first load answers at once; every later one waits for the test.
         if (request > 1) await new Promise<void>((release) => held.push({ request, release }));
-        return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text } } });
+        const todo = { __typename: 'Todo', id: 't1', text };
+        return Response.json({ data: body.query.includes('todos(') ? { todos: [todo] } : { todo } });
       },
     });
     const log = requestLog(client);
     const api = connect(client);
-    const live = api.live(definition);
-    const shown = () => (live.data.peek() as { text: string } | undefined)?.text;
-    const stop = effect(() => void live.data.value);
+    const live = target === 'query' ? api.live(definition) : api.live(feedDefinition);
+    const shown = () => ('data' in live ? (live.data.peek() as { text: string } | undefined) : (live.pages.peek()[0] as { text: string } | undefined))?.text;
+    const stop = effect(() => void ('data' in live ? live.data.value : live.pages.value));
     const replay: string[] = [];
     const failures: string[] = [];
     const pending: Promise<unknown>[] = [];
@@ -110,7 +138,7 @@ it.each([
             if (!got || got.version < writes) failures.push(`refetch after ${writes} writes resolved showing ${shown()}`);
           }, () => {}));
         } else if (what === 'fetch') {
-          pending.push(label(`fetch@${step}`, api.fetch(definition, { requestPolicy: 'network-only' })).catch(() => {}));
+          pending.push(label(`fetch@${step}`, api.fetch(target === 'query' ? definition : feedPage, { requestPolicy: 'network-only' })).catch(() => {}));
         } else if (what === 'mutate') {
           sent++;
           pending.push(label(`mutate@${step}`, api.mutation(bump, 'bump', {}, { refetch: rng.chance(0.5) ? false : ['Todo'] })).catch(() => {}));

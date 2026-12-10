@@ -2558,9 +2558,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   lower cap), the list is cut or reloaded from the first page whose parameter differs.
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
-  Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
-  resolves only on answers to requests sent since it started, or on their way when it started
-  (shared, as by `refetch(query)`), never on what a cache had,
+  Calls while one runs share it, unless this client sent or settled a mutation since it
+  started: the call then starts again, and both promises resolve with that one. When it
+  fails it rejects, and the list stays as it was. It resolves only on answers to requests
+  sent since it started, or on their way when it started (shared, as by `refetch(query)`,
+  when sent after this client's last mutation), never on what a cache had, nor on an answer
+  to a request sent before that mutation that arrives first,
   whenever it is called, a layout effect right after mount included. A `loadMore()` started
   meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
   when it came from before the refresh): a list on screen never mixes pages from before and

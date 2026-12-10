@@ -88,6 +88,11 @@ export function createServer(count = 7) {
      * about a request in flight releases it when it is ready, however busy the machine is.
      */
     hold: (_request: number, _variables: Record<string, unknown>): Promise<void> | undefined => undefined,
+    /**
+     * Queries answer the todos as they were when the request arrived, not when its answer
+     * leaves: a slow answer read before a mutation ran shows the list from before it.
+     */
+    asArrived: false,
     /** Changes every todo's text: a refetch shows it. */
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
@@ -131,9 +136,10 @@ export function createServer(count = 7) {
     const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
     const variables = body.variables ?? {};
     const number = server.requests.push({ operation: body.operationName, variables });
+    const mutation = body.query.trimStart().startsWith('mutation');
+    const arrived = server.asArrived && !mutation ? server.todos.map((todo) => ({ ...todo })) : undefined;
     await new Promise((resolve) => setTimeout(resolve, server.delay(number, variables)));
     await server.hold(number, variables);
-    const mutation = body.query.trimStart().startsWith('mutation');
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
       server.failedResponses++;
@@ -144,7 +150,10 @@ export function createServer(count = 7) {
       server.failedResponses++;
       return Response.json({ data: null });
     }
-    const result = await execute({
+    const live = server.todos;
+    if (arrived) server.todos = arrived;
+    // The resolvers read the todos as the call runs: what the request found, then the list again.
+    const executed = execute({
       schema,
       document: parse(body.query),
       rootValue,
@@ -165,6 +174,8 @@ export function createServer(count = 7) {
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },
     });
+    if (arrived) server.todos = live;
+    const result = await executed;
     server.responses++;
     return Response.json(result);
   };
@@ -901,6 +912,54 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
+  // A refresh's pages settle only with answers to requests sent after the client's last
+  // mutation event as of the refresh (see ledger.ts): a refresh on its way, a mutation that
+  // settles, a refresh again, and the answers arrive oldest first. The screen ends on the
+  // newest, and each awaited refetch(feed) resolves with the rows after the mutation.
+  it('refetch(feed) after a mutation settles with answers to requests sent after it, the older answer arriving first', async () => {
+    const server = createServer();
+    server.asArrived = true;
+    let rename!: () => Promise<unknown>;
+    function Renamer() {
+      const mutation = startMutation();
+      rename = () => mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' });
+      return null;
+    }
+    start(server, [h(Feed, { key: 'feed' }), h(Renamer, { key: 'renamer' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    const feed = seen.feed!;
+    // Page one's requests wait for the test, in the order they arrive.
+    const held: ReturnType<typeof gate>[] = [];
+    server.hold = (_number, variables) => {
+      if (variables.after !== null) return undefined;
+      held.push(gate());
+      return held.at(-1)!.promise;
+    };
+    // What page one's answers held when each refetch resolved (the screen renders after).
+    const answered: string[] = [];
+    const settled: string[] = [];
+    const before = refetch(feed).then(() => settled.push(`before: ${answered.join(' ')}`));
+    await until(() => expect(held).toHaveLength(1));
+    // The server renames t1 after page one's request read the list: its answer is from before.
+    await rename();
+    const after = refetch(feed).then(() => settled.push(`after: ${answered.join(' ')}`));
+    await until(() => expect(held).toHaveLength(2));
+    answered.push('older');
+    held[0]!.release();
+    await sleep(30);
+    expect(settled).toEqual([]);
+    answered.push('newer');
+    held[1]!.release();
+    await Promise.all([before, after]);
+    expect(settled.sort()).toEqual(['after: older newer', 'before: older newer']);
+    await until(() => expect(view.text()).toBe('renamed,t2,t3,t4 +'));
+    await sleep(30);
+    expect(view.text()).toBe('renamed,t2,t3,t4 +');
+    expect(held).toHaveLength(2);
+  });
+
   it('coalesces overlapping refetches of every loaded page', async () => {
     const server = createServer();
     start(server, h(Feed, null));

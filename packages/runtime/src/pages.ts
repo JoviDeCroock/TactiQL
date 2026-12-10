@@ -10,6 +10,7 @@
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, onAnswer, requestPolicyOf } from './client.ts';
 import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
+import { answeredSince, lastWrite } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
 import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
@@ -152,6 +153,12 @@ interface Callbacks {
 interface Refresh extends Deferred {
   /** The clock when it started: the first page must come from a request sent since. */
   stamp: number;
+  /**
+   * The client's last write (a mutation sent or settled) when it started: its pages settle only
+   * with answers to requests sent after it (see ledger.ts). A call after a later write
+   * replaces it.
+   */
+  since: number;
   policy: RequestPolicy;
   error: CombinedError | undefined;
   /** Started by the feed itself, because its pages overlapped (see `checkOverlap`): `isStale` meanwhile. */
@@ -825,7 +832,7 @@ export function createPages(host: PagesHost) {
     if (process.env.NODE_ENV !== 'production') warnMergedPages(feed);
     // The list is consistent as it is, each object once: it shows while the pages are asked for again.
     show(feed, now);
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, overlap: true };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, overlap: true };
     // Nobody waits on it: a failure shows in `feed.error`.
     refresh.promise.catch(() => {});
     feed.refresh = refresh;
@@ -1020,8 +1027,14 @@ export function createPages(host: PagesHost) {
     // page that has some was sent for no earlier than what the cache holds (Graphcache hands
     // out the same data as a new object when the subscription opens, after a `refetch(feed)`
     // started), and the request running for it is still on its way.
-    const answers = page.running !== undefined && (!page.good || fromNetwork(result));
-    const sent = answers ? page.running! : page.good ? page.sent : page.opened;
+    // An answer to a request sent before the client's last write as of the running refresh
+    // is not the refresh's (see ledger.ts): the page waits for the request the refresh sent,
+    // or, when none is on its way, it is behind the refresh and asked again.
+    const refresh = feed.refresh;
+    const older = !!refresh && fromNetwork(result) && !answeredSince(feed.client, result, refresh.since);
+    const answers = page.running !== undefined && (!page.good || fromNetwork(result)) && !(older && page.running >= refresh!.stamp);
+    let sent = answers ? page.running! : page.good ? page.sent : page.opened;
+    if (older) sent = Math.min(sent, refresh!.stamp - 1);
     if (answers) page.running = undefined;
     clock++;
     if (isPageOne(feed, page)) host.release(feed.client, page.key);
@@ -1610,14 +1623,19 @@ export function createPages(host: PagesHost) {
       site.update();
       return Promise.reject(feed.lost);
     }
-    if (feed.refresh) {
+    const since = lastWrite(feed.client);
+    const replaced = feed.refresh;
+    if (replaced && replaced.since >= since) {
       // One the feed started itself (overlapping pages) is this call's from now on.
-      feed.refresh.asked = true;
-      return feed.refresh.promise;
+      replaced.asked = true;
+      return replaced.promise;
     }
     // A tick of its own: data already in, even when no result advanced the clock since (a
     // feed whose subscriptions have not opened yet), is from before it.
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined, asked: true };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, since, policy, error: undefined, asked: true };
+    // The client wrote since the running one started: what it waits for may not show the
+    // write. This one replaces it, and its callers wait for this one (as `refetch(query)`).
+    if (replaced) refresh.promise.then(replaced.resolve, replaced.reject);
     feed.refresh = refresh;
     feed.error = NO_ERROR;
     feed.strayed = false;
@@ -1625,8 +1643,12 @@ export function createPages(host: PagesHost) {
       page.failed = undefined;
       // A request of the page on its way (a fetch elsewhere, the cache asking again: urql
       // handed the page's result out again as stale) is shared, as `refetch(query)` shares
-      // one: its answer counts as the refresh's, and nothing more is sent for the page.
-      if (page.running !== undefined && requestOnItsWay(feed.client, page.key)) page.running = refresh.stamp;
+      // one, when it was sent after the client's last write: its answer counts as the
+      // refresh's, and nothing more is sent for the page. One the replaced refresh sent is
+      // asked again now; urql forwards it although the key is on its way (see ledger.ts).
+      if (page.running === undefined) continue;
+      if (requestOnItsWay(feed.client, page.key)) page.running = refresh.stamp;
+      else if (replaced) page.running = undefined;
     }
     settleOutside(feed);
     return refresh.promise;
@@ -1659,7 +1681,7 @@ export function createPages(host: PagesHost) {
       last = now();
       const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
       if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return schedule(interval);
-      const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
+      const refresh: Refresh = { ...deferred(), stamp: ++clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, poll: true };
       feed.refresh = refresh;
       for (const page of feed.pages) page.failed = undefined;
       busy = true;
