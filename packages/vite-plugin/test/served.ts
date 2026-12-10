@@ -780,6 +780,29 @@ export const scenarios: Scenario[] = [
       }],
       ['the other caller passes note', (root) => replace(root, 'src/keyed/other.ts', "by('text')", "by('note')")],
       ['and text again', (root) => replace(root, 'src/keyed/other.ts', "by('note')", "by('text')")],
+      // What the other caller passes depends on a module neither the helper nor the list imports.
+      ['the other caller passes a key a fourth module declares, text', (root) => {
+        write(root, 'src/keyed/key.ts', "export const key = 'text' as const;\n");
+        write(root, 'src/keyed/other.ts', "import { by } from './cell';\nimport { key } from './key';\n\nexport const first = by(key);\n");
+      }],
+      ['the fourth module changes the key to note', (root) => write(root, 'src/keyed/key.ts', "export const key = 'note' as const;\n")],
+      ['and back to text', (root) => write(root, 'src/keyed/key.ts', "export const key = 'text' as const;\n")],
+    ],
+  },
+  {
+    // A class only test files make is no candidate for a call by type (see `ModuleAnalysis.implementationsOf`) until a
+    // module of the app imports it: that module imports neither the view nor the class's module.
+    name: 'a module of the app starts importing a test module whose class a view calls by type',
+    steps: [
+      ['a class, a view calling it through a class-typed parameter, a test subclass reading the note, another module', (root) => {
+        write(root, 'src/cells/cell.ts', "import type { Todo } from '../graphql';\n\nexport class Cell {\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\n");
+        write(root, 'src/cells/view.ts', "import { startQuery, type Todo } from '../graphql';\nimport { Cell } from './cell';\n\nfunction show(cell: Cell, todo: Todo) {\n  return cell.render(todo);\n}\n\nexport function view() {\n  return show(new Cell(), startQuery().todos({ limit: 2 })[0]!);\n}\n");
+        write(root, 'src/cells/note.test.ts', "import type { Todo } from '../graphql';\nimport { Cell } from './cell';\n\nexport class NoteCell extends Cell {\n  override render(todo: Todo): unknown {\n    return todo.note;\n  }\n}\n");
+        write(root, 'src/cells/extra.ts', 'export const extra = 0;\n');
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './cells/view';");
+      }],
+      ['the other module makes the test subclass', (root) => write(root, 'src/cells/extra.ts', "import { NoteCell } from './note.test';\n\nexport const extra = new NoteCell();\n")],
+      ['and no longer', (root) => write(root, 'src/cells/extra.ts', 'export const extra = 0;\n')],
     ],
   },
   {
