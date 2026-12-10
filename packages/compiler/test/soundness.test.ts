@@ -646,6 +646,22 @@ const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
     ]);
   });
 
+  it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
+    // A list changed after it is made is refused at the call (NOGQL1055, as main has it: compiler.test's tableErrors.ts);
+    // the function pushed was NOGQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.
+    const diagnostics = compile('pushedFns.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`);
+    expect(diagnostics.filter((d) => d.includes('NOGQL1001'))).toEqual([
+      expect.stringMatching(/^7:24 NOGQL1001\[write-in-the-list\] Cannot tell where "todo" comes from: "todo" is a parameter of a function put in "renders" at pushedFns\.ts:7:1 .*Write it there with the others: renders = \[\(todo\) => todo\.author\?\.name \?\? 'nobody', \.\.\.\]/),
+      expect.stringMatching(/^15:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:15:3/),
+      expect.stringMatching(/^21:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:21:3/),
+    ]);
+    expect(diagnostics.filter((d) => d.includes('NOGQL1055')).map((d) => d.split(' ')[0])).toEqual(['11:34', '17:10', '24:34']);
+    // The advice, written out: followed, and it runs.
+    expect(compile('pushedFnsAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('pushedFnsAdvice.ts', 'ModuleList')).value).toEqual(['user 1', 'false']);
+    expect((await run('pushedFnsAdvice.ts', 'LocalList')).value).toEqual(['user 1']);
+  });
+
   it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
     expect(errors('groupedReduce.ts')).toEqual([]);
     const expected: Record<string, unknown> = {

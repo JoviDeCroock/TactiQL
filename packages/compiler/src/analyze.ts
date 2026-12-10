@@ -1275,6 +1275,7 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/cannot tell what it returns of what it is given/, 'use-followed-code'],
   [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
   [/the key does not name/, 'read-by-name'],
+  [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
@@ -14200,6 +14201,36 @@ export class ModuleAnalysis {
       `Declare it in the class instead: class ${this.text(owner)} { ${method} }`;
   }
 
+  /**
+   * Why data read from a parameter of a function put in a list or a Map after it is made (`renders.push((todo) => ...)`,
+   * `byKind.set('done', (todo) => ...)`) is lost: a call of what the list or Map holds is followed to what is written
+   * where it is declared, and not when something changes it (NOGQL1055 there names the change). Written there, it is.
+   */
+  private keptFunctionWhy(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    // (The read's origin is the list it is put in, whose items it is taken for: the parameter is the name the read starts at.)
+    let root = this.skipOuter(node);
+    while (root.kind === k.PropertyAccessExpression || root.kind === k.ElementAccessExpression || root.kind === k.CallExpression) {
+      root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    }
+    const parameter = (root.kind === k.Identifier ? this.declarationOf(root) : undefined) as Ast.ParameterDeclaration | undefined;
+    if (parameter?.kind !== k.Parameter || parameter.name.kind !== k.Identifier) return undefined;
+    const fn = parameter.parent;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    let argument: Ast.Node = fn;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    const call = argument.parent as Ast.CallExpression | undefined;
+    if (call?.kind !== k.CallExpression || !call.arguments.some((each) => same(each, argument))) return undefined;
+    const member = this.calleeMember(call.expression);
+    const map = member?.name === 'set' && call.arguments.length === 2 && same(call.arguments[1], argument);
+    if (!member?.receiver || !(map || ((member.name === 'push' || member.name === 'unshift') && !call.arguments.some((each) => each.kind === k.SpreadElement)))) return undefined;
+    const holder = this.text(member.receiver);
+    const written = map ? `new Map([[${this.text(call.arguments[0]!)}, ${this.text(fn)}], ...])` : `[${this.text(fn)}, ...]`;
+    return `"${this.text(parameter.name)}" is a parameter of a function put in "${holder}" at ${this.host.position(call)} (\`${this.shortText(call)}\`), ` +
+      `and a call of what "${holder}" holds is followed to the functions written where it is declared, not to ones put in it after. ` +
+      `Write it there with the others: ${holder} = ${written}`;
+  }
+
   /** The `?:` a `const` holds whose branch is the function `node`'s data is a parameter of (see `chosenFunctionWhy`). */
   private chosenFunctionOf(node: Ast.Node): { parameter: Ast.ParameterDeclaration; conditional: Ast.ConditionalExpression; declaration: Ast.VariableDeclaration } | undefined {
     const k = this.kind;
@@ -14322,7 +14353,7 @@ export class ModuleAnalysis {
   }
 
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
-    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node);
+    why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node);
     const reason = why ? `: ${why}.` : '.';
     const message = `Cannot tell where "${this.text(node)}" comes from${reason} Schema data has to be read from ${START_QUERY}() or from a ` +
       'parameter of the function it is used in, so the compiler knows which query to add the fields to.';

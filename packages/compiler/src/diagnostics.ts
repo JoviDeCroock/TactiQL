@@ -306,6 +306,15 @@ const entries = {
           '  {{recipe}}\n  return <li>{person?.name}</li>;\n}',
         reads: ['User.name'],
       },
+      {
+        id: 'write-in-the-list',
+        when: 'A function is put in a list or a Map after it is made (push, unshift, set), and what it holds is called with the data',
+        title: 'Write the function where the list or Map is declared',
+        before: 'const renders: ((todo: Todo) => string)[] = [];\nrenders.push((todo) => todo.text);',
+        after: 'const renders: ((todo: Todo) => string)[] = [(todo) => todo.text];',
+        setup: '{{recipe}}\nexport function Item() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return todo && <p>{renders.map((render) => render(todo)).join(\', \')}</p>;\n}',
+        reads: ['Todo.text'],
+      },
     ],
   },
   NOGQL1002: {
