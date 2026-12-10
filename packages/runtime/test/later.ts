@@ -33,6 +33,20 @@ export const notePage: OperationArtifact = {
   parts: [{ label: 'NotePage_Note', fragment: 'Note_todo', path: ['todo'] }],
 };
 
+/** Two parts on one object, each in a `<Later>` of its own: the comments and the note. */
+export const twoParts: OperationArtifact = {
+  kind: 'query',
+  id: 'two-parts',
+  name: 'TwoPartsQuery',
+  document: `query TwoPartsQuery($id: ID!) { todo(id: $id) { __typename id text ...Comments_todo @defer(label: "Two_Comments") ...Note_todo @defer(label: "Two_Note") } }
+    fragment Comments_todo on Todo { comments(first: 20) { __typename body id } id }
+    fragment Note_todo on Todo { note id }`,
+  parts: [
+    { label: 'Two_Comments', fragment: 'Comments_todo', path: ['todo'] },
+    { label: 'Two_Note', fragment: 'Note_todo', path: ['todo'] },
+  ],
+};
+
 /** `startPages((query, offset = 0) => query.todoList({ offset, limit: 1 }), ...)`, each row's comments in a `<Later>`. */
 export const todoFeed: OperationArtifact = {
   kind: 'query',
@@ -174,6 +188,39 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
    * less, so the comments on screen stay, and the `<Later>` never falls back (its fallback is for a
    * part that was never in); the refetch rejects. The next answer that is complete shows.
    */
+  function TwoParts({ id }: { id: string }) {
+    const todo = bindings.startQuery(twoParts, { id }).todo;
+    return h(
+      'article',
+      null,
+      `${todo.text};`,
+      h(bindings.Later, { pending: 'comments…;', fallback: (error: Error) => `comments failed: ${error.message};`, $parts: [{ label: 'Two_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }] }, h(Comments, { todo })),
+      h(bindings.Later, { pending: 'note…;', fallback: (error: Error) => `note failed: ${error.message};`, $parts: [{ label: 'Two_Note', of: todo, has: [['note']] }] }, h(function Note() {
+        return `note ${todo.note};`;
+      }, null)),
+    );
+  }
+
+  /**
+   * A stream cut right after one of two parts (QA11 #7): the part that came shows, the other says
+   * it did not arrive. With Graphcache the results of the part, of the cut and Graphcache's read of
+   * its cache (`partial`: the other part's fields missing) come in one task, and Preact renders the last.
+   */
+  const cutBetweenParts = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
+    it.each(['incremental', 'event-stream'] as Format[])('a stream cut between two parts: the part that came shows, the other says it did not arrive (%s; QA11 #7)', async (format) => {
+      reset();
+      const server = createDeferServer({ format });
+      const comments = gate();
+      // The note comes first (nothing holds it), the comments are held; the stream ends after two payloads.
+      server.hold = () => comments.promise;
+      server.cutAfter = () => 2;
+      view.render(h(bindings.Provider, { value: clientOf(server) }, h(bindings.QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, h(TwoParts, { id: 't1' }))));
+      await until(() => expect(view.text()).toContain('note n1;'));
+      comments.release();
+      await until(() => expect(view.text()).toBe('first;comments failed: the part Two_Comments did not arrive;note n1;'));
+    });
+  };
+
   const failedRefresh = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
     it('a refetch whose part fails rejects and keeps the comments on screen, never the fallback; the next refetch shows', async () => {
       reset();
@@ -374,6 +421,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
 
     describe('after the first load', () => {
       failedRefresh(clientOf);
+      cutBetweenParts(clientOf);
 
       it('a poll shows what it brings once complete: the comments on screen stay, no pending', async () => {
         reset();
@@ -689,16 +737,19 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()]));
 
     failedRefresh(clientOf);
+    cutBetweenParts(clientOf);
 
-    it.each(['nothing', 'a row\'s part failed'] as const)('another query writes the list in another order: the page follows each write (%s; QA11 #6)', async (what) => {
+    it.each(['nothing', 'a row\'s part failed', 'the stream was cut before the parts'] as const)('another query writes the list in another order: the page follows each write (%s; QA11 #6)', async (what) => {
       reset();
       const server = createDeferServer();
       server.failComments = (request, todo) => what === 'a row\'s part failed' && request === 0 && todo === 't1';
+      server.cutAfter = (request) => (what === 'the stream was cut before the parts' && request === 0 ? 1 : undefined);
       const client = clientOf(server);
       view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading list'), fallback: (error: Error) => `list failed: ${error.message}` }, h(Todos, null))));
       const shows = {
         nothing: 'first:hello;second:hiyo;',
         'a row\'s part failed': 'first:failed: TodosPageQuery failed at todos.0.comments: the comments of t1 failed;second:hiyo;',
+        'the stream was cut before the parts': 'first:failed: the part Todos_Row_Comments did not arrive;second:failed: the part Todos_Row_Comments did not arrive;',
       }[what];
       await until(() => expect(view.text()).toBe(shows));
       // Graphcache asks the page's query again after each write; urql held its key (its read says `hasNext`, lacking t1's part) and dropped every other ask.

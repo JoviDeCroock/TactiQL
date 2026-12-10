@@ -50,8 +50,8 @@ Every rule has a test; a new rule comes with one.
 
 ## Following the cache after a part failed
 
-- Graphcache reads a request whose part failed as still coming (`hasNext`), and urql holds its key then, dropping every ask of it that is not `network-only`. Once the response ended, the ledger lets urql go of the key before each such ask (`heldWhen` in ledger.ts, the predicate in parts.ts): the page follows every write to the cache, as it does without a failed part. — later.ts › Graphcache › another query writes the list in another order (nothing; a row's part failed)
-- Not yet: after a stream cut before the parts, Graphcache's read of the list is `partial` (the part's fields are missing) and the page's request was torn down: the page does not follow a write (QA11 #6, open).
+- Graphcache reads a request whose part failed as still coming (`hasNext`), and urql holds its key then, dropping every ask of it that is not `network-only`. Once the response ended, the ledger lets urql go of the key before each such ask (`heldWhen` in ledger.ts, the predicate in parts.ts): the page follows every write to the cache, as it does without a failed part. — later.ts › Graphcache › another query writes the list in another order (nothing; a row's part failed; the stream was cut before the parts)
+- A response in parts that ended without a part: Graphcache reads it as `partial` (the part's fields missing), and that read is an answer, all of it that comes (`partsEnded` in parts.ts, read in bindings.ts): the page follows the cache after a cut stream too, and the part that came before the cut shows, the other says it did not arrive. With Graphcache the part's result, the cut's and Graphcache's read come in one task; Preact renders the last. — later.ts › Graphcache › another query writes the list in another order (the stream was cut before the parts); later.ts › a stream cut between two parts (every cache, incremental and event-stream)
 
 ## What a mount with a cache lacking a part does
 

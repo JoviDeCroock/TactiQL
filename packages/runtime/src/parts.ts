@@ -190,6 +190,14 @@ const settle = (response: Response) => {
   response.settled = response.streaming === false && (response.results ?? 0) >= (response.payloads ?? 0);
 };
 
+/**
+ * Whether the request's response in parts ended here: nothing more of it comes, whatever its
+ * results say of `hasNext` (Graphcache reads one lacking a part as still coming, or as `partial`).
+ */
+export function partsEnded(client: Client, key: number): boolean {
+  return !!responses.get(client)?.get(key)?.settled;
+}
+
 /** Whether a part of this request may still come. */
 const coming = (response: Response | undefined) => !!response?.open && !response.settled && (!response.result || !!response.result.hasNext);
 
