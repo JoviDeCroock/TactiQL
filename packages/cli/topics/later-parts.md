@@ -45,8 +45,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   parent (`{todo.comments().length}`) runs before the part arrives (NOGQL1344).
 - A field also read outside `<Later>` comes with the first part, key fields always: `nogql print` says so on
   the field, `nogql why` names the part a read arrives with. A `<Later>` that defers nothing is NOGQL1345.
-- A feed's rows (`startPages`) and `api.live()` data have parts too; a mutation's or subscription's result comes
-  whole, so it has none (NOGQL1346). `lazy()` never makes a part; `<Later>` around a lazy component asks for code and data together.
+- `<Later>` works in a feed's rows (each page's request has the part) and around `api.live()` data; around a mutation's
+  or subscription's result it is NOGQL1346. A tag picked at run time (`open ? A : B`) is a part per component it may be.
 - A schema without `directive @defer` makes `<Later>` NOGQL1347: say `later: 'defer'` in the config if the
   server answers it anyway, or use the recipe below.
 

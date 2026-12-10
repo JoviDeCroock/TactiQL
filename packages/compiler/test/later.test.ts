@@ -140,6 +140,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(result.diagnostics[1]!.message).not.toContain('no component inside it is given data');
   });
 
+  it('lazy() never makes a part; <Later> around a lazy component makes its fields one, as for one imported', () => {
+    const result = transform('lazyPart');
+    expect(result.diagnostics).toEqual([]);
+    const byName = Object.fromEntries(result.operations.map((operation) => [operation.name, operation]));
+    expect(byName.lazyPart_LazyAloneQuery!.parts).toBeUndefined();
+    expect(flat(byName.lazyPart_LazyAloneQuery!.document)).toContain('text ...lazyComments_Comments_todo } }');
+    expect(byName.lazyPart_LazyLaterQuery!.parts).toEqual([{ label: 'lazyPart_LazyLater_Comments', fragment: 'lazyComments_Comments_todo', path: ['todo_ddac779b'] }]);
+    expect(flat(byName.lazyPart_LazyLaterQuery!.document)).toContain('...lazyComments_Comments_todo @defer(label: "lazyPart_LazyLater_Comments")');
+  });
+
   it('labels: the function after its module, as fragment names; two modules with one function name give a document two labels', () => {
     const result = transform('bothRows');
     expect(result.diagnostics).toEqual([]);

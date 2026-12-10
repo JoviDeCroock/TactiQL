@@ -2880,7 +2880,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   with `@defer(label: "<Function>_<Component>")` (`_2`, `_3` for more of the pair in one function),
   the function after its module as fragment names have it (`TodoPage_Comments` in `TodoPage.tsx`,
   `list_Row_Comments` for `Row` in `list.tsx`), so two modules' parts never share one. The label
-  is in the document, so in the persisted id. In a list row, `<Later>` in the row's
+  is in the document, so in the persisted id. A tag picked at run time (`const Read = open ?
+  Comments : Done`, `byKind[kind]`) is a part for each component it may be, labelled after each
+  (`TodoPage_Comments`, `TodoPage_Done`). In a list row, `<Later>` in the row's
   component is one part per row; so is a component with `<Later>` rendered for two objects
   (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
 - What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
@@ -2910,8 +2912,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - A part inside a mutation's or a subscription's result is an error (NOGQL1346). A mutation's
   result is awaited whole: `await mutate()` resolves with it, its optimistic value gives way to it
   and the cache writes it once, so nothing shows its first payload early. Each event of a
-  subscription is already whole. `lazy()` never makes a part; `<Later>` around a lazy component
-  asks for its code and its data together.
+  subscription is already whole. `lazy()` never makes a part; around a lazy component, `<Later>`
+  defers its fields as for one imported, and its code loads when it renders, once the part came
+  (`pending` shows until both are in).
 
 ### What `<Later>` does while the page runs
 
