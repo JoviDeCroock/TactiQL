@@ -48,6 +48,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation } from './refetch-rule.ts';
+import { droppedGuard } from './guard-notes.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 
@@ -67,8 +68,9 @@ export const SNAPSHOT_HEADER = [
   '# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.',
   '# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.',
   '# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,',
-  '# for other queries, ...). Above it, `#@`: where it is read, as module › function. No',
-  '# line numbers: a line added above a read changes nothing here. `__typename` is left out.',
+  '# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a',
+  '# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above',
+  '# a read changes nothing here. `__typename` is left out.',
 ];
 
 export interface SnapshotField {
@@ -206,6 +208,8 @@ interface Part {
   reads: ReadIndex;
   rows: FieldRow[];
   sites: Map<FieldRow, Site[]>;
+  /** The guards each field is fetched whatever they say (`ignoredGuard`), in the NOGQL1342 note's words. */
+  guards: Map<FieldRow, Site[]>;
   spreads: Map<string, Site & { path: string }>;
   at: string;
   line: string;
@@ -221,6 +225,7 @@ function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex
     reads: own,
     rows,
     sites: new Map(rows.map((row) => [row, readSites(row, places)])),
+    guards: new Map(rows.map((row) => [row, guardSites(row, places)])),
     spreads: spreadSites(compiler, operation, places),
     at: places.place(operation.file, start),
     line: places.line(operation.file, start),
@@ -253,6 +258,7 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
         spreads: part.spreads,
         sites: (row) => part.sites.get(row) ?? [],
+        guards: (row) => part.guards.get(row) ?? [],
         shared: (on, field) => [...(queryReads.get(`${on}.${field}`) ?? [])].map(([place, line]) => ({ place, line })).sort((a, b) => compare(a.place, b.place)),
       });
       const document = parse(operation.document);
@@ -436,6 +442,30 @@ function listed(sites: readonly Site[], max: number): { place: string; line: str
   return { place: list('place'), line: list('line') };
 }
 
+/**
+ * The guards a field is fetched whatever they say: those of its reads the query cannot keep as
+ * conditions, when every read has one (`ignoredGuard`, as `print --fields` has it). In the
+ * NOGQL1342 note's words, by place (no line number) and by line (where the guard is decided).
+ */
+function guardSites(row: FieldRow, places: Places): Site[] {
+  const out = new Map<string, Site>();
+  for (const entry of row.because) {
+    if ((entry.kind !== 'read' && entry.kind !== 'structural') || !entry.ignoredGuard) continue;
+    const guard = entry.ignoredGuard;
+    const at = guard.passed ?? guard;
+    const key = `${at.file}:${at.line}:${at.column}`;
+    if (out.has(key)) continue;
+    const { subject } = droppedGuard(guard);
+    const whom = guard.list ? ` for every item of ${guard.list}` : '';
+    const words = (reason: string) => `fetched${whom} whatever ${subject} says (${reason})`;
+    out.set(key, {
+      place: `${words(droppedGuard(guard, true).reason)} in ${places.place(at.file, places.offset(at.file, at.line, at.column))}`,
+      line: `${words(droppedGuard(guard).reason)} at ${places.display(at.file)}:${at.line}`,
+    });
+  }
+  return [...out.values()].sort((a, b) => compare(a.place, b.place));
+}
+
 /** Where each fragment of an operation is first spread (`src/AllTodos.tsx › AllTodos \`todos.find(...)\``), and at which response path. */
 function spreadSites(compiler: Compiler, operation: LinkedOperation, places: Places): Map<string, Site & { path: string }> {
   const sites = new Map<string, Site & { path: string }>();
@@ -495,7 +525,12 @@ function fieldsOf(
   compiler: Compiler,
   operation: LinkedOperation,
   rowOf: (path: string, on: string, field: string) => FieldRow | undefined,
-  context: { spreads: Map<string, Site & { path: string }>; sites: (row: FieldRow) => Site[]; shared: (on: string, field: string) => Site[] },
+  context: {
+    spreads: Map<string, Site & { path: string }>;
+    sites: (row: FieldRow) => Site[];
+    guards: (row: FieldRow) => Site[];
+    shared: (on: string, field: string) => Site[];
+  },
 ): SnapshotField[] {
   const { schema } = compiler;
   const document: DocumentNode = parse(operation.document);
@@ -607,6 +642,8 @@ function fieldsOf(
         }
         if (best) parts.push({ place: `from ${best.place}`, line: `from ${best.line}` });
       }
+      // A guard the query cannot keep: why every row pays for it (the NOGQL1342 note, in its words).
+      if (row) for (const guard of context.guards(row)) parts.push({ place: guard.place, line: guard.line });
       if (row?.because.some((entry) => entry.kind === 'otherQueries')) {
         const shared = context.shared(node.on, node.name);
         if (shared.length) {

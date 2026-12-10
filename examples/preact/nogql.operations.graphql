@@ -2,8 +2,9 @@
 # `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
 # A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
 # After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function. No
-# line numbers: a line added above a read changes nothing here. `__typename` is left out.
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
 
 # AddTodo_onSubmit_addTodoMutation · mutation · src/AddTodo.tsx › AddTodo › onSubmit · id afa8ea1e7b9f
 mutation AddTodo_onSubmit_addTodoMutation($text: String!) {

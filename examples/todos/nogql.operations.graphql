@@ -2,8 +2,9 @@
 # `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
 # A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
 # After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function. No
-# line numbers: a line added above a read changes nothing here. `__typename` is left out.
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
 
 # AllTodosQuery · query · src/AllTodos.tsx › AllTodos · id add6b114d8df
 query AllTodosQuery {
@@ -24,6 +25,7 @@ mutation AllTodos_deleteTodoMutation($id: ID!) {
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TeamQuery: asked again: list of Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: TodoListQuery: asked again: list of Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
@@ -70,7 +72,7 @@ query AllTodos_feedPagesQuery($after: String) {
 # AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx › AllTodos › onSubmit · id d43c5367f12b
 mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
-    #@ for other queries (Todo.author): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
+    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
     }
@@ -85,6 +87,7 @@ mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
 # after this mutation: AllTodosQuery: asked again: link to User from Query
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
@@ -95,7 +98,7 @@ mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
 # LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 25386f605708
 subscription LatestTodo_todoAddedSubscription {
   todoAdded {
-    #@ read at src/TodoItem.tsx › TodoItem · for other queries (Todo.author): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
+    #@ read at src/TodoItem.tsx › TodoItem · for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
     author {  # for other queries
       #@ read at src/TodoItem.tsx › Avatar
       avatar(size: 24)
@@ -116,7 +119,7 @@ subscription LatestTodo_todoAddedSubscription {
 # LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b30479e89d4
 subscription LatestTodo_todoAddedSubscription2 {
   todoAdded {
-    #@ for other queries (Todo.author): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
+    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
     }
@@ -145,6 +148,23 @@ query SearchQuery($text: String!) {
       #@ read at src/Search.tsx › Search
       name  # per item of search(text: $text)
     }
+  }
+}
+
+# TeamQuery · query · src/Team.tsx › Team · id 55e199fe7e32
+query TeamQuery {
+  #@ read at src/Team.tsx › Team
+  todos(limit: 5) {  # list
+    #@ read at src/Team.tsx › Team
+    author {  # per item of todos(limit: 5)
+      #@ read at src/Team.tsx › Team
+      id  # per item of todos(limit: 5) · key
+      #@ read at src/Team.tsx › Team
+      name  # per item of todos(limit: 5)
+      #@ read at src/Team.tsx › Team
+      status  # per item of todos(limit: 5)
+    }
+    id  # per item of todos(limit: 5) · key
   }
 }
 
@@ -181,7 +201,7 @@ query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
 # TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id 86a7456e9460
 mutation TodoItem_toggleTodoMutation($id: ID!) {
   toggleTodo(id: $id) {
-    #@ for other queries (Todo.author): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
+    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
     }
@@ -194,6 +214,7 @@ mutation TodoItem_toggleTodoMutation($id: ID!) {
 # after this mutation: AllTodosQuery: asked again: link to User from Query
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
@@ -251,6 +272,7 @@ mutation TodoList_deleteTodoMutation($id: ID!) {
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TeamQuery: asked again: list of Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
 # after this mutation: TodoListQuery: asked again: list of Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
@@ -262,15 +284,17 @@ mutation TodoList_markDoneMutation($ids: [ID!]!) {
   markDone(ids: $ids)
 }
 
-# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id da9a1cdeb164
+# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id 246de2866b82
 mutation TodoList_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     #@ read at src/TodoList.tsx › TodoList › onSubmit
     author {
-      #@ for other queries (User.id): src/AllTodos.tsx › AllTodos › onSubmit, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
+      #@ for other queries (User.id): src/AllTodos.tsx › AllTodos › onSubmit, src/Search.tsx › Search, src/Team.tsx › Team and 4 more
       id  # key · for other queries
       #@ read at src/TodoList.tsx › TodoList › onSubmit
       name
+      #@ for other queries (User.status): src/Team.tsx › Team
+      status  # for other queries
     }
     #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 4 more
     id  # key · for other queries
@@ -283,6 +307,7 @@ mutation TodoList_onSubmit_addTodoMutation($text: String!) {
 # after this mutation: AllTodosQuery: asked again: link to User from Query
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: SearchQuery: asked again: list of Todo, list of User
+# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)
 # after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo, when it holds the user: reads User.todoPages(after:first:)

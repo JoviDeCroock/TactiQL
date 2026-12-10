@@ -25,6 +25,7 @@ import {
   type BackendName,
   type ChangeKind,
   type DiffBase,
+  type Snapshot,
 } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -180,7 +181,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['graphql.ts', 'jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['graphql.ts', 'jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
     present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
@@ -336,6 +337,43 @@ export function Details({ todo }: { todo: Todo | undefined }) {
     ];
     expect(minus(before, after)).toEqual(lines('src/Details.tsx › Details'));
     expect(minus(after, before)).toEqual(lines('src/Details.tsx › Title'));
+  });
+
+  it('a guard the query cannot keep is said where the field is: why every row pays, in the NOGQL1342 note\'s words', async () => {
+    const sidebar = (state: 'before' | 'after') => ({
+      'Sidebar.tsx': `import { startQuery } from './graphql';
+
+export function Sidebar() {
+${state === 'before' ? '  const [open] = useState(false);\n' : ''}  const viewer = startQuery().viewer;
+${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside>{open && viewer?.avatar({ size: 24 })}</aside>;
+}
+`,
+    });
+    const kept = project(sidebar('before'));
+    const dropped = project(sidebar('after'));
+    const field = (snapshot: Snapshot) => snapshot.operations.find((each) => each.name === 'SidebarQuery')!.fields.find((each) => each.text.startsWith('avatar'))!;
+    expect(field(kept)).toMatchObject({ text: 'avatar(size: 24) @include(if: $open)', provenance: 'read at src/Sidebar.tsx › Sidebar' });
+    // The file names the place the guard is decided, without its line; the diff, from the working tree, with it.
+    expect(field(dropped)).toMatchObject({
+      text: 'avatar(size: 24)',
+      provenance: 'read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar',
+      lines: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+    });
+    expect(renderSnapshot(dropped)).toContain(
+      '    #@ read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar\n    avatar(size: 24)\n',
+    );
+    // The note says the same guard, with the same reason.
+    const notes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.code === 'NOGQL1342');
+    expect(notes.map((note) => note.message)).toEqual([expect.stringContaining('"open" is declared at line 5, after startQuery(), so the query cannot keep it as a condition')]);
+    const diff = diffSnapshots(parseSnapshot(renderSnapshot(kept)), dropped);
+    expect(diff.operations[0]!.changes).toEqual([expect.objectContaining({
+      kind: 'unconditional',
+      field: 'avatar(size: 24)',
+      before: '@include(if: $open)',
+      after: 'always',
+      provenance: 'read at src/Sidebar.tsx:6 · fetched whatever "open" says (declared at line 5, after startQuery()) at src/Sidebar.tsx:6',
+    })]);
+    expect(formatDiff(diff, BASE)).toContain('fetched whatever "open" says (declared at line 5, after startQuery())');
   });
 
   it('two reads in one function are one place; a named function inside a component is a place of its own', () => {
