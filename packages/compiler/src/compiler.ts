@@ -481,8 +481,6 @@ export class Compiler implements AnalysisHost {
   private binders = new Map<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
   private returnedUses = new Map<string, Ast.Node | null>();
-  /** The modules whose calls `returnedUse` asked, by function: what a module taking the cached answer depends on too. */
-  private returnedCallers = new Map<string, Set<string>>();
   /** Per snapshot: the modules each module's key plan reads (see `recordKeyPlan`), walked once. */
   private planReads = new Map<string, readonly string[]>();
   /** Per snapshot: whether a file is a test by the config's globs (see `isTest`). */
@@ -649,7 +647,6 @@ export class Compiler implements AnalysisHost {
     this.contextFunctions.clear();
     this.callSites.clear();
     this.returnedUses.clear();
-    this.returnedCallers.clear();
     this.planReads.clear();
     this.testModules.clear();
     this.consumers.clear();
@@ -1434,12 +1431,10 @@ export class Compiler implements AnalysisHost {
       // that loads its module with import() or require() (importers of its module).
       mapUse: (variable) => {
         importers.add(fileOf(variable));
-        const found = compiler.mapUse(variable);
-        if (found && found !== 'unseen') analyses.add(fileOf(found.node));
-        return found;
+        return compiler.mapUse(variable);
       },
       // What an imported const holds, asked of its module (whose own lookups are recorded for it).
-      heldValues: (variable, name, depth) => (analyses.add(fileOf(variable)), compiler.heldValues(variable, name, depth)),
+      heldValues: (variable, name, depth) => compiler.heldValues(variable, name, depth),
       contextFunctionsOf: (declaration, path) => {
         importers.add(fileOf(declaration));
         for (const provider of compiler.contextProvidersOf(declaration)) analyses.add(provider);
@@ -1448,9 +1443,7 @@ export class Compiler implements AnalysisHost {
       // The modules writing a member of the name, and any that starts to (see `writesMember`).
       membersNamed: (name) => {
         uses.names.add(name);
-        const found = compiler.membersNamed(name);
-        for (const member of found) analyses.add(fileOf(member.member));
-        return found;
+        return compiler.membersNamed(name);
       },
       memberFunctions: (member) => {
         analyses.add(fileOf(member.member));
@@ -1491,10 +1484,7 @@ export class Compiler implements AnalysisHost {
       },
       returnedUse: (fn) => {
         importers.add(fileOf(fn));
-        const callers = new Set<string>();
-        const use = compiler.returnedUse(fn, callers);
-        for (const caller of callers) analyses.add(caller);
-        return use;
+        return compiler.returnedUse(fn);
       },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
@@ -2129,15 +2119,10 @@ export class Compiler implements AnalysisHost {
    * is not. A function no declaration or `const` names (a method, a callback) is referenced where
    * the compiler does not look: the function itself.
    */
-  returnedUse(fn: FnNode, callers?: Set<string>): Ast.Node | undefined {
+  returnedUse(fn: FnNode): Ast.Node | undefined {
     const k = this.backend.ast.SyntaxKind;
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
-    let asked = this.returnedCallers.get(key);
-    if (this.returnedUses.has(key)) {
-      for (const caller of asked ?? []) callers?.add(caller);
-      return this.returnedUses.get(key) ?? undefined;
-    }
-    this.returnedCallers.set(key, (asked = new Set()));
+    if (this.returnedUses.has(key)) return this.returnedUses.get(key) ?? undefined;
     this.returnedUses.set(key, null);
     const declaration = this.namingDeclaration(fn);
     let use: Ast.Node | undefined = declaration ? undefined : fn;
@@ -2147,7 +2132,6 @@ export class Compiler implements AnalysisHost {
       const call = usage.call?.resolve();
       const name = usage.name.resolve();
       if (call?.kind === k.CallExpression) {
-        asked.add(call.getSourceFile().fileName);
         use = this.analysisOf(call.getSourceFile().fileName)?.resultUse(call as Ast.CallExpression) ?? undefined;
         continue;
       }
@@ -2155,7 +2139,6 @@ export class Compiler implements AnalysisHost {
       if (!this.notAUse(name)) use = name;
     }
     this.returnedUses.set(key, use ?? null);
-    for (const caller of asked) callers?.add(caller);
     return use;
   }
 
