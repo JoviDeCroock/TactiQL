@@ -65,7 +65,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
     }
   });
 
-  it('compiles a module with a hook again when what the server runs reaches it another way', { timeout: 180_000 }, async () => {
+  it('compiles a module with a hook again when what the server runs reaches it another way', async () => {
     const root = join(scratch, `${backend}-reach`);
     rmSync(root, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true });
