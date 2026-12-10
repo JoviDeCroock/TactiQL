@@ -20,6 +20,8 @@ import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
 import { isPartError, listen } from './reasons.ts';
 
+declare const process: { env: { NODE_ENV?: string } };
+
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
 export interface OperationPart {
   /** The `@defer(label:)` of the spread. */

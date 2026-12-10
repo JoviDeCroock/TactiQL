@@ -2868,6 +2868,52 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   mutation's or a subscription's result, inside a feed's rows, in `api.live()` data. `lazy()` never
   makes a part; `<Later>` around a lazy component asks for its code and its data together.
 
+### What `<Later>` does while the page runs
+
+- **One request.** The first payload answers a first load: the page renders with it, each
+  `<Later>` whose part has not come shows `pending`, and only the objects on a part's path are
+  new when it arrives, so memoized components beside it do not render again. A server that
+  answers in one piece never shows `pending`.
+- **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
+  `keepPrevious` with new variables and a server's render show what they bring once the
+  response is complete; a `<Later>` never goes back to `pending` for data on screen.
+- **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
+  under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
+  and shows its answer once complete. With `partial: true`, a nullable field that failed is
+  `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
+  shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
+- **Leaving the page midway** ends the response with its last reader; coming back asks once
+  (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
+  midway, which is no answer.
+- **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
+  brought, so a `<Later>` never shows its children early.
+- **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
+  only when complete: the HTML has every part, and the browser hydrates it without a request.
+- **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
+  `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
+  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed`. A part that fails as a whole in graphql-js 17 arrives as
+  `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
+- **Graphcache** (9.0.3): a first load in parts is as above. Graphcache reads a query whose cache
+  lacks a deferred field as still coming, and urql sends no other request of it until a result
+  says it is complete: after a part that failed, a connection cut or leaving midway, a `<Later>`
+  can stay `pending` and its retry send nothing. Development says so when it happens. On
+  Graphcache, a part that can fail is better a query of its own ([A part that may come
+  later](#a-part-that-may-come-later)).
+- **Why did it fetch?** Each entry of a response in parts lists its parts (`entry.parts`:
+  `label`, `path`, `outcome`), and `log.parts` has them in arrival order:
+
+  ```txt
+  query TodoPageQuery: first part
+  query TodoPageQuery: TodoPage_Comments at todo_ddac779b
+  query TodoPageQuery: complete
+  ```
+
+  (`… failed` for a part that came as errors only, `ended without TodoPage_Comments at todo_ddac779b`
+  for a cut stream; the development console prints the same lines.)
+- **Tests**: `mockClient` answers `@defer` with no new syntax: a part comes once its fields
+  settle (a fixture's field may be a promise), after the rest; a field that throws fails its
+  part. `mockClient(fixture, { defer: false })` never splits.
+
 ## A part that may come later
 
 For a server without `@defer`, or a part another request should fetch:
