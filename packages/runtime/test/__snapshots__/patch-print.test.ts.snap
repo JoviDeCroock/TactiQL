@@ -1,0 +1,187 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`nogql print <mutation> against the request log, for each patch scenario > [Graphcache] print's verdicts 1`] = `
+"alone, on a mutation that returns an object | CommentCountQuery: yes (patch writes Ticket.commentCount)
+alone, on a mutation that returns an object | CommentsQuery: may (Graphcache's own: a list of Comment, asked when the result is one it has not seen)
+alone, on a mutation that returns an object | OpenCountQuery: no
+alone, on a mutation that returns an object | TicketQuery: no
+alone, on a mutation that returns an object | TicketsQuery: no
+alone, on a mutation that returns an object | calls_CallsQuery: no
+beside optimistic | CommentCountQuery: no
+beside optimistic | CommentsQuery: no
+beside optimistic | OpenCountQuery: yes (patch writes Query.openCount)
+beside optimistic | TicketQuery: no
+beside optimistic | TicketsQuery: may (Graphcache's own: a list of Ticket, asked when the result is one it has not seen)
+beside optimistic | calls_CallsQuery: no
+beside insert | CommentCountQuery: yes (patch writes Ticket.commentCount)
+beside insert | CommentsQuery: may (Graphcache's own: a list of Comment, asked when the result is one it has not seen)
+beside insert | OpenCountQuery: no
+beside insert | TicketQuery: no
+beside insert | TicketsQuery: no
+beside insert | calls_CallsQuery: no
+beside remove | CommentCountQuery: may (Ticket removed (when it holds the ticket the call removes))
+beside remove | CommentsQuery: may (Ticket removed (when it holds the ticket the call removes))
+beside remove | OpenCountQuery: yes (patch writes Query.openCount)
+beside remove | TicketQuery: may (Ticket removed (when it holds the ticket the call removes))
+beside remove | TicketsQuery: may (Ticket removed (when it holds the ticket the call removes))
+beside remove | calls_CallsQuery: may (Ticket removed (when it holds the ticket the call removes))
+on a mutation that returns a list | CommentCountQuery: no
+on a mutation that returns a list | CommentsQuery: no
+on a mutation that returns a list | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a list | TicketQuery: no
+on a mutation that returns a list | TicketsQuery: may (Graphcache's own: a list of Ticket, asked when the result is one it has not seen)
+on a mutation that returns a list | calls_CallsQuery: no
+on a mutation that returns a payload wrapper | CommentCountQuery: no
+on a mutation that returns a payload wrapper | CommentsQuery: no
+on a mutation that returns a payload wrapper | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a payload wrapper | TicketQuery: no
+on a mutation that returns a payload wrapper | TicketsQuery: may (Graphcache's own: a list of Ticket, asked when the result is one it has not seen)
+on a mutation that returns a payload wrapper | calls_CallsQuery: no
+on a mutation that returns a scalar | CommentCountQuery: no
+on a mutation that returns a scalar | CommentsQuery: no
+on a mutation that returns a scalar | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a scalar | TicketQuery: yes (patch writes Ticket.status)
+on a mutation that returns a scalar | TicketsQuery: yes (patch writes Ticket.status)
+on a mutation that returns a scalar | calls_CallsQuery: no
+where the result carries the field | CommentCountQuery: may (not when the patched Ticket is the one the result returns: the result carries commentCount, and its value shows; another Ticket is asked)
+where the result carries the field | CommentsQuery: no
+where the result carries the field | OpenCountQuery: no
+where the result carries the field | TicketQuery: no
+where the result carries the field | TicketsQuery: may (Graphcache's own: a list of Ticket, asked when the result is one it has not seen)
+where the result carries the field | calls_CallsQuery: no
+with refetch: false | CommentCountQuery: no
+with refetch: false | CommentsQuery: may (Graphcache's own: a list of Comment, asked when the result is one it has not seen)
+with refetch: false | OpenCountQuery: no
+with refetch: false | TicketQuery: no
+with refetch: false | TicketsQuery: no
+with refetch: false | calls_CallsQuery: no
+with refetch: [] | CommentCountQuery: no
+with refetch: [] | CommentsQuery: may (Graphcache's own: a list of Comment, asked when the result is one it has not seen)
+with refetch: [] | OpenCountQuery: no
+with refetch: [] | TicketQuery: no
+with refetch: [] | TicketsQuery: no
+with refetch: [] | calls_CallsQuery: no
+with refetch: ['Ticket'] | CommentCountQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | CommentsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | OpenCountQuery: no
+with refetch: ['Ticket'] | TicketQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | TicketsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | calls_CallsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch a variable that is false | CommentCountQuery: may (refetch is \`refetch\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold)
+with refetch a variable that is false | CommentsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Comment, Ticket))
+with refetch a variable that is false | OpenCountQuery: no
+with refetch a variable that is false | TicketQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Member, Ticket))
+with refetch a variable that is false | TicketsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is false | calls_CallsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is ['Ticket'] | CommentCountQuery: may (refetch is \`refetch\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold)
+with refetch a variable that is ['Ticket'] | CommentsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Comment, Ticket))
+with refetch a variable that is ['Ticket'] | OpenCountQuery: no
+with refetch a variable that is ['Ticket'] | TicketQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Member, Ticket))
+with refetch a variable that is ['Ticket'] | TicketsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is ['Ticket'] | calls_CallsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+a failure | CommentCountQuery: no
+a failure | CommentsQuery: no
+a failure | OpenCountQuery: no
+a failure | TicketQuery: no
+a failure | TicketsQuery: no
+a failure | calls_CallsQuery: no
+a second mutation's patch while the first is on its way | CommentCountQuery: yes (patch writes Ticket.commentCount)
+a second mutation's patch while the first is on its way | CommentsQuery: may (Graphcache's own: a list of Comment, asked when the result is one it has not seen)
+a second mutation's patch while the first is on its way | OpenCountQuery: no
+a second mutation's patch while the first is on its way | TicketQuery: no
+a second mutation's patch while the first is on its way | TicketsQuery: no
+a second mutation's patch while the first is on its way | calls_CallsQuery: no"
+`;
+
+exports[`nogql print <mutation> against the request log, for each patch scenario > [document] print's verdicts 1`] = `
+"alone, on a mutation that returns an object | CommentCountQuery: yes (patch writes Ticket.commentCount)
+alone, on a mutation that returns an object | CommentsQuery: yes (list of Comment)
+alone, on a mutation that returns an object | OpenCountQuery: no
+alone, on a mutation that returns an object | TicketQuery: no
+alone, on a mutation that returns an object | TicketsQuery: no
+alone, on a mutation that returns an object | calls_CallsQuery: no
+beside optimistic | CommentCountQuery: no
+beside optimistic | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
+beside optimistic | OpenCountQuery: yes (patch writes Query.openCount)
+beside optimistic | TicketQuery: may (when the result moves Ticket.assignee to an object it has only the key of)
+beside optimistic | TicketsQuery: yes (list of Ticket)
+beside optimistic | calls_CallsQuery: no
+beside insert | CommentCountQuery: yes (patch writes Ticket.commentCount)
+beside insert | CommentsQuery: yes (list of Comment)
+beside insert | OpenCountQuery: no
+beside insert | TicketQuery: no
+beside insert | TicketsQuery: no
+beside insert | calls_CallsQuery: no
+beside remove | CommentCountQuery: may (Ticket removed (when it holds the ticket the call removes))
+beside remove | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket); Ticket removed (when it holds the ticket the call removes))
+beside remove | OpenCountQuery: yes (patch writes Query.openCount)
+beside remove | TicketQuery: may (when the result moves Ticket.assignee to an object it has only the key of; Ticket removed (when it holds the ticket the call removes))
+beside remove | TicketsQuery: yes (list of Ticket)
+beside remove | calls_CallsQuery: may (Ticket removed (when it holds the ticket the call removes))
+on a mutation that returns a list | CommentCountQuery: no
+on a mutation that returns a list | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
+on a mutation that returns a list | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a list | TicketQuery: may (when the result moves Ticket.assignee to an object it has only the key of)
+on a mutation that returns a list | TicketsQuery: yes (list of Ticket)
+on a mutation that returns a list | calls_CallsQuery: no
+on a mutation that returns a payload wrapper | CommentCountQuery: no
+on a mutation that returns a payload wrapper | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
+on a mutation that returns a payload wrapper | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a payload wrapper | TicketQuery: may (when the result moves Ticket.assignee to an object it has only the key of)
+on a mutation that returns a payload wrapper | TicketsQuery: yes (list of Ticket)
+on a mutation that returns a payload wrapper | calls_CallsQuery: no
+on a mutation that returns a scalar | CommentCountQuery: no
+on a mutation that returns a scalar | CommentsQuery: no
+on a mutation that returns a scalar | OpenCountQuery: yes (patch writes Query.openCount)
+on a mutation that returns a scalar | TicketQuery: yes (patch writes Ticket.status)
+on a mutation that returns a scalar | TicketsQuery: yes (patch writes Ticket.status)
+on a mutation that returns a scalar | calls_CallsQuery: no
+where the result carries the field | CommentCountQuery: may (not when the patched Ticket is the one the result returns: the result carries commentCount, and its value shows; another Ticket is asked)
+where the result carries the field | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
+where the result carries the field | OpenCountQuery: no
+where the result carries the field | TicketQuery: may (when the result moves Ticket.assignee to an object it has only the key of)
+where the result carries the field | TicketsQuery: yes (list of Ticket)
+where the result carries the field | calls_CallsQuery: no
+with refetch: false | CommentCountQuery: no
+with refetch: false | CommentsQuery: no
+with refetch: false | OpenCountQuery: no
+with refetch: false | TicketQuery: no
+with refetch: false | TicketsQuery: no
+with refetch: false | calls_CallsQuery: no
+with refetch: [] | CommentCountQuery: no
+with refetch: [] | CommentsQuery: no
+with refetch: [] | OpenCountQuery: no
+with refetch: [] | TicketQuery: no
+with refetch: [] | TicketsQuery: no
+with refetch: [] | calls_CallsQuery: no
+with refetch: ['Ticket'] | CommentCountQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | CommentsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | OpenCountQuery: no
+with refetch: ['Ticket'] | TicketQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | TicketsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch: ['Ticket'] | calls_CallsQuery: yes (refetch: ['Ticket'] names Ticket)
+with refetch a variable that is false | CommentCountQuery: may (refetch is \`refetch\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold)
+with refetch a variable that is false | CommentsQuery: may (list of Comment, unless refetch (\`refetch\`) says otherwise)
+with refetch a variable that is false | OpenCountQuery: no
+with refetch a variable that is false | TicketQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Member, Ticket))
+with refetch a variable that is false | TicketsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is false | calls_CallsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is ['Ticket'] | CommentCountQuery: may (refetch is \`refetch\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold)
+with refetch a variable that is ['Ticket'] | CommentsQuery: may (list of Comment, unless refetch (\`refetch\`) says otherwise)
+with refetch a variable that is ['Ticket'] | OpenCountQuery: no
+with refetch a variable that is ['Ticket'] | TicketQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Member, Ticket))
+with refetch a variable that is ['Ticket'] | TicketsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+with refetch a variable that is ['Ticket'] | calls_CallsQuery: may (refetch is \`refetch\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds Ticket))
+a failure | CommentCountQuery: no
+a failure | CommentsQuery: no
+a failure | OpenCountQuery: no
+a failure | TicketQuery: no
+a failure | TicketsQuery: no
+a failure | calls_CallsQuery: no
+a second mutation's patch while the first is on its way | CommentCountQuery: yes (patch writes Ticket.commentCount)
+a second mutation's patch while the first is on its way | CommentsQuery: yes (list of Comment)
+a second mutation's patch while the first is on its way | OpenCountQuery: no
+a second mutation's patch while the first is on its way | TicketQuery: no
+a second mutation's patch while the first is on its way | TicketsQuery: no
+a second mutation's patch while the first is on its way | calls_CallsQuery: no"
+`;
