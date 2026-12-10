@@ -101,6 +101,31 @@ These places take the checker's one function and have no fixture for a value of 
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
+## Summaries that follow calls through rings
+
+A ring is functions that call each other (`request` -> `receive` -> `request`). These summaries follow calls into function
+bodies. The table says how each one keeps a function it is still working on, and what a ring costs. The count tests
+are in `test/scaling.test.ts` ("summarizes a ring of functions ... once per function"). Each compares a ring of 12
+functions, each calling two others, with a ring of 4. The count must grow less than 4.5 times: linear is 3 times, and
+following every path is 2^8 times.
+
+| Summary | Kept | A function still being worked on | Ring cost | Count test |
+| --- | --- | --- | --- | --- |
+| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count). A summary that used that assumption is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`). | Linear, also with every function of the ring as an entry. | `writes`, `writesEach`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts` |
+| `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
+| `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
+| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. | `callbacks` (counts `calleeBodies`) |
+| `returnedValues` / `propertyValues` | Not kept. | Depth-bounded (`depth`): past it, unknown. | Bounded by the depth, not by the ring. | none (measured: the same counts for 4, 8 and 12) |
+
+Before this round:
+- **`fieldWrites` (80792dc6):** a provisional summary was reused after the function it assumed was done.
+  `fieldWritesRingLeak.ts` `Both` hoisted `b.n` silently.
+- **`callMayThrow`:**
+  - A call five functions down was taken not to throw, because of a depth limit of 4.
+  - A call reached inside a ring was cached as not throwing.
+  - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
+- **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
+
 ## The test
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:

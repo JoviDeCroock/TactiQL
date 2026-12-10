@@ -1483,9 +1483,13 @@ export class Compiler implements AnalysisHost {
         return passed(compiler.contextFunctionsOf(declaration, path));
       },
       // The modules writing a member of the name, and any that starts to (see `writesMember`).
+      // Each one's type, which decides whether the receiver's type admits it, is of its imports
+      // too (a class whose member's type another module declares): as `implementationsByType` records.
       membersNamed: (name) => {
         uses.names.add(name);
-        return compiler.membersNamed(name);
+        const found = compiler.membersNamed(name);
+        for (const member of found) analyses.add(fileOf(member.member));
+        return found;
       },
       memberFunctions: (member) => {
         analyses.add(fileOf(member.member));
