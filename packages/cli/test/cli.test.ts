@@ -1062,7 +1062,8 @@ describe('nogql agents', () => {
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(394);
+    // Then the costs topic's line in the index, the workflow's step after a change (nogql diff) and diff's JSON: 3 lines.
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(397);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
   });
@@ -1075,7 +1076,10 @@ describe('nogql agents', () => {
     mutations: 115,
     'client-state': 120,
     testing: 185,
-    'later-parts': 105,
+    // The header runs a definition the details panel shares: its file, and the fixture of what that panel reads.
+    'later-parts': 115,
+    // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
+    costs: 90,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {

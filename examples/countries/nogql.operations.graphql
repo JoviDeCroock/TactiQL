@@ -1,0 +1,55 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# App_ContinentsQuery · query · src/App.tsx › Continents · id e66e8d1bbd5e
+query App_ContinentsQuery {
+  #@ read at src/App.tsx › Continents
+  continents {  # list
+    #@ read at src/App.tsx › Continents
+    code  # per item of continents
+    #@ read at src/App.tsx › Continents
+    name  # per item of continents
+  }
+}
+
+# CountryDetailsQuery · query · src/CountryDetails.tsx › CountryDetails · id fbb4926d9fb5
+query CountryDetailsQuery($code: ID = "", $code_2: Boolean!) {
+  #@ read at src/CountryDetails.tsx › CountryDetails
+  country(code: $code) @include(if: $code_2) {
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    capital  # when $code_2
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    currencies  # list · when $code_2
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    emoji  # when $code_2
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    languages {  # list · when $code_2
+      #@ read at src/CountryDetails.tsx › CountryDetails
+      name  # per item of country(code: $code).languages · when $code_2
+    }
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    name  # when $code_2
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    native  # when $code_2
+    #@ read at src/CountryDetails.tsx › CountryDetails
+    phone  # when $code_2
+  }
+}
+
+# useCountriesQuery · query · src/useCountries.ts › useCountries · id f045ae5dbad5
+query useCountriesQuery($continent: String, $namePattern: String) {
+  #@ read at src/useCountries.ts › useCountries
+  countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } }) {  # list
+    #@ read at src/App.tsx › Countries, src/CountryRow.tsx › CountryRow · from src/useCountries.ts › useCountries `startQuery({ keepPrevious: true }).countries(...`
+    code  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+    #@ read at src/CountryRow.tsx › CountryRow · from src/useCountries.ts › useCountries `startQuery({ keepPrevious: true }).countries(...`
+    emoji  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+    #@ read at src/CountryRow.tsx › CountryRow · from src/useCountries.ts › useCountries `startQuery({ keepPrevious: true }).countries(...`
+    name  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
+  }
+}

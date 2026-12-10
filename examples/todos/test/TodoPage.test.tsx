@@ -21,9 +21,10 @@ it('sends both requests together and shows the header before the slow part', asy
   const client = mockClient({
     query: {
       todo: ({ id }) => ({
-        id, text: 'Write the compiler',
-        // The slow part: its request is in flight until the test answers it.
-        comments: async () => (await slow, [{ id: 'c1', body: 'Ship it' }]),
+        id, text: 'Write the compiler', status: 'OPEN',
+        author: { id: 'u1', name: 'Ada', todoPages: { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } },
+        // The details read five comments; the slow part asks for twenty: in flight until the test answers.
+        comments: ({ first }) => (first === 20 ? slow.then(() => [{ id: 'c1', body: 'Ship it' }]) : []),
       }),
     },
   });
@@ -32,7 +33,7 @@ it('sends both requests together and shows the header before the slow part', asy
   // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
   const requests = () => log.filter((entry) => entry.outcome !== 'cache');
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', undefined],
+    ['query details_todoDetailsQuery', undefined],
     ['query pageQueries_todoCommentsQuery', undefined],
   ]);
 
@@ -44,7 +45,7 @@ it('sends both requests together and shows the header before the slow part', asy
   expect(container.textContent).toBe('Write the compilerShip it');
   // The render asked for nothing more: the two preloads answered it.
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', 'network'],
+    ['query details_todoDetailsQuery', 'network'],
     ['query pageQueries_todoCommentsQuery', 'network'],
   ]);
   await act(async () => root.unmount());

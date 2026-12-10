@@ -1,0 +1,61 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "ListQuery",
+      "kind": "query",
+      "at": "src/List.tsx:9",
+      "status": "changed",
+      "id": {
+        "before": "7a918b8689e8",
+        "after": "c7946e22edb5"
+      },
+      "changes": [
+        {
+          "kind": "list-field",
+          "field": "done",
+          "path": "todos(limit: 50)",
+          "perItemOf": [
+            "todos(limit: 50)"
+          ],
+          "provenance": "read at src/List.tsx:5 · from src/List.tsx:13 `todo`"
+        }
+      ]
+    },
+    {
+      "name": "Add_addTodoMutation",
+      "kind": "mutation",
+      "at": "src/Add.tsx:5",
+      "status": "changed",
+      "id": {
+        "before": "54dfb0e75906",
+        "after": "abb70a4d1f63"
+      },
+      "changes": [
+        {
+          "kind": "shared",
+          "field": "done",
+          "path": "addTodo(text: \"x\")",
+          "because": "src/List.tsx:5 reads Todo.done (mutationResults: 'shared')"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 1,
+    "unconditional": 0,
+    "refetch": 0,
+    "field": 0,
+    "arguments": 0,
+    "shared": 1,
+    "conditional": 0,
+    "patched": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

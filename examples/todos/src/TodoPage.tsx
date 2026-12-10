@@ -1,9 +1,10 @@
 import { Suspense } from 'react';
+import { todoDetails } from './details';
 import { startQuery } from './graphql';
-import { todoComments, todoHeader } from './pageQueries';
+import { todoComments } from './pageQueries';
 
 export function TodoPage({ id }: { id: string }) {
-  const todo = startQuery(todoHeader, id);
+  const todo = startQuery(todoDetails, id);
   if (!todo) return <p>Not found</p>;
   return (
     <article>

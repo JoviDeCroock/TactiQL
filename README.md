@@ -128,6 +128,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 | `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](#what-a-test-reads); `[]` turns that off |
+| `snapshot` | kept when `nogql.operations.graphql` is there | The operations snapshot ([What a change costs](#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -251,7 +252,10 @@ unambiguous and prints the two lines otherwise, and finds the app's urql `Provid
 client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
 `graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
 the app already has, and prints the first component to write, on the schema's first query
-field. Run again, it writes nothing.
+field. Run again, it writes nothing. Once the first screen reads data, `nogql codegen
+--snapshot` writes the operations snapshot, `nogql.operations.graphql`, which `nogql codegen`
+and the Vite plugin keep from then on; commit it, and a pull request shows what a change
+costs ([What a change costs](#what-a-change-costs)).
 
 One screen before and after ([`examples/adopt-urql`](examples/adopt-urql/README.md) runs both,
 on one client, with tests):
@@ -979,14 +983,191 @@ into the query of every provider. See [Data through context](#data-through-conte
 ### Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given
-  `todos.find(...)` adds its fields to every todo of the list. When the schema fetches one
-  item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+  `todos.find(...)` adds its fields to every todo of the list: the object comes out of the
+  list, so each item may be the one. When the schema fetches one item by id, pass the id
+  instead (`<TodoDetails id={id} />`) and start a query there. `nogql diff` says so when a
+  change does it ([What a change costs](#what-a-change-costs)).
 - `todo.comments().length` fetches every comment (its id) to count them. Use a count
   field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
 - A guard the query cannot compute where it starts (query data, state declared after
   `startQuery()`, a call) is left out: what it covers is fetched whatever it says, for every
   item of the list. `nogql check` notes it (NOGQL1342); see
   [Guards the query keeps, and those it cannot](#guards-the-query-keeps-and-those-it-cannot).
+
+## What a change costs
+
+A small edit can be a large network change, and the code does not show it: the queries are
+written from what the code reads. Two things show it. The **operations snapshot**,
+`nogql.operations.graphql` next to the config, lists every request the app sends, field by
+field, with where each field is read and how many times it is fetched; it is committed, so a
+pull request's own diff shows the cost of the change. **`nogql diff`** says the same in words,
+the most expensive change first.
+
+A details panel given `todos.find(...)` that starts reading the todo's comments is one line
+in the component and this in the snapshot's diff:
+
+```diff
+-# ListQuery · query · src/List.tsx › List · id 7a918b8689e8
++# ListQuery · query · src/List.tsx › List · id cf6411874d27
+ query ListQuery {
+   #@ read at src/List.tsx › List
+   todos(limit: 50) {  # list
++    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
++    comments(first: 5) {  # list · per item of todos(limit: 50)
++      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
++      body  # per item of todos(limit: 50) › comments(first: 5)
++      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
++      id  # per item of todos(limit: 50) › comments(first: 5) · key
++    }
+     #@ read at src/List.tsx › List
+     id  # per item of todos(limit: 50) · key
+```
+
+and this in `nogql diff`:
+
+```
+$ nogql diff
+nogql diff against origin/main (merge base 012345678): 1 operation changed.
+
+ListQuery   src/List.tsx:9
+  + comments(first: 5) { body id }   per item of todos(limit: 50)
+      read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+      why every item: the object comes out of the list, so each item may be the one. When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+  persisted id  7a918b8689e8 → cf6411874d27
+```
+
+The way out: the panel takes the id and starts a query of its own, for the one todo it shows.
+
+```tsx
+// src/TodoPanel.tsx
+import { startQuery } from './graphql';
+export function TodoPanel({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo && <p>{todo.text}: {todo.comments({ first: 5 }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+// src/TodoChooser.tsx
+import { useState } from 'react';
+import { startQuery } from './graphql';
+import { TodoPanel } from './TodoPanel';
+export function TodoChooser() {
+  const [selectedId, setSelectedId] = useState<string>();
+  const todos = startQuery().todos({ limit: 50 });
+  const pick = todos.map((todo) => <button key={todo.id} onClick={() => setSelectedId(todo.id)}>{todo.text}</button>);
+  return <div>{pick}{selectedId && <TodoPanel id={selectedId} />}</div>;
+}
+```
+
+```graphql
+query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7f: comments(first: 5) { body id } id text } }
+query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
+```
+
+With `mutationResults: 'shared'` (the default) a read on one screen changes a mutation's
+response and its persisted id; `nogql diff` names the read:
+
+```
+Add_addTodoMutation (mutation)   src/Add.tsx:5
+  + done   in the response: src/List.tsx:5 reads Todo.done (mutationResults: 'shared')
+  persisted id  54dfb0e75906 → abb70a4d1f63
+```
+
+The kinds of change, most expensive first (the names `--fail-on` and `--json` use):
+`new-operation` (a new request), `list-field` (a field fetched per item of a list, with the
+lists and their page size; a `why every item` line when one item was picked out of the list),
+`unconditional` (a field no longer under `@include`), `refetch` (a query a mutation now has
+asked again, where its result patched it: what `nogql print <mutation>` computes), `field`,
+`arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
+`patched`, `removed-field`, `removed-operation`. A changed persisted id is said once per
+operation.
+
+- **The file.** One per config, a `.graphql` file with comments: every operation as it is
+  sent, fragments merged in, sorted by name and fields by name, so one field read is one line
+  added, with the `#@` line above it. After a field: `list`, `per item of` the lists it is
+  under, why no read selects it (`key`, `for the cache`, `for other queries`, `first page of
+  ...`). Above it: where it is read, for a field under a list where the item came from, and a
+  guard the query cannot keep (`fetched whatever "open" says (declared after startQuery())`,
+  the NOGQL1342 note's words): why every row pays for a field that looks conditional. A
+  mutation ends with what each query does after it, and which a call's `patch` makes asked
+  again (`patch writes Query.openCount`, as the request log says).
+- **Places, not lines.** The file names a place as the module and the named functions around
+  the code, outermost first: `src/TodoItem.tsx › TodoItem`, `src/TodoItem.tsx › TodoItem ›
+  onToggle` for a named function inside it (an unnamed callback is its function's place).
+  Reads of a field in one place are one entry. A line added above a read changes nothing in
+  the file; a read moved to another function changes the lines that name it. `nogql diff`,
+  `nogql why` and `nogql print --fields` compile the working tree and give lines. `__typename` and aliases are left out.
+  Operations only tests start are left out, as in the manifest; the id shown is the first 12
+  characters of the persisted id (the manifest stays the one list of ids). Never edit it.
+- **Keeping it current.** `nogql codegen` writes it (it compiles the project, and writes
+  nothing while there are errors); the Vite plugin while the dev server or a watch build runs,
+  `@nogql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, esbuild), and
+  `withNogql()` in `next dev` with webpack. A dev server writes it once saves settle, from the
+  modules the save compiled again: the operations made of a changed module are made again, the
+  others kept; only the first write, and the one after a schema change or a module with
+  errors, checks the whole project. esbuild does not say whether a context watches, so
+  `--watch` and `serve` write it from the first rebuild on: after the first save, not at
+  start (`nogql codegen` does that). None writes a file that would be the same. `nogql check`
+  of the whole project fails when it is stale (NOGQL1340) and names the command. After a
+  merge conflict in it, run `nogql codegen`: it never reads the old file.
+- **Which projects.** Every project keeps a snapshot once the file is there: `nogql codegen
+  --snapshot` writes it the first time (`nogql init` says so), and until then `nogql check`
+  notes that command (it does not fail). `snapshot: true` makes a missing file an error
+  (NOGQL1341), `snapshot: false` turns it off, `snapshot: 'path/ops.graphql'` puts it
+  elsewhere.
+- **`nogql diff [--base <ref>]`** compiles the working tree and reads the base's snapshot with
+  `git show` (no checkout, no install): where the branch left `origin/HEAD` (its merge base,
+  named in the first line), or `--base`. A base without a snapshot: it says so and how to get
+  one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
+  `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before,
+  after }, changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?,
+  before?, after?, query? }] }], counts }`. Exit code 0, unless `--fail-on <kinds>` names a kind
+  the diff has (1).
+
+### In every pull request
+
+A GitHub Actions job that puts `nogql diff --markdown` in the job's summary and in one
+comment on the pull request, updated on each push. It uses only `gh` and
+`$GITHUB_STEP_SUMMARY`, and needs `contents: read` and `pull-requests: write` (a pull request
+from a fork gets a read-only token: the summary is written, the comment is not).
+
+```yaml
+# .github/workflows/nogql-diff.yml
+name: nogql diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the base branch's history, for the merge base
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: nogql diff
+        run: |
+          npx nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
+          cat nogql-diff.md >> "$GITHUB_STEP_SUMMARY"
+          { echo '<!-- nogql-diff -->'; cat nogql-diff.md; } > comment.md
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- nogql-diff -->")) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh pr comment "$PR" --body-file comment.md
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+```
+
+`actions/checkout` and `actions/setup-node` are GitHub's own. In a monorepo, run it in the
+package that has the config (`working-directory:`). Add `--fail-on new-operation,list-field`
+to make those changes fail the check until someone looks.
 
 ## Data flows the compiler follows
 
@@ -2352,7 +2533,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
   Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
-  resolves only on answers to requests sent since it started (never on what a cache had),
+  resolves only on answers to requests sent since it started, or on their way when it started
+  (shared, as by `refetch(query)`), never on what a cache had,
   whenever it is called, a layout effect right after mount included. A `loadMore()` started
   meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
   when it came from before the refresh): a list on screen never mixes pages from before and
@@ -2623,8 +2805,8 @@ export async function firstAdded(client: Client): Promise<string> {
 There is no `@defer`. The part that may come later is a component with its own query, both
 preloaded together; a list that arrives in pieces is a feed ([Pagination](#pagination)).
 
-The header and the comments below are two definitions. One function preloads both, so both
-requests go out at once, before anything renders (on hover, on navigation, in a router's
+The header below runs the todo's definition (the details panel runs it too); the comments are a
+definition of their own. One function preloads both, so both requests go out at once, before anything renders (on hover, on navigation, in a router's
 loader). The header shows when its answer is in; the comments, a component with its own query
 under `<Suspense>`, show their fallback until theirs is. Without the preload the comments'
 request would start only once the header rendered. A slow field slows only its own part: keep it
@@ -2632,27 +2814,33 @@ out of the fast part's definition. In server components it is two `api.fetch` ca
 one awaited in a server component inside `<Suspense>`, which streams in later.
 
 ```tsx
+// src/details.ts
+import { defineQuery } from './graphql';
+
+/** One todo by id: the details panel and a page's header read it, a hover preloads it. */
+export const todoDetails = defineQuery((query, id: string) => query.todo({ id }));
+
 // src/pageQueries.ts
+import { todoDetails } from './details';
 import { defineQuery, type Api } from './graphql';
 
-/** The part shown at once: the todo's text. */
-export const todoHeader = defineQuery((query, id: string) => query.todo({ id }));
-/** The part that may come later: its comments, a query of its own. */
+/** The part that may come later: the todo's comments, a query of its own. */
 export const todoComments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null);
 
 /** Starts both requests together, before anything renders: on hover, on navigation, in a router's loader. */
 export function preloadTodoPage(api: Api, id: string) {
-  void api.preload(todoHeader, id);
+  void api.preload(todoDetails, id);
   void api.preload(todoComments, id);
 }
 
 // src/TodoPage.tsx
 import { Suspense } from 'react';
+import { todoDetails } from './details';
 import { startQuery } from './graphql';
-import { todoComments, todoHeader } from './pageQueries';
+import { todoComments } from './pageQueries';
 
 export function TodoPage({ id }: { id: string }) {
-  const todo = startQuery(todoHeader, id);
+  const todo = startQuery(todoDetails, id);
   if (!todo) return <p>Not found</p>;
   return (
     <article>
@@ -2688,9 +2876,10 @@ it('sends both requests together and shows the header before the slow part', asy
   const client = mockClient({
     query: {
       todo: ({ id }) => ({
-        id, text: 'Write the compiler',
-        // The slow part: its request is in flight until the test answers it.
-        comments: async () => (await slow, [{ id: 'c1', body: 'Ship it' }]),
+        id, text: 'Write the compiler', status: 'OPEN',
+        author: { id: 'u1', name: 'Ada', todoPages: { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } },
+        // The details read five comments; the slow part asks for twenty: in flight until the test answers.
+        comments: ({ first }) => (first === 20 ? slow.then(() => [{ id: 'c1', body: 'Ship it' }]) : []),
       }),
     },
   });
@@ -2699,7 +2888,7 @@ it('sends both requests together and shows the header before the slow part', asy
   // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
   const requests = () => log.filter((entry) => entry.outcome !== 'cache');
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', undefined],
+    ['query details_todoDetailsQuery', undefined],
     ['query pageQueries_todoCommentsQuery', undefined],
   ]);
 
@@ -2711,7 +2900,7 @@ it('sends both requests together and shows the header before the slow part', asy
   expect(container.textContent).toBe('Write the compilerShip it');
   // The render asked for nothing more: the two preloads answered it.
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query pageQueries_todoHeaderQuery', 'network'],
+    ['query details_todoDetailsQuery', 'network'],
     ['query pageQueries_todoCommentsQuery', 'network'],
   ]);
   await act(async () => root.unmount());
@@ -2796,7 +2985,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
-  answer is in and rejects when it fails. What it learns shows in the signals whether or
+  answer is in and rejects when it fails. A request of the same data on its way is shared, as
+  by `refetch(query)` ([Refetching](#refetching)). What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
   with `partial`), until an answer without errors. One request is one result: every live
   query of the same request on the client shows that failure too, watched or not, as does a
@@ -3691,7 +3881,7 @@ expect(log.sent).toEqual([
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; drop `staleWhileRevalidate` where the server's data is fresh enough |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache
@@ -3741,6 +3931,14 @@ how the cache learns about a mutation.
   response and does not ask again. nogql shows such an answer as loading, not as a
   failure, and asks the network once more when no mutation runs (reason `stale`, cause
   `empty`); an answer to that request without data fails.
+- **A query another query's answer left without its data**: when an answer moves what a
+  query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
+  again by itself, and in the pass of a query's answer it drops that ask when the read
+  misses: nothing is sent, and urql has already handed the last result out again as stale,
+  so its readers would wait for good. nogql sees the ask leave the exchanges with no answer
+  and no request, and asks the query once, `network-only` (reason `stale`, cause
+  `dropped`; the log marks the cache's ask `cancelled`). Not while a mutation is on its
+  way, and only through urql's fetch exchange.
 
 ## Coming from Relay
 
@@ -3826,8 +4024,11 @@ inline document under it.
 ```
 nogql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
                                  (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
-nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
-                                 when a generated file is out of date, writing nothing
+nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
+                                 operations snapshot when the project keeps one (--snapshot: the first time);
+                                 --check: exit 1 when a generated file is out of date, writing nothing
+nogql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
+                                 first; --markdown, --json, --fail-on <kinds>
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
                                  every diagnostic's fix, say what changed, and exit as the check after it
@@ -3996,10 +4197,10 @@ nogql is built to be driven by an agent that edits code, runs a command and fixe
 
 - `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
 - `nogql agents` prints the guide (mental model, argument rules, the [patterns](#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
-- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
 - `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`.
+- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`; then `nogql codegen` and `nogql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ## What is an error, and how to fix it
 
@@ -4096,6 +4297,8 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
+| NOGQL1340 | The operations snapshot is not what the operations are (`nogql check` of the whole project) | Run `nogql codegen` and commit the snapshot with the change, or set `snapshot: false` |
+| NOGQL1341 | The config asks for an operations snapshot (`snapshot: true` or a path) that is not there | Run `nogql codegen` and commit the file it writes |
 | NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
 | NOGQL1343 | A computed key typed so that it can name an object or list field, or more than five fields (`todo[k]` with `k: keyof Todo`): each is selected wherever the read is followed, a list or an object whole | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |

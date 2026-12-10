@@ -1,0 +1,182 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# Feed_feedPagesQuery · query · src/app/Feed.tsx › Feed · id fd792b2e9abb
+query Feed_feedPagesQuery($after: String) {
+  #@ read at src/app/Feed.tsx › Feed › feed
+  todoPages(after: $after, first: 2) {
+    #@ read at src/app/Feed.tsx › Feed
+    edges {  # list
+      #@ read at src/app/Feed.tsx › Feed
+      cursor  # per item of todoPages(after: $after, first: 2).edges
+      #@ read at src/app/Feed.tsx › Feed
+      node {  # per item of todoPages(after: $after, first: 2).edges
+        id  # per item of todoPages(after: $after, first: 2).edges · key
+        #@ read at src/app/Feed.tsx › Feed
+        text  # per item of todoPages(after: $after, first: 2).edges
+      }
+    }
+    #@ read at src/app/Feed.tsx › Feed › feed
+    pageInfo {
+      #@ read at src/app/Feed.tsx › Feed › feed
+      endCursor
+      #@ read at src/app/Feed.tsx › Feed › feed
+      hasNextPage
+    }
+  }
+}
+
+# LiveStatus_toggleTodoMutation · mutation · src/app/todos/[id]/LiveStatus.tsx › LiveStatus · id 57fba6b4ded0
+mutation LiveStatus_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    #@ for other queries (Todo.author): src/app/todos/[id]/Author.tsx › Author, src/app/todos/[id]/TodoCard.tsx › TodoCard
+    author {  # for other queries
+      id  # key
+    }
+    id  # key · in an optimistic value
+    status  # in an optimistic value
+    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/page.tsx › Home, src/app/search/Results.tsx › Results and 2 more
+    text  # for other queries
+  }
+}
+# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
+# after this mutation: queries_allTodosQuery: asked again: list of Todo
+# after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), link to User from Comment
+# after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
+# after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
+# after this mutation: queries_todoByIdQuery: patched
+
+# actions_toggleOnServer_toggleTodoMutation · mutation · src/app/actions.ts › toggleOnServer · id 9b1154da4f27
+mutation actions_toggleOnServer_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    #@ for other queries (Todo.author): src/app/todos/[id]/Author.tsx › Author, src/app/todos/[id]/TodoCard.tsx › TodoCard
+    author {  # for other queries
+      id  # key
+    }
+    #@ read at src/app/actions.ts › toggleOnServer
+    id  # key
+    #@ read at src/app/actions.ts › toggleOnServer
+    status
+    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/page.tsx › Home, src/app/search/Results.tsx › Results and 2 more
+    text  # for other queries
+  }
+}
+# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
+# after this mutation: queries_allTodosQuery: asked again: list of Todo
+# after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), link to User from Comment
+# after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
+# after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
+# after this mutation: queries_todoByIdQuery: patched
+
+# queries_allTodosQuery · query · src/queries.ts · id c6a8dae28961
+query queries_allTodosQuery {
+  #@ read at src/queries.ts › allTodos
+  todos(limit: 10) {  # list
+    #@ read at src/app/page.tsx › Home, src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+    id  # per item of todos(limit: 10) · key
+    #@ read at src/app/page.tsx › Home, src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+    text  # per item of todos(limit: 10)
+    ... on SearchResult {
+      ... on Todo {
+        #@ read at src/app/page.tsx › Home, src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+        id  # per item of todos(limit: 10) · key
+        #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+        status  # per item of todos(limit: 10)
+        #@ read at src/app/page.tsx › Home, src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+        text  # per item of todos(limit: 10)
+      }
+      ... on User {
+        #@ read at src/app/page.tsx › Home, src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+        id  # per item of todos(limit: 10) · key
+        #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › allTodos `query.todos({ limit: 10 })`
+        name  # per item of todos(limit: 10)
+      }
+    }
+  }
+}
+
+# queries_commentsOfQuery · query · src/queries.ts · id 0a2dab8d3dcf
+query queries_commentsOfQuery($id: ID!) {
+  #@ read at src/queries.ts › commentsOf
+  todo(id: $id) {
+    #@ read at src/queries.ts › commentsOf
+    comments(first: 5) {  # list
+      #@ read at src/app/todos/[id]/Comments.tsx › Comments · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+      author {  # per item of comments(first: 5)
+        #@ read at src/app/todos/[id]/Avatar.tsx › Avatar · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+        avatar_16e1ed22: avatar(size: 16)  # per item of comments(first: 5)
+        #@ read at src/app/todos/[id]/Avatar.tsx › Avatar · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+        avatar_8958ccf1: avatar(size: 48)  # per item of comments(first: 5)
+        id  # per item of comments(first: 5) · key
+        #@ read at src/app/todos/[id]/Avatar.tsx › Avatar, src/app/todos/[id]/Comments.tsx › Comments · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+        name  # per item of comments(first: 5)
+      }
+      #@ read at src/app/todos/[id]/Comments.tsx › Comments · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+      body  # per item of comments(first: 5)
+      #@ read at src/app/todos/[id]/Comments.tsx › Comments · from src/queries.ts › commentsOf `query.todo({ id })?.comments({ first: 5 }) ?? []`
+      id  # per item of comments(first: 5) · key
+    }
+    id  # key
+  }
+}
+
+# queries_searchForQuery · query · src/queries.ts · id d6480e31c96d
+query queries_searchForQuery($text: String!) {
+  #@ read at src/queries.ts › searchFor
+  search(text: $text) {  # list
+    ... on Todo {
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      id  # per item of search(text: $text) · key
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      status  # per item of search(text: $text)
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      text  # per item of search(text: $text)
+    }
+    ... on User {
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      id  # per item of search(text: $text) · key
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      name  # per item of search(text: $text)
+    }
+  }
+}
+
+# queries_slowOpenTodosQuery · query · src/queries.ts · id c28cb7dc9bc9
+query queries_slowOpenTodosQuery {
+  #@ read at src/queries.ts › slowOpenTodos
+  todos(limit: 3, status: OPEN) {  # list
+    #@ read at src/app/todos/[id]/OpenList.tsx › OpenList · from src/queries.ts › slowOpenTodos `query.todos({ status: 'OPEN', limit: 3 })`
+    id  # per item of todos(limit: 3, status: OPEN) · key
+    #@ read at src/app/todos/[id]/OpenList.tsx › OpenList · from src/queries.ts › slowOpenTodos `query.todos({ status: 'OPEN', limit: 3 })`
+    text  # per item of todos(limit: 3, status: OPEN)
+  }
+}
+
+# queries_todoByIdQuery · query · src/queries.ts · id 7b7b0fbced44
+query queries_todoByIdQuery($id: ID!) {
+  #@ read at src/queries.ts › todoById
+  todo(id: $id) {
+    #@ read at src/app/todos/[id]/Author.tsx › Author, src/app/todos/[id]/TodoCard.tsx › TodoCard
+    author {
+      #@ read at src/app/todos/[id]/Avatar.tsx › Avatar
+      avatar_aef36af9: avatar(size: 24)
+      #@ read at src/app/todos/[id]/Author.tsx › Author
+      avatar_dc12a158: avatar(size: 32)
+      #@ read at src/app/todos/[id]/Avatar.tsx › Avatar
+      avatar_8958ccf1: avatar(size: 64)
+      id  # key
+      #@ read at src/app/todos/[id]/Author.tsx › Author, src/app/todos/[id]/Avatar.tsx › Avatar
+      name
+    }
+    id  # key
+    #@ read at src/app/todos/[id]/LiveStatus.tsx › LiveStatus
+    status
+    #@ read at src/app/todos/[id]/TodoCard.tsx › TodoCard
+    text
+  }
+}
