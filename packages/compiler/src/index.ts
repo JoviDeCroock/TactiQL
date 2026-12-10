@@ -70,3 +70,18 @@ export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts'
 export type { WhyArgument, WhyCall, WhyCondition, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
 export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, queryPlaces } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
+export {
+  CHANGE_KINDS,
+  changesOfKinds,
+  diffSnapshots,
+  formatDiff,
+  formatDiffMarkdown,
+  LIST_ITEM_COST,
+  parseSnapshot,
+  readSnapshot,
+  renderSnapshot,
+  SNAPSHOT_HEADER,
+  snapshotFile,
+  snapshotOf,
+} from './snapshot.ts';
+export type { Change, ChangeKind, DiffBase, OperationDiff, Snapshot, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';

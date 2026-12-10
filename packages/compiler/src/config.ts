@@ -97,6 +97,15 @@ export interface NogqlConfig {
    * module is a test (every read adds to its operation, as before).
    */
   tests?: string[];
+  /**
+   * The operations snapshot (`nogql.operations.graphql`): every request the app sends, field
+   * by field, with where each field is read and how many times it is fetched, so a pull
+   * request's diff shows what a change costs (`nogql diff` says it in words). `nogql codegen`
+   * and the dev plugins keep it current; `nogql check` fails when it is stale. A path: the
+   * file (relative to the root). `false`: none. Not set: kept when the file exists
+   * (`nogql codegen --snapshot` writes it the first time; `nogql init` does).
+   */
+  snapshot?: boolean | string;
 }
 
 /**
@@ -104,6 +113,9 @@ export interface NogqlConfig {
  * `__tests__` and `__mocks__` folders anywhere, the project's own `test`, `tests` and `e2e`
  * folders (at its root: `src/app/e2e/` is a route of the app), stories.
  */
+/** The operations snapshot's file name when the config does not name one. */
+export const SNAPSHOT_FILE = 'nogql.operations.graphql';
+
 export const TEST_GLOBS: readonly string[] = [
   '**/*.{test,spec}.*',
   '**/__tests__/**',
@@ -137,6 +149,11 @@ export interface ResolvedConfig {
   graphcache: boolean | 'schema' | undefined;
   /** Globs (relative to the root) of the modules that are tests (see `NogqlConfig.tests`). */
   tests: readonly string[];
+  /**
+   * The operations snapshot's file, and whether the config asks for it (`true` or a path);
+   * undefined with `snapshot: false`. Not asked for: kept only when the file exists.
+   */
+  snapshot: { file: string; explicit: boolean } | undefined;
   /** The file loadConfig read the config from. */
   configFile?: string | undefined;
 }
@@ -203,6 +220,9 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     refetch: config.refetch ?? {},
     graphcache: config.graphcache,
     tests: config.tests ?? TEST_GLOBS,
+    snapshot: config.snapshot === false
+      ? undefined
+      : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
   };
 }
 

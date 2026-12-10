@@ -1,0 +1,735 @@
+/**
+ * The operations snapshot: every request the app can send, field by field, with what a
+ * reviewer needs beside each field and the document alone does not say (where it is read,
+ * how many times it is fetched, why a mutation's response carries it). A `.graphql` file
+ * the compiler keeps current (`nogql codegen`, the dev plugins) and `nogql check` compares,
+ * so that a pull request's own diff shows what a change costs. `nogql diff` reads two of
+ * them (the base's with `git show`) and says the change in words (see `diffSnapshots`).
+ *
+ * The format, which `parseSnapshot` reads back:
+ *
+ *     # TodoListQuery · query · src/TodoList.tsx:12 · id 6b5e6908aeb0
+ *     query TodoListQuery($limit: Int) {
+ *       todos(limit: $limit) {  # list
+ *         #@ read at src/TodoList.tsx:12
+ *         text  # per item of todos(limit: $limit)
+ *         #@ read at src/TodoItem.tsx:28 · from src/TodoList.tsx:50 `todo`
+ *       }
+ *     }
+ *     # after this mutation: TodoListQuery asked again: list of Todo
+ *
+ * One field is one line, its provenance the `#@` line under it. Fragments are flattened
+ * into the operation (a field's cost depends on where it lands, not on the fragment it was
+ * written in), aliases left out unless two siblings need them, `__typename` left out.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { relative } from 'node:path';
+import {
+  getNullableType,
+  isListType,
+  Kind,
+  parse,
+  print,
+  type DocumentNode,
+  type FieldNode as GraphQLFieldNode,
+  type FragmentDefinitionNode,
+  type OperationDefinitionNode,
+  type SelectionSetNode,
+} from 'graphql';
+import type { Compiler, LinkedOperation } from './compiler.ts';
+import { afterMutation } from './refetch-rule.ts';
+import { operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause } from './fields.ts';
+import type { SelectionSet, SpreadNode } from './ir.ts';
+
+/**
+ * What a reviewer is told about a field fetched for every item of a list because one item
+ * was picked out of it, and the way out. The README's "Costs to know" says the same.
+ */
+export const LIST_ITEM_COST =
+  'the object comes out of the list, so each item may be the one: its fields are fetched for every item. ' +
+  'When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.';
+
+/** A spread site that picks one item out of a list: `todos.find(...)`, `todos.at(0)`, `todos[index]`. */
+const PICKED = /\.(find|findLast|at)\(|\w\s*\[[^\]]+\]\s*$/;
+
+export const SNAPSHOT_HEADER = [
+  '# nogql operations: every request this app sends, field by field. Generated: do not edit.',
+  '# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.',
+  '# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.',
+  '# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,',
+  '# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.',
+];
+
+export interface SnapshotField {
+  /** The field as printed, without the alias: `comments(first: 2) @include(if: $show)`; `... on Todo` for a type condition. */
+  text: string;
+  depth: number;
+  /** Whether a selection set follows (`{`). */
+  open: boolean;
+  /** What follows the field: `list`, `per item of todos(limit: $limit)`, `key`, `when ...`. */
+  notes: string[];
+  /** The `#@` line: where it is read, from where, for whom. */
+  provenance?: string;
+}
+
+export interface SnapshotOperation {
+  name: string;
+  kind: string;
+  /** `src/TodoList.tsx:12`: where it starts. */
+  at: string;
+  /** The persisted id's first 12 characters: a view of the id, never read back as one. */
+  id: string;
+  /** `query TodoListQuery($limit: Int)` */
+  signature: string;
+  fields: SnapshotField[];
+  /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`). */
+  after: string[];
+}
+
+export interface Snapshot {
+  operations: SnapshotOperation[];
+}
+
+/** Whether the project keeps a snapshot: the config names it, or the file is there (`snapshot` not `false`). */
+export function snapshotFile(config: { snapshot?: { file: string; explicit: boolean } | undefined }): string | undefined {
+  const snapshot = config.snapshot;
+  if (!snapshot) return undefined;
+  return snapshot.explicit || existsSync(snapshot.file) ? snapshot.file : undefined;
+}
+
+/** The snapshot of these operations (those only tests start are left out, as in the manifest). */
+export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
+  const root = compiler.config.root;
+  const display = (file: string) => relative(root, file) || file;
+  const unique = new Map<string, LinkedOperation>();
+  for (const operation of linked) if (!operation.test && !unique.has(`${operation.name} ${operation.id}`)) unique.set(`${operation.name} ${operation.id}`, operation);
+  const operations = [...unique.values()].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
+  const reads = readIndex(compiler, compiler.sourceFiles());
+  const rows = new Map(operations.map((operation) => [operation, operationFields(compiler, operation, reads).rows]));
+
+  // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
+  const queryReads = new Map<string, Set<string>>();
+  for (const operation of operations) {
+    if (operation.kind !== 'query') continue;
+    for (const row of rows.get(operation)!) {
+      const sites = readSites(row, display);
+      if (!sites.length) continue;
+      const key = `${row.on}.${row.field}`;
+      const set = queryReads.get(key) ?? new Set<string>();
+      for (const site of sites) set.add(site);
+      queryReads.set(key, set);
+    }
+  }
+  const queries = operations.filter((operation) => operation.kind === 'query');
+
+  return {
+    operations: operations.map((operation) => {
+      const spreads = spreadSites(compiler, operation, display);
+      const byId = new Map(rows.get(operation)!.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
+      const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
+        spreads,
+        display,
+        shared: (on, field) => [...(queryReads.get(`${on}.${field}`) ?? [])].sort(compareSites),
+      });
+      const document = parse(operation.document);
+      const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
+      const variables = definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map((each) => print(each)).join(', ')})` : '';
+      const after = operation.kind === 'mutation'
+        ? afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes)
+            .map((row) => row.outcome === 'patched' ? `${row.query}: patched` : `${row.query}: asked again: ${[...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))].join(', ')}`)
+            .sort()
+        : [];
+      return {
+        name: operation.name,
+        kind: operation.kind,
+        at: `${display(operation.file)}:${lineOf(compiler, operation)}`,
+        id: operation.id.slice(0, 12),
+        signature: `${operation.kind} ${operation.name}${variables}`,
+        fields,
+        after,
+      };
+    }),
+  };
+}
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** `src/a.tsx:9` before `src/a.tsx:10`. */
+const compareSites = (a: string, b: string) => {
+  const [fa, la] = splitSite(a);
+  const [fb, lb] = splitSite(b);
+  return compare(fa, fb) || la - lb || compare(a, b);
+};
+const splitSite = (site: string): [string, number] => {
+  const match = /^(.*):(\d+)/.exec(site);
+  return match ? [match[1]!, Number(match[2])] : [site, 0];
+};
+
+/** The 1-based line an operation starts at in its module. */
+function lineOf(compiler: Compiler, operation: LinkedOperation): number {
+  const analysis = compiler.analyze(operation.file);
+  const ir = analysis?.operations.find((each) => each.name === operation.name);
+  if (!analysis || !ir) return 1;
+  return analysis.sourceText.slice(0, ir.start).split('\n').length;
+}
+
+/** The reads of a field row, as `file:line`, in order. */
+function readSites(row: FieldRow, display: (file: string) => string): string[] {
+  const sites = row.because
+    .filter((entry): entry is ReadBecause => entry.kind === 'read' || entry.kind === 'structural')
+    .map((entry) => `${display(entry.file)}:${entry.line}`);
+  return [...new Set(sites)].sort(compareSites);
+}
+
+/** Where each fragment of an operation is first spread (`src/AllTodos.tsx:40 \`todos.find(...)\``), and at which response path. */
+function spreadSites(compiler: Compiler, operation: LinkedOperation, display: (file: string) => string): Map<string, { site: string; path: string }> {
+  const sites = new Map<string, { site: string; path: string }>();
+  const seen = new Set<string>();
+  const walk = (set: SelectionSet | undefined, file: string, path: string) => {
+    if (!set) return;
+    for (const field of set.fields.values()) walk(field.set, file, path ? `${path}.${field.key}` : field.key);
+    for (const inline of set.inline.values()) walk(inline, file, path);
+    for (const spread of set.spreads.values()) visit(spread, file, path);
+  };
+  const visit = (spread: SpreadNode, file: string, path: string) => {
+    if (!sites.has(spread.name)) {
+      const analysis = compiler.analyze(file);
+      if (analysis) {
+        const text = analysis.sourceText.slice(spread.start, spread.end).replace(/\s+/g, ' ').trim();
+        const line = analysis.sourceText.slice(0, spread.start).split('\n').length;
+        const short = text.length > 48 ? `${text.slice(0, 45)}...` : text;
+        sites.set(spread.name, { site: `${display(file)}:${line} \`${short}\``, path });
+      }
+    }
+    if (seen.has(`${spread.file} ${spread.name}`)) return;
+    seen.add(`${spread.file} ${spread.name}`);
+    const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
+    if (fragment) walk(fragment.set, fragment.file, path);
+  };
+  const analysis = compiler.analyze(operation.file);
+  const ir = analysis?.operations.find((each) => each.name === operation.name);
+  if (ir) walk(ir.set, ir.file, '');
+  return sites;
+}
+
+interface Node {
+  /** Identity among its siblings: `name(args)`, or `... on Type`. */
+  key: string;
+  name: string;
+  alias?: string;
+  args: string;
+  directives: Set<string>;
+  on: string;
+  /** The response key path, for the field rows. */
+  path: string;
+  list: boolean;
+  inline?: string;
+  children: Node[];
+}
+
+const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => string>> = {
+  key: () => 'key',
+  cache: () => 'for the cache',
+  otherQueries: () => 'for other queries',
+  feed: (entry) => `first page of ${(entry as { feed: string }).feed}`,
+  entity: (entry) => `how ${(entry as { feed: string }).feed} finds its entity`,
+  optimistic: () => 'in an optimistic value',
+};
+
+/** The fields of an operation's document, fragments flattened, in a stable order, with their notes. */
+function fieldsOf(
+  compiler: Compiler,
+  operation: LinkedOperation,
+  rowOf: (path: string, on: string, field: string) => FieldRow | undefined,
+  context: { spreads: Map<string, { site: string; path: string }>; display: (file: string) => string; shared: (on: string, field: string) => string[] },
+): SnapshotField[] {
+  const { schema } = compiler;
+  const document: DocumentNode = parse(operation.document);
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of document.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+  const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
+  const rootType = { query: schema.queryType, mutation: schema.mutationType, subscription: schema.subscriptionType }[operation.kind] ?? operation.kind;
+
+  const merge = (into: Node[], set: SelectionSetNode, on: string, path: string, spreads: readonly string[]) => {
+    for (const selection of set.selections) {
+      if (selection.kind === Kind.FRAGMENT_SPREAD) {
+        const fragment = fragments.get(selection.name.value);
+        if (!fragment || spreads.includes(fragment.name.value)) continue;
+        const type = fragment.typeCondition.name.value;
+        if (type === on) merge(into, fragment.selectionSet, on, path, [...spreads, fragment.name.value]);
+        else merge(inlineOf(into, type, on, path).children, fragment.selectionSet, type, path, [...spreads, fragment.name.value]);
+        continue;
+      }
+      if (selection.kind === Kind.INLINE_FRAGMENT) {
+        const type = selection.typeCondition?.name.value ?? on;
+        if (type === on) merge(into, selection.selectionSet, on, path, spreads);
+        else merge(inlineOf(into, type, on, path).children, selection.selectionSet, type, path, spreads);
+        continue;
+      }
+      const field = selection as GraphQLFieldNode;
+      if (field.name.value === '__typename') continue;
+      const args = field.arguments?.length ? `(${field.arguments.map((argument) => print(argument)).join(', ')})` : '';
+      const key = `${field.name.value}${args}`;
+      const responseKey = field.alias?.value ?? field.name.value;
+      const at = path ? `${path}.${responseKey}` : responseKey;
+      let node = into.find((each) => !each.inline && each.key === key);
+      const type = schema.field(on, field.name.value)?.type;
+      if (!node) {
+        node = {
+          key, name: field.name.value, args, directives: new Set(), on, path: at,
+          list: !!type && isListType(getNullableType(type)), children: [],
+          ...(field.alias ? { alias: field.alias.value } : {}),
+        };
+        into.push(node);
+      }
+      node.directives.add((field.directives ?? []).map((directive) => print(directive)).join(' '));
+      if (field.selectionSet) merge(node.children, field.selectionSet, namedType(type) ?? on, at, spreads);
+    }
+  };
+  const inlineOf = (into: Node[], type: string, on: string, path: string): Node => {
+    let node = into.find((each) => each.inline === type);
+    if (!node) {
+      node = { key: `... on ${type}`, name: '', args: '', directives: new Set(['']), on, path, list: false, inline: type, children: [] };
+      into.push(node);
+    }
+    return node;
+  };
+  const top: Node[] = [];
+  merge(top, definition.selectionSet, rootType, '', []);
+
+  const out: SnapshotField[] = [];
+  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node) => {
+    const sorted = [...nodes].sort((a, b) => (a.inline ? 1 : 0) - (b.inline ? 1 : 0) || compare(a.key, b.key));
+    const names = new Map<string, number>();
+    for (const node of sorted) if (!node.inline) names.set(node.name, (names.get(node.name) ?? 0) + 1);
+    for (const node of sorted) {
+      if (node.inline) {
+        out.push({ text: node.key, depth, open: true, notes: [] });
+        emit(node.children, depth + 1, lists, parent);
+        continue;
+      }
+      const row = rowOf(node.path, node.on, node.name);
+      // Printed as written when every place selects it the same way; otherwise when it is fetched.
+      const directive = node.directives.size === 1 ? [...node.directives][0]! : '';
+      const alias = node.alias && (names.get(node.name) ?? 0) > 1 ? `${node.alias}: ` : '';
+      const text = `${alias}${node.name}${node.args}${directive ? ` ${directive}` : ''}`;
+      const notes: string[] = [];
+      if (node.list) notes.push('list');
+      if (lists.length) notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
+      if (row?.when && !directive) notes.push(`when ${row.when}`);
+      for (const entry of row?.because ?? []) {
+        const reason = REASONS[entry.kind]?.(entry);
+        if (reason && !notes.includes(reason)) notes.push(reason);
+      }
+      const parts: string[] = [];
+      const sites = row ? readSites(row, context.display) : [];
+      if (sites.length) parts.push(`read at ${sites.length > 4 ? `${sites.slice(0, 4).join(', ')} and ${sites.length - 4} more` : sites.join(', ')}`);
+      // Under a list: where the data was first handed on inside the list's items, which says
+      // whether every item is read or one picked out of them (`todos.find(...)`).
+      if (lists.length && row) {
+        const list = lists.at(-1)!.path;
+        let best: { site: string; path: string } | undefined;
+        for (const entry of row.because) {
+          if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
+          for (const name of entry.via) {
+            const spread = context.spreads.get(name);
+            if (spread && (spread.path === list || spread.path.startsWith(`${list}.`)) && (!best || spread.path.length < best.path.length)) best = spread;
+          }
+        }
+        if (best) parts.push(`from ${best.site}`);
+      }
+      if (row?.because.some((entry) => entry.kind === 'otherQueries')) {
+        const shared = context.shared(node.on, node.name);
+        if (shared.length) parts.push(`for other queries (${node.on}.${node.name}): ${shared.length > 3 ? `${shared.slice(0, 3).join(', ')} and ${shared.length - 3} more` : shared.join(', ')}`);
+      }
+      out.push({ text, depth, open: node.children.length > 0, notes, ...(parts.length ? { provenance: parts.join(' · ') } : {}) });
+      // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
+      const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
+      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node);
+    }
+  };
+  emit(top, 1, []);
+  return out;
+}
+
+function namedType(type: unknown): string | undefined {
+  let current = type as { ofType?: unknown; name?: string } | undefined;
+  while (current && current.ofType) current = current.ofType as typeof current;
+  return current?.name;
+}
+
+/** The snapshot as its file holds it. */
+export function renderSnapshot(snapshot: Snapshot): string {
+  const lines = [...SNAPSHOT_HEADER];
+  for (const operation of snapshot.operations) {
+    lines.push('', `# ${operation.name} · ${operation.kind} · ${operation.at} · id ${operation.id}`, `${operation.signature} {`);
+    const closing: number[] = [];
+    operation.fields.forEach((field, index) => {
+      while (closing.length && closing.at(-1)! >= field.depth) lines.push(`${'  '.repeat(closing.pop()!)}}`);
+      const indent = '  '.repeat(field.depth);
+      lines.push(`${indent}${field.text}${field.open ? ' {' : ''}${field.notes.length ? `  # ${field.notes.join(' · ')}` : ''}`);
+      if (field.provenance) lines.push(`${indent}${field.open ? '  ' : ''}#@ ${field.provenance}`);
+      if (field.open) closing.push(field.depth);
+      void index;
+    });
+    while (closing.length) lines.push(`${'  '.repeat(closing.pop()!)}}`);
+    lines.push('}');
+    for (const after of operation.after) lines.push(`# after this mutation: ${after}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/** Reads a snapshot file back (the base's, for `nogql diff`). */
+export function parseSnapshot(text: string): Snapshot {
+  const operations: SnapshotOperation[] = [];
+  let current: SnapshotOperation | undefined;
+  let last: SnapshotField | undefined;
+  const lines = text.split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const header = /^# (\S+) · (\w+) · (\S+) · id (\w+)$/.exec(line);
+    if (header) {
+      const signature = (lines[++index] ?? '').replace(/ \{$/, '');
+      current = { name: header[1]!, kind: header[2]!, at: header[3]!, id: header[4]!, signature, fields: [], after: [] };
+      operations.push(current);
+      last = undefined;
+      continue;
+    }
+    if (!current) continue;
+    const after = /^# after this mutation: (.*)$/.exec(line);
+    if (after) {
+      current.after.push(after[1]!);
+      continue;
+    }
+    const provenance = /^\s*#@ (.*)$/.exec(line);
+    if (provenance) {
+      if (last) last.provenance = provenance[1]!;
+      continue;
+    }
+    if (/^\s*\}$/.test(line) || !line.trim() || /^#/.test(line)) continue;
+    const field = /^( +)(.*?)( \{)?(?: {2}# (.*))?$/.exec(line);
+    if (!field) continue;
+    last = { text: field[2]!, depth: field[1]!.length / 2, open: !!field[3], notes: field[4] ? field[4].split(' · ') : [] };
+    current.fields.push(last);
+  }
+  return { operations };
+}
+
+/** The snapshot file of a project, if it has one. */
+export function readSnapshot(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// The diff
+
+/** Kinds of change, the most expensive first: what `--fail-on` names. */
+export const CHANGE_KINDS = [
+  'new-operation',
+  'list-field',
+  'unconditional',
+  'refetch',
+  'field',
+  'arguments',
+  'shared',
+  'conditional',
+  'patched',
+  'removed-field',
+  'removed-operation',
+] as const;
+export type ChangeKind = (typeof CHANGE_KINDS)[number];
+
+export interface Change {
+  kind: ChangeKind;
+  /** The field (with what it selects when it came or went whole): `comments(first: 2) { author { name } body }`. */
+  field?: string;
+  /** The field's place: its ancestors, `todos(limit: $limit) › comments(first: 2)`. */
+  path?: string;
+  /** The lists it is fetched for each item of. */
+  perItemOf?: string[];
+  /** Where it is read, from where, for whom (the snapshot's `#@` line). */
+  provenance?: string;
+  /** Set when it came into a list through one item picked out of it: the way out. */
+  everyItem?: string;
+  /** A mutation's response: the reads elsewhere that put the field in it. */
+  because?: string;
+  before?: string;
+  after?: string;
+  /** `refetch` and `patched`: the query, and why. */
+  query?: string;
+}
+
+export interface OperationDiff {
+  name: string;
+  kind: string;
+  at: string;
+  status: 'added' | 'removed' | 'changed';
+  /** The persisted id's prefix, before and after: changed whenever the document is. */
+  id?: { before: string; after: string };
+  changes: Change[];
+}
+
+export interface SnapshotDiff {
+  operations: OperationDiff[];
+}
+
+interface Flat {
+  key: string;
+  parent: string;
+  field: SnapshotField;
+  /** The field's name and arguments, without directives. */
+  bare: string;
+  ancestors: string[];
+}
+
+/** The fields of an operation by their place: the ancestors' bare texts and their own. */
+function flatten(operation: SnapshotOperation): Map<string, Flat> {
+  const out = new Map<string, Flat>();
+  const stack: string[] = [];
+  for (const field of operation.fields) {
+    stack.length = field.depth - 1;
+    const bare = bareOf(field.text);
+    const ancestors = [...stack];
+    const key = [...ancestors, bare].join(' › ');
+    out.set(key, { key, parent: ancestors.join(' › '), field, bare, ancestors });
+    stack.push(bare);
+  }
+  return out;
+}
+
+/** A field's text without its directives and alias: what it is, whatever its condition. */
+const bareOf = (text: string) => text.replace(/ @\w+(\([^)]*\))?/g, '').replace(/^\w+: /, '');
+const directivesOf = (text: string) => (/( @.*)$/.exec(text.replace(/^\w+: /, ''))?.[1] ?? '').trim();
+const nameOf = (bare: string) => bare.replace(/\(.*$/, '');
+
+/** A field with what it selects, on one line: `comments(first: 2) { author { name } body }`. */
+function folded(flat: Map<string, Flat>, key: string): string {
+  const children = [...flat.values()].filter((each) => each.parent === key);
+  const own = flat.get(key)!;
+  if (!children.length) return own.bare;
+  return `${own.bare} { ${children.map((child) => folded(flat, child.key)).join(' ')} }`;
+}
+
+const perItem = (field: SnapshotField): string[] => {
+  const note = field.notes.find((each) => each.startsWith('per item of '));
+  return note ? note.slice('per item of '.length).split(' › ') : [];
+};
+
+/** What changed between two snapshots, operation by operation, the most expensive first. */
+export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
+  const old = new Map(before.operations.map((operation) => [operation.name, operation]));
+  const now = new Map(after.operations.map((operation) => [operation.name, operation]));
+  const operations: OperationDiff[] = [];
+  for (const operation of after.operations) {
+    const previous = old.get(operation.name);
+    if (!previous) {
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
+      continue;
+    }
+    const changes = diffOperation(previous, operation);
+    if (!changes.length && previous.id === operation.id) continue;
+    operations.push({
+      name: operation.name,
+      kind: operation.kind,
+      at: operation.at,
+      status: 'changed',
+      ...(previous.id !== operation.id ? { id: { before: previous.id, after: operation.id } } : {}),
+      changes,
+    });
+  }
+  for (const operation of before.operations) {
+    if (now.has(operation.name)) continue;
+    operations.push({ name: operation.name, kind: operation.kind, at: operation.at, status: 'removed', changes: [{ kind: 'removed-operation', field: rootsOf(operation) }] });
+  }
+  const cost = (diff: OperationDiff) => Math.min(...diff.changes.map((change) => CHANGE_KINDS.indexOf(change.kind)), CHANGE_KINDS.length);
+  operations.sort((a, b) => cost(a) - cost(b) || compare(a.name, b.name));
+  return { operations };
+}
+
+/** An operation's root fields, folded: what a new request asks for. */
+function rootsOf(operation: SnapshotOperation): string {
+  const flat = flatten(operation);
+  return [...flat.values()].filter((each) => !each.parent).map((each) => folded(flat, each.key)).join(' ');
+}
+
+function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Change[] {
+  const old = flatten(before);
+  const now = flatten(after);
+  const changes: Change[] = [];
+  let added = [...now.keys()].filter((key) => !old.has(key));
+  let removed = [...old.keys()].filter((key) => !now.has(key));
+  // Arguments changed: a field gone and one come under the same parent with the same name.
+  // Their children are compared under the new place.
+  const renamed = new Map<string, string>();
+  for (const key of added) {
+    const flat = now.get(key)!;
+    if (added.includes(flat.parent) || renamed.has(flat.parent)) continue;
+    const match = removed.find((other) => {
+      const was = old.get(other)!;
+      return was.parent === flat.parent && nameOf(was.bare) === nameOf(flat.bare) && !renamed.has(other) && ![...renamed.values()].includes(other);
+    });
+    if (match) {
+      renamed.set(key, match);
+      changes.push({ kind: 'arguments', before: old.get(match)!.bare, after: flat.bare, ...(flat.parent ? { path: flat.parent } : {}) });
+    }
+  }
+  const moved = (key: string): string => {
+    for (const [to, from] of renamed) if (key === from || key.startsWith(`${from} › `)) return to + key.slice(from.length);
+    return key;
+  };
+  const oldMoved = new Map([...old].map(([key, flat]) => [moved(key), flat]));
+  added = [...now.keys()].filter((key) => !oldMoved.has(key));
+  removed = [...old.keys()].filter((key) => !now.has(moved(key)));
+
+  for (const key of added) {
+    const flat = now.get(key)!;
+    // A field that came with its parent is told with it.
+    if (added.includes(flat.parent)) continue;
+    const field = flat.field;
+    const lists = perItem(field);
+    const shared = field.provenance && /for other queries \(([^)]+)\): (.*)$/.exec(field.provenance);
+    const kind: ChangeKind = before.kind !== 'query' && field.notes.includes('for other queries')
+      ? 'shared'
+      : lists.length || field.notes.includes('list') ? 'list-field' : 'field';
+    const from = field.provenance && /from (\S+ `[^`]*`)/.exec(field.provenance)?.[1];
+    changes.push({
+      kind,
+      field: folded(now, key),
+      ...(flat.parent ? { path: flat.parent } : {}),
+      ...(lists.length ? { perItemOf: lists } : {}),
+      ...(field.provenance && kind !== 'shared' ? { provenance: field.provenance } : {}),
+      ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^.*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
+      ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
+    });
+  }
+  for (const key of removed) {
+    const flat = old.get(key)!;
+    if (removed.includes(flat.parent) || renamed.has(moved(key))) continue;
+    changes.push({ kind: 'removed-field', field: folded(old, key), ...(flat.parent ? { path: flat.parent } : {}) });
+  }
+  // The same field, now always fetched, or now only when its condition holds.
+  for (const [key, flat] of now) {
+    const was = oldMoved.get(key);
+    if (!was) continue;
+    const wasWhen = directivesOf(was.field.text) || was.field.notes.find((note) => note.startsWith('when ')) || '';
+    const isWhen = directivesOf(flat.field.text) || flat.field.notes.find((note) => note.startsWith('when ')) || '';
+    if (wasWhen === isWhen) continue;
+    const lists = perItem(flat.field);
+    changes.push({
+      kind: wasWhen && !isWhen ? 'unconditional' : 'conditional',
+      field: flat.bare,
+      ...(flat.parent ? { path: flat.parent } : {}),
+      ...(lists.length ? { perItemOf: lists } : {}),
+      before: wasWhen || 'always',
+      after: isWhen || 'always',
+      ...(flat.field.provenance ? { provenance: flat.field.provenance } : {}),
+    });
+  }
+  // After a mutation: a query now asked again, or now patched.
+  const outcome = (lines: readonly string[]) => new Map(lines.map((line) => {
+    const index = line.indexOf(': ');
+    return [line.slice(0, index), line.slice(index + 2)] as const;
+  }));
+  const was = outcome(before.after);
+  for (const [query, is] of outcome(after.after)) {
+    const previous = was.get(query);
+    if (previous === undefined || previous === is) continue;
+    if (is.startsWith('asked again') && previous === 'patched') changes.push({ kind: 'refetch', query, after: is.slice('asked again: '.length), before: previous });
+    else if (is === 'patched' && previous.startsWith('asked again')) changes.push({ kind: 'patched', query, before: previous.slice('asked again: '.length), after: is });
+  }
+  changes.sort((a, b) => CHANGE_KINDS.indexOf(a.kind) - CHANGE_KINDS.indexOf(b.kind));
+  return changes;
+}
+
+// ---------------------------------------------------------------------------------------
+// Formats
+
+export interface DiffBase {
+  /** What the user named, or the default branch: `origin/main`. */
+  ref: string;
+  /** The commit the snapshot was read at. */
+  commit: string;
+  /** Whether it was the merge base with `ref`. */
+  mergeBase: boolean;
+}
+
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** The headline of a change, as one line. */
+function headline(change: Change): string {
+  switch (change.kind) {
+    case 'new-operation':
+      return `new request: ${change.field}`;
+    case 'removed-operation':
+      return `request removed: ${change.field}`;
+    case 'list-field':
+    case 'field':
+      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}`;
+    case 'shared':
+      return `+ ${change.field}   in the response${change.because ? `: ${change.because}` : ''}`;
+    case 'removed-field':
+      return `- ${change.field}${change.path ? `   in ${change.path}` : ''}`;
+    case 'arguments':
+      return `~ ${change.before} → ${change.after}${change.path ? `   in ${change.path}` : ''}`;
+    case 'unconditional':
+      return `~ ${change.field} is fetched always now (was ${change.before})${change.perItemOf ? `, per item of ${change.perItemOf.join(' › ')}` : ''}`;
+    case 'conditional':
+      return `~ ${change.field} is fetched only ${change.after} now (was always)`;
+    case 'refetch':
+      return `~ ${change.query} is asked again after it: ${change.after} (was patched)`;
+    case 'patched':
+      return `~ ${change.query} is patched by it now (was asked again: ${change.before})`;
+  }
+}
+
+/** What the change costs, in words: the terminal's form. */
+export function formatDiff(diff: SnapshotDiff, base: DiffBase): string {
+  const lines = [summaryLine(diff, base), ''];
+  for (const operation of diff.operations) lines.push(...operationLines(operation), '');
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
+  const against = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
+  if (!diff.operations.length) return `nogql diff against ${against}: no operation changes.`;
+  const added = diff.operations.filter((operation) => operation.status === 'added').length;
+  const removed = diff.operations.filter((operation) => operation.status === 'removed').length;
+  const changed = diff.operations.length - added - removed;
+  const parts = [changed && plural(changed, 'operation') + ' changed', added && plural(added, 'new request'), removed && plural(removed, 'request') + ' removed'].filter(Boolean);
+  return `nogql diff against ${against}: ${parts.join(', ')}.`;
+}
+
+function operationLines(operation: OperationDiff): string[] {
+  const lines = [`${operation.name}${operation.kind === 'query' ? '' : ` (${operation.kind})`}   ${operation.at}`];
+  for (const change of operation.changes) {
+    lines.push(`  ${headline(change)}`);
+    if (change.provenance) lines.push(`      ${change.provenance}`);
+    if (change.everyItem) lines.push(`      why every item: ${change.everyItem}`);
+  }
+  if (operation.id) lines.push(`  persisted id  ${operation.id.before} → ${operation.id.after}${operation.changes.length ? '' : ' (the document changed: whitespace, order or a fragment)'}`);
+  return lines;
+}
+
+/** A pull request comment: a summary line per operation, details folded. */
+export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
+  const lines = [`**${summaryLine(diff, base).replace(/^nogql diff/, 'nogql diff').replace(/: /, '**: ')}`];
+  if (!diff.operations.length) return `${lines.join('\n')}\n`;
+  lines.push('');
+  for (const operation of diff.operations) {
+    const first = operation.changes[0];
+    const more = operation.changes.length > 1 ? ` (and ${plural(operation.changes.length - 1, 'more change')})` : '';
+    const summary = `<code>${escapeHtml(operation.name)}</code>: ${first ? escapeHtml(headline(first)) : 'persisted id changed'}${more}`;
+    lines.push('<details>', `<summary>${summary}</summary>`, '', '```text', ...operationLines(operation), '```', '</details>');
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The changes of these kinds: what `--fail-on` fails on. */
+export function changesOfKinds(diff: SnapshotDiff, kinds: readonly string[]): Change[] {
+  return diff.operations.flatMap((operation) => operation.changes).filter((change) => kinds.includes(change.kind));
+}
