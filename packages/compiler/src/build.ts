@@ -122,6 +122,8 @@ export class BuildSession {
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
   private seen = new Map<string, number>();
+  /** When the compiler started reading the project (`start`, a restart): a file written before is as it read it. */
+  private startedAt = -Infinity;
   /**
    * Results compiled ahead of the `transform` of the same text that follows (by `cacheKey`
    * when the cache misses, by `affected` for a module whose output changed): a module is
@@ -159,6 +161,7 @@ export class BuildSession {
 
   /** Loads the config, generates the schema module and starts the compiler. */
   async start(root: string, mode: BuildMode): Promise<void> {
+    this.startedAt = Date.now();
     this.mode = mode;
     this.failed = false;
     this.closedManifest = undefined;
@@ -294,7 +297,10 @@ export class BuildSession {
   changed(reported: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
     const compiler = this.compiler;
     if (!compiler) return [];
-    const changes = [...reported];
+    // A file written before the compiler started read it as it is: a watcher may report the write
+    // after it started (macOS's events arrive late under load). A file created or deleted counts
+    // whenever it was written (one moved in keeps its time).
+    const changes = reported.filter((change) => change.event !== 'update' || !((mtime(change.file) ?? Infinity) < this.startedAt));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -371,11 +377,13 @@ export class BuildSession {
    */
   private restart(file?: string): string[] | undefined {
     const previous = this.compiler!;
+    const began = Date.now();
     let compiler: Compiler;
     let config: ResolvedConfig;
     try {
       config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
       compiler = previous.restart(config);
+      this.startedAt = began;
     } catch (error) {
       this.configError = (error as Error).message;
       this.log(`${(error as Error).message}\nnogql: keeping the last config that loaded.`);
