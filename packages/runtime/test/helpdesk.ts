@@ -9,7 +9,8 @@ import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core'
 import { buildSchema, execute, parse } from 'graphql';
 import type { OperationArtifact } from '../src/index.ts';
 
-const schema = buildSchema(`
+/** The help desk's schema; the compiler's fixture `patch-print` compiles against the same text. */
+export const helpdeskSDL = `
   type Query {
     viewer(run: Int): Member!
     ticket(id: ID!, run: Int): Ticket
@@ -55,7 +56,8 @@ const schema = buildSchema(`
     "Closes a ticket: a mutation that returns a scalar."
     close(id: ID!): Boolean!
   }
-`);
+`;
+const schema = buildSchema(helpdeskSDL);
 
 interface Ticket {
   id: string;

@@ -46,7 +46,7 @@ export type {
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-export { callsOnLine, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
+export { callsOnLine, droppedIn, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,
@@ -68,7 +68,7 @@ export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
-export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, patchLines, patchReaches, queryPlaces, type PatchReach } from './refetch-rule.ts';
+export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, type MutationAsk, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {
   CHANGE_KINDS,
@@ -89,3 +89,4 @@ export {
   writeSnapshot,
 } from './snapshot.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, Snapshot, SnapshotState, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';
+export type { RefetchOption } from './optimistic.ts';

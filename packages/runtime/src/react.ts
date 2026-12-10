@@ -104,12 +104,27 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
     boundaryRetried();
     this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
   };
+  /** The client above, from urql's `Provider` (or `<Hydrate>`): an error belongs to the client it came from. */
+  static override contextType = Context;
+  /** The error shown, and the client above when it came. */
+  private shown: { error: Error; client: unknown } | undefined;
+  /** Whether the error shown came from another client than the one above now (the Provider's client changed). */
+  private otherClients(error: Error | undefined): boolean {
+    if (!error) return false;
+    if (this.shown?.error !== error) this.shown = { error, client: this.context };
+    return this.shown.client !== this.context;
+  }
+  override componentDidUpdate() {
+    // Under another client the tree starts over (it rendered anew already, see `render`): the old client's error goes.
+    if (this.otherClients(this.state.error)) this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  }
   override render(): ReactNode {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;
-    if (error) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
-    // A new key mounts the children anew on a retry.
-    return createElement(Suspense, { key: attempt, fallback: pending ?? null }, children);
+    const moved = this.otherClients(error);
+    if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
+    // A new key mounts the children anew on a retry, and under another client.
+    return createElement(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, children);
   }
 }
 
