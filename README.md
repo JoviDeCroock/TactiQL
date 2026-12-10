@@ -2903,11 +2903,13 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
   with its parent's query, has the part there under the same label. In a signals component,
   `<Later>` around a component given `api.live()` data defers it in the live query; what a
-  `computed` or an `effect` reads comes with the first part like any read outside `<Later>`.
-- A mutation's or a subscription's result has no part that comes later (NOGQL1346): a mutation's
-  result is awaited whole and each event of a subscription comes whole, so nothing could show a
-  part of either earlier. `lazy()` never makes a part; `<Later>` around a lazy component asks for
-  its code and its data together.
+  `computed` or an `effect` reads comes with the first part like any read outside `<Later>`. The
+  runtime shows these parts as below.
+- A part inside a mutation's or a subscription's result is an error (NOGQL1346). A mutation's
+  result is awaited whole: `await mutate()` resolves with it, its optimistic value gives way to it
+  and the cache writes it once, so nothing shows its first payload early. Each event of a
+  subscription is already whole. `lazy()` never makes a part; `<Later>` around a lazy component
+  asks for its code and its data together.
 
 ### What `<Later>` does while the page runs
 
@@ -2928,11 +2930,22 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   midway, which is no answer.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
+- **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
+  as it comes; a refresh of a page shows it once complete. A row's part that fails is that row's
+  `<Later>`'s: the page and the other rows stay, and `retry` asks that page again
+  (`page ... (refetch: retry)` in the request log).
+- **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
+  it brings once complete. Its `error` signal is the query's own: errors only a part brought are
+  that part's `<Later>`'s (with `partial`, `errorsOf(data)` lists them). A `<Later>` waiting for a
+  part listens to the response itself, so a part that fails shows its fallback also when the live
+  query's data stays the same object.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
   `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
-  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed`. A part that fails as a whole in graphql-js 17 arrives as
+  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed` and over
+  `text/event-stream` (GraphQL over SSE: an `event: next` per payload, `event: complete` at the
+  end). A part that fails as a whole in graphql-js 17 arrives as
   `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
 - **Graphcache** (9.0.3): as above. Graphcache hands out a read of its cache that lacks a
   deferred part as still coming, also once nothing of it is on its way, and urql (6.0.4) then

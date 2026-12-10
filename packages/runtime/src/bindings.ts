@@ -821,7 +821,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useState: hooks.useState,
     useEffect: hooks.useEffect,
     useLayoutEffect,
-    awaitResult,
+    awaitResult: (client, query, variables, key, context, parts) => awaitResult(client, query, variables, key, context, false, parts),
     release,
     handOut,
     queryContext: (client, artifact) => queryContext(client, artifact),

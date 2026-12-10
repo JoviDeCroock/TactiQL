@@ -33,6 +33,16 @@ export const notePage: OperationArtifact = {
   parts: [{ label: 'NotePage_Note', fragment: 'Note_todo', path: ['todo'] }],
 };
 
+/** `startPages((query, offset = 0) => query.todoList({ offset, limit: 1 }), ...)`, each row's comments in a `<Later>`. */
+export const todoFeed: OperationArtifact = {
+  kind: 'query',
+  id: 'todo-feed',
+  name: 'TodoFeed_todoListPagesQuery',
+  document: `query TodoFeed_todoListPagesQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text ...Comments_todo @defer(label: "TodoFeed_Row_Comments") } }
+    fragment Comments_todo on Todo { comments(first: 20) { __typename body id } id }`,
+  parts: [{ label: 'TodoFeed_Row_Comments', fragment: 'Comments_todo', path: ['todoList', '*'] }],
+};
+
 /** `mutation.renameTodo({ id, text }, { optimistic })`, selecting the part's field too. */
 const renameTodo: OperationArtifact = {
   kind: 'mutation',
@@ -96,13 +106,45 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   /** Clicks the fallback's retry. */
   const click = () => view.reset();
 
+  let feedShown: { loadMore(): Promise<void> } | undefined;
+  function Row({ todo }: { todo: { text: string; comments: { body: string }[] } }) {
+    return h(
+      'li',
+      null,
+      `${todo.text}:`,
+      h(
+        bindings.Later,
+        {
+          pending: h('span', null, '…'),
+          fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
+          $parts: [{ label: 'TodoFeed_Row_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+        },
+        h(Comments, { todo }),
+      ),
+      ';',
+    );
+  }
+  function TodoFeed() {
+    const feed = bindings.startPages(
+      todoFeed,
+      (offset = 0) => [{ offset, limit: 1 }, offset],
+      (query: { todoList: unknown[] }) => query.todoList,
+      (_page: unknown, offset: number) => (offset === 0 ? 1 : undefined),
+    );
+    feedShown = feed;
+    shown = { data: feed, refetch: () => bindings.refetch(feed) };
+    return h('ul', null, ...feed.pages.flat().map((todo: { id: string }) => h(Row, { key: todo.id, todo })), feed.hasMore ? '+' : '');
+  }
+  const feedPage = (client: unknown) =>
+    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading feed'), fallback: (error: Error) => `feed failed: ${error.message}` }, h(TodoFeed, null)));
+
   describe.each(CACHES)('%s', (cache) => {
     /** The server's client behind the cache of this run. */
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(cache === 'document cache');
     const documentCache = cache === 'document cache';
 
     describe('a first load in parts', () => {
-      it.each(['incremental', 'legacy'] as Format[])('shows the first part, then the comments: one request, siblings off the path render once (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('shows the first part, then the comments: one request, siblings off the path render once (%s)', async (format) => {
         reset();
         const server = createDeferServer({ format });
         const comments = gate();
@@ -167,7 +209,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
 
     describe('a part that does not arrive', () => {
-      it.each(['incremental', 'legacy'] as Format[])('fails: its <Later> shows the fallback with the error, the rest stays; retry asks again and shows it when complete (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('fails: its <Later> shows the fallback with the error, the rest stays; retry asks again and shows it when complete (%s)', async (format) => {
         reset();
         const server = createDeferServer({ format });
         server.failComments = (request) => request === 0;
@@ -191,9 +233,9 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         log.stop();
       });
 
-      it('the response ends without it (the stream is cut): the fallback says the part did not arrive', async () => {
+      it.each(['incremental', 'event-stream'] as Format[])('the response ends without it (the stream is cut): the fallback says the part did not arrive (%s)', async (format) => {
         reset();
-        const server = createDeferServer();
+        const server = createDeferServer({ format });
         server.cutAfter = (request) => (request === 0 ? 1 : undefined);
         view.render(page(clientOf(server)));
         await until(() => expect(view.text()).toBe('first;viewer me;failed: the part TodoPage_Comments did not arrive'));
@@ -298,7 +340,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       const notes = (client: unknown, partial: boolean) =>
         h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(NotePage, { id: 't1', partial })));
 
-      it.each(['incremental', 'legacy'] as Format[])('a nullable field of a part that failed: its <Later> shows the fallback; with partial: true, the field is null and errorsOf lists it (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('a nullable field of a part that failed: its <Later> shows the fallback; with partial: true, the field is null and errorsOf lists it (%s)', async (format) => {
         const server = createDeferServer({ format });
         server.failNote = () => true;
         view.render(notes(clientOf(server), false));
@@ -308,6 +350,68 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         again.failNote = () => true;
         view.render(notes(clientOf(again), true));
         await until(() => expect(view.text()).toBe('first;note null; errors the note of t1 failed at todo.note'));
+      });
+    });
+
+    // Without a cache a feed asks page one twice (its first render's request, then its page's own
+    // subscription), parts or not: these run on the document cache.
+    describe.runIf(documentCache)("a feed's rows", () => {
+      it('page one and a page loadMore() adds show their first payload, then each row\'s part: one request each', async () => {
+        reset();
+        const server = createDeferServer();
+        const first = gate();
+        const second = gate();
+        server.hold = (request) => (request === 0 ? first.promise : second.promise);
+        const client = clientOf(server);
+        const log = requestLog(client);
+        view.render(feedPage(client));
+        await until(() => expect(view.text()).toBe('first:…;+'));
+        first.release();
+        await until(() => expect(view.text()).toBe('first:hello;+'));
+        void feedShown!.loadMore();
+        await until(() => expect(view.text()).toBe('first:hello;second:…;'));
+        second.release();
+        await until(() => expect(view.text()).toBe('first:hello;second:hiyo;'));
+        expect(server.requests.map((request) => request.variables)).toEqual([{ offset: 0, limit: 1 }, { offset: 1, limit: 1 }]);
+        expect(log.parts).toEqual([
+          'page TodoFeed_todoListPagesQuery: first part', 'page TodoFeed_todoListPagesQuery: TodoFeed_Row_Comments at todoList.0', 'page TodoFeed_todoListPagesQuery: complete',
+          'page TodoFeed_todoListPagesQuery: first part', 'page TodoFeed_todoListPagesQuery: TodoFeed_Row_Comments at todoList.0', 'page TodoFeed_todoListPagesQuery: complete',
+        ]);
+        expect(log.sent).toEqual(['page TodoFeed_todoListPagesQuery (mount)', expect.stringMatching(/^page TodoFeed_todoListPagesQuery \(page\) after \d+$/)]);
+        log.stop();
+      });
+
+      it('refetch(feed) shows what it brings once complete: the rows on screen stay, no pending', async () => {
+        reset();
+        const server = createDeferServer();
+        const refetched = gate();
+        server.hold = (request) => (request === 1 ? refetched.promise : undefined);
+        view.render(feedPage(clientOf(server)));
+        await until(() => expect(view.text()).toBe('first:hello;+'));
+        server.todos[0]!.text = 'renamed';
+        server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+        const done = shown.refetch!();
+        await until(() => expect(server.payloads[1]).toHaveLength(1));
+        await task();
+        expect(view.text()).toBe('first:hello;+');
+        refetched.release();
+        await done;
+        await until(() => expect(view.text()).toBe('renamed:new;+'));
+      });
+
+      it.each(['incremental', 'event-stream'] as Format[])('a row whose part failed shows its fallback, the rest stays; retry asks the page again (%s)', async (format) => {
+        reset();
+        const server = createDeferServer({ format });
+        server.failComments = (request) => request === 0;
+        const client = clientOf(server);
+        const log = requestLog(client);
+        view.render(feedPage(client));
+        await until(() => expect(view.text()).toBe('first:failed: TodoFeed_todoListPagesQuery failed at todoList.0.comments: the comments of t1 failed;+'));
+        click();
+        await until(() => expect(view.text()).toBe('first:hello;+'));
+        expect(server.requests).toHaveLength(2);
+        expect(log.sent).toEqual(['page TodoFeed_todoListPagesQuery (mount)', 'page TodoFeed_todoListPagesQuery (refetch: retry)']);
+        log.stop();
       });
     });
 
@@ -330,8 +434,8 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
         // Once its first part showed, the page is a view: urql's document cache asks it again after
         // a mutation of its types (the result cannot patch a field the part has not brought yet), and
-        // that answer shows once complete.
-        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+$/)]);
+        // that answer shows once complete. It is asked once the mutation settled, on its own time: waited for.
+        await until(() => expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+$/)]));
         log.stop();
       });
 
@@ -457,6 +561,27 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
       expect(server.requests.map((request) => request.operation)).toEqual(['Warm', 'TodoPageQuery']);
       expect(log.sent).toEqual(['query TodoPageQuery (stale: parts)']);
+      log.stop();
+    });
+
+    it("a feed's row whose part failed: its fallback; retry sends one request for the page, which shows the part (another reader read the cache meanwhile)", async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 0;
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(feedPage(client));
+      await until(() => expect(view.text()).toBe('first:failed: TodoFeed_todoListPagesQuery failed at todoList.0.comments: the comments of t1 failed;+'));
+      const stop = await new Promise<() => void>((resolve) => {
+        const subscription = client.query(toDocument(todoFeed), { offset: 0, limit: 1 }).subscribe((result: { operation: { context: { meta?: { cacheOutcome?: string } } } }) => {
+          if (result.operation.context.meta?.cacheOutcome === 'partial') queueMicrotask(() => resolve(() => subscription.unsubscribe()));
+        });
+      });
+      click();
+      await until(() => expect(view.text()).toBe('first:hello;+'));
+      expect(server.requests).toHaveLength(2);
+      expect(log.sent).toEqual(['page TodoFeed_todoListPagesQuery (mount)', 'page TodoFeed_todoListPagesQuery (refetch: retry)']);
+      stop();
       log.stop();
     });
 
