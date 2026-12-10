@@ -66,8 +66,11 @@ npx nogql init
 ```
 
 Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
-`npm ci` works from a fresh clone. `nogql init` writes `nogql.config.ts` and generates
-`src/graphql.ts` from the schema.
+`npm ci` works from a fresh clone. `nogql init` finds the schema (or introspects an
+endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
+Vite plugin and prints every decision it took and the first component to write; `--dry-run`
+writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
+urql](#adopting-nogql-in-an-app-that-uses-urql).
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
 `pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
@@ -3393,7 +3396,8 @@ inline document under it.
 ## The CLI
 
 ```
-nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
+nogql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
+                                 (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
 nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
                                  when a generated file is out of date, writing nothing
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
