@@ -108,6 +108,11 @@ export interface NogqlConfig {
    */
   snapshot?: boolean | string;
   /**
+   * `'defer'`: the server answers `@defer` (one response in parts, for `<Later>`) although its SDL
+   * does not declare the directive. With the directive in the SDL, nothing to set.
+   */
+  later?: 'defer';
+  /**
    * Diagnostics to leave out, by code: `{ NOGQL1342: 'off' }`. Only notes and warnings can be
    * turned off (an error means the code does not do what it reads as). For one place, write
    * `// nogql-ignore NOGQL1342` (in JSX, `{/* nogql-ignore NOGQL1342 *\/}`) on the line before it.
@@ -167,6 +172,8 @@ export interface ResolvedConfig {
    * undefined with `snapshot: false`. Not asked for: kept only when the file exists.
    */
   snapshot: { file: string; explicit: boolean } | undefined;
+  /** `'defer'`: `@defer` counts as declared (see `NogqlConfig.later`). */
+  later: 'defer' | undefined;
   /** The notes and warnings left out, by code (see `NogqlConfig.diagnostics`). */
   off: ReadonlySet<string>;
   /** The file loadConfig read the config from. */
@@ -239,8 +246,14 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     snapshot: config.snapshot === false
       ? undefined
       : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
+    later: laterOf(config.later),
     off: offCodes(config.diagnostics),
   };
+}
+
+function laterOf(later: unknown): 'defer' | undefined {
+  if (later === undefined || later === 'defer') return later;
+  throw new Error(`nogql: "later" is ${JSON.stringify(later)}. The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
 }
 
 /** The codes `diagnostics` turns off; a value other than `'off'`, or a key that is not a code, is a config error. */

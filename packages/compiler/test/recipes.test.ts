@@ -78,6 +78,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1340/turn-off': 'a nogql.config.ts change',
   'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
   'NOGQL1341/turn-off': 'a nogql.config.ts change',
+  'NOGQL1347/config-later': "a nogql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */

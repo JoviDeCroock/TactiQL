@@ -596,6 +596,10 @@ const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => str
   optimistic: () => 'in an optimistic value',
 };
 
+/** A field's note where a part of the response (`<Later>`, `@defer`) starts, and where the first part comes back inside one. */
+const LATER_NOTE = 'later, in part ';
+const FIRST_PART_NOTE = 'with the first part';
+
 /** The fields of an operation's document, fragments flattened, in a stable order, with their notes. */
 function fieldsOf(
   compiler: Compiler,
@@ -663,14 +667,15 @@ function fieldsOf(
   merge(top, definition.selectionSet, rootType, '', []);
 
   const out: SnapshotField[] = [];
-  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node) => {
+  /** `part`: the part of the response the parent arrives with (`<Later>`), said once where a part starts. */
+  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node, part?: string) => {
     const sorted = [...nodes].sort((a, b) => (a.inline ? 1 : 0) - (b.inline ? 1 : 0) || compare(a.key, b.key));
     const names = new Map<string, number>();
     for (const node of sorted) if (!node.inline) names.set(node.name, (names.get(node.name) ?? 0) + 1);
     for (const node of sorted) {
       if (node.inline) {
         out.push({ text: node.key, depth, open: true, notes: [] });
-        emit(node.children, depth + 1, lists, parent);
+        emit(node.children, depth + 1, lists, parent, part);
         continue;
       }
       const row = rowOf(node.path, node.on, node.name);
@@ -682,6 +687,9 @@ function fieldsOf(
       if (node.list) notes.push('list');
       if (lists.length) notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
       if (row?.when && !directive) notes.push(`when ${row.when}`);
+      // Selected in two parts: it arrives with whichever comes first.
+      const own = row ? row.parts?.join(' or ') : part;
+      if (own !== part) notes.push(own ? `${LATER_NOTE}${own}` : FIRST_PART_NOTE);
       for (const entry of row?.because ?? []) {
         const reason = REASONS[entry.kind]?.(entry);
         if (reason && !notes.includes(reason)) notes.push(reason);
@@ -734,7 +742,7 @@ function fieldsOf(
       });
       // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
       const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
-      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node);
+      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node, own);
     }
   };
   emit(top, 1, []);
@@ -825,12 +833,14 @@ export const CHANGE_KINDS = [
   'new-operation',
   'list-field',
   'unconditional',
+  'first-part',
   'refetch',
   'patch',
   'field',
   'arguments',
   'shared',
   'conditional',
+  'later',
   'patched',
   'left-alone',
   'unpatch',
@@ -857,6 +867,8 @@ export interface Change {
   after?: string;
   /** `refetch`, `patched` and `left-alone`: the query, and why; `patch` and `unpatch`: the queries the field's readers are. */
   query?: string;
+  /** A field that came inside a part of the response (`<Later>`): its label. */
+  part?: string;
 }
 
 export interface OperationDiff {
@@ -880,19 +892,26 @@ interface Flat {
   /** The field's name and arguments, without directives. */
   bare: string;
   ancestors: string[];
+  /** The part of the response it arrives with (`<Later>`); absent: the first. */
+  part?: string;
 }
 
 /** The fields of an operation by their place: the ancestors' bare texts and their own. */
 function flatten(operation: SnapshotOperation): Map<string, Flat> {
   const out = new Map<string, Flat>();
   const stack: string[] = [];
+  const parts: (string | undefined)[] = [];
   for (const field of operation.fields) {
     stack.length = field.depth - 1;
+    parts.length = field.depth - 1;
     const bare = bareOf(field.text);
     const ancestors = [...stack];
     const key = [...ancestors, bare].join(' › ');
-    out.set(key, { key, parent: ancestors.join(' › '), field, bare, ancestors });
+    const note = field.notes.find((each) => each.startsWith(LATER_NOTE) || each === FIRST_PART_NOTE);
+    const part = note === undefined ? parts.at(-1) : note === FIRST_PART_NOTE ? undefined : note.slice(LATER_NOTE.length);
+    out.set(key, { key, parent: ancestors.join(' › '), field, bare, ancestors, ...(part ? { part } : {}) });
     stack.push(bare);
+    parts.push(part);
   }
   return out;
 }
@@ -1001,6 +1020,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       field: folded(now, key),
       ...(flat.parent ? { path: flat.parent } : {}),
       ...(lists.length ? { perItemOf: lists } : {}),
+      ...(flat.part ? { part: flat.part } : {}),
       ...(provenance && kind !== 'shared' ? { provenance } : {}),
       ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
       ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
@@ -1026,6 +1046,26 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       ...(lists.length ? { perItemOf: lists } : {}),
       before: wasWhen || 'always',
       after: isWhen || 'always',
+      ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
+    });
+  }
+  // The same field, now in a part of the response (`<Later>`), or now with the first part: said
+  // where it changed, not for each field under it that moved with it.
+  for (const [key, flat] of now) {
+    const was = oldMoved.get(key);
+    if (!was || was.part === flat.part) continue;
+    const parent = now.get(flat.parent);
+    const wasParent = oldMoved.get(flat.parent);
+    if (parent && wasParent && parent.part === flat.part && wasParent.part === was.part) continue;
+    const lists = perItem(flat.field);
+    changes.push({
+      kind: flat.part ? 'later' : 'first-part',
+      field: flat.bare,
+      ...(flat.parent ? { path: flat.parent } : {}),
+      ...(lists.length ? { perItemOf: lists } : {}),
+      before: was.part ?? 'the first part',
+      after: flat.part ?? 'the first part',
+      ...(flat.part ? { part: flat.part } : {}),
       ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
     });
   }
@@ -1099,7 +1139,7 @@ function headline(change: Change): string {
       return `request removed: ${change.field}`;
     case 'list-field':
     case 'field':
-      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}`;
+      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
     case 'shared':
       return `+ ${change.field}   in the response${change.because ? `: ${change.because}` : ''}`;
     case 'removed-field':
@@ -1110,6 +1150,10 @@ function headline(change: Change): string {
       return `~ ${change.field} is fetched always now (was ${change.before})${change.perItemOf ? `, per item of ${change.perItemOf.join(' › ')}` : ''}`;
     case 'conditional':
       return `~ ${change.field} is fetched only ${change.after} now (was always)`;
+    case 'later':
+      return `~ ${change.field} now arrives later, in part ${change.after}${change.before === 'the first part' ? '' : ` (was in part ${change.before})`}${change.path ? `   in ${change.path}` : ''}`;
+    case 'first-part':
+      return `~ ${change.field} now comes with the first part (was later, in part ${change.before})${change.path ? `   in ${change.path}` : ''}`;
     case 'refetch':
       return `~ ${change.query} is asked again after it: ${change.after} (was ${change.before ?? 'patched'})`;
     case 'patch':
