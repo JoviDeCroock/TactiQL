@@ -140,7 +140,7 @@ describe('the request log names the requests that went out', () => {
   });
 
   // A teardown after the fetch started drops the answer, not the request: the server saw it.
-  it('a request urql lets go of after it went out is a request; one let go of before is cancelled', async () => {
+  it('a request urql lets go of is cancelled, before or after it went out', async () => {
     const { client, log, sent, release } = setup();
     const operation = client.createRequestOperation('query', createRequest(document, {}));
     const before = client.executeRequestOperation(operation).subscribe(() => {});
@@ -153,13 +153,13 @@ describe('the request log names the requests that went out', () => {
     after.unsubscribe();
     release();
     await settle();
-    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount)']);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount) [cancelled]']);
     log.stop();
   });
 
   // urql's teardown of a key carries the operation it holds for it (the reader's): the cache's
   // own ask of the key that went out meanwhile (a refetch after a mutation) is let go of with it.
-  it('a request of the key that went out under another operation is a request when urql lets go of the key', async () => {
+  it('a request of the key that went out under another operation is cancelled when urql lets go of the key', async () => {
     const { client, log, sent, release } = setup();
     const operation = client.createRequestOperation('query', createRequest(document, {}));
     const reader = client.executeRequestOperation(operation).subscribe(() => {});
@@ -172,7 +172,7 @@ describe('the request log names the requests that went out', () => {
     reader.unsubscribe();
     release();
     await settle();
-    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'network']);
+    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'cancelled']);
     log.stop();
   });
 });

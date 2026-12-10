@@ -285,15 +285,15 @@ export interface RequestEntry {
   readonly after?: number | undefined;
   /**
    * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
-   * `failed`, once its first answer arrived; also `network` when urql let go of it after its
-   * request went out (the server saw it, the answer is dropped); `cancelled` when urql let go
-   * of it before that (a render that suspended and started over, an unmount), or when the
-   * cache asked by itself and then sent nothing (Graphcache's loop guard): nogql asked instead,
-   * in an entry of its own (`stale`, cause `dropped`, `after` this one). An operation
-   * dispatched again after its teardown (a reader subscribing again to the source it had) is
-   * another entry once its request goes out. `superseded` when it went to the network and its
-   * answer came after the answer to a request of the same query and variables sent later:
-   * dropped, it showed nowhere (see ledger.ts).
+   * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
+   * answer (a render that suspended and started over, an unmount; also a request of its key
+   * the cache asked for): a request it sent was aborted; or when the cache asked by itself and
+   * then sent nothing (Graphcache's loop guard): nogql asked instead, in an entry of its own
+   * (`stale`, cause `dropped`, `after` this one). An operation dispatched again after its
+   * teardown (a reader subscribing again to the source it had) is another entry once its
+   * request goes out. `superseded` when it went to the network and its answer came after the
+   * answer to a request of the same query and variables sent later: dropped, it showed nowhere
+   * (see ledger.ts).
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
@@ -396,8 +396,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     waiting.ready = true;
     printReady();
   };
-  /** Operations whose request went out (their `fetch` was called): urql letting go of one later leaves it a request. */
-  const wentOut = new Set<number>();
   /**
    * Operations urql tore down: one dispatched again (a reader subscribes again to the source
    * it had) is another entry, with the reason it was made for, once its request goes out
@@ -415,7 +413,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         again.delete(tag.id);
         enter(waiting, tag);
       }
-      wentOut.add(tag.id);
     },
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
@@ -511,18 +508,15 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
     if (operation.kind === 'teardown') {
-      // urql lets go of the key: every request of it still open is done (it drops their answers).
-      // The teardown carries the tag of the operation urql holds for the key; the cache's own
-      // asks of the key (a refetch after a mutation) are let go of with it. Let go of after its
-      // request went out, the answer is dropped, not the request: the server saw it.
+      // urql lets go of the key: every request of it still open is cancelled (it drops their
+      // answers). The teardown carries the tag of the operation urql holds for the key; the
+      // cache's own asks of the key (a refetch after a mutation) are let go of with it.
       for (const [id, entry] of byId) {
         if (entry.outcome || (id !== tag?.id && keyOf.get(entry) !== operation.key)) continue;
-        entry.outcome = wentOut.has(id) ? 'network' : 'cancelled';
-        wentOut.delete(id);
+        entry.outcome = 'cancelled';
         if (print) settle(entry);
       }
       if (!tag || cleared.has(tag.id)) return;
-      wentOut.delete(tag.id);
       tornDown.add(tag.id);
       again.delete(tag.id);
       return;
