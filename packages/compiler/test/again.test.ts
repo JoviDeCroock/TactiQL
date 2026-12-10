@@ -43,7 +43,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
       details_PageQuery: 'query details_PageQuery($id: ID!) { todo_ddac779b: todo(id: $id) { __typename id ...details_Details_todo } } fragment details_Details_todo on Todo { __typename id text }',
     });
     // The call: the runtime's again, the object and the options where they are written.
-    expect(result.code).toContain('import { again as $nogqlAgain, isTemporaryKey as $nogqlIsTemporaryKey } from "@nogql/runtime";');
+    expect(result.code).toContain('import { again as $nogqlAgain, isTemporaryKey as $nogqlIsTemporaryKey } from "@nogql/runtime/react";');
     expect(result.code).toContain('const more = $nogqlAgain(startQuery, $nogql_details_DetailsQuery, { id: todo.id, keyed: !$nogqlIsTemporaryKey(todo.id) }, ["node_ddac779b"], ["id"], todo);');
     expect(result.code).toContain(', ["node_ddac779b"], ["id"], todo, { requestPolicy: \'network-only\' });');
     // Nothing is sent while the key is a temporary one: the root field is the only one, under @include.

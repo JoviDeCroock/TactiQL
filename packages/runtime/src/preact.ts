@@ -10,6 +10,8 @@ export { Provider } from '@urql/preact';
 export { verifyArguments } from './guard.ts';
 export { connect, defineQuery } from './client.ts';
 export { temporaryId } from './index.ts';
+export { isTemporaryKey } from './again.ts';
+import { createAgain } from './again.ts';
 export { QueryError } from './errors.ts';
 export type {
   AcceptOptions,
@@ -90,6 +92,9 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   // one promise per request that every reader waiting for it shares.
   suspense: false,
 });
+
+/** `startQuery(todo)` as compiled: the object again by its key, waiting on this client's overlays while its key is temporary (see again.ts). */
+export const again = createAgain(useClient);
 
 export interface QueryBoundaryProps {
   children?: ComponentChildren;

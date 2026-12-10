@@ -133,8 +133,8 @@ export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
 export type { RequestCause, RequestReason, RequestTag } from './reasons.ts';
 export { guardSnapshot } from './snapshot.ts';
-// `startQuery(todo)`: the same object again, by its key (see again.ts).
-export { again, isTemporaryKey } from './again.ts';
+// `startQuery(todo)`: the same object again, by its key (see again.ts; `again` is each view library's, bound to its client).
+export { isTemporaryKey } from './again.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 

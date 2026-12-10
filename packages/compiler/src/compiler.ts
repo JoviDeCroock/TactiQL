@@ -2610,7 +2610,8 @@ export class Compiler implements AnalysisHost {
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
     declarations = analysis.ambientImports() + declarations;
-    declarations = analysis.againDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
+    // `again` is the view library's (it reads the client of the Provider above): the configured runtime's.
+    declarations = analysis.againDeclarations(this.config.runtime) + declarations;
     if (snapshots.length) declarations = `import { guardSnapshot as ${SNAPSHOT_BINDING} } from ${JSON.stringify(coreRuntimeOf(this.config.runtime) ?? this.config.runtime)};` + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
