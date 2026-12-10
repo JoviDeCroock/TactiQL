@@ -860,6 +860,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('qa8Factories.ts', 'PickedTwice', false)).value).toBe('false');
   });
 
+  it('reads `dynamic({ loader })`, and refuses a loader or `default` a later spread may replace (QA8 #1, #2, #14)', async () => {
+    // Was (main at 0207e71): FromShorthand NOGQL1055 (a library wrapper); FromSpreadFirst and FromOptionsFirst followed.
+    expect(compile('qa8Lazy.tsx').diagnostics).toEqual([]);
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromShorthand')).value).toBe('todo 1');
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromSpreadFirst')).value).toBe('todo 1');
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromOptionsFirst')).value).toBe('false');
+    // Was: both followed the first `default` / `loader` with no diagnostic (the program may render the other).
+    const refused = compile('qa8LazyRefused.tsx').diagnostics;
+    expect(refused.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['8:11 NOGQL1055[write-loader-in-place]', '14:11 NOGQL1055[write-loader-in-place]']);
+    expect(refused[0]!.message).toContain('"...m.qaOverride" is written after `default` and may replace the component');
+    expect(refused[1]!.message).toContain('"...config" is written after its `loader` and may replace it');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
@@ -894,7 +907,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
     expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out, or pass the component an id/),
+      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),
       expect.stringMatching(/^15:11 NOGQL1055\[write-loader-in-place\] .*the path it loads, "`\.\/lazy\$\{name\}`", is not written out/),
       expect.stringMatching(/^19:11 NOGQL1055\[write-loader-in-place\] .*"load" is handed in, not written where the component is made/),
       expect.stringMatching(/^23:11 NOGQL1055\[write-loader-in-place\] .*it loads "lazy-package", which is not a module of the project/),

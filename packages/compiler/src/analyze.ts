@@ -20,7 +20,7 @@ import {
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
-import { loadedBy, loaderArgument, loadsModule, type Loaded } from './loader.ts';
+import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
@@ -20372,7 +20372,7 @@ export class ModuleAnalysis {
           `${this.unreadLoaderWhy(made as Ast.CallExpression)}. The compiler reads a loader written in the call or in a \`const\`, ` +
           "`() => import('./Details')` (its default export), `.then((module) => module.Details)` or `({ default: module.Details })`, " +
           'and selects what the component reads in this query, as for a static import; the code still loads later. Write the loader ' +
-          'that way with the path written out, or pass the component an id and start its own query there (`startQuery().todo({ id })`).',
+          'that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id and start its own query there (`startQuery().todo({ id })`).',
           { recipe: 'write-loader-in-place' });
         return { fixed: [0], tagged: true };
       }
@@ -21699,7 +21699,8 @@ export class ModuleAnalysis {
     if (!loader) return undefined;
     const loaded = loadedBy(k, loader);
     // A loader handed in (a prop, a parameter) is told by its type where the error needs it: see `unreadLoader`.
-    if (!loaded) return this.isFunctionLiteral(loader) && loadsModule(k, loader) && this.isExternalCall(call) ? 'unread' : undefined;
+    // (Options whose `loader` a spread after it may replace, `dynamic({ loader: a, ...options })`, read as none: see `loaderArgument`.)
+    if (!loaded) return (this.isFunctionLiteral(loader) || loader.kind === k.ObjectLiteralExpression) && loadsModule(k, loader) && this.isExternalCall(call) ? 'unread' : undefined;
     if (!this.isExternalCall(call)) return undefined;
     const target = this.symbolAt(loaded.specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
     if (!target || isExternalPath(target)) return 'unread';
@@ -21774,7 +21775,20 @@ export class ModuleAnalysis {
       if (!initializer) return `"${this.text(loader)}" is handed in, not written where the component is made`;
       loader = this.skipOuter(initializer);
     }
+    // `dynamic({ loader: a, ...options })`: what is spread after it may replace it.
+    const options = loader && this.skipOuter(loader);
+    const replacing = options?.kind === k.ObjectLiteralExpression ? replacedBy(k, options as Ast.ObjectLiteralExpression, 'loader') : undefined;
+    if (replacing) return `"${this.text(replacing)}" is written after its \`loader\` and may replace it`;
     if (!loader || !this.isFunctionLiteral(loader)) return `"${loader ? this.text(loader) : 'its loader'}" is not a function written out`;
+    // `.then((m) => ({ default: m.Details, ...m.override }))`: what is spread after `default` may replace it.
+    let overridden: Ast.Node | undefined;
+    const objects = (node: Ast.Node): void => {
+      if (overridden) return;
+      if (node.kind === k.ObjectLiteralExpression) overridden = replacedBy(k, node as Ast.ObjectLiteralExpression, 'default');
+      node.forEachChild(objects);
+    };
+    objects(loader);
+    if (overridden) return `"${this.text(overridden)}" is written after \`default\` and may replace the component`;
     let load: Ast.CallExpression | undefined;
     const visit = (node: Ast.Node): void => {
       if (load) return;
