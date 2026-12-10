@@ -59,7 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { decidable, decide, hasPlaces, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -302,6 +302,11 @@ export interface View {
    * overlays stay over what it shows until it shows the new one (see `displayed`).
    */
   holds?(key: number): boolean;
+  /**
+   * A feed: the fields of its items whose change does not move one (`stableUnder`), which its
+   * pages are decided by together (see `stays` in refetch-rule.ts).
+   */
+  stableUnder?(): readonly string[] | undefined;
   /**
    * Keys the view loads to show in place of what it shows (`keepPrevious`: new arguments):
    * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
@@ -665,7 +670,10 @@ function flush(store: Store): void {
     const why = only?.rule?.why;
     if (rule && why?.cause) {
       const cause = { ...why.cause, types: types.filter((type) => only.types.has(type)), rule };
-      because({ ...why, cause }, () => original.call(store.client, operation));
+      // A feed's page stays a page in the request log (`page Feed_feedPagesQuery (mutation: …)`):
+      // by its tag, or, for one urql holds untagged, by the feed that shows it (only feeds have `stableUnder`).
+      const page = tagOf(operation)?.page ?? ([...store.views].some((view) => view.stableUnder && [...view.shown()].some(([key]) => key === operation.key)) || undefined);
+      because({ ...why, cause, page }, () => original.call(store.client, operation));
     } else original.call(store.client, operation);
   }
   release(store);
@@ -2353,7 +2361,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
-      if (overlay.skips?.has(key) && !inserts.length) return false;
+      if (overlay.skips?.has(key)) return false;
       if (refetch === undefined || inserts.length) return true;
       if (!refetch) return false;
       for (const view of store.views) {
@@ -2377,15 +2385,24 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
  * (see refetch-rule.ts): a key some view shows without them gets no verdict, and is asked
  * as before. None at all for a result without a keyed object.
  */
-function decideViews(store: Store, artifact: OperationArtifact, data: unknown): Rule | undefined {
+function decideViews(store: Store, artifact: OperationArtifact, data: unknown, overlay?: Overlay): Rule | undefined {
   const result = resultOf(artifact, data);
   if (!result) return undefined;
+  // `insert` and `remove`: what they name beside the result (see `decideChanged`).
+  // What it removes from one feed counts as removed: a query that holds it is asked.
+  const changed: Changed | undefined = overlay && (overlay.inserts.length || overlay.removed.size || overlay.scoped.length)
+    ? {
+        removed: new Map([...[...overlay.removed].map(([key, entity]) => [key, entity.typename] as const), ...overlay.scoped.map((each) => [each.entity, each.typename] as const)]),
+        inserts: overlay.inserts.map((inserted) => ({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at })),
+      }
+    : undefined;
   const verdicts = new Map<number, Verdict>();
   const unruled = new Set<number>();
   // The queries the cache would ask again: those that can contain a type of the result.
   const types = typenamesIn(data);
   for (const view of store.views) {
     if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
       if (!hasPlaces(view.places)) {
@@ -2393,7 +2410,9 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown): 
         verdicts.delete(key);
         continue;
       }
-      verdicts.set(key, decide(result, view.places!, view.typenames, shown));
+      verdicts.set(key, changed
+        ? decideChanged(result, view.places!, view.typenames, shown, changed, (insertion) => hasList(store, overlay!.inserts[changed.inserts.indexOf(insertion)]!, key, shown), data, feed)
+        : decide(result, view.places!, view.typenames, shown, feed));
     }
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason() };
@@ -2442,8 +2461,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   const overlay = overlayFor(store, artifact, request);
   store.mutations++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
-  const ruled = request.refetch === undefined && request.insert === undefined && request.remove === undefined &&
-    !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  const ruled = request.refetch === undefined && !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
   const filtering = request.refetch !== undefined || ruled || store.dropped.size > 0;
   if (filtering) {
@@ -2479,9 +2497,12 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
     confirm(value, data) {
       if (done) return;
       // Whether the refetches the cache asks for because of this result go out.
-      const rule = (ruled ? decideViews(store, artifact, data) : undefined) ??
+      const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size ? { verdicts: new Map(), ops: new Set(store.buffer), why: currentReason() } : undefined);
-      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask ? [] : [key])));
+      // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
+      // only where the cache asked it (urql's document cache), not with Graphcache.
+      const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (overlay.inserts.length && !asked.has(key)) ? [] : [key])));
       claim(store, typenamesIn(data), request.refetch === undefined, rule);
       settle();
       confirm(store, overlay, artifact, value, data, pending);
