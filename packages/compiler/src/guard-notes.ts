@@ -25,7 +25,7 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
     // A call that could move before the query starts: that fix, written out (of a root field it is NOGQL1101, said already).
     const fix = guard.why === 'a call' && !guard.passed && guard.file === ir.file ? analysis.movableGuardFix(ir, guard.start, guard.end) : undefined;
     if (fix && analysis.diagnostics.some((diagnostic) => diagnostic.code === codes.rootGuardNotDecided && diagnostic.start === guard.start)) continue;
-    const subject = guard.passed ? `"${guard.passed.text}", passed for "${guard.text}",` : `"${guard.text}"`;
+    const { subject } = droppedGuard(guard);
     const { reason, recipe, instead } = fix ? { reason: 'a call, which the query does not make where it starts', recipe: 'compute-before' as const, instead: `${fix} ` } : cause(guard);
     const diagnostic = analysis.diagnostic('note', codes.guardDropped, at.start, at.end,
       `${subject} is ${reason}, so the query cannot keep it as a condition: ${what} is fetched${whom} whatever it says. ${instead}` +
@@ -37,8 +37,20 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
   return out;
 }
 
+/**
+ * A dropped guard in the note's words: what it is (`"open"`, or `"todo.done", passed for
+ * "done",`) and why the query cannot keep it. The operations snapshot and `nogql diff` say it
+ * with them; `places` leaves out a line number (`declared after the query starts`), as the
+ * snapshot file has none.
+ */
+export function droppedGuard(guard: { text: string; why: string; passed?: { text: string } }, places = false): { subject: string; reason: string } {
+  const subject = guard.passed ? `"${guard.passed.text}", passed for "${guard.text}",` : `"${guard.text}"`;
+  const reason = cause(guard).reason;
+  return { subject, reason: places ? reason.replace(/^declared at line \d+, after /, 'declared after ') : reason };
+}
+
 /** Why a guard cannot be a condition, in the note's words, the recipe for it, and what writing it before the query starts would do. */
-function cause(guard: WhyDroppedGuard): { reason: string; recipe: 'compute-before' | 'own-query'; instead: string } {
+function cause(guard: Pick<WhyDroppedGuard, 'why'>): { reason: string; recipe: 'compute-before' | 'own-query'; instead: string } {
   const late = /^declared at line (\d+), after (.+)$/.exec(guard.why);
   if (late) {
     return {

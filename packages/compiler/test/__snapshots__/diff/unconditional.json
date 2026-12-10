@@ -1,0 +1,42 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "SidebarQuery",
+      "kind": "query",
+      "at": "src/Sidebar.tsx:4",
+      "status": "changed",
+      "id": {
+        "before": "034872de70bf",
+        "after": "93f82748eedc"
+      },
+      "changes": [
+        {
+          "kind": "unconditional",
+          "field": "name",
+          "path": "viewer",
+          "before": "@include(if: $showName)",
+          "after": "always",
+          "provenance": "read at src/Sidebar.tsx:5"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 0,
+    "unconditional": 1,
+    "refetch": 0,
+    "field": 0,
+    "arguments": 0,
+    "shared": 0,
+    "conditional": 0,
+    "patched": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

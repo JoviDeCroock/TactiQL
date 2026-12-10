@@ -480,6 +480,14 @@ export async function initProject(context: Context, options: InitOptions): Promi
   decisions.push(`Generated: ${generatedChanged ? `${dryRun ? 'would write' : 'wrote'} ${generatedFiles(config, model).map(({ path }) => relative(cwd, path)).join(', ')}` : `${relative(cwd, config.output)} is up to date`} (from the schema; "nogql codegen" and the Vite plugin keep it so).`);
   const scalars = scalarsHint(unconfiguredScalars(model, config.scalars));
 
+  // The operations snapshot. Not asked for in the config: "nogql check" passes before the first
+  // "nogql codegen --snapshot" (it notes the command), and keeps it once the file is there.
+  const snapshot = config.snapshot;
+  const kept = snapshot && (snapshot.explicit || existsSync(snapshot.file));
+  if (!snapshot) decisions.push('Snapshot: off ("snapshot: false" in the config).');
+  else if (kept) decisions.push(`Snapshot: ${relative(cwd, snapshot.file)}, every request the app sends, field by field, with where each field is read ("nogql codegen" and the Vite plugin keep it so).`);
+  else decisions.push(`Snapshot: none yet; "nogql codegen --snapshot" writes ${relative(cwd, snapshot.file)} (every request the app sends, field by field), and codegen and the Vite plugin keep it from then on.`);
+
   // A root QueryBoundary next to the generated module, unless there is one. Without a view
   // library (`runtime: '@nogql/runtime'`) there are no components to put under it.
   const views = config.runtime !== '@nogql/runtime';
@@ -557,6 +565,8 @@ export async function initProject(context: Context, options: InitOptions): Promi
       ? [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
       : ['Read data: const query = startQuery(); query.<field> — imported from the generated module.']),
     ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
+    ...(snapshot ? [`${kept ? 'Commit' : 'Once a screen reads data: "nogql codegen --snapshot", and commit'} ${relative(cwd, snapshot.file)} with each change: ` +
+      'the pull request\'s diff shows what the change costs on the network, and "nogql diff" says it in words.'] : []),
     options.agents
       ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
       : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
