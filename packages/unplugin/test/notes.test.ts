@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlEsbuild from '../src/esbuild.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +40,7 @@ const second = [
   '',
 ].join('\n');
 
-describe('notes in an incremental build', { timeout: 180_000 }, () => {
+describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
   it('esbuild.build(): a one-off build makes no note', async () => {
     const root = join(scratch, 'esbuild-once');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });

@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -59,7 +60,7 @@ async function until(read: () => Promise<string>, includes: string): Promise<str
   }
 }
 
-describe('vite dev server', { timeout: 180_000 }, () => {
+describe('vite dev server', { timeout: compileLimit(5) }, () => {
   it('prints a note once, on the save that brings it, not again on every rebuild while it stays', async () => {
     const root = project('notes');
     const guarded = (marker: string, extra = '') => [

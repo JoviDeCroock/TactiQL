@@ -11,6 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { LIST_ITEM_COST } from '@nogql/compiler';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -144,7 +145,7 @@ describe('the snapshot in codegen and check', () => {
     expect(nogql(root, 'check').status).toBe(1);
     expect(nogql(root, 'codegen').status).toBe(0);
     expect(nogql(root, 'check').status).toBe(0);
-  }, 120_000);
+  }, compileLimit(6));
 
   it('a config that asks for it: missing is NOGQL1341 at the config; snapshot: false is neither kept nor noted', () => {
     const root = project('asked', { schema: 'schema.graphql', snapshot: true });
@@ -159,7 +160,7 @@ describe('the snapshot in codegen and check', () => {
     expect(checked.status).toBe(0);
     expect(checked.stderr).not.toContain('Note:');
     expect(nogql(off, 'codegen', '--snapshot').status).toBe(2);
-  }, 120_000);
+  }, compileLimit(2));
 
   it('a project with errors: codegen leaves the snapshot as it is and says why; check reports the errors, not the snapshot', () => {
     const root = project('errors', { schema: 'schema.graphql', snapshot: 'ops/operations.graphql' });
@@ -171,7 +172,7 @@ describe('the snapshot in codegen and check', () => {
     expect(codegen.stderr).toContain('Not written: ops/operations.graphql: the project has errors');
     const check = nogql(root, 'check', '--json');
     expect(check.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).not.toContain('NOGQL1340');
-  }, 120_000);
+  }, compileLimit(2));
 });
 
 describe('nogql diff', () => {
@@ -217,7 +218,7 @@ describe('nogql diff', () => {
     // --base: another ref; one git does not know is a usage error.
     expect(nogql(root, 'diff', '--base', 'HEAD').stdout).toMatch(/^nogql diff against HEAD \(merge base \w{9}\): 1 operation changed\./);
     expect(nogql(root, 'diff', '--base', 'nope').status).toBe(2);
-  }, 120_000);
+  }, compileLimit(6));
 });
 
 describe('nogql init', () => {

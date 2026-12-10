@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildSchema, executeSync, parse, validate } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import {
   Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, snapshotOf, why,
   type BackendName, type NogqlConfig,
@@ -29,7 +30,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(2));
   afterAll(() => compiler.close());
 
   const transform = (name: string) => compiler.transform(module(name))!;
@@ -324,14 +325,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
     // The document has no @defer; the generated Later is a QueryBoundary the runtime need not have.
     expect(result.operations[0]!.document).not.toContain('@defer');
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export const Later: typeof $QueryBoundary = $QueryBoundary;');
-  }, 300_000);
+  }, compileLimit(1));
 
   it("with later: 'defer', the directive counts as declared, the generated document validated with it", async () => {
     const result = await compile({ later: 'defer' });
     expect(result.diagnostics).toEqual([]);
     expect(result.operations[0]!.document).toContain('...page_Comments_todo @defer(label: "page_TodoPage_Comments")');
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export const Later: typeof $Later = $Later;');
-  }, 300_000);
+  }, compileLimit(1));
 
   it('one label for two parts of a document is NOGQL2001 at each <Later> site; two modules of one name are NOGQL2001 already', async () => {
     const module = (fn: string, component: string) =>
@@ -371,7 +372,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
       compiler.close();
       for (const name of Object.keys(files)) rmSync(join(dir, 'src', name), { force: true });
     }
-  }, 300_000);
+  }, compileLimit(1));
 
   it("later is 'defer' or not set", () => {
     expect(() => resolveConfig({ root: dir, schema: 'schema.graphql', later: 'stream' as 'defer' })).toThrow(
@@ -469,5 +470,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
     } finally {
       compiler.close();
     }
-  }, 300_000);
+  }, compileLimit(1));
 });

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -52,7 +53,7 @@ function save(file: string, text: string): string {
   return text;
 }
 
-describe('next dev: notes', { timeout: 180_000 }, () => {
+describe('next dev: notes', { timeout: compileLimit(1) }, () => {
   it('prints a note once, on the compile that brings it, not again while it stays', async () => {
     const root = join(scratch, 'dev');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });

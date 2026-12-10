@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { createServer, gate, until, type Bindings, type View } from './scenarios.ts';
+import { createServer, gate, quiet, until, type Bindings, type View } from './scenarios.ts';
 
 interface Todo {
   id: string;
@@ -276,13 +276,14 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     // Slow responses: the next refetch waits for the one in flight.
     server.delay = () => 60;
     server.requests.length = 0;
-    await sleep(200);
+    await quiet(100);
     expect(server.requests.length).toBeLessThanOrEqual(4);
     // A failed refetch is ignored: the data stays.
     server.delay = () => 5;
     server.fail = 2;
     await until(() => expect(view.text()).toBe('t1!,t2!'));
-    await sleep(100);
+    await until(() => expect(server.fail).toBe(0));
+    await quiet();
     expect(view.text()).toBe('t1!,t2!');
     view.unmount();
     // A refetch started just before reaches the server just after.
@@ -298,7 +299,7 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     await until(() => expect(view.text()).toBe('t1,t2'));
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     const before = server.requests.length;
-    await sleep(200);
+    await quiet(100);
     expect(server.requests.length).toBe(before);
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);

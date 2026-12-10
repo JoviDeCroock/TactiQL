@@ -23,6 +23,7 @@ import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core'
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange, tagOf } from '../src/reasons.ts';
@@ -187,4 +188,4 @@ it.each([
       live.dispose();
     }
   }
-}, 60_000);
+}, compileLimit(2));

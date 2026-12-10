@@ -6,12 +6,13 @@
  * project or leave it without being imported by the bundle (see the Vite plugin's
  * `deps.ts`, whose project these tests share).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
 import { watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '@nogql/compiler';
 import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRolldown from '../src/rolldown.ts';
@@ -43,24 +44,62 @@ const typescript: RollupPlugin = {
 /** Watcher events of Rollup and Rolldown. */
 interface Watcher {
   on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> | void } }) => void): unknown;
+  on(event: 'change', listener: (id: string) => void): unknown;
   close(): Promise<void> | void;
 }
 
-/** The code of the last build, the error of the watcher, and whether it is between builds. */
+/**
+ * The code of the last build, the error of the watcher, whether it is between builds, the
+ * files the watcher said changed and how many changes it reported, and how many it had
+ * reported when the last build started (that build read every file changed by then).
+ */
 interface State {
   code: string;
   failure: unknown;
   idle: boolean;
+  changed: Set<string>;
+  changes: number;
+  started: number;
 }
+
+const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0 });
 
 function listen(watcher: Watcher, state: State): void {
   watcher.on('event', (event) => {
-    // The watcher watches the files of a build once it ends.
-    if (event.code === 'START') state.idle = false;
+    if (event.code === 'START') (state.idle = false), (state.started = state.changes);
     if (event.code === 'END') state.idle = true;
     if (event.code === 'ERROR') state.failure = event.error;
     void event.result?.close();
   });
+  watcher.on('change', (id) => {
+    state.changed.add(id);
+    state.changes++;
+  });
+}
+
+/** The files of the project, as the watcher names them. */
+function sources(root: string): string[] {
+  const src = join(root, 'src');
+  return readdirSync(src).map((name) => join(src, name));
+}
+
+/**
+ * Waits until the watcher watches every file of the project: writes each again, as it is,
+ * until the watcher reports it, then waits for the build that follows. Rollup's watcher
+ * (chokidar) adds the files of a build after the build ends, Rolldown's soon after: an edit
+ * before that goes unseen. And a file event of the copy the project was made from can come
+ * late, once the watcher runs, and start a build of its own.
+ */
+async function watching(root: string, state: State): Promise<void> {
+  const files = sources(root);
+  state.changed.clear();
+  const seen = () => !!state.failure || files.every((file) => state.changed.has(file));
+  while (!seen()) {
+    for (const file of files) if (!state.changed.has(file)) writeFileSync(file, readFileSync(file));
+    await eventually(seen, 250);
+  }
+  const changes = state.changes;
+  expect(await eventually(() => !!state.failure || (state.started >= changes && state.idle))).toBe(true);
 }
 
 function capture(state: State) {
@@ -73,17 +112,18 @@ function capture(state: State) {
 }
 
 /**
- * Applies each step and waits for a build with the document it expects. `settle`: how
- * long to wait after a build before the next edit, for a watcher that starts watching the
- * files of a build some time after it ends and does not say when.
+ * Applies each step, once the watcher watches the files, and waits for a build that read
+ * the files after a change it reported since: a step whose document stays the same
+ * (`same`) waits for its build too, so the next step does not land in the middle of it.
  */
-async function watches(root: string, state: State, settle = 0): Promise<void> {
+async function watches(root: string, state: State): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
   for (const step of steps) {
-    await new Promise((resolve) => setTimeout(resolve, settle));
+    await watching(root, state);
+    if (state.failure) throw state.failure;
+    const changes = state.changes;
     step.apply(root);
-    const ok = await eventually(() => !!state.failure || (state.idle && holds(step, documentsIn(state.code))));
-    if (!state.failure) await eventually(() => state.idle);
+    const ok = await eventually(() => !!state.failure || (state.started > changes && state.idle && holds(step, documentsIn(state.code))));
     if (state.failure) throw state.failure;
     expect(ok, describeFailure(step, documentsIn(state.code))).toBe(true);
   }
@@ -93,9 +133,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
   const config = { schema: 'schema.graphql', backend };
   const input = (root: string) => Object.fromEntries(entries.map((name) => [name, join(root, 'src', files[name]!)]));
 
-  it('Rollup watch mode', { timeout: 180_000 }, async () => {
+  it('Rollup watch mode', { timeout: compileLimit(10) }, async () => {
     const root = depsProject(`rollup-${backend}`);
-    const state: State = { code: '', failure: undefined, idle: false };
+    const state = newState();
     const watcher = rollupWatch({
       input: input(root),
       external,
@@ -104,17 +144,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
-      // Rollup's watcher (chokidar) adds the files of a build after the build ends: an
-      // edit right after it can go unseen (9 of 10 runs under CPU load, 0 of 6 with this).
-      await watches(root, state, 1500);
+      await watches(root, state);
     } finally {
       await watcher.close();
     }
   });
 
-  it('Rolldown watch mode', { timeout: 180_000 }, async () => {
+  it('Rolldown watch mode', { timeout: compileLimit(9) }, async () => {
     const root = depsProject(`rolldown-${backend}`);
-    const state: State = { code: '', failure: undefined, idle: false };
+    const state = newState();
     const watcher = rolldownWatch({
       cwd: root,
       input: input(root),
@@ -131,7 +169,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('esbuild context().rebuild()', { timeout: 180_000 }, async () => {
+  it('esbuild context().rebuild()', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`esbuild-${backend}`);
     const context = await esbuild.context({
       absWorkingDir: root,
