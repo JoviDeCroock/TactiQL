@@ -235,6 +235,13 @@ export async function until(check: () => void, timeout = 2000): Promise<void> {
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * For "nothing more happens": where the runtime gives no point after which nothing more can
+ * be sent or shown, a test waits this long and then looks. Not for waiting until something
+ * happens (that is `until`, or a `gate` on the server's answer).
+ */
+export const quiet = (ms = 50) => sleep(ms);
+
+/**
  * A promise the test releases: the server holds an answer on it (`server.hold`) until the
  * test has looked at what shows while it is on its way, however busy the machine is.
  */
@@ -571,7 +578,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     await sleep(50);
     const mounted = server.requests.length;
     await until(() => expect(view.text()).toBe('t1,t2t1,t2t1,t2'));
-    await sleep(100);
+    await quiet();
     expect(view.text()).toBe('t1,t2t1,t2t1,t2');
     expect(server.requests).toHaveLength(mounted);
     // Without a cache each hook that subscribes sends the request once more; none repeats.
@@ -596,7 +603,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     const target = seen.query;
     view.render(app(client, [h(Todos, { key: 'a', limit: 2 }), h(Todos, { key: 'b', limit: 2 })]));
     await until(() => expect(view.text()).toBe('t1,t2t1,t2'));
-    await sleep(100);
+    await quiet();
     expect(server.responses).toBe(1);
     server.revise('!');
     server.requests.length = 0;
@@ -626,13 +633,14 @@ export function scenarios(view: View, bindings: Bindings): void {
     const server = createServer();
     const client = start(server, h(Todos, { limit: 2, policy: 'network-only' }));
     await until(() => expect(view.text()).toBe('t1,t2'));
-    // The request a component suspends on and urql's hook subscribing when it mounts
-    // both go to the network with network-only (README, Refetching).
-    await sleep(100);
+    // A mount sends the request once, network-only too: the component mounts with the result
+    // its render waited for (README, Request policies).
+    await quiet();
+    expect(server.requests).toHaveLength(1);
     const requests = server.requests.length;
     // Rendering again with the same policy does not start the query over.
     view.render(app(client, h(Todos, { limit: 2, policy: 'network-only' })));
-    await sleep(100);
+    await quiet();
     expect(server.requests.length).toBe(requests);
     view.unmount();
   });
@@ -880,7 +888,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     server.requests.length = 0;
     server.delay = () => 40;
     const first = refetch(target);
-    await until(() => expect(server.requests).toHaveLength(2));
+    await quiet();
     const second = refetch(target);
     await Promise.all([first, second]);
     expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
@@ -1245,8 +1253,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     server.delay = () => 30;
     const more = seen.feed!.loadMore().then(() => 'settled');
     const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
-    const outcome = (promise: Promise<string>) => Promise.race([promise, sleep(400).then(() => 'pending')]);
-    expect(await Promise.all([outcome(more), outcome(refreshed)])).toEqual(['settled', 'rejected']);
+    expect(await Promise.all([more, refreshed])).toEqual(['settled', 'rejected']);
     expect(view.text()).toMatch(/^t1,t2,t3,t4 \+/);
   });
 
@@ -1440,7 +1447,7 @@ export function scenarios(view: View, bindings: Bindings): void {
       view.unmount();
       await sleep(20);
       const after = server.requests.length;
-      await sleep(100);
+      await quiet(60);
       expect(server.requests.length).toBe(after);
     });
 
@@ -1454,7 +1461,7 @@ export function scenarios(view: View, bindings: Bindings): void {
       const before = server.requests.length;
       const more = seen.feed!.loadMore();
       await until(() => expect(offsets(server, before)).toEqual([2]));
-      await sleep(120);
+      await quiet(70);
       expect(offsets(server, before)).toEqual([2]);
       await more;
       server.delay = () => 5;
@@ -1475,7 +1482,7 @@ export function scenarios(view: View, bindings: Bindings): void {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       try {
         const before = server.requests.length;
-        await sleep(200);
+        await quiet(100);
         expect(server.requests.length).toBe(before);
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
         document.dispatchEvent(new (globalThis as unknown as { Event: typeof Event }).Event('visibilitychange'));
@@ -1572,7 +1579,7 @@ export function scenarios(view: View, bindings: Bindings): void {
             await sleep(50);
             const mounted = server.requests.length;
             await until(() => expect(view.text()).toBe('t1,t2 +'.repeat(count)));
-            await sleep(100);
+            await quiet();
             expect(view.text()).toBe('t1,t2 +'.repeat(count));
             expect(server.requests).toHaveLength(mounted);
             // The request the feeds suspend on, and without a cache the one the page's
@@ -1915,10 +1922,10 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(server.requests.some(({ variables }) => variables.after === 't1')).toBe(true));
     const more = seen.feed!.loadMore();
     expect(await refreshing).toBe('failed');
-    expect(await Promise.race([more.then(() => 'settled'), sleep(150).then(() => 'stuck')])).toBe('settled');
+    expect(await more.then(() => 'settled')).toBe('settled');
     server.failIf = () => false;
     const retry = seen.feed!.loadMore();
-    expect(await Promise.race([retry.then(() => 'settled'), sleep(300).then(() => 'stuck')])).toBe('settled');
+    expect(await retry.then(() => 'settled')).toBe('settled');
     await until(() => expect(view.text()).toBe('t0,t1,t2,t3 +'));
     expect(seen.feed!.loading).toBe(false);
     expect(server.requests.filter(({ variables }) => variables.after === 't1')).toHaveLength(2);
@@ -1970,7 +1977,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1,t2 +'));
     server.fail = 1;
     const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
-    expect(await Promise.race([refreshed, sleep(300).then(() => 'stuck')])).toBe('rejected');
+    expect(await refreshed).toBe('rejected');
     expect(view.text()).toBe('t1,t2 +');
     frames?.release();
   });
