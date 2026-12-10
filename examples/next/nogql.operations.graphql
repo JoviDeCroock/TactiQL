@@ -6,6 +6,29 @@
 # guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
 # a read changes nothing here. `__typename` is left out.
 
+# Compose_onSubmit_addTodoMutation · mutation · src/app/inbox/Compose.tsx › Compose › onSubmit · id 713c509ba01a
+mutation Compose_onSubmit_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    #@ for other queries (Todo.author): src/app/todos/[id]/Author.tsx › Author, src/app/todos/[id]/TodoCard.tsx › TodoCard
+    author {  # for other queries
+      id  # key
+    }
+    #@ for other queries (Todo.id): src/app/inbox/Inbox.tsx › Inbox, src/app/page.tsx › Home, src/app/search/Results.tsx › Results and 1 more
+    id  # key · for other queries
+    #@ for other queries (Todo.status): src/app/search/Results.tsx › Results, src/app/todos/[id]/LiveStatus.tsx › LiveStatus
+    status  # for other queries
+    #@ read at src/app/inbox/Compose.tsx › Compose › onSubmit
+    text
+  }
+}
+# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
+# after this mutation: queries_allTodosQuery: asked again: list of Todo
+# after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), link to User from Comment
+# after this mutation: queries_inboxPagesQuery: asked again: list of Todo
+# after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
+# after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
+# after this mutation: queries_todoByIdQuery: patched
+
 # Feed_feedPagesQuery · query · src/app/Feed.tsx › Feed · id fd792b2e9abb
 query Feed_feedPagesQuery($after: String) {
   #@ read at src/app/Feed.tsx › Feed › feed
@@ -40,13 +63,14 @@ mutation LiveStatus_toggleTodoMutation($id: ID!) {
     }
     id  # key · in an optimistic value
     status  # in an optimistic value
-    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/page.tsx › Home, src/app/search/Results.tsx › Results and 2 more
+    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/inbox/Inbox.tsx › Inbox, src/app/page.tsx › Home and 3 more
     text  # for other queries
   }
 }
 # after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
 # after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), link to User from Comment
+# after this mutation: queries_inboxPagesQuery: asked again: list of Todo
 # after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
 # after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
 # after this mutation: queries_todoByIdQuery: patched
@@ -62,13 +86,14 @@ mutation actions_toggleOnServer_toggleTodoMutation($id: ID!) {
     id  # key
     #@ read at src/app/actions.ts › toggleOnServer
     status
-    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/page.tsx › Home, src/app/search/Results.tsx › Results and 2 more
+    #@ for other queries (Todo.text): src/app/Feed.tsx › Feed, src/app/inbox/Inbox.tsx › Inbox, src/app/page.tsx › Home and 3 more
     text  # for other queries
   }
 }
 # after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
 # after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), link to User from Comment
+# after this mutation: queries_inboxPagesQuery: asked again: list of Todo
 # after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
 # after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
 # after this mutation: queries_todoByIdQuery: patched
@@ -122,6 +147,30 @@ query queries_commentsOfQuery($id: ID!) {
       id  # per item of comments(first: 5) · key
     }
     id  # key
+  }
+}
+
+# queries_inboxPagesQuery · query · src/queries.ts · id 4e573f6212a5
+query queries_inboxPagesQuery($after: String) {
+  #@ read at src/queries.ts › inbox
+  todoPages(after: $after, first: 2) {
+    #@ read at src/app/inbox/Inbox.tsx › Inbox
+    edges {  # list
+      #@ read at src/app/inbox/Inbox.tsx › Inbox
+      node {  # per item of todoPages(after: $after, first: 2).edges
+        #@ read at src/app/inbox/Inbox.tsx › Inbox
+        id  # per item of todoPages(after: $after, first: 2).edges · key
+        #@ read at src/app/inbox/Inbox.tsx › Inbox
+        text  # per item of todoPages(after: $after, first: 2).edges
+      }
+    }
+    #@ read at src/queries.ts › inbox
+    pageInfo {
+      #@ read at src/queries.ts › inbox
+      endCursor
+      #@ read at src/queries.ts › inbox
+      hasNextPage
+    }
   }
 }
 

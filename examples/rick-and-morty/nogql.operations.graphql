@@ -6,33 +6,6 @@
 # guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
 # a read changes nothing here. `__typename` is left out.
 
-# CharacterList_feedPagesQuery · query · src/CharacterList.tsx › CharacterList · id 9a5abee6dba4
-query CharacterList_feedPagesQuery($page: Int, $filter: FilterCharacter) {
-  #@ read at src/CharacterList.tsx › CharacterList › feed
-  characters(filter: $filter, page: $page) {
-    #@ read at src/CharacterList.tsx › CharacterList, src/CharacterList.tsx › CharacterList › feed
-    info {
-      #@ read at src/CharacterList.tsx › CharacterList
-      count
-      #@ read at src/CharacterList.tsx › CharacterList › feed
-      next
-    }
-    #@ read at src/CharacterList.tsx › CharacterList › characters
-    results {  # list
-      #@ read at src/CharacterCard.tsx › CharacterCard, src/CharacterList.tsx › CharacterList · from src/CharacterList.tsx › CharacterList `character`
-      id  # per item of characters(filter: $filter, page: $page).results · key
-      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
-      image  # per item of characters(filter: $filter, page: $page).results
-      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
-      name  # per item of characters(filter: $filter, page: $page).results
-      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
-      species  # per item of characters(filter: $filter, page: $page).results
-      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
-      status  # per item of characters(filter: $filter, page: $page).results
-    }
-  }
-}
-
 # EpisodePageQuery · query · src/EpisodePage.tsx › EpisodePage · id c501d41c7998
 query EpisodePageQuery($id: ID!) {
   #@ read at src/EpisodePage.tsx › EpisodePage
@@ -127,5 +100,32 @@ query queries_characterDetailsQuery($id: ID!) {
     status
     #@ read at src/CharacterDetails.tsx › CharacterDetails
     type
+  }
+}
+
+# queries_characterListPagesQuery · query · src/queries.ts · id 7279ff899036
+query queries_characterListPagesQuery($page: Int, $filter: FilterCharacter) {
+  #@ read at src/queries.ts › characterList
+  characters(filter: $filter, page: $page) {
+    #@ read at src/CharacterList.tsx › CharacterList, src/queries.ts › characterList
+    info {
+      #@ read at src/CharacterList.tsx › CharacterList
+      count
+      #@ read at src/queries.ts › characterList
+      next
+    }
+    #@ read at src/CharacterList.tsx › CharacterList › list
+    results {  # list
+      #@ read at src/CharacterCard.tsx › CharacterCard, src/CharacterList.tsx › CharacterList · from src/CharacterList.tsx › CharacterList `character`
+      id  # per item of characters(filter: $filter, page: $page).results · key
+      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
+      image  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
+      name  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
+      species  # per item of characters(filter: $filter, page: $page).results
+      #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`
+      status  # per item of characters(filter: $filter, page: $page).results
+    }
   }
 }
