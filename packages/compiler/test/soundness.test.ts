@@ -873,6 +873,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(refused[1]!.message).toContain('"...config" is written after its `loader` and may replace it');
   });
 
+  it('follows a function written in an entry of a const Map, of this module or another (QA8 #21)', async () => {
+    // Was (main at 0207e71): Get, GetDone and Local NOGQL1001 at the read in the function and NOGQL1007 at the call (only named
+    // functions get a fragment); Iterated selected text only.
+    expect(compile('qa8MapInlineReaders.ts').diagnostics).toEqual([]);
+    const expected = { Get: 'todo 1', GetDone: 'false', Iterated: ['todo 1', 'false'], Local: 'user 1' };
+    for (const [fn, value] of Object.entries(expected)) {
+      expect([fn, (await runProgram('qa8MapInlineReaders.ts', 'qa8MapInlineReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+  });
+
+  it('follows a function a parameter\'s default gives, called where nothing is passed for it (QA8 #4)', async () => {
+    // Was (main at 0207e71): NOGQL1001 at each default's read ("Cannot tell where \"todo\" comes from"); Given compiled.
+    expect(compile('qa8Defaults.ts').diagnostics).toEqual([]);
+    const expected = { Default: 'todo 1', Given: 'false', NamedDefault: 'user 1', Applied: 'false' };
+    for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).

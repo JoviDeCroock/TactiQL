@@ -1915,6 +1915,8 @@ export class Compiler implements AnalysisHost {
       if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
         passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
       }
+      // `(read = (todo) => todo.text) => ...`: a call that passes nothing there runs the default.
+      if (!into.length) passes.push(this.analysisOf(callee.getSourceFile().fileName)?.parameterDefault(callee, at));
       for (const passed of passes) {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);

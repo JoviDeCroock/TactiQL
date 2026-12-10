@@ -2304,6 +2304,9 @@ export class ModuleAnalysis {
     const list = node.parent;
     if (list?.kind !== k.ArrayLiteralExpression) return undefined;
     const index = (list as Ast.ArrayLiteralExpression).elements.findIndex((element) => same(element, node));
+    // `new Map([['text', (todo) => todo.text]])` in a `const`: the Map's name and the entry's key (`fns_text`).
+    const entry = this.mapEntryName(list as Ast.ArrayLiteralExpression, index);
+    if (entry) return entry;
     let held: Ast.Node = list;
     while (held.parent && this.isWrapper(held.parent)) held = held.parent;
     const declaration = held.parent;
@@ -2315,6 +2318,51 @@ export class ModuleAnalysis {
       base = factory && (this.functionName(factory) ?? this.returnedName(factory));
     }
     return base && index >= 0 ? `${base}_${index + 1}` : undefined;
+  }
+
+  /** The name of a function written as a parameter's default (`(read = (todo) => todo.text) => ...` of `make`: `make_read`), for its fragment. */
+  private defaultName(fn: FnNode): string | undefined {
+    const k = this.kind;
+    if (!this.isFunctionLiteral(fn)) return undefined;
+    let node: Ast.Node = fn;
+    while (node.parent && this.isWrapper(node.parent)) node = node.parent;
+    const parameter = node.parent;
+    if (parameter?.kind !== k.Parameter || !same((parameter as Ast.ParameterDeclaration).initializer, node) ||
+        (parameter as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
+    const owner = parameter.parent;
+    const base = owner && this.isFnNode(owner) ? this.functionName(owner) ?? this.returnedName(owner) : undefined;
+    return base && `${base}_${((parameter as Ast.ParameterDeclaration).name as Ast.Identifier).text}`;
+  }
+
+  /**
+   * The functions a parameter's default may be (`read = (todo) => todo.text`), for `Host.bindersOf`: a call that passes
+   * nothing there calls it. Undefined for a parameter without one.
+   */
+  parameterDefault(fn: FnNode, index: number): Passed & { unknown?: Ast.Node } | undefined {
+    const initializer = fn.parameters[index]?.initializer;
+    return initializer ? this.callbacksIn(initializer) : undefined;
+  }
+
+  /** The name of the value of a `[key, value]` entry of a `const` Map written out (`fns_text`), for its fragment; undefined for anything else. */
+  private mapEntryName(pair: Ast.ArrayLiteralExpression, index: number): string | undefined {
+    const k = this.kind;
+    if (index !== 1 || pair.elements.length !== 2) return undefined;
+    let entries: Ast.Node = pair.parent;
+    if (entries?.kind !== k.ArrayLiteralExpression) return undefined;
+    while (entries.parent && this.isWrapper(entries.parent)) entries = entries.parent;
+    const made = entries.parent;
+    if (made?.kind !== k.NewExpression || !same((made as Ast.NewExpression).arguments?.[0], entries) ||
+        !this.isGlobalObject((made as Ast.NewExpression).expression, 'Map')) return undefined;
+    let held: Ast.Node = made;
+    while (held.parent && this.isWrapper(held.parent)) held = held.parent;
+    const declaration = held.parent;
+    if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, held)) return undefined;
+    const base = this.nameOfProperty((declaration as Ast.VariableDeclaration).name);
+    const key = this.skipOuter(pair.elements[0]!);
+    const spelled = key.kind === k.StringLiteral || key.kind === k.NoSubstitutionTemplateLiteral || key.kind === k.NumericLiteral
+      ? (key as Ast.StringLiteral).text.replace(/\W+/g, '_') : undefined;
+    const position = (entries as Ast.ArrayLiteralExpression).elements?.findIndex((element) => same(this.skipOuter(element), pair));
+    return base && `${base}_${spelled || (position ?? 0) + 1}`;
   }
 
   /** A class member's name that is no property name, for its fragment: `#title` as `title`, `[renderRow]` (a symbol) as `renderRow`. */
@@ -2865,7 +2913,7 @@ export class ModuleAnalysis {
     let prefix: string | undefined;
     const add = (index: number, path: readonly string[], label: string, carried: readonly string[], node: Ast.Node) => {
       if (prefix === undefined) {
-        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn);
+        name ??= callback?.bound ? this.boundName(fn as Ast.ArrowFunction | Ast.FunctionExpression, callback.bound) : this.actionName(fn) ?? this.propertyOrdinal(fn) ?? this.functionName(fn) ?? this.returnedName(fn) ?? this.elementName(fn) ?? this.defaultName(fn);
         if (!name) return;
         prefix = callback?.bound ? name : this.qualifiedName(name);
       }
