@@ -122,6 +122,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
     production ??= compiler.options.mode === 'production';
     compiler.hooks.afterEmit.tap('nogql', () => {
       if (!session.failed && session.config?.persisted) session.writeManifest();
+      // Watch mode (webpack --watch, a dev server, next dev): the operations snapshot kept current.
+      if (compiler.watchMode && !session.failed) session.writeSnapshot();
     });
     compiler.hooks.done.tap('nogql', () => {
       if (!compiler.watchMode) close();
@@ -185,7 +187,10 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
 
     buildEnd(this: UnpluginBuildContext) {
       // Rollup and Rolldown run hooks with their own context, which says whether they watch.
-      if ((framework === 'rollup' || framework === 'rolldown') && !(this as { meta?: { watchMode?: boolean } }).meta?.watchMode) close();
+      const watching = (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
+      // Watch mode: the operations snapshot kept current after each build.
+      if ((framework === 'rollup' || framework === 'rolldown') && watching && !session.failed) session.writeSnapshot();
+      if ((framework === 'rollup' || framework === 'rolldown') && !watching) close();
     },
 
     rollup: {
@@ -207,8 +212,12 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
         root ??= absWorkingDir;
         production ??= define?.['process.env.NODE_ENV'] === '"production"' || undefined;
         // esbuild has no asset to emit: the manifest is written as configured.
+        // esbuild does not say whether a context watches: the builds after its first are
+        // rebuilds (watch, serve, rebuild()), which keep the operations snapshot current.
+        let builds = 0;
         build.onEnd((result) => {
           if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
+          if (++builds > 1 && !result.errors.length && !session.failed) session.writeSnapshot();
         });
         // After `build()`, or when a context (watch, serve) is disposed.
         build.onDispose(close);

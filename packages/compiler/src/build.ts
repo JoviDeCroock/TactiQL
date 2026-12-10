@@ -6,6 +6,7 @@ import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
+import { snapshotFile, snapshotState, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
 
 /**
  * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
@@ -96,6 +97,8 @@ export class BuildSession {
    * compiled once per change. Dropped on any change.
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
+  /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
+  private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -330,7 +333,40 @@ export class BuildSession {
     };
   }
 
+  /**
+   * Writes the operations snapshot when the project keeps one and it is not current (dev
+   * servers and watch builds; a file the same as before is not written, so a watcher sees
+   * nothing). Compiles the whole project; nothing is written while it has errors. Returns
+   * whether it wrote.
+   */
+  writeSnapshot(): boolean {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
+    const compiler = this.compiler;
+    if (!compiler || !snapshotFile(this.config)) return false;
+    const result = compiler.check();
+    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return false;
+    const state = snapshotState(compiler, result.operations);
+    return !!state && writeSnapshotFile(state);
+  }
+
+  /** `writeSnapshot` after changes settle: one write for a burst of saves. */
+  scheduleSnapshot(delay = 300): void {
+    if (!this.compiler || !snapshotFile(this.config)) return;
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = setTimeout(() => {
+      try {
+        this.writeSnapshot();
+      } catch (error) {
+        console.error(`nogql: the operations snapshot was not written: ${(error as Error).message}`);
+      }
+    }, delay);
+    this.snapshotTimer.unref?.();
+  }
+
   close(): void {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
     this.prepared.clear();
     this.compiler?.close();
     this.compiler = undefined;
