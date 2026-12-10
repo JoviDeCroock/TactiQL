@@ -930,8 +930,37 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '29:10 NOGQL1350 done',
     ]);
     expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
-      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+      'it is undefined, whatever the mutation selects. Await it first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
     expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
+  it('follows a mutation\'s promise where it goes: a const, a helper returning it, ?:, Promise.all; a let set again is said (QA12 #4)', () => {
+    // Was (main at 723c9554): only a member read on the call itself was NOGQL1350; through `const pending`, `send()`, a
+    // conditional or an unawaited Promise.all the read was undefined at run time, and the mutation selected nothing under it, silently.
+    const result = compile('mutationPromiseHeld.ts');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.severity} ${diagnostic.message.match(/^"([^"]+)" is read off (\S+)/)?.slice(1).join(' ')}`)).toEqual([
+      '8:10 NOGQL1350 error author "pending",',
+      '15:10 NOGQL1350 error author "send()",',
+      '21:10 NOGQL1350 error author the',
+      '27:10 NOGQL1350 error 0 "Promise.all([mutation.addTodo({',
+      '35:10 NOGQL1350 warning author "pending",',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Await it first, (await pending).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics[3]!.message).toContain('a promise of what mutation.addTodo(...) resolves to');
+    expect(result.diagnostics[3]!.message).toContain('(await Promise.all([mutation.addTodo({ text })]))[0]');
+    expect(result.diagnostics[4]!.message).toContain('the compiler cannot tell which here');
+  });
+
+  it('selects what is read of a mutation\'s result awaited, in .then or [\'then\'], through Promise.all or use() (QA12 #4, #5)', async () => {
+    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was NOGQL1350, "'then'" read off the promise.
+    const result = compile('mutationPromiseUnwrapped.ts');
+    expect(result.diagnostics).toEqual([]);
+    for (const operation of result.operations.filter((each) => !each.name.endsWith('_Void_addTodoMutation'))) {
+      expect([operation.name, operation.document.replace(/\s+/g, ' ')]).toEqual([operation.name, expect.stringContaining('addTodo(text: $text) { __typename author { __typename name } }')]);
+    }
+    const runs: unknown[] = [];
+    for (const fn of ['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited']) runs.push([fn, (await run('mutationPromiseUnwrapped.ts', fn, 'x')).value]);
+    expect(runs).toEqual(['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited'].map((fn) => [fn, 'user 9']));
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
