@@ -13,6 +13,8 @@ declare module 'react' {
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  // Code splitting.
+  export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): (props: P) => JSX.Element | null;
 }
 declare module 'preact' {
   export type ComponentChildren = unknown;

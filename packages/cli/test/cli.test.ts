@@ -208,6 +208,14 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(human.stdout).toContain('in query TodoListQuery via TodoItem_todo → TodoItem_Author_user: data.todos_');
   });
 
+  it('why: a read of a component loaded lazily names the lazy() call at that hop', async () => {
+    // `todo.done` in pickedLazy.tsx, which pickedComponentErrors.tsx renders through lazy().
+    const human = await nogql('why', 'src/soundness/pickedLazy.tsx:5:23');
+    expect(human.stdout).toContain(
+      "in query pickedComponentErrors_FromLazyQuery via pickedLazy_LazyWidget_todo (through lazy(() => import('./pickedLazy').then((module) => ({ default: module.LazyWidget })))): data.todos_",
+    );
+  });
+
   it('why: the conditions an operation fetches a read under, with the guards they come from', async () => {
     const range = { start: position, end: position };
     const { json } = await nogql('why', 'src/conditions.tsx:10:41', '--json');

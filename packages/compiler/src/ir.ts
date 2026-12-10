@@ -75,6 +75,8 @@ export interface SpreadNode {
   elements?: readonly number[] | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
+  /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `nogql why`. */
+  through?: string | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
    * what the callback reads, merged into the set when it can be (see `isMerged` in link.ts).

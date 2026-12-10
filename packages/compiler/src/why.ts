@@ -85,6 +85,8 @@ export interface WhyInclusion {
    * hidden prop `$nogql`.
    */
   key?: { key: string; site: string; why: string };
+  /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
+  through?: { fragment: string; call: string }[];
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
@@ -338,6 +340,7 @@ function inclusions(
   keys?: SiteKeys,
   test = false,
   chain: readonly ChainLink[] = [],
+  through: readonly { fragment: string; call: string }[] = [],
 ): void {
   for (const spread of set.spreads.values()) {
     if (via.includes(spread.name)) continue;
@@ -348,11 +351,12 @@ function inclusions(
     // Through a test module's fragment: what it (and what it renders) reads adds nothing to an app operation.
     const inTest = test || compiler.testOnly(fragment.file);
     const links = [...chain, { root, spread, path }];
-    if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}) });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links);
+    const hops = spread.through ? [...through, { fragment: fragment.name, call: spread.through }] : through;
+    if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
+    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
   }
-  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, chain);
-  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, chain);
+  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, chain, through);
+  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, chain, through);
 }
 
 /** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
@@ -362,7 +366,7 @@ interface ChainLink {
   path: readonly string[];
 }
 
-type Found = { via: string[]; path: string[]; chain: readonly ChainLink[]; keys?: SiteKeys; test?: true };
+type Found = { via: string[]; path: string[]; chain: readonly ChainLink[]; keys?: SiteKeys; test?: true; through?: { fragment: string; call: string }[] };
 
 /** A guard an operation drops around something that costs, and what: the fields (names) it does not decide, and the response paths of what it guards. */
 export interface DroppedIn {
@@ -864,7 +868,7 @@ class Why {
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}) });
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
       }
     }
     return out;
