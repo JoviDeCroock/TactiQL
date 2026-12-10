@@ -15,6 +15,12 @@ Every rule has a test; a new rule comes with one.
 - Pending: the object lacks the part and its response may still bring it (a reader holds the request open, it did not settle, its latest result says `hasNext`). — later.ts › a first load in parts › a part that never comes: pending stays, and nothing else is asked
 - A server that answers in one piece never shows pending. — later.ts › a first load in parts › a server that answers in one piece
 
+## Around a first load in parts
+
+- A persisted operation whose document was stripped (only its id is sent) is answered in parts as one with its text: nothing tells it does not defer, so its payloads are followed. — later.ts › a first load in parts › a persisted operation whose document was stripped (document cache, no cache)
+- A lazy component inside `<Later>`: its code loads when it renders, once the part came, and `pending` shows until both are in. — later.ts › a first load in parts › a lazy component inside <Later> (both bindings)
+- StrictMode: a first load in parts is one request, and shows `pending`, then the part. — later.ts › a first load in parts › StrictMode (React)
+
 ## What ends a response
 
 - A payload with `hasNext: false` ends it, once urql made a result of every payload (`settled`). — later.ts › a first load in parts › shows the first part, then the comments

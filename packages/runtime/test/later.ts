@@ -4,10 +4,11 @@
  * delivery in a real multipart `Response` (see `incremental.ts`). Every wait is for an event:
  * a part is held at the server until the test releases it.
  */
-import { cacheExchange, composeExchanges } from '@urql/core';
+import { Client, cacheExchange, composeExchanges, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { persistedExchange } from '@urql/exchange-persisted';
 import { afterEach, describe, expect, it } from 'vitest';
-import { afterCacheExchange, toDocument, type OperationArtifact } from '../src/index.ts';
+import { afterCacheExchange, persistedHash, toDocument, type OperationArtifact } from '../src/index.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import type { SchemaTable } from '../src/mock-client.ts';
@@ -83,7 +84,7 @@ const CACHES = ['document cache', 'no cache'] as const;
 /** A task: what was queued before it ran. */
 const task = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-export function laterScenarios(view: View, bindings: any, memo: (component: any) => any) {
+export function laterScenarios(view: View, bindings: any, memo: (component: any) => any, lazy: (load: () => Promise<{ default: any }>) => any) {
   const { h } = view;
   afterEach(() => view.unmount());
   const renders = { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0 };
@@ -116,11 +117,13 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   /** What a page passes on: its query's options, and its `<Later>`'s `has` (the comments' fields unless given). */
   interface PageOptions {
     query?: { pollInterval?: number; keepPrevious?: boolean };
+    /** The page's query, when not `todoPage` (the same, its document stripped). */
+    artifact?: OperationArtifact;
     has?: string[][];
   }
   function TodoPage({ id, options }: { id: string; options?: PageOptions }) {
     renders.page++;
-    const data = bindings.startQuery(todoPage, { id }, options?.query);
+    const data = bindings.startQuery(options?.artifact ?? todoPage, { id }, options?.query);
     const mutate = bindings.startMutation();
     shown = { data, refetch: () => bindings.refetch(data), mutate };
     const todo = data.todo;
@@ -268,6 +271,83 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     const documentCache = cache === 'document cache';
 
     describe('a first load in parts', () => {
+
+      it('a persisted operation whose document was stripped (only its id is sent): its parts show as they come, one request (README: "The label is in the document, so in the persisted id")', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = () => comments.promise;
+        // The server knows the document by its id (a manifest); the request carries the id, no text.
+        const texts: (string | undefined)[] = [];
+        const serve = server.fetch;
+        const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body));
+          texts.push(body.query);
+          const query = body.query ?? (body.extensions?.persistedQuery?.sha256Hash === todoPage.id ? todoPage.document : undefined);
+          return serve(input, { ...init, body: JSON.stringify({ ...body, query }) });
+        }) as typeof globalThis.fetch;
+        // A stripped document is built for production only (see `toDocument`).
+        const environment = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+          const stripped: OperationArtifact = { ...todoPage, document: undefined };
+          const persist = persistedExchange({ generateHash: persistedHash as never, preferGetForPersistedQueries: false });
+          const client = new Client({ url: 'http://localhost/graphql', exchanges: [...(documentCache ? [cacheExchange] : []), persist, fetchExchange], fetch, preferGetMethod: false });
+          view.render(page(client, 't1', { artifact: stripped }));
+          await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+          comments.release();
+          await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+          expect(texts).toEqual([undefined]);
+          expect(server.requests).toHaveLength(1);
+        } finally {
+          process.env.NODE_ENV = environment;
+        }
+      });
+
+      it('a lazy component inside <Later>: its code loads once the part came, and pending shows until both are in (README: "its code loads when it renders, once the part came")', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = () => comments.promise;
+        let loads = 0;
+        const code = gate();
+        const LazyComments = lazy(async () => {
+          loads++;
+          await code.promise;
+          return { default: Comments };
+        });
+        function LazyPage() {
+          const todo = bindings.startQuery(todoPage, { id: 't1' }).todo;
+          return h(
+            'article',
+            null,
+            `${todo.text};`,
+            h(bindings.Later, { pending: h(Pending, null), fallback: (error: Error) => `failed: ${error.message}`, $parts: [{ label: 'TodoPage_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }] }, h(LazyComments, { todo })),
+          );
+        }
+        view.render(h(bindings.Provider, { value: clientOf(server) }, h(bindings.QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, h(LazyPage, null))));
+        await until(() => expect(view.text()).toBe('first;Loading comments…'));
+        expect(loads).toBe(0);
+        comments.release();
+        await until(() => expect(loads).toBe(1));
+        // React keeps what the gate showed, hidden, beside the fallback while the code loads: pending either way.
+        expect(view.text()).toMatch(/^first;(Loading comments…)+$/);
+        code.release();
+        await until(() => expect(view.text()).toBe('first;hello'));
+        expect(server.requests).toHaveLength(1);
+      });
+
+      it.runIf(!!view.StrictMode)('StrictMode: a first load in parts is one request, and shows pending, then the part (QA11 L9)', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = () => comments.promise;
+        view.render(h(view.StrictMode, null, page(clientOf(server))));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+        comments.release();
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        expect(server.requests.length, JSON.stringify(server.aborted)).toBe(1);
+      });
       it.each(['incremental', 'legacy', 'event-stream'] as Format[])('shows the first part, then the comments: one request, siblings off the path render once (%s)', async (format) => {
         reset();
         const server = createDeferServer({ format });
