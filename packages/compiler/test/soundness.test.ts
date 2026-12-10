@@ -208,6 +208,8 @@ const jsxToCalls = (source: string): string => {
       }
     }
     const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
+    // <Later>'s children render when their part of the response came: a function, see `JSX_RUNTIME`.
+    if (name === 'Later') return [`$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`, j];
     return [`$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`, j];
   };
   while (i < source.length) {
@@ -236,8 +238,11 @@ const jsxToCalls = (source: string): string => {
  * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
  * elements as their text; `lazy()` (React, `preact/compat`) and `dynamic()` (`next/dynamic`) as React runs them: the first
  * render throws the promise of the chunk, which `import()` loads a tick later, and the render after it renders what it loaded.
+ * `<Later>`: its `pending` while the response has only its first part (`$later` is `'first'`), its children once every
+ * part came; `'leak'` renders them with the first part only, what the oracle has to catch.
  */
 const JSX_RUNTIME = `
+const Later = (props) => $later === 'first' ? $text(props.pending) : $text(props.children());
 const $Fragment = (props) => props.children;
 const $text = (value) => Array.isArray(value) ? value.map($text).join('') : value == null || typeof value === 'boolean' ? '' : String(value);
 const $h = (type, props, ...children) => {
@@ -468,6 +473,16 @@ $require('${entry.replace(/\.tsx?$/, '')}');
 const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').${fn}, args);`;
     return runCode(program, fn, ...args);
   };
+  /**
+   * The parts of a response that have come (`<Later>`, `@defer`): `'all'`, or `'first'` (`'leak'`: the first part, with
+   * `<Later>`'s children rendered all the same). The server answers the document without its deferred spreads for the
+   * first part, and without `@defer` for all of them: the response once every part came.
+   */
+  let later: 'all' | 'first' | 'leak' = 'all';
+  const sentDocument = (document: string) =>
+    later === 'all'
+      ? document.replace(/\s*@defer\(label:\s*"[^"]*"\)/g, '')
+      : document.replace(/\.\.\.[\w$]+(?:\s*@include\(if:\s*\$\w+\))?\s*@defer\(label:\s*"[^"]*"\)/g, '');
   /** `run` for a module already compiled. */
   const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
@@ -475,7 +490,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       // As urql serializes them: undefined values are left out.
       const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
       sent.push({ operation: artifact.name, variables: variableValues });
-      const result = executeSync({ schema, document: parse(artifact.document), rootValue: rootValue(), variableValues });
+      const result = executeSync({ schema, document: parse(sentDocument(artifact.document)), rootValue: rootValue(), variableValues });
       expect(result.errors).toBeUndefined();
       return guardData(JSON.parse(JSON.stringify(result.data)), artifact, variables);
     };
@@ -533,8 +548,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, ...Object.values(hooks))[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, later, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
 
@@ -920,6 +935,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect.stringMatching(/^9:108 NOGQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/),
     ]);
     expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe("mockClient({ query: { todos: [{ author: { name: 'name' } }] } })");
+  });
+
+  it('<Later>: the parent renders with the first part of the response, the children of <Later> once their part came', async () => {
+    const documents = Object.fromEntries(compile('laterParts.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
+    expect(documents).toEqual({
+      laterParts_ReadOutsideQuery: expect.stringContaining('...laterParts_Details_todo @defer(label: "ReadOutside_Details")'),
+      laterParts_TwoSitesQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "TwoSites_Comments") ...laterParts_Details_todo @defer(label: "TwoSites_Details")'),
+      laterParts_InRowsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "Row_Comments")'),
+      laterParts_UnderConditionQuery: expect.stringContaining('...laterParts_Comments_todo @include(if: $open) @defer(label: "UnderCondition_Comments")'),
+    });
+    const expected: Record<string, [unknown[], unknown, unknown]> = {
+      ReadOutside: [[{ id: '2' }], 'todo 2…', 'todo 2todo 2done'],
+      TwoSites: [[{ id: '1' }], 'todo 1…', 'todo 1todo 1opencomment 0comment 1'],
+      InRows: [[], 'todo 1…todo 2…', 'todo 1comment 0comment 1todo 2comment 0comment 1'],
+      UnderCondition: [[{ id: '1', open: true }], 'todo 1…', 'todo 1comment 0comment 1'],
+    };
+    try {
+      for (const [fn, [args, first, all]] of Object.entries(expected)) {
+        // The oracle: with the first part only, what the parent reads is there (a read of a deferred field throws).
+        later = 'first';
+        expect([fn, (await runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args)).value]).toEqual([fn, first]);
+        later = 'all';
+        expect([fn, (await runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args)).value]).toEqual([fn, all]);
+        // And it would see <Later>'s children rendered before their part came.
+        later = 'leak';
+        await expect(runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args), fn).rejects.toThrow(/"(done|comments_f42f3e5c)"/);
+      }
+      later = 'first';
+      expect((await runProgram('laterParts.tsx', 'laterParts.tsx', 'UnderCondition', { id: '1', open: false })).value).toBe('todo 1');
+    } finally {
+      later = 'all';
+    }
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
