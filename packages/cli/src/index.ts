@@ -4,6 +4,8 @@ import { parseArgs } from 'node:util';
 import {
   applyFixes,
   afterMutation,
+  patchLines,
+  patchReaches,
   afterMutationLines,
   compactPlaces,
   Compiler,
@@ -1060,6 +1062,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
+  // A mutation call's `patch`: each field it writes, and the queries of the project that read it.
+  const patchOf = (operation: LinkedOperation) => {
+    if (!operation.patch) return undefined;
+    queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
+    return patchReaches(compiler.schema, operation.patch, operation.entities, queries);
+  };
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
   // whatever errors other modules have (counted in `errors`). It fails when none matched, or
   // when a module they are built from (theirs, their fragments') has an error.
@@ -1078,6 +1086,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           ...(operation.places ? compactPlaces(operation.places) : {}),
           // A mutation: what urql's document cache asks again after it, per query that can hold its types.
           ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          // A mutation call's `patch`: the fields it writes, and the queries that read each.
+          ...(operation.patch ? { patch: patchOf(operation) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
         };
       }),
@@ -1127,7 +1137,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
         fields.guards.map(({ guard, paths }) => `#   ${ignoredGuardLine(context, guard)}: ${paths.length === 1 ? paths[0] : `${paths.length} fields`}\n`).join('')
       : '';
     const after = afterOf(operation);
-    const asked = after ? `${afterMutationLines(rootFieldsOf(operation.document)[0]?.field ?? operation.name, after.rows, after.others).join('\n')}\n` : '';
+    const mutationField = rootFieldsOf(operation.document)[0]?.field ?? operation.name;
+    const patched = patchOf(operation);
+    const asked = (after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') +
+      (patched?.length ? `${patchLines(mutationField, patched).join('\n')}\n` : '');
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {

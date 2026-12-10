@@ -1144,7 +1144,7 @@ const entries = {
       'options, `addTodo({ text }, { optimistic })`; a mutation without arguments takes only the options, ' +
       '`markAllRead({ optimistic })`; a subscription takes its arguments, a reducer and options. The compiler reads the ' +
       'options where the runtime does, so a call with more values than that, options written where the arguments go, an ' +
-      'option the runtime does not have (`context`, `optimistic`, `refetch`, `remove` and `insert` are the options), or ' +
+      'option the runtime does not have (`context`, `optimistic`, `patch`, `refetch`, `remove` and `insert` are the options), or ' +
       'spread arguments, whose values could go anywhere, is an error.',
     recipes: [
       {
@@ -1735,13 +1735,23 @@ const entries = {
     rule: 'Optimistic values hold only fields of the result type',
     explanation:
       'An optimistic value is shaped like the mutation\'s result: the object it returns, with the fields that change. A ' +
-      'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either.',
+      'mutation that returns a scalar has no object to show, and a field its type does not have cannot be shown either. ' +
+      'A patch of the root (`patch: { __typename: \'Query\', openCount: n }`) writes the root\'s own values: an object a ' +
+      'root field returns is patched by its own type and key fields.',
     recipes: [
       {
         id: 'field',
+        when: 'An optimistic value or patch names a field its type does not have',
         title: "Write fields of the type the mutation returns",
         before: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, isDone: true } })",
         after: "mutation.toggleTodo({ id: todo.id }, { optimistic: { id: todo.id, done: true } })",
+      },
+      {
+        id: 'root-object',
+        when: 'A patch of the root writes a field whose value is an object',
+        title: 'Patch the object by its own type and key fields',
+        before: "mutation.archiveTodo({ id: todo.id }, { patch: { __typename: 'Query', viewer: { id: user!.id, name: 'Ada' } } })",
+        after: "mutation.archiveTodo({ id: todo.id }, { patch: { __typename: 'User', id: user!.id, name: 'Ada' } })",
       },
     ],
   },
@@ -2130,6 +2140,13 @@ const entries = {
         title: 'Write each object as a literal, or map a list to one',
         before: "const read = (n: Notification) => ({ __typename: 'Notification' as const, id: n.id, read: true });\nmutation.markAllRead({ optimistic: unread.map(read) })",
         after: "mutation.markAllRead({ optimistic: unread.map((n) => ({ __typename: 'Notification' as const, id: n.id, read: true })) })",
+      },
+      {
+        id: 'both',
+        when: 'A mutation that returns no object is given both optimistic and patch',
+        title: 'Keep patch, with every object in it',
+        before: "mutation.archiveTodo({ id: todo.id }, { optimistic: { __typename: 'Todo', id: todo.id, done: true }, patch: { __typename: 'User', id: user!.id, name: 'Ada' } })",
+        after: "mutation.archiveTodo({ id: todo.id }, { patch: [{ __typename: 'Todo', id: todo.id, done: true }, { __typename: 'User', id: user!.id, name: 'Ada' }] })",
       },
     ],
   },

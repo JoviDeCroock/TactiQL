@@ -83,14 +83,14 @@ export function identityFields(schema: SchemaModel, keyFields: readonly string[]
 }
 
 /** Option names whose value the compiler reads in the call: hidden ones (a variable, a spread, a computed name) are errors. */
-export const READ_OPTIONS = ['optimistic', 'remove', 'insert'] as const;
+export const READ_OPTIONS = ['optimistic', 'patch', 'remove', 'insert'] as const;
 export type ReadOption = (typeof READ_OPTIONS)[number];
 
 /** The options the compiler read in a mutation call, each the value written for it (the last one, as in JavaScript). */
 export type ReadOptions = Partial<Record<ReadOption, Ast.Node>>;
 
 /** The options a mutation call takes (MutationOptions in the runtime). */
-export const MUTATION_OPTIONS = ['context', 'optimistic', 'refetch', 'remove', 'insert'] as const;
+export const MUTATION_OPTIONS = ['context', 'optimistic', 'patch', 'refetch', 'remove', 'insert'] as const;
 
 export const listed = (names: readonly string[], joint = 'or') =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joint} ${names[names.length - 1]}`;
@@ -101,6 +101,11 @@ const OPTION: Record<ReadOption, { what: string; example: string; why: string }>
     what: 'an optimistic value',
     example: 'optimistic: { id: todo.id, done: true }',
     why: 'it selects every field an optimistic value writes',
+  },
+  patch: {
+    what: 'a patch',
+    example: "patch: { __typename: 'Todo', id: todo.id, done: true }",
+    why: 'it checks which objects and fields a patch writes',
   },
   remove: {
     what: 'objects to remove',
@@ -162,7 +167,8 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
       continue;
     }
     // `remove` names objects read from query data, so `{ remove }` is read like `{ remove: remove }`.
-    if (property.kind === k.ShorthandPropertyAssignment && option !== 'optimistic') {
+    const literal = option === 'optimistic' || option === 'patch';
+    if (property.kind === k.ShorthandPropertyAssignment && !literal) {
       read[option] = (property as Ast.ShorthandPropertyAssignment).name;
       hidden.delete(option);
       continue;
@@ -172,7 +178,10 @@ export function readOptions(host: OptimisticHost, options: Ast.Node | undefined,
       option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment
         ? 'Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, ' +
             'not as a variable: the compiler selects every field written in it, so it has to see them.'
-        : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`, option === 'optimistic' && property.kind === k.ShorthandPropertyAssignment ? 'variable' : 'options');
+        : option === 'patch' && property.kind === k.ShorthandPropertyAssignment
+          ? "Write the patch as an object literal in the call, { patch: { __typename: 'Todo', id: todo.id, done: true } }, " +
+              'not as a variable: the compiler checks every object and field written in it, so it has to see them.'
+          : `Write ${option} as a property with its value, like { ${OPTION[option].example} }: the compiler has to see it (${OPTION[option].why}).`, literal && property.kind === k.ShorthandPropertyAssignment ? 'variable' : 'options');
   }
   const carrying = mayHold(host, spreads.map((spread) => host.skipOuter(spread.expression)), READ_OPTIONS);
   spreads.forEach((spread, index) => {
@@ -285,6 +294,32 @@ export function optimisticShape(
  * succeeds. The shape has one entry per type in `typed`.
  */
 function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>, value: Ast.Node): OptimisticShape | undefined {
+  return typedPatch(host, field, value, 'optimistic');
+}
+
+/**
+ * The `patch` option of any mutation call: objects the result does not return, written as a
+ * scalar mutation's optimistic value is (one object literal with `__typename` and key fields,
+ * or a list of them), checked the same way. `{ __typename: 'Query', openCount: n }` writes
+ * fields of the root. Nothing is selected for it.
+ */
+export function patchShape(
+  host: OptimisticHost,
+  field: GraphQLField<unknown, unknown>,
+  value: Ast.Node,
+  writes?: Record<string, string[]>,
+): OptimisticShape | undefined {
+  return typedPatch(host, field, value, 'patch', writes);
+}
+
+/** `writes` gets the fields each type's objects are written with, key fields left out (for `nogql print`). */
+function typedPatch(
+  host: OptimisticHost,
+  field: GraphQLField<unknown, unknown>,
+  value: Ast.Node,
+  option: 'optimistic' | 'patch',
+  writes?: Record<string, string[]>,
+): OptimisticShape | undefined {
   const k = host.kind;
   // One object, a list of them, or a list made with `map` (`flatMap`, after `filter`): the
   // callback's literal is the shape of every object the list has, however many that is.
@@ -293,6 +328,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
     .flatMap((arm) => listItems(host, arm) ?? [arm])
     .flatMap((item) => alternatives(host, item).nodes);
   const where = `${field.name}()`;
+  const label = option === 'patch' ? 'patch' : 'optimistic value';
   const typed: Record<string, OptimisticShape> = {};
   let ok = true;
   for (const item of items) {
@@ -300,7 +336,9 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
     if (literal.kind !== k.ObjectLiteralExpression) {
       ok = false;
       host.report(codes.optimisticPatch, item,
-        `${where} returns ${String(field.type)}, not an object, so its optimistic value names the objects it changes: write each ` +
+        (option === 'patch'
+          ? `The patch of ${where} names the objects it changes: write each `
+          : `${where} returns ${String(field.type)}, not an object, so its optimistic value names the objects it changes: write each `) +
         `as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with ` +
         `todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "${host.text(item)}", so the compiler ` +
         'sees which type each is and which fields it writes.', 'literal');
@@ -324,7 +362,7 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
     if (dynamic) {
       ok = false;
       host.report(codes.optimisticTypename, dynamic,
-        `Write the __typename of the object the optimistic value of ${where} changes as a string literal, like ` +
+        `Write the __typename of the object the ${label} of ${where} changes as a string literal, like ` +
         `{ __typename: 'Todo', id: todo.id, done: true }, not "${host.text(dynamic)}": the compiler reads which type it is to ` +
         'check its fields, and the runtime finds the objects to change by it.', 'literal');
       continue;
@@ -333,21 +371,80 @@ function typedShape(host: OptimisticHost, field: GraphQLField<unknown, unknown>,
     if (!type || !isObjectType(type)) {
       ok = false;
       host.report(codes.optimisticPatch, item,
-        `${where} returns ${String(field.type)}, so its optimistic value cannot be shaped like the result: write which object it ` +
-        `changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }` +
+        (option === 'patch'
+          ? `The patch of ${where} names each object it changes by its type: write which object it changes`
+          : `${where} returns ${String(field.type)}, so its optimistic value cannot be shaped like the result: write which object it changes`) +
+        `, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }` +
         (typename === undefined ? '' : ` ("${typename}" is not an object type of the schema)`) + '.', 'typename');
       continue;
     }
-    const shape = objectShape(host, item, type.name, createSelectionSet(type.name), `the ${type.name} in the optimistic value of ${where}`);
+    const shape = type === host.schema.schema.getQueryType() && option === 'patch'
+      ? rootShape(host, item, type.name, `the ${type.name} in the ${label} of ${where}`)
+      : objectShape(host, item, type.name, createSelectionSet(type.name), `the ${type.name} in the ${label} of ${where}`);
     if (!shape) {
       ok = false;
       continue;
+    }
+    if (writes) {
+      const keys = shape.keys[type.name] ?? [];
+      const names = (literal as Ast.ObjectLiteralExpression).properties.flatMap((property) => {
+        const name = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+          ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
+          : undefined;
+        return name === undefined || name === '__typename' || keys.includes(name) ? [] : [name];
+      });
+      writes[type.name] = [...new Set([...(writes[type.name] ?? []), ...names])];
     }
     const before = typed[type.name];
     // The same type twice (or an object named twice): one shape with the nested objects of both.
     typed[type.name] = before?.fields || shape.fields ? { ...shape, fields: { ...before?.fields, ...shape.fields } } : shape;
   }
   return ok ? { keys: {}, typed } : undefined;
+}
+
+/**
+ * A patch of the root (`{ __typename: 'Query', openCount: n }`): fields of the query type
+ * without arguments whose values are not objects. An object a root field returns is patched
+ * by its own type and key fields. The runtime finds the root at the top of every query's data.
+ */
+function rootShape(host: OptimisticHost, value: Ast.Node, type: string, where: string): OptimisticShape | undefined {
+  const k = host.kind;
+  const node = host.skipOuter(value) as Ast.ObjectLiteralExpression;
+  let ok = true;
+  for (const property of node.properties) {
+    const named = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+      ? host.nameOfProperty((property as Ast.PropertyAssignment).name)
+      : undefined;
+    if (named === undefined) {
+      ok = false;
+      host.report(codes.optimisticLiteral, property,
+        `Write each field of ${where} as "name: value": the compiler checks every field written in a patch, so it has to see its name.`, 'spread');
+      continue;
+    }
+    if (named === '__typename') continue;
+    const definition = host.schema.field(type, named);
+    if (!definition) {
+      ok = false;
+      host.report(codes.optimisticTarget, property, `${type} has no field "${named}", so a patch cannot show one.`, 'field');
+      continue;
+    }
+    if (definition.args.length) {
+      ok = false;
+      host.report(codes.optimisticArguments, property,
+        `"${named}" takes arguments, so its value depends on them and cannot be patched. Leave it out: ` +
+        'the queries that read it are asked again when the mutation returns.', 'arguments');
+      continue;
+    }
+    if (isCompositeType(getNamedType(definition.type))) {
+      ok = false;
+      const object = getNamedType(definition.type).name;
+      host.report(codes.optimisticTarget, property,
+        `${type}.${named} is ${isListType(getNullableType(definition.type)) ? 'a list of objects' : 'an object'}: write a patch of the ${object} itself, ` +
+        `{ __typename: '${object}', ${host.keyFieldsOf(object).map((key) => `${key}: …`).join(', ') || '…'}, ... }, or insert into the list ` +
+        '(insert: { into, value }); the root takes fields whose values are not objects.', 'root-object');
+    }
+  }
+  return ok ? { keys: { [type]: [] } } : undefined;
 }
 
 function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: SelectionSet, where: string, creates = false, nested = false): OptimisticShape | undefined {
@@ -444,7 +541,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     if (missing.length && ok) {
       ok = false;
       host.report(codes.optimisticKey, node,
-        `The ${name} in the optimistic value of ${where} has no ${missing.join(', ')}: objects on screen are found by their key ` +
+        `${where.startsWith('the ') ? `T${where.slice(1)}` : `The ${name} in the optimistic value of ${where}`} has no ${missing.join(', ')}: objects on screen are found by their key ` +
         `fields, so without ${missing.length > 1 ? 'them' : 'it'} the value changes nothing; write ${missing.join(' and ')} in it. ` +
         'An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.', creates ? 'insert-created' : 'key');
     }

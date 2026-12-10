@@ -428,6 +428,10 @@ export interface OperationIR {
   argsStart: number;
   /** How the runtime finds the objects of a mutation's optimistic value (see optimistic.ts). */
   optimistic?: OptimisticShape | undefined;
+  /** How the runtime finds the objects of a mutation call's `patch` option: a typed patch (see optimistic.ts). */
+  patch?: OptimisticShape | undefined;
+  /** The fields `patch` writes, by type (key fields left out): what `nogql print` says it reaches. */
+  patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
   entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */

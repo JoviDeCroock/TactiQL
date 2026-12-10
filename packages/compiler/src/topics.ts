@@ -30,6 +30,10 @@ export const TOPICS = {
     aliases: ['mutation', 'optimistic', 'insert', 'remove', 'refetch', 'actions', 'startmutation'],
     task: 'Changing data, optimistic updates, adding or removing a list item: what is asked again after it (`nogql print <mutation>`), and where `insert` and `remove` go or the list does not change',
   },
+  'client-state': {
+    aliases: ['state', 'local-state', 'client-fields', 'client-only', 'selection', 'drafts', 'derived', 'computed', 'store-updater', 'updater'],
+    task: "The app's own state beside the data (a selection, drafts, computed values, objects not saved yet): there are no client fields or store writes; state keyed by the data's ids, and query data copied into state stops following the cache",
+  },
   testing: {
     aliases: ['tests', 'test', 'mock', 'mocks', 'mockclient', 'fixtures', 'fixture', 'requestlog', 'vitest'],
     task: 'Tests of screens, components, server components and actions: response JSON written by hand breaks when aliases change; `mockClient()`, `mock()` and `print --fixture` answer by field name',

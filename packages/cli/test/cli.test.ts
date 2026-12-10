@@ -362,6 +362,27 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
 
+  it('print <mutation>: the fields its patch writes, and the queries that read each', async () => {
+    // The optimistic values' fixtures (packages/compiler/test/fixtures/optimistic): patch beside any mutation.
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'PatchOption_updateTodoMutation2', 'PatchOption_clearCompleted', '--config', own];
+    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    expect(stdout).toContain(
+      '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
+        "#   Todo.done: read by ChoicesQuery (the result carries it: where the patch names the object the mutation returns, the result's value shows and nothing is asked for it)\n" +
+        '#   Query.openCount: read by PatchOptionQuery\n',
+    );
+    expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
+    const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
+    const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
+    expect(mutation.patch).toEqual([
+      { field: 'Todo.done', queries: ['ChoicesQuery'], carried: true },
+      { field: 'Query.openCount', queries: ['PatchOptionQuery'], carried: false },
+    ]);
+  });
+
   it('print: comments why each field no read selected is there, which is never sent', async () => {
     const { stdout } = await nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
@@ -967,13 +988,14 @@ describe('nogql agents', () => {
     // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
     // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
     // and sign-in with a signal of clients (connect(session), NOGQL1245). Then the index of
-    // topics at the top (9 lines: its heading and one line per topic); the topics themselves
+    // topics at the top (10 lines: its heading and one line per topic, client-state the
+    // seventh); the topics themselves
     // are printed on their own (`nogql agents <topic>`), each with its own budget below.
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(393);
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(394);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
   });
@@ -984,6 +1006,7 @@ describe('nogql agents', () => {
     auth: 130,
     pagination: 120,
     mutations: 115,
+    'client-state': 120,
     testing: 185,
     'later-parts': 105,
   };
@@ -1141,7 +1164,7 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
       const { json } = await check(dir, file, '--json');
       expect(json.topics, file).toEqual(topics);
     }
-    // The whole project: every topic once, in the guide's order.
+    // The whole project: each topic it uses once, in the guide's order (client-state has no syntax of its own: found by name only).
     expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
   });
 

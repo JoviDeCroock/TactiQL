@@ -24,7 +24,7 @@ import { loadedBy, loaderArgument, loadsModule, type Loaded } from './loader.ts'
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -4256,7 +4256,18 @@ export class ModuleAnalysis {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
-      if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
+      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both.
+      if (read.optimistic && read.patch && !this.schema.compositeFieldType(field)) {
+        this.report('error', codes.optimisticPatch, read.patch,
+          `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
+          'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
+          "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });
+      } else if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
+      if (read.patch) {
+        const writes: Record<string, string[]> = {};
+        operation.patch = patchShape(host, field, read.patch, writes);
+        if (operation.patch) operation.patchWrites = writes;
+      }
       const entities: NonNullable<OperationIR['entities']> = {};
       listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (Object.keys(entities).length) operation.entities = entities;

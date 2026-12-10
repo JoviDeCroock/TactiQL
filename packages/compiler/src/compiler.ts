@@ -91,6 +91,8 @@ export interface LinkedOperation {
   places?: QueryPlaces | undefined;
   /** First keyed types a mutation returns through its selected payload fields and lists. */
   directResultTypes?: readonly string[] | undefined;
+  /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
+  patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -759,9 +761,20 @@ export class Compiler implements AnalysisHost {
       for (const source of sources) readers.add(source.root.file);
       const reported = new Set<string>();
       /** Query data written for a field: it has to select what the list's items read under it, as its own query or fragment does. */
-      /** The arguments a read gives the field at `key`, as code (`size: 24`; a variable by its name). */
+      /**
+       * The arguments a read gives the field at `key`, as code (`size: 24`): a variable as the
+       * reader wrote it, a value every query computes (`size: AVATAR`) and an operation's
+       * variable by its expression, a fragment's argument by its name.
+       */
+      const writtenAs = (reader: Source, name: string): string => {
+        const root = reader.root;
+        const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+        if (ambient) return ambient.text;
+        const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+        return variable?.expr ?? name;
+      };
       const argumentsOf = (reader: Source, key: string) => (reader.set.fields.get(key)?.args ?? [])
-        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? arg.value.name : printValue(arg.value)}`).join(', ');
+        .map((arg) => `${arg.name}: ${arg.value.kind === 'variable' ? writtenAs(reader, arg.value.name) : printValue(arg.value)}`).join(', ');
       /**
        * The first field `demand` reads on an object of `type` that `view` does not select. Below a field of an
        * interface or union, each member the data may be is checked: `member` is the one at the deepest such
@@ -2417,6 +2430,7 @@ export class Compiler implements AnalysisHost {
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
         : undefined,
+      ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
@@ -2494,6 +2508,7 @@ export class Compiler implements AnalysisHost {
         if (info) artifact.verify = info;
       }
       if (operation.optimistic) artifact.optimistic = operation.optimistic;
+      if (operation.patch) artifact.patch = operation.patch;
       // A nested feed's pages operation: how the runtime finds the entity in its data.
       if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
       if (linked.entities) artifact.entities = linked.entities;
