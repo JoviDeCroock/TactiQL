@@ -48,7 +48,7 @@ export const getServiceApi = cache(() =>
 - **A mutation as the member** is a server action whose api is made the same way (`await getApi()`).
 - **Signing out**: a server action deletes the cookie, then `window.location.assign('/login')` loads the page in
   full, so the tab's client starts again, empty. A tab that holds its own token switches accounts without a
-  load with `connect(signal)` (below).
+  load with `connect(signal)` (below); a new client's `<Hydrate>` restores no payload without `connect({ session })`.
 
 ## Prerendered pages
 
@@ -127,5 +127,3 @@ export function App() {
   it (`false` for `null`: nothing is sent). A `fetch`/`query` on its way rejects with `AbortError`; a mutation
   on its way settles on its own client. `preload` while the client is `null` sends nothing.
 - `requestLog` says `client` for the first request of the new one. `examples/session` has one test per rule.
-- A `<Hydrate>` under another client than the tab's last one had (a client remade for the same account too) restores
-  nothing naming no session; its readers ask. `connect({ session: opaqueId })`, both sides, restores the new one's own.
