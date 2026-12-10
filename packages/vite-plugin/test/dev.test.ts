@@ -77,10 +77,10 @@ describe('vite dev server', { timeout: 180_000 }, () => {
     const warnings: string[] = [];
     const server = await serve(root, warnings);
     const code = async () => (await server.transformRequest('/src/guarded.ts'))!.code;
-    const notes = () => warnings.filter((warning) => warning.includes('NOGQL1340'));
+    const notes = () => warnings.filter((warning) => warning.includes('NOGQL1342'));
     try {
       expect(await code()).toContain('"one"');
-      expect(notes()).toEqual([expect.stringContaining(`NOGQL1340: "user.handle === 'ada'" is query data`)]);
+      expect(notes()).toEqual([expect.stringContaining(`NOGQL1342: "user.handle === 'ada'" is query data`)]);
       // Saved again with the guard still there: compiled again, not printed again.
       writeFileSync(join(root, 'src', 'guarded.ts'), guarded('two'));
       expect(await until(code, '"two"')).toContain('"two"');

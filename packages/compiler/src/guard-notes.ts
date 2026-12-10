@@ -1,5 +1,5 @@
 /**
- * NOGQL1340, a note: a guard the query cannot compute where it starts covers something that
+ * NOGQL1342, a note: a guard the query cannot compute where it starts covers something that
  * costs (a component, a hook or function given the data, a list, a field with arguments), so
  * that is fetched whatever the guard says. Made where an operation is linked, from what `why`
  * says it drops (`droppedIn`): the same guards, the same reasons.

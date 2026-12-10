@@ -140,7 +140,8 @@ export const codes = {
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   testReadsMore: 'NOGQL1320',
-  guardDropped: 'NOGQL1340',
+  guardDropped: 'NOGQL1342',
+  wideKey: 'NOGQL1343',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -2016,7 +2017,7 @@ const entries = {
       'condition is false. Said of a call around a root field, and around a component, a hook or function given the data, a ' +
       'list or a field with arguments below it (what it covers is fetched for every item of a list it is in): called into a ' +
       'const before the query starts, it is @include. This is a warning, not an error: the code works, it only sends more ' +
-      'than it needs to. A guard that cannot move before the query starts (query data, state declared after it) is NOGQL1340, a note.',
+      'than it needs to. A guard that cannot move before the query starts (query data, state declared after it) is NOGQL1342, a note.',
     recipes: [
       {
         id: 'compute-before',
@@ -3042,7 +3043,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1340: {
+  NOGQL1342: {
     topic: 'later-parts',
     title: 'What a guard covers is fetched whatever it says (note)',
     rule: 'Decide the guard before the query starts, give the part its own query, or keep it and say so',
@@ -3085,11 +3086,31 @@ const entries = {
         when: 'Showing the part at once is worth fetching it for every item',
         title: 'Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config\'s diagnostics)',
         before: '{todo.done && <Details todo={todo} />}',
-        after: '{/* nogql-ignore NOGQL1340: shown at once, fetched with the list */}\n    {todo.done && <Details todo={todo} />}',
+        after: '{/* nogql-ignore NOGQL1342: shown at once, fetched with the list */}\n    {todo.done && <Details todo={todo} />}',
         setup:
           'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
           'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {{recipe}}\n  </li>)}</ul>;\n}',
         reads: ['Comment.body', 'Todo.done'],
+      },
+    ],
+  },
+  NOGQL1343: {
+    title: 'A key typed so that it names many fields, or a list or an object, selects each of them',
+    rule: 'Type the key as the fields it reads',
+    explanation:
+      'A computed key (`todo[key]`) typed as a union of field names selects every field it can name, wherever the read is ' +
+      'followed: `keyof Todo` selects every field of Todo, a list or an object with its whole selection, for every item. ' +
+      'It compiles and works; this warning says what it costs when the key can name a list or an object field, or more ' +
+      'than five fields (a union written by hand names the two or three a column or a sort reads: past five it is most ' +
+      'often keyof the type). A key passed by the calls of a function is the names they pass, and is not said.',
+    recipes: [
+      {
+        id: 'narrow-key',
+        title: 'Type the key as the fields it reads',
+        before: 'function Cell({ todo, field }: { todo: Todo; field: keyof Todo }) {\n  return <td>{String(todo[field])}</td>;\n}',
+        after: "function Cell({ todo, field }: { todo: Todo; field: 'text' | 'done' }) {\n  return <td>{String(todo[field])}</td>;\n}",
+        setup: "{{recipe}}\nexport function Page({ field }: { field: Parameters<typeof Cell>[0]['field'] }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <table><tbody><tr><Cell todo={todo} field={field} /></tr></tbody></table>;\n}",
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },

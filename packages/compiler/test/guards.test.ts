@@ -14,6 +14,7 @@ import type { BackendName } from '../src/backend.ts';
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards');
 const rows = join(root, 'src', 'guards', 'rows.tsx');
 const details = join(root, 'src', 'guards', 'Details.tsx');
+const keyed = join(root, 'src', 'guards', 'keyed.tsx');
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (backend) => {
   let compiler: Compiler;
@@ -131,58 +132,78 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
   });
 
   const notes = () => compiler.check().diagnostics
-    .filter((diagnostic) => diagnostic.code === 'NOGQL1340' || diagnostic.code === 'NOGQL1101')
+    .filter((diagnostic) => diagnostic.code === 'NOGQL1342' || diagnostic.code === 'NOGQL1101')
     .map((diagnostic) => `${diagnostic.severity} ${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.file.slice(root.length + 1)}:${diagnostic.line}:${diagnostic.column}`);
 
   it('notes a guard dropped around a spread, a list or a field with arguments; a call that could move is NOGQL1101', () => {
     expect(notes()).toEqual([
-      'note NOGQL1340[compute-before] src/guards/rows.tsx:26:24',
+      'note NOGQL1342[compute-before] src/guards/rows.tsx:26:24',
       'warning NOGQL1101[compute-before] src/guards/rows.tsx:35:28',
-      'note NOGQL1340[own-query] src/guards/rows.tsx:47:13',
-      'note NOGQL1340[own-query] src/guards/rows.tsx:61:28',
-      'note NOGQL1340[own-query] src/guards/rows.tsx:80:58',
-      'note NOGQL1340[own-query] src/guards/Details.tsx:21:16',
-      'note NOGQL1340[own-query] src/guards/rows.tsx:99:28',
-      'note NOGQL1340[compute-before] src/guards/rows.tsx:110:23',
+      'note NOGQL1342[own-query] src/guards/rows.tsx:47:13',
+      'note NOGQL1342[own-query] src/guards/rows.tsx:61:28',
+      'note NOGQL1342[own-query] src/guards/rows.tsx:80:58',
+      'note NOGQL1342[own-query] src/guards/Details.tsx:21:16',
+      'note NOGQL1342[own-query] src/guards/rows.tsx:99:28',
+      'note NOGQL1342[compute-before] src/guards/rows.tsx:110:23',
     ]);
   });
 
   it('says in the note which of the two behaviours state declared after startQuery() has, and that moving the line changes it', () => {
-    const note = compiler.check().diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1340' && diagnostic.line === 26)!;
+    const note = compiler.check().diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1342' && diagnostic.line === 26)!;
     expect(note.message).toBe(
       '"open" is declared at line 24, after startQuery(), so the query cannot keep it as a condition: what <Details todo={todo} /> reads ' +
       '(text, comments) is fetched whatever it says. Declared before startQuery(), it would be @include: fetched only while it holds, and the ' +
       'whole query asked again each time it changes. Or give the part its own query by id (a second request, only where it is shown), or keep ' +
-      'it with // nogql-ignore NOGQL1340 on the line before.',
+      'it with // nogql-ignore NOGQL1342 on the line before.',
     );
   });
 
   it('leaves out a note under a nogql-ignore comment for its code, and only there', () => {
     const text = readFileSync(rows, 'utf8');
-    const ignored = text.replace('        if (todo.done) return', '        // nogql-ignore NOGQL1340: shown at once\n        if (todo.done) return');
+    const ignored = text.replace('        if (todo.done) return', '        // nogql-ignore NOGQL1342: shown at once\n        if (todo.done) return');
     try {
       const result = compiler.transform(rows, ignored)!;
-      const codes = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1340' && diagnostic.file === rows).map((diagnostic) => diagnostic.line);
+      const codes = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1342' && diagnostic.file === rows).map((diagnostic) => diagnostic.line);
       // OfData's note (line 47, now 48) is gone; the others stay.
       expect(codes).toEqual([26, 62, 81, 100, 111]);
     } finally {
       compiler.transform(rows, text);
     }
   });
+
+  it('warns of a key typed so that it names an object or a list field (NOGQL1343), and selects what it did', () => {
+    const result = compiler.transform(keyed)!;
+    const wide = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1343');
+    expect(wide.map((diagnostic) => `${diagnostic.severity}[${diagnostic.recipe}] ${diagnostic.line}:${diagnostic.column}`)).toEqual([
+      'warning[narrow-key] 14:97', // comment[k], k: keyof Comment
+      'warning[narrow-key] 29:39', // comment[key] in by(key: keyof Comment), passed 'body' by its only call
+      'warning[narrow-key] 22:13', // const { [k]: value } = comment
+    ]);
+    expect(wide[0]!.message).toBe(
+      '"comment[k]" can read 3 fields of Comment by "k" (author, body, id), so each is selected wherever this is read, "author" with its ' +
+      "whole selection. Type the key as the fields it reads ('body' | 'id'), or read each field by name.",
+    );
+    // What is selected does not change: each field the key's type allows, the author by its key fields.
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
+    expect(documents.keyed_WideQuery).toContain('comments(first: 3) { __typename author { __typename id } body id }');
+    // A narrow key, and one naming three scalars and __typename: nothing to say.
+    expect(documents.keyed_NarrowQuery).toContain('{ __typename done id text }');
+    expect(documents.keyed_ScalarsQuery).toContain('{ __typename done id text }');
+  });
 });
 
 describe("the config's diagnostics", () => {
   it('turns a note off by its code, and refuses a value other than off or a key that is not a code', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1340: 'off', NOGQL1101: 'off' } }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1342: 'off', NOGQL1101: 'off' } }));
     try {
       const codes = new Set(compiler.check().diagnostics.map((diagnostic) => diagnostic.code));
-      expect(codes.has('NOGQL1340')).toBe(false);
+      expect(codes.has('NOGQL1342')).toBe(false);
       expect(codes.has('NOGQL1101')).toBe(false);
     } finally {
       compiler.close();
     }
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1340: 'warning' as 'off' } })).toThrow(
-      `nogql: "diagnostics" sets NOGQL1340 to "warning". The only setting is 'off': { NOGQL1340: 'off' }.`,
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1342: 'warning' as 'off' } })).toThrow(
+      `nogql: "diagnostics" sets NOGQL1342 to "warning". The only setting is 'off': { NOGQL1342: 'off' }.`,
     );
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
   }, 300_000);

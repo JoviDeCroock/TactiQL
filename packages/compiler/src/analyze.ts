@@ -389,6 +389,11 @@ const PROTOTYPE = '__proto__';
 const ANY_MEMBER = '\0any';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 const CALLS_DEEP = 8;
+/**
+ * The most fields a key typed as a union of them may name before it is said (NOGQL1343): a union written by
+ * hand names the two or three fields a column or a sort reads; past five it is most often `keyof` the type.
+ */
+const WIDE_KEY = 5;
 /** The built-ins that write members onto their first argument (see `builtinMemberWrites`). */
 const BUILTIN_WRITES = new Set(['defineProperty', 'defineProperties', 'assign', 'setPrototypeOf']);
 
@@ -13944,6 +13949,43 @@ export class ModuleAnalysis {
   private keysOf(expression: Ast.Node, at: Ast.Node, report = true): string[] | undefined {
     const literal = this.literalKey(expression);
     if (literal !== undefined) return [literal];
+    const keys = this.keysOfType(expression, at, report);
+    // A key whose type names many fields, or one that brings a selection or a list: see `reportWideKey`.
+    if (report && keys && !this.typeDispatchedBy.has(expression)) this.reportWideKey(expression, at, keys);
+    return keys;
+  }
+
+  /** Keys `keysOfType` took from the calls of a function (`keysPassed`), not from the key's type. */
+  private typeDispatchedBy = new WeakSet<Ast.Node>();
+
+  /**
+   * A key typed so that it can name an object or list field, or more than `WIDE_KEY` fields (`k: keyof Todo`):
+   * each is selected, lists whole, for every read. A warning, not a refusal: what is followed does not change.
+   */
+  private reportWideKey(expression: Ast.Node, at: Ast.Node, keys: readonly string[]): void {
+    const k = this.kind;
+    const receiver = at.kind === k.ElementAccessExpression ? (at as Ast.ElementAccessExpression).expression : at.parent;
+    if (!receiver) return;
+    const typenames = this.facts.direct(this.typeAt(receiver));
+    if (!typenames.length) return;
+    const fields = [...new Set(keys)].filter((key) => key !== '__typename' && typenames.some((typename) => this.schema.field(typename, key)));
+    const heavy = fields.filter((key) => typenames.some((typename) => {
+      const field = this.schema.field(typename, key);
+      if (!field) return false;
+      const type = getNullableType(field.type);
+      return isListType(type) || this.schema.isComposite(getNamedType(type).name);
+    }));
+    if (!heavy.length && fields.length <= WIDE_KEY) return;
+    const light = fields.filter((key) => !heavy.includes(key));
+    const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
+    this.report('warning', codes.wideKey, at,
+      `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
+      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} whole selection${heavy.length === 1 ? '' : 's'}` : '') +
+      `. Type the key as the fields it reads (${narrow}), or read each field by name.`,
+      { recipe: 'narrow-key' });
+  }
+
+  private keysOfType(expression: Ast.Node, at: Ast.Node, report: boolean): string[] | undefined {
     const { TypeFlags } = this.host.backend.sync;
     const type = this.typeAt(expression);
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
@@ -13970,6 +14012,7 @@ export class ModuleAnalysis {
       passed ??= this.keysPassed(expression) ?? null;
       if (passed) {
         this.typeDispatched = true;
+        this.typeDispatchedBy.add(expression);
         return passed;
       }
       // `<K extends 'text' | 'id'>(key: K)` passed what the compiler cannot tell: what its constraint allows.

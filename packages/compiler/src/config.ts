@@ -98,9 +98,9 @@ export interface NogqlConfig {
    */
   tests?: string[];
   /**
-   * Diagnostics to leave out, by code: `{ NOGQL1340: 'off' }`. Only notes and warnings can be
+   * Diagnostics to leave out, by code: `{ NOGQL1342: 'off' }`. Only notes and warnings can be
    * turned off (an error means the code does not do what it reads as). For one place, write
-   * `// nogql-ignore NOGQL1340` (in JSX, `{/* nogql-ignore NOGQL1340 *\/}`) on the line before it.
+   * `// nogql-ignore NOGQL1342` (in JSX, `{/* nogql-ignore NOGQL1342 *\/}`) on the line before it.
    */
   diagnostics?: Record<string, 'off'>;
 }
@@ -219,7 +219,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
 function offCodes(diagnostics: NogqlConfig['diagnostics']): ReadonlySet<string> {
   const off = new Set<string>();
   for (const [code, value] of Object.entries(diagnostics ?? {})) {
-    if (!/^NOGQL\d{4}$/.test(code)) throw new Error(`nogql: "diagnostics" has "${code}", which is not a code. Name one as nogql prints it: { NOGQL1340: 'off' }.`);
+    if (!/^NOGQL\d{4}$/.test(code)) throw new Error(`nogql: "diagnostics" has "${code}", which is not a code. Name one as nogql prints it: { NOGQL1342: 'off' }.`);
     if (value !== 'off') throw new Error(`nogql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
     off.add(code);
   }

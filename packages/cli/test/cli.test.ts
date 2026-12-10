@@ -1199,13 +1199,13 @@ describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 },
     const notes = json.diagnostics.filter((diagnostic: { severity: string }) => diagnostic.severity === 'note');
     expect(notes.map((note: { code: string; file: string; range: { start: { line: number } }; recipe: { id: string } }) =>
       `${note.code} ${note.file}:${note.range.start.line} ${note.recipe.id}`)).toEqual([
-      'NOGQL1340 src/guards/rows.tsx:26 compute-before',
-      'NOGQL1340 src/guards/rows.tsx:47 own-query',
-      'NOGQL1340 src/guards/rows.tsx:61 own-query',
-      'NOGQL1340 src/guards/rows.tsx:80 own-query',
-      'NOGQL1340 src/guards/Details.tsx:21 own-query',
-      'NOGQL1340 src/guards/rows.tsx:99 own-query',
-      'NOGQL1340 src/guards/rows.tsx:110 compute-before',
+      'NOGQL1342 src/guards/rows.tsx:26 compute-before',
+      'NOGQL1342 src/guards/rows.tsx:47 own-query',
+      'NOGQL1342 src/guards/rows.tsx:61 own-query',
+      'NOGQL1342 src/guards/rows.tsx:80 own-query',
+      'NOGQL1342 src/guards/Details.tsx:21 own-query',
+      'NOGQL1342 src/guards/rows.tsx:99 own-query',
+      'NOGQL1342 src/guards/rows.tsx:110 compute-before',
     ]);
     // `detailed={todo.done}`: where it is passed, and the guard it decides.
     expect(notes[3]).toMatchObject({
@@ -1223,8 +1223,8 @@ describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 },
   it('check: prints the notes and counts them', async () => {
     const { status, stderr, stdout } = await run('check');
     expect(status).toBe(0);
-    expect(stdout + stderr).toContain('0 error(s), 1 warning(s), 7 note(s)');
-    expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note NOGQL1340: "open" is declared at line 24, after startQuery\(\)/);
+    expect(stdout + stderr).toContain('0 error(s), 7 warning(s), 7 note(s)');
+    expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note NOGQL1342: "open" is declared at line 24, after startQuery\(\)/);
   });
 
   it('print: lists each guard under the count; why on the read and on the guard', async () => {

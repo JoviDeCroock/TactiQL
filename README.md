@@ -907,6 +907,10 @@ into the query of every provider. See [Data through context](#data-through-conte
   item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
 - `todo.comments().length` fetches every comment (its id) to count them. Use a count
   field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
+- A guard the query cannot compute where it starts (query data, state declared after
+  `startQuery()`, a call) is left out: what it covers is fetched whatever it says, for every
+  item of the list. `nogql check` notes it (NOGQL1342); see
+  [Guards the query keeps, and those it cannot](#guards-the-query-keeps-and-those-it-cannot).
 
 ## Data flows the compiler follows
 
@@ -1000,6 +1004,40 @@ What the compiler cannot see, it assumes. Code that breaks these assumptions com
 - **A context reads the same where the query starts.** A fragment's `useContext(Ctx)` argument is computed again where the query starts; a provider of `Ctx` between the two gives the read another value. The compiler rejects the providers it sees on the way, also in a function or component the element is handed to, or a method an interface call may run (NOGQL1137); the development check catches the rest at the read, naming the context.
 - **Code out of sight does not change what it is given.** A function whose body the compiler cannot see (a library, a declaration) is assumed not to write the objects it is given, apart from the built-ins above and `Map` and `Set` methods (which change `size`); a function handed to it may run at any time. When it does write an argument's value, the argument check throws at the read.
 - **An argument that can throw stays where it is guarded.** A value that may throw (`a / b` on bigints, `key in object`) is evaluated at the start only under the guards of its read; when the guards themselves cannot be evaluated there (a loop, a `try`, a `return` before the read), it is an error (NOGQL1015).
+
+### Guards the query keeps, and those it cannot
+
+A query is sent before the component that starts it renders. A guard it can compute there becomes
+`@include`: what it covers is fetched only while it holds, and the whole query is asked again when it
+changes. A guard it cannot compute is left out, and what it covers is fetched whatever it says. The
+code works either way; what changes is what is fetched, for every item of a list the guard is in.
+
+| The guard | Example | What is fetched | Said in `check` |
+|---|---|---|---|
+| A prop | `{detailed && <Details todo={todo} />}` | `@include`: only while it holds | — |
+| State declared before `startQuery()` | `const [open] = useState(false); const q = startQuery();` | `@include`; the query is asked again when it flips | — |
+| State declared after `startQuery()` | `const q = startQuery(); const [open] = useState(false);` | whatever it says | note NOGQL1342, with the line it is declared on and what moving it does |
+| A call | `{isAdmin() && <Admin todo={todo} />}` | whatever it says | warning NOGQL1101 when the call could move before `startQuery()` (`const ok = isAdmin();`); otherwise note NOGQL1342 |
+| Query data | `{todo.done && <Details todo={todo} />}`, `selected === todo.id` | whatever it says, for every item | note NOGQL1342 |
+| A child's own state, or its prop given query data | `open` in `Details`; `<Toggled detailed={todo.done} />` | whatever it says | note NOGQL1342, at the value passed for a prop |
+| Around a hook or function given the data | `todo.done ? summary(todo) : null` | whatever it says | note NOGQL1342 |
+| Around a list, or a field with arguments | `{open && todo.comments({ first: 3 }).map(...)}` | whatever it says | note NOGQL1342 |
+| Around one field | `{todo.done && <s>{todo.text}</s>}` | whatever it says | — |
+| Whether an object is there | `{todo && <Details todo={todo} />}` | nothing to keep: no object, no fields | — |
+
+Every guard that is left out, noted or not, is said where its fields are asked about: `nogql print
+--fields` names it on every field it covers (`ignoredGuard`, with its place, why, the element or call
+it is around, the value passed for a fragment's prop and the list it is in), the summary of `nogql
+print` lists each one with its field count, and `nogql why` says it on a read it covers ("fetched for
+every item of todos whatever "todo.done" says (query data, src/List.tsx:14)") and on the guard itself
+(`nogql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next, unplugin)
+prints a note once, on the save that brings it. The note names three ways to write it: compute the
+guard before `startQuery()`, give the part its own query by id (a second request, only where it is
+shown), or keep it with `// nogql-ignore NOGQL1342` on the line before (or `diagnostics: { NOGQL1342:
+'off' }` in the config for the whole project).
+
+A computed key is the same kind of cost: `todo[k]` with `k: keyof Todo` selects every field the key
+can name, a list or an object whole (NOGQL1343, a warning). Type the key as the fields it reads.
 
 ## Mutations and subscriptions
 
@@ -3703,7 +3741,8 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1245 | `connect()` is given the value of a signal of clients, read once when the module loads | Pass the signal itself: `connect(session)` |
 | NOGQL1215 | Schema data typed `unknown` is cast back (`todo as Todo`) or narrowed by a type predicate: the cast fetches nothing | Type the parameter with the generated type, or with the fields it reads (`Pick<Todo, 'text'>`) |
 | NOGQL1320 | A test reads a field of an app operation's data that the app does not fetch (a test cannot add to what the app fetches) | Start a query in the test, whose document is the test's own, or read the field in the app where that data is shown |
-| NOGQL1340 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1340` on the line before |
+| NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
+| NOGQL1343 | A computed key typed so that it can name an object or list field, or more than five fields (`todo[k]` with `k: keyof Todo`): each is selected wherever the read is followed, a list or an object whole | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL2001 | Two operations or fragments have the same name | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

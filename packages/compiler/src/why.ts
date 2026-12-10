@@ -418,7 +418,7 @@ function fieldNames(compiler: Compiler, set: SelectionSet, seen: Set<string>): s
 /**
  * The guards an operation drops around something that costs: a fragment spread (a component,
  * a hook or function given the data), a list, a field with arguments. Not one on whether an
- * object is there, and not one around a scalar read alone. For the note NOGQL1340.
+ * object is there, and not one around a scalar read alone. For the note NOGQL1342.
  */
 export function droppedIn(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): DroppedIn[] {
   const analysis = compiler.analyze(ir.file);

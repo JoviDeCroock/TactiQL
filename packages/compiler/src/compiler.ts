@@ -2324,7 +2324,7 @@ export class Compiler implements AnalysisHost {
     };
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
-    // What a guard the query cannot keep covers (NOGQL1340): from the linked document, so after it is cached.
+    // What a guard the query cannot keep covers (NOGQL1342): from the linked document, so after it is cached.
     if (!rejected && !result.problems.length) diagnostics.push(...guardNotes(this, operation, linked));
     return linked;
   }
@@ -2672,7 +2672,7 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
-   * (`diagnostics: { NOGQL1340: 'off' }`), and those under a `nogql-ignore <code>` comment on
+   * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
    * the line before (or at the end of their line). Errors are always shown.
    */
   shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
