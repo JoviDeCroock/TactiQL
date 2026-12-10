@@ -73,6 +73,7 @@ export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.t
 export {
   CHANGE_KINDS,
   changesOfKinds,
+  diffJson,
   diffSnapshots,
   formatDiff,
   formatDiffMarkdown,

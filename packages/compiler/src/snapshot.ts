@@ -715,19 +715,29 @@ function operationLines(operation: OperationDiff): string[] {
 
 /** A pull request comment: a summary line per operation, details folded. */
 export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
-  const lines = [`**${summaryLine(diff, base).replace(/^nogql diff/, 'nogql diff').replace(/: /, '**: ')}`];
+  const lines = [`**${summaryLine(diff, base).replace(': ', '**: ')}`];
   if (!diff.operations.length) return `${lines.join('\n')}\n`;
   lines.push('');
   for (const operation of diff.operations) {
     const first = operation.changes[0];
     const more = operation.changes.length > 1 ? ` (and ${plural(operation.changes.length - 1, 'more change')})` : '';
     const summary = `<code>${escapeHtml(operation.name)}</code>: ${first ? escapeHtml(headline(first)) : 'persisted id changed'}${more}`;
-    lines.push('<details>', `<summary>${summary}</summary>`, '', '```text', ...operationLines(operation), '```', '</details>');
+    lines.push('<details>', `<summary>${summary}</summary>`, '', '```text', ...operationLines(operation), '```', '</details>', '');
   }
-  return `${lines.join('\n')}\n`;
+  return `${lines.join('\n').trimEnd()}\n`;
 }
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The diff as `nogql diff --json` prints it (inside the CLI's envelope): stable, documented in
+ * the README. `counts`: changes by kind, every kind present.
+ */
+export function diffJson(diff: SnapshotDiff, base: DiffBase): { base: DiffBase; operations: OperationDiff[]; counts: Record<ChangeKind, number> } {
+  const counts = Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, 0])) as Record<ChangeKind, number>;
+  for (const operation of diff.operations) for (const change of operation.changes) counts[change.kind]++;
+  return { base, operations: diff.operations, counts };
+}
 
 /** The changes of these kinds: what `--fail-on` fails on. */
 export function changesOfKinds(diff: SnapshotDiff, kinds: readonly string[]): Change[] {

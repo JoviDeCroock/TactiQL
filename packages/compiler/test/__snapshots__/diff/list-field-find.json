@@ -1,0 +1,44 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "ListQuery",
+      "kind": "query",
+      "at": "src/List.tsx:9",
+      "status": "changed",
+      "id": {
+        "before": "7a918b8689e8",
+        "after": "cf6411874d27"
+      },
+      "changes": [
+        {
+          "kind": "list-field",
+          "field": "comments(first: 5) { body id }",
+          "path": "todos(limit: 50)",
+          "perItemOf": [
+            "todos(limit: 50)"
+          ],
+          "provenance": "read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`",
+          "everyItem": "the object comes out of the list, so each item may be the one: its fields are fetched for every item. When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there."
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 1,
+    "unconditional": 0,
+    "refetch": 0,
+    "field": 0,
+    "arguments": 0,
+    "shared": 0,
+    "conditional": 0,
+    "patched": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}
