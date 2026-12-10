@@ -399,18 +399,30 @@ export function onSuperseded(client: Client, listener: (operation: Operation, by
  */
 export function superseded(client: Client, result: OperationResult): boolean {
   const ledger = ledgers.get(client);
-  if (!ledger || result.hasNext || !networkAnswer(result)) return false;
+  if (!ledger || !networkAnswer(result)) return false;
   const { key } = result.operation;
   const tick = ledger.sent.get(idOf(result.operation));
   if (tick === undefined) return false;
   const newest = ledger.passed.get(key);
   if (newest !== undefined && tick < newest) {
-    for (const listener of ledger.superseded) listener(result.operation, newest);
+    // A response in parts: every payload of it is dropped, its first one too (a cache would store
+    // it over the newer answer); the log hears of it once, and it is answered with its last one.
+    const id = idOf(result.operation);
+    if (!droppedParts.has(id)) for (const listener of ledger.superseded) listener(result.operation, newest);
+    if (result.hasNext) {
+      droppedParts.add(id);
+      return true;
+    }
+    droppedParts.delete(id);
     // Answered all the same, by what shows nowhere: what waited for this request alone asks itself.
     answeredOne(ledger, key, tick);
     settle(ledger, key, result, Number.NEGATIVE_INFINITY);
     return true;
   }
+  // A payload of a response in parts passes as its first did (its tick is not older than its own).
   ledger.passed.set(key, tick);
   return false;
 }
+
+/** The responses in parts `superseded` drops, by request, until their last payload. */
+const droppedParts = new WeakSet<object>();

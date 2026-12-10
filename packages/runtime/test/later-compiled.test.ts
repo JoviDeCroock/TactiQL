@@ -9,12 +9,12 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { composeExchanges } from '@urql/core';
+import { cacheExchange, composeExchanges } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
-import { afterCacheExchange } from '../src/index.ts';
+import { afterCacheExchange, toDocument } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
@@ -486,9 +486,9 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
 });
 
 /** A page with a refetch the test calls, its comments in a `<Later>` that counts its fallback's renders. */
-const refetching = `import { Later, refetch, startQuery, type Todo } from './graphql';
+const refetching = `import { Later, refetch, startMutation, startQuery, type Todo } from './graphql';
 
-export const handles: { refetch?: () => Promise<void>; failed: number; renders: number } = { failed: 0, renders: 0 };
+export const handles: { refetch?: () => Promise<void>; rename?: (text: string) => Promise<unknown>; failed: number; renders: number; texts: string[] } = { failed: 0, renders: 0, texts: [] };
 
 function Comments({ todo }: { todo: Todo }) {
   return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
@@ -497,9 +497,12 @@ function Comments({ todo }: { todo: Todo }) {
 export function Refetched({ id }: { id: string }) {
   const query = startQuery();
   const todo = query.todo({ id });
+  const mutation = startMutation();
   handles.refetch = () => refetch(query);
+  handles.rename = (text) => mutation.renameTodo({ id, text }).then((renamed) => renamed?.text);
   handles.renders++;
   if (!todo) return <p>Not found</p>;
+  handles.texts.push(todo.text);
   return (
     <article>
       {todo.text};
@@ -540,6 +543,63 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose
       expect(handles.failed).toBe(0);
       expect(server.requests).toHaveLength(3);
     } finally {
+      view.unmount();
+    }
+  }, 60_000);
+});
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled: a response in parts older than the answer on screen (%s)', (framework) => {
+  let built: Awaited<ReturnType<typeof build>>;
+  beforeAll(async () => {
+    built = await build(framework, refetching, 'Superseded');
+  }, 300_000);
+
+  it('every payload of it is dropped: the newer answer stays, on screen and in the cache; mounting again sends nothing (QA11 #3)', async () => {
+    const handles = built.page.handles as unknown as { refetch: () => Promise<void>; rename: (text: string) => Promise<unknown>; texts: string[] };
+    const server = createDeferServer();
+    const late = gate();
+    // The refetch's response, computed when asked (text "first"), arrives after the mutation's re-ask.
+    server.late = (request) => (request === 1 ? late.promise : undefined);
+    const client = server.client(composeExchanges([cacheExchange, afterCacheExchange()]));
+    const log = requestLog(client);
+    const view = await viewOf(framework);
+    const { Provider, QueryBoundary } = view.bindings;
+    const tree = () => view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, view.h(built.page.Refetched!, { id: 't1' })));
+    view.render(tree());
+    try {
+      await until(() => expect(view.text()).toBe('first;hello'));
+      const refetched = handles.refetch().catch(() => {});
+      await until(() => expect(server.requests).toHaveLength(2));
+      await handles.rename('renamed');
+      // The document cache asks the query again after the mutation: the newer answer, on screen.
+      await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['Superseded_RefetchedQuery', 'Superseded_RefetchedQuery', 'Superseded_rename_renameTodoMutation', 'Superseded_RefetchedQuery']));
+      // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
+      const artifact = JSON.parse(/const \$nogql_Superseded_RefetchedQuery = (\{.*?\});/.exec(built.compiled)![1]!);
+      const cached = () => {
+        const result = client.readQuery(toDocument(artifact), { id: 't1' }, { requestPolicy: 'cache-only' });
+        return [(result?.data as { todo_ddac779b?: { text: string } } | undefined)?.todo_ddac779b?.text, !!result?.hasNext];
+      };
+      await until(() => expect(cached()).toEqual(['renamed', false]));
+      await until(() => expect(view.text()).toBe('renamed;hello'));
+      const rendered = handles.texts.length;
+      late.release();
+      await refetched;
+      await until(() => expect(log.lines.filter((line) => line.endsWith('[superseded]'))).toEqual(['query Superseded_RefetchedQuery (refetch) [superseded]']));
+      // Dropped from its first payload on (the log says so then), until its last: the last response in flight.
+      await until(() => expect(log.parts.at(-1)).toBe('query Superseded_RefetchedQuery: complete'));
+      expect(cached()).toEqual(['renamed', false]);
+      expect(view.text()).toBe('renamed;hello');
+      // Every render since: the newer answer's text.
+      expect(handles.texts.slice(rendered).filter((text) => text !== 'renamed')).toEqual([]);
+      // Left and mounted again: the cache's answer, nothing sent.
+      const sent = server.requests.length;
+      view.render('away');
+      await until(() => expect(view.text()).toBe('away'));
+      view.render(tree());
+      await until(() => expect(view.text()).toBe('renamed;hello'));
+      expect(server.requests).toHaveLength(sent);
+    } finally {
+      log.stop();
       view.unmount();
     }
   }, 60_000);

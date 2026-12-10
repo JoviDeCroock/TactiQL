@@ -4,7 +4,7 @@
  * delivery in a real multipart `Response` (see `incremental.ts`). Every wait is for an event:
  * a part is held at the server until the test releases it.
  */
-import { composeExchanges } from '@urql/core';
+import { cacheExchange, composeExchanges } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, describe, expect, it } from 'vitest';
 import { afterCacheExchange, toDocument, type OperationArtifact } from '../src/index.ts';
@@ -402,6 +402,46 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         // The first request is `network`: its first part answered it.
         expect(log.sent).toEqual(['query TodoPageQuery (mount)', documentCache ? 'query TodoPageQuery (stale: parts)' : 'query TodoPageQuery (mount)']);
         first.release();
+        log.stop();
+      });
+
+      it.runIf(documentCache)('a response in parts that answers a request sent before the answer on screen is dropped, every payload of it: nothing shows, the cache keeps the newer answer, mounting again sends nothing (QA11 #3)', async () => {
+        reset();
+        const server = createDeferServer();
+        const refetched = gate();
+        // The refetch's response, computed when asked (text "first"), arrives after the newer answer.
+        server.late = (request) => (request === 1 ? refetched.promise : undefined);
+        const client = server.client(composeExchanges([cacheExchange, afterCacheExchange()]));
+        const log = requestLog(client);
+        view.render(page(client));
+        await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        const refetch = shown.refetch!().catch(() => {});
+        await until(() => expect(server.requests).toHaveLength(2));
+        // The mutation, and the query asked again after it: the newer answer.
+        await shown.mutate!(renameTodo, 'renameTodo', { id: 't1', text: 'renamed' }, { refetch: ['Todo'] });
+        await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery', 'TodoPageQuery', 'RenameTodoMutation', 'TodoPageQuery']));
+        // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
+        const cachedText = () => {
+          const cached = client.readQuery(toDocument(todoPage), { id: 't1' }, { requestPolicy: 'cache-only' });
+          return [(cached?.data as { todo: { text: string } } | undefined)?.todo.text, !!cached?.hasNext];
+        };
+        await until(() => expect(cachedText()).toEqual(['renamed', false]));
+        await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
+        const rendered = shownTexts.length;
+        refetched.release();
+        await refetch;
+        // Dropped from its first payload on (the log says so then), until its last: the last response in flight.
+        await until(() => expect(log.lines.filter((line) => line.endsWith('[superseded]'))).toEqual(['query TodoPageQuery (refetch) [superseded]']));
+        await until(() => expect(log.parts.at(-1)).toBe('query TodoPageQuery: complete'));
+        expect(cachedText()).toEqual(['renamed', false]);
+        expect(shownTexts.slice(rendered).filter((text) => text.startsWith('first'))).toEqual([]);
+        // Left and mounted again: the cache's answer, nothing sent (Preact had waited for parts of a response that ended).
+        const sent = server.requests.length;
+        view.render(h('p', null, 'away'));
+        await until(() => expect(view.text()).toBe('away'));
+        view.render(page(client));
+        await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
+        expect(server.requests).toHaveLength(sent);
         log.stop();
       });
 
