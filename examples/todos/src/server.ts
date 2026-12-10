@@ -107,6 +107,7 @@ const rootValue = {
   todo: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? null,
   node: ({ id }: { id: string }) => todos.find((todo) => todo.id === id) ?? users.find((user) => user.id === id) ?? null,
   viewer: () => users[0],
+  openCount: () => todos.filter((todo) => todo.status === 'OPEN').length,
   addTodo: ({ text }: { text: string }) => {
     const todo = createTodo(text, created++, users[0]);
     todo.status = 'OPEN';

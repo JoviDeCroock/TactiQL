@@ -180,7 +180,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     ]);
     expect(wide[0]!.message).toBe(
       '"comment[k]" can read 3 fields of Comment by "k" (author, body, id), so each is selected wherever this is read, "author" with its ' +
-      "whole selection. Type the key as the fields it reads ('body' | 'id'), or read each field by name.",
+      "key fields and what is read from it, a list for every item. Type the key as the fields it reads ('body' | 'id'), or read each field by name.",
     );
     // What is selected does not change: each field the key's type allows, the author by its key fields.
     const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));

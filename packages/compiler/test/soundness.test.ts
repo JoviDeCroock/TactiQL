@@ -808,6 +808,88 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
   });
 
+  // QA pass 8 (FINDINGS-qa8-compiler.md): each program as the finding writes it, and its neighbours, run as a bundle runs them.
+  it('follows a method another module replaces through a value that is no class name: a loop, forEach, for…in, a helper (QA8 #3, #12)', async () => {
+    // Was (main at 0207e71): every reader compiled with no diagnostic and a query of text only; each threw at the read of done.
+    // (Unrelated, #13: NOGQL1055 on main, see the next test. Own and OwnSet, #25: fetched done too.)
+    expect(compile('qa8ProtoReaders.ts').diagnostics).toEqual([]);
+    const expected = { Loop: 'false', Each: 'false', In: 'false', Help: 'false', HelpAssign: 'false', Unrelated: 'todo 1', Own: 'todo 1', OwnSet: 'todo 1' };
+    for (const [fn, value] of Object.entries(expected)) {
+      expect([fn, (await runProgram('qa8ProtoReaders.ts', 'qa8ProtoReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+    // Onto the prototype of a value whose type says nothing (`C: any`): NOGQL1055 naming the write and the parameter to type.
+    expect(compile('qa8ProtoLooseReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '5:10 NOGQL1055[declare-method-in-class] Cannot see which functions "qaLoose.showLoose" may be: it is called with schema data, and what those ' +
+        'functions read has to be added to the query, but "C.prototype.showLoose" (qa8ProtoLoose.ts:8:3) writes "showLoose" onto the prototype of "C", ' +
+        'whose type says nothing (`any`), so it may be this class\'s. Give "C" the type of the classes it is given (`C: typeof View`), or declare the ' +
+        'method in a class and make an instance of it (`class Done extends View { override render(todo: Todo) { ... } }`).',
+    ]);
+  });
+
+  it('keeps a method that Object.assign of a const of other members leaves alone, and one an instance field shadows (QA8 #13, #25)', () => {
+    // Was (main at 0207e71): Unrelated NOGQL1055 ("writes \"a member\""); Own and OwnSet selected done, which nothing reads.
+    const docs = documents('qa8ProtoReaders.ts');
+    expect(docs.qa8ProtoReaders_UnrelatedQuery).toMatch(/\btext\b/);
+    expect(docs.qa8ProtoReaders_UnrelatedQuery).not.toMatch(/\bdone\b/);
+    for (const name of ['qa8ProtoReaders_OwnQuery', 'qa8ProtoReaders_OwnSetQuery']) {
+      expect([name, /\bdone\b/.test(docs[name]!), /\btext\b/.test(docs[name]!)]).toEqual([name, false, true]);
+    }
+  });
+
+  it('follows every function a const Map or list holds through iterating it, and names an iterable it cannot see into (QA8 #5, #6)', async () => {
+    // Was (main at 0207e71): ValuesFrom, SpreadMap, FromMap, SpreadValues and SpreadEntries compiled with no diagnostic and a query of
+    // neither field; ForOf, ForOfValues, ForOfEntries, ListValues and ListEntries selected text only (the first function, as the
+    // checker types the value). Each threw at a read.
+    expect(compile('qa8MapReaders.ts').diagnostics).toEqual([]);
+    for (const fn of exported('qa8MapReaders.ts')) {
+      expect([fn, (await runProgram('qa8MapReaders.ts', 'qa8MapReaders.ts', fn)).value]).toEqual([fn, ['todo 1', 'false']]);
+    }
+    // Was: ValuesNext and MappedFrom selected text only; SetOf text only. Now: NOGQL1055 naming the value.
+    expect(compile('qa8MapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '6:10 NOGQL1055[call-function-list]', '9:10 NOGQL1055[call-function-list]', '13:30 NOGQL1055[call-function-list]',
+    ]);
+    expect(compile('qa8MapRefused.ts').diagnostics[2]!.message).toContain('what "qaMapSet" hands out when iterated is out of sight');
+  });
+
+  it('follows a call of what any of several factories returns (QA8 #7)', async () => {
+    // Was (main at 0207e71): each selected what the first factory's function reads only; the others threw at their read.
+    expect(compile('qa8Factories.ts').diagnostics).toEqual([]);
+    expect((await run('qa8Factories.ts', 'Picked', false)).value).toBe('false');
+    expect((await run('qa8Factories.ts', 'PickedOfThree', 2)).value).toBe('user 1');
+    expect((await run('qa8Factories.ts', 'PickedOrDefault', false)).value).toBe('false');
+    expect((await run('qa8Factories.ts', 'PickedTwice', false)).value).toBe('false');
+  });
+
+  it('reads `dynamic({ loader })`, and refuses a loader or `default` a later spread may replace (QA8 #1, #2, #14)', async () => {
+    // Was (main at 0207e71): FromShorthand NOGQL1055 (a library wrapper); FromSpreadFirst and FromOptionsFirst followed.
+    expect(compile('qa8Lazy.tsx').diagnostics).toEqual([]);
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromShorthand')).value).toBe('todo 1');
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromSpreadFirst')).value).toBe('todo 1');
+    expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromOptionsFirst')).value).toBe('false');
+    // Was: both followed the first `default` / `loader` with no diagnostic (the program may render the other).
+    const refused = compile('qa8LazyRefused.tsx').diagnostics;
+    expect(refused.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['8:11 NOGQL1055[write-loader-in-place]', '14:11 NOGQL1055[write-loader-in-place]']);
+    expect(refused[0]!.message).toContain('"...m.qaOverride" is written after `default` and may replace the component');
+    expect(refused[1]!.message).toContain('"...config" is written after its `loader` and may replace it');
+  });
+
+  it('follows a function written in an entry of a const Map, of this module or another (QA8 #21)', async () => {
+    // Was (main at 0207e71): Get, GetDone and Local NOGQL1001 at the read in the function and NOGQL1007 at the call (only named
+    // functions get a fragment); Iterated selected text only.
+    expect(compile('qa8MapInlineReaders.ts').diagnostics).toEqual([]);
+    const expected = { Get: 'todo 1', GetDone: 'false', Iterated: ['todo 1', 'false'], Local: 'user 1' };
+    for (const [fn, value] of Object.entries(expected)) {
+      expect([fn, (await runProgram('qa8MapInlineReaders.ts', 'qa8MapInlineReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+  });
+
+  it('follows a function a parameter\'s default gives, called where nothing is passed for it (QA8 #4)', async () => {
+    // Was (main at 0207e71): NOGQL1001 at each default's read ("Cannot tell where \"todo\" comes from"); Given compiled.
+    expect(compile('qa8Defaults.ts').diagnostics).toEqual([]);
+    const expected = { Default: 'todo 1', Given: 'false', NamedDefault: 'user 1', Applied: 'false' };
+    for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
@@ -842,7 +924,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
     expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out, or pass the component an id/),
+      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),
       expect.stringMatching(/^15:11 NOGQL1055\[write-loader-in-place\] .*the path it loads, "`\.\/lazy\$\{name\}`", is not written out/),
       expect.stringMatching(/^19:11 NOGQL1055\[write-loader-in-place\] .*"load" is handed in, not written where the component is made/),
       expect.stringMatching(/^23:11 NOGQL1055\[write-loader-in-place\] .*it loads "lazy-package", which is not a module of the project/),
