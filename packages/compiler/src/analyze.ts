@@ -5918,11 +5918,6 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The project functions, with their code, a call may run: those the callee's name
-   * is declared as (each of a union's members), or the one its signature resolves to.
-   * Empty for code out of sight.
-   */
-  /**
    * For `calleeBodies`: the functions a name that holds a value may run (a binding of a pattern, a parameter, a `const`
    * of a value that is no function written there), when following the value finds more than one; `unknown` where it
    * cannot find each one. Undefined for any other name, or a value of one function.
@@ -5954,6 +5949,29 @@ export class ModuleAnalysis {
     if (found.params.length) return 'unknown';
     for (const fn of found.fns) add(fn);
     return out.length > 1 ? out : undefined;
+  }
+
+  /**
+   * The project functions, with their code, a call may run: those the callee's name
+   * is declared as (each of a union's members), or the one its signature resolves to.
+   * Empty for code out of sight.
+   */
+  /**
+   * For `actionsOf`: the hooks a call may run. Of a name bound to a value (`valueBodies`), or a callee that does not name
+   * its function (`valueCallees`), each one; otherwise the one the checker names. Empty where one is out of sight.
+   */
+  private hooksCalled(call: Ast.CallExpression): FnNode[] {
+    const callee = this.skipOuter(call.expression);
+    const valued = callee.kind === this.kind.Identifier ? this.valueBodies(callee) : undefined;
+    if (valued) return valued === 'unknown' ? [] : valued;
+    const values = this.valueCallees(call);
+    if (values) return values.unknown ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
+    const signature = this.signatureOf(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const resolved = declaration.resolve();
+    const hook = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
+    return hook ? [hook] : [];
   }
 
   private calleeBodies(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
@@ -17817,7 +17835,9 @@ export class ModuleAnalysis {
       if (this.isExternalCall(call)) return undefined;
       // A hook of the project: what each of its `return`s hands back, its parameters being what this call passes. Of every
       // hook the callee may be (`const useIt = flag ? useAdd : useAddDone`), not the one its type was made from.
-      const hooks = this.calleeBodies(call);
+      // (Not `calleeBodies`, whose following of a member call through what its receiver holds asks every module: a hook's
+      // module would depend on all of them, see `foreignHeld`.)
+      const hooks = this.hooksCalled(call);
       if (!hooks.length || calls.length > 4) return undefined;
       const returns = hooks.flatMap((hook) => this.returnsOf(hook));
       return returns.length && hooks.every((hook) => this.returnsOf(hook).length) ? all(returns, path, [...calls, call]) : undefined;
@@ -20421,12 +20441,6 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The callee of a call the checker resolves to a function of the project the callee does not name: a value
-   * (`fns.values().next().value`, `list[i]`, `make()()`, `(a ? f : g)`, a loop's binding) whose type was made from
-   * that function, among others perhaps. Undefined where the callee names the function (`render(todo)`, an alias
-   * `const`, an import, an overload) or is a member call (`base.render(todo)`, see `memberImplementations`).
-   */
-  /**
    * For what a call returns (`resolveCall`): every function a callee that does not name its function may be (see
    * `typeOnlyCallee`), with `unknown` where the compiler cannot follow it to each one. Undefined for a callee that
    * names its function.
@@ -20448,7 +20462,9 @@ export class ModuleAnalysis {
     const declared = this.calleeFunction(call);
     // A value whose type is declared apart from its functions (`const pick = flag ? a : b` of `a: Pick`): the checker names
     // a function type, no function. Where following the value finds several, each.
-    if (!declared && this.signatureOf(call).declaration && !isExternalPath(this.signatureOf(call).declaration!.path)) {
+    // (Not a method of the generated schema module, `q.todos()`: what the runtime has.)
+    const typed = this.signatureOf(call).declaration;
+    if (!declared && typed && !isExternalPath(typed.path) && typed.path !== this.host.generatedPath) {
       const found = this.functionsCalled(callee);
       return !found.unknown && !found.params.length && found.fns.length > 1 ? { fns: found.fns } : undefined;
     }
@@ -20467,6 +20483,12 @@ export class ModuleAnalysis {
     return { fns: found.fns };
   }
 
+  /**
+   * The callee of a call the checker resolves to a function of the project the callee does not name: a value
+   * (`fns.values().next().value`, `list[i]`, `make()()`, `(a ? f : g)`, a loop's binding) whose type was made from
+   * that function, among others perhaps. Undefined where the callee names the function (`render(todo)`, an alias
+   * `const`, an import, an overload) or is a member call (`base.render(todo)`, see `memberImplementations`).
+   */
   private typeOnlyCallee(call: Ast.CallExpression): Ast.Node | undefined {
     const k = this.kind;
     const declared = this.calleeFunction(call);
