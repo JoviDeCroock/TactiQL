@@ -527,6 +527,8 @@ export function patchReaches(
 export interface PatchCall {
   readonly refetch?: RefetchOption | undefined;
   readonly inserts?: boolean | undefined;
+  /** The types of the objects its `remove` takes out of lists: a query that holds one is asked again. */
+  readonly removes?: readonly string[] | undefined;
 }
 
 /** Whether a query that shows a field of the patch is asked again once the mutation succeeds, and why. */
@@ -550,7 +552,7 @@ export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (quer
   const refetch = call.refetch ?? { kind: 'none' as const };
   return reach.queries.map((query) => {
     let ask: PatchAsk;
-    if (call.inserts) ask = { query, asked: 'yes', why: 'the call inserts into a list, which asks again whatever refetch says' };
+    if (call.inserts && refetch.kind !== 'none') ask = { query, asked: 'yes', why: `patch writes ${reach.field}: the call inserts into a list, which asks again whatever refetch says` };
     else if (refetch.kind === 'false') ask = { query, asked: 'no', why: 'refetch: false' };
     else if (refetch.kind === 'types' && !refetch.types.length) ask = { query, asked: 'no', why: 'refetch: [] names no type' };
     else if (refetch.kind === 'types') {
@@ -603,6 +605,68 @@ export function patchLines(field: string, reaches: readonly PatchReach[], call: 
     else lines.push(`#   ${reach.field}: read by ${asks.map((ask) => (plain(ask) ? ask.query : `${ask.query} (${said(ask)})`)).join(', ')}`);
   }
   return lines;
+}
+
+/** Whether a query is asked again once a mutation call succeeds, and each reason. */
+export interface MutationAsk {
+  readonly query: string;
+  readonly asked: 'yes' | 'no' | 'may';
+  readonly why: readonly string[];
+}
+
+/**
+ * Per query of the project: whether it is asked again once a mutation call succeeds, with
+ * urql's document cache, from all the call says. Without `refetch`, the cache's rule
+ * (`afterMutation`; a reason with a condition is "may"); with `false` or `[]` none; with a
+ * list of types the queries that can hold one; one the compiler cannot read "may". An insert
+ * asks again whatever `refetch` says; the patch asks the queries that show a field it writes
+ * (`patchAsks`). "yes" where any reason asks, "may" where one might, else "no".
+ */
+export function mutationAsks(
+  call: PatchCall & {
+    readonly entities?: ResultEntities | undefined;
+    readonly typenames: readonly string[];
+    readonly directResultTypes?: readonly string[] | undefined;
+  },
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined }[],
+  reaches: readonly PatchReach[] = [],
+): MutationAsk[] {
+  const refetch = call.refetch ?? { kind: 'none' as const };
+  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' || call.inserts ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes) : [];
+  const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
+  return queries.map((query) => {
+    const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
+    const row = rows.find((each) => each.query === query.name);
+    // What the cache's rule asks: every query of the result's types where the rule does not apply.
+    const ruled: { asked: 'yes' | 'may'; why: string }[] = row
+      ? row.outcome === 'asked'
+        ? row.why.map((why) => ({ asked: why.when ? 'may' as const : 'yes' as const, why: why.when ? `${why.rule} (${why.when})` : why.rule }))
+        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `when the result moves ${link} to an object it has only the key of` }))
+      : !rows.length && query.typenames.some((type) => call.typenames.includes(type))
+        ? [{ asked: 'yes' as const, why: `it can hold ${query.typenames.filter((type) => call.typenames.includes(type)).join(', ')}` }]
+        : [];
+    // `remove`: a query that holds the removed object is asked again, by the runtime's words.
+    for (const type of call.removes ?? []) {
+      if (query.typenames.includes(type)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
+    }
+    if (refetch.kind === 'none') reasons.push(...ruled);
+    // What the patch asks of this query: with a list of types in `refetch`, that list says it alone.
+    const patched = refetch.kind === 'types' && !call.inserts ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
+    if (refetch.kind === 'unknown') {
+      reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}, unless refetch (\`${refetch.text}\`) says otherwise` })));
+      // A list of types asks every query that can hold one of them, whatever the result.
+      if (!ruled.length && !patched.length && query.typenames.length) {
+        reasons.push({ asked: 'may', why: `refetch is \`${refetch.text}\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds ${query.typenames.join(', ')})` });
+      }
+    } else if (refetch.kind === 'types') {
+      const held = query.typenames.filter((type) => refetch.types.includes(type));
+      if (held.length) reasons.push({ asked: 'yes', why: `refetch: ${typesText(refetch.types)} names ${held.join(', ')}` });
+    }
+    if (call.inserts && refetch.kind !== 'none') reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}: the call inserts into a list, which is asked whatever refetch says` })));
+    for (const ask of patched) reasons.push({ asked: ask.asked as 'yes' | 'may', why: ask.why });
+    const asked = reasons.some((reason) => reason.asked === 'yes') ? 'yes' : reasons.length ? 'may' : 'no';
+    return { query: query.name, asked, why: [...new Set(reasons.filter((reason) => asked !== 'yes' || reason.asked === 'yes').map((reason) => reason.why))] };
+  });
 }
 
 const refetchText = (refetch: RefetchOption) =>

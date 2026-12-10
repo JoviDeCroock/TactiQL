@@ -97,6 +97,8 @@ export interface LinkedOperation {
   refetch?: RefetchOption | undefined;
   /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
   inserts?: boolean | undefined;
+  /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
+  removes?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -2437,6 +2439,7 @@ export class Compiler implements AnalysisHost {
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.removeCall ? { removes: operation.removeCall } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)

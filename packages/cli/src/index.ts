@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import {
   applyFixes,
   afterMutation,
+  mutationAsks,
   patchAsks,
   patchLines,
   patchReaches,
@@ -1096,6 +1097,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           // A mutation call's `refetch` as the compiler reads it, and its `patch`: the fields it
           // writes, the queries that read each, and whether each is asked again.
           ...(operation.refetch ? { refetch: operation.refetch } : {}),
+          // The types of the objects its `remove` takes out of lists: a query that holds one is asked again.
+          ...(operation.removes ? { removes: operation.removes } : {}),
+          // A mutation: per query of the project, whether it is asked again once the call succeeds (urql's document cache).
+          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? []) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
         };
@@ -1152,7 +1157,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const refetched = operation.kind === 'mutation' && operation.refetch
       ? refetchLines(mutationField, operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), after?.rows ?? [])
       : undefined;
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') +
+    // A call that gives `remove` without `refetch`: the queries that hold a removed object are asked again too.
+    const removed = operation.kind === 'mutation' && operation.removes?.length && !operation.refetch
+      ? `# the call removes ${operation.removes.join(', ')}: a query that holds the removed object is asked again (request log: '${operation.removes[0]} removed')\n`
+      : '';
+    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '');
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.

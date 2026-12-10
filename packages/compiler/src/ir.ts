@@ -436,6 +436,8 @@ export interface OperationIR {
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;
+  /** A mutation call's `remove`: the types of the objects it removes (a query that holds one is asked again). */
+  removeCall?: readonly string[] | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
   entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */

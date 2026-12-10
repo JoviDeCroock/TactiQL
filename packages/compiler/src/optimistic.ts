@@ -1082,10 +1082,12 @@ export function listOptions(
   field: GraphQLField<unknown, unknown>,
   options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
-): void {
+): { removed: string[] } {
   const where = `${field.name}()`;
-  if (options.remove) removeTypes(host, options.remove, where, entities);
+  const removed: string[] = [];
+  if (options.remove) removeTypes(host, options.remove, where, entities, removed);
   if (options.insert) insertTarget(host, options.insert, where, entities);
+  return { removed };
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -1096,16 +1098,16 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
 }
 
 /** `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields. */
-function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
+function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
   const from = node.kind === k.ObjectLiteralExpression && !propertyOf(host, node, '__typename') ? propertyOf(host, node, 'from') : undefined;
   if (from) {
-    const removed = propertyOf(host, node, 'value');
+    const objects = propertyOf(host, node, 'value');
     host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
-    if (removed) removeTypes(host, removed, where, entities);
+    if (objects) removeTypes(host, objects, where, entities, removed);
     return;
   }
   const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];
@@ -1140,6 +1142,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       continue;
     }
     const keyless = types.filter((type) => !keyed(host, entities, type));
+    for (const type of types) if (!keyless.includes(type) && !removed.includes(type)) removed.push(type);
     if (keyless.length) {
       host.report(codes.removeTarget, item,
         `${keyless.join(', ')} ${keyless.length > 1 ? 'have' : 'has'} no key fields (the keyFields config, \`id\` by default), so ` +

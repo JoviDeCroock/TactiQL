@@ -435,6 +435,21 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(first.patch[0].asks.map((ask: { asked: string }) => ask.asked)).toEqual(['no', 'no', 'no', 'no']);
   });
 
+  it('print <mutation>: a call with remove says the queries that hold the removed object may be asked again, in the request log\'s words', async () => {
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'PatchOption_deleteTodoMutation', '--config', own];
+    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    expect(stdout).toContain("# the call removes Todo: a query that holds the removed object is asked again (request log: 'Todo removed')\n");
+    const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
+    const [operation] = json.operations;
+    expect(operation.removes).toEqual(['Todo']);
+    // Whether it holds the removed todo is the data's: may. A reader of the patched count: yes.
+    expect(operation.asks.find((ask: { query: string }) => ask.query === 'ThreadQuery')).toEqual({ query: 'ThreadQuery', asked: 'may', why: ['Todo removed (when it holds the todo the call removes)'] });
+    expect(operation.asks.find((ask: { query: string }) => ask.query === 'PatchOptionQuery')).toEqual({ query: 'PatchOptionQuery', asked: 'yes', why: ['patch writes Query.openCount'] });
+  });
+
   it('print: comments why each field no read selected is there, which is never sent', async () => {
     const { stdout } = await nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
