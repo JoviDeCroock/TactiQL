@@ -46,7 +46,7 @@ export type {
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-export { callsOnLine, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
+export { callsOnLine, droppedIn, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,

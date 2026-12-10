@@ -69,6 +69,11 @@ export interface SpreadNode {
   start: number;
   end: number;
   /**
+   * The other places that spread it with the same values (they are one spread), by range in the
+   * root's file: for reporting the guard around each (see `why.ts`), not for what is selected.
+   */
+  sites?: readonly { start: number; end: number }[] | undefined;
+  /**
    * The JSX elements rendering the function by name that spread it here (spreads passing the
    * same values are one), by the offset after their attributes: where compiled code passes a
    * site of its own response keys (see `KeyPlan` in link.ts). Absent for a call.
