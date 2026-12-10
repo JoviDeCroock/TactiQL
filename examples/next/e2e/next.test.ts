@@ -1649,13 +1649,15 @@ describe('the operations snapshot the example commits', () => {
     }
   });
 
-  it("next dev after withNogql's options changed, over the same persistent cache (Turbopack): the loader runs with the new ones", async () => {
+  it.each(['turbopack', 'webpack'] as const)("next dev after withNogql's options changed, over the same persistent cache (%s): the build runs with the new ones", async (bundler) => {
     // Turbopack runs cached loader tasks again with the options of the config they were cached
     // under (e2e/upstream/turbopack-stale-loader-options): without the loader's own way to the
     // current options, the second run below kept the snapshot current as the first one did.
+    // Webpack runs its loader in the process, with the plugin of the current config, and keeps
+    // only outputs in its cache (keyed by withNogql's stamp too).
     const file = 'nogql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
-    const distDir = '.next-e2e-options-turbopack';
+    const distDir = `.next-e2e-options-${bundler}`;
     rmSync(join(root, distDir), { recursive: true, force: true });
     const paths = ['/', '/todos/t1', '/search?q=a', '/e2e/faces', '/e2e/policy?policy=network-only', '/e2e/member-meta'];
     const visit = async (server: Server) => {
@@ -1665,7 +1667,7 @@ describe('the operations snapshot the example commits', () => {
     journal(file);
     try {
       // The example's config as a developer has it: next dev keeps the snapshot current.
-      const first = await serve('dev', 'turbopack', distDir, { plain: true, keepCache: true });
+      const first = await serve('dev', bundler, distDir, { plain: true, keepCache: true });
       try {
         await visit(first);
       } finally {
@@ -1676,7 +1678,7 @@ describe('the operations snapshot the example commits', () => {
       const queries = readFileSync(join(root, QUERIES), 'utf8');
       const change = edit(QUERIES, queries, `${queries}\n// Changed between two runs of next dev.\n`);
       try {
-        const second = await serve('dev', 'turbopack', distDir, { keepCache: true });
+        const second = await serve('dev', bundler, distDir, { keepCache: true });
         try {
           await visit(second);
         } finally {
