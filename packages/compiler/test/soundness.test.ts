@@ -257,6 +257,55 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     }
     return runCode(linked, fn, ...args);
   };
+  /**
+   * Runs a program of several modules as a bundler would: each module compiled (with no errors), run once, in the
+   * order its imports load it, starting from `entry`; `fn` is taken from `module`. Named, namespace and side-effect
+   * imports and re-exports are linked to the one instance of each module. What the code reads that the query does
+   * not fetch throws at the read (`guardData`): a read compiled and not fetched cannot pass.
+   */
+  const runProgram = async (entry: string, module: string, fn: string, ...args: unknown[]): Promise<Run> => {
+    const factories: string[] = [];
+    const seen = new Set<string>();
+    const link = (name: string) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      const { code, diagnostics } = compile(`${name}.ts`, true);
+      expect([name, failures(diagnostics).map((d) => `${d.line}:${d.column} ${d.code}`)]).toEqual([name, []]);
+      const exported: string[] = [];
+      // (A module the compiler leaves as it is has no code of its own: its source runs.)
+      const body = stripTypeScriptTypes(code ?? readFileSync(file(`${name}.ts`), 'utf8'))
+        .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/g, (_, local: string) => `const ${local} = $verifyAll;`)
+        .replace(/import\s*\{[^}]*\}\s*from\s*'\.\.\/graphql';?/g, '')
+        .replace(/import\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)';?/g, (_, names: string, from: string) => {
+          link(from);
+          return `const { ${names.replace(/\bas\b/g, ':')} } = $require('${from}');`;
+        })
+        .replace(/import\s*\*\s*as\s+([\w$]+)\s+from\s*'\.\/(\w+)';?/g, (_, local: string, from: string) => (link(from), `const ${local} = $require('${from}');`))
+        .replace(/import\s*'\.\/(\w+)';?/g, (_, from: string) => (link(from), `$require('${from}');`))
+        .replace(/export\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)';?/g, (_, names: string, from: string) => {
+          link(from);
+          return names.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+            const [inner, outer = inner] = part.split(/\s+as\s+/);
+            return `Object.defineProperty($exports, '${outer}', { get: () => $require('${from}').${inner}, enumerable: true });`;
+          }).join('\n');
+        })
+        .replace(/\bexport\s+((?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/g, (_, kind: string, local: string) => (exported.push(local), `${kind} ${local}`));
+      const getters = exported.map((local) => `Object.defineProperty($exports, '${local}', { get: () => ${local}, enumerable: true });`).join('\n');
+      factories.push(`'${name}': ($exports) => {\n${getters}\n${body}\n}`);
+    };
+    link(entry.replace(/\.ts$/, ''));
+    link(module.replace(/\.ts$/, ''));
+    const program = `import { verifyArguments as $verifyAll } from "verify";
+const $factories = { ${factories.join(',\n')} };
+const $modules = {};
+const $require = (name) => {
+  if (!$modules[name]) { $modules[name] = {}; $factories[name]($modules[name]); }
+  return $modules[name];
+};
+$require('${entry.replace(/\.ts$/, '')}');
+const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
+    return runCode(program, fn, ...args);
+  };
   /** `run` for a module already compiled. */
   const runCode = async (code: string, fn: string, ...args: unknown[]): Promise<Run> => {
     const sent: Run['sent'] = [];
@@ -555,6 +604,70 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     const alone = compiler.check([file('chosenActionHook.ts')]).diagnostics;
     expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 NOGQL1001']);
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
+  });
+
+  it('follows a prototype another module sets on a value, or a method it writes there, as a bundle runs it', async () => {
+    // Was (main at e329c37): SetProto, ReflectProto, Dunder, Reexported, Namespaced and Unimported compiled with no
+    // diagnostic and a query without done; each threw at the read of done (silent at build time).
+    expect(compile('xprotoReaders.ts').diagnostics).toEqual([]);
+    const done = { SetProto: false, ReflectProto: false, Dunder: false, Reexported: false, Namespaced: false, Unimported: false };
+    const author = Object.fromEntries(['Define', 'Defines', 'Assign', 'Upgraded', 'Prepared', 'UpgradedElsewhere', 'ProtoDefine', 'ProtoDefines', 'ProtoAssign']
+      .map((fn) => [fn, 'user 1']));
+    for (const [fn, value] of Object.entries({ ...done, ...author })) {
+      // The oracle: the program runs with what the document fetched; a read it does not fetch throws.
+      expect([fn, (await runProgram('xprotoEntry.ts', 'xprotoReaders.ts', fn)).value]).toEqual([fn, value]);
+    }
+    // A prototype the compiler cannot tell, set in another module: NOGQL1055 naming that write.
+    expect(compile('xprotoUnknownReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      '6:10 NOGQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
+        'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:7:3) sets the prototype ' +
+        'of a value it may be called on to one the compiler does not follow. Declare the method in a class and make an instance of it ' +
+        '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).',
+    ]);
+    expect((await run('xprotoUnknownAdvice.ts', 'Unknown')).value).toBe(false);
+  });
+
+  it('follows a const Map another module exports and nothing changes, as a bundle runs it, and names the module that changes one', async () => {
+    // Was (main at e329c37): Imported, Namespaced and Reexported NOGQL1007, Literal NOGQL1055 (a function a call returns).
+    // (Getter, Picked, FixedBox and AssignedBox were followed on main: what another module exports holds there.)
+    expect(compile('xmapReaders.ts').diagnostics).toEqual([]);
+    const expected: Record<string, [unknown[], unknown]> = {
+      Imported: [['done'], 'false'], ImportedAuthor: [['author'], 'user 1'], Literal: [[], 'false'], Namespaced: [['author'], 'user 1'],
+      Reexported: [['done'], 'false'], Getter: [[], 'false'], Picked: [['author'], 'user 1'], FixedBox: [[], 'false'], AssignedBox: [[], 'todo 1'],
+    };
+    for (const [name, [args, value]] of Object.entries(expected)) {
+      const fn = name === 'ImportedAuthor' ? 'Imported' : name;
+      expect([name, (await runProgram('xmapEntry.ts', 'xmapReaders.ts', fn, ...args)).value]).toEqual([name, value]);
+    }
+    // One another module adds to (in a module no reader imports), or hands to a function: NOGQL1055 naming that use.
+    expect(compile('xmapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^6:10 NOGQL1055\[keep-a-key\] .*"added" is changed at xmapSetter\.ts:3:1 \(`added\.set\('text', mapText\)`\), so the functions it holds/),
+      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"handed" is handed on at xmapHandOn\.ts:7:1 \(`fill\(handed\)`\), so the functions it holds/),
+    ]);
+  });
+
+  it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
+    // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
+    // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
+    expect(compile('deepFactories.ts').diagnostics).toEqual([]);
+    for (const fn of ['Call3', 'Call8', 'Call9', 'Call12', 'Call30']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false0']);
+    for (const fn of ['Hops8', 'Hops12']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false']);
+  });
+
+  it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
+    // A list changed after it is made is refused at the call (NOGQL1055, as main has it: compiler.test's tableErrors.ts);
+    // the function pushed was NOGQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.
+    const diagnostics = compile('pushedFns.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`);
+    expect(diagnostics.filter((d) => d.includes('NOGQL1001'))).toEqual([
+      expect.stringMatching(/^7:24 NOGQL1001\[write-in-the-list\] Cannot tell where "todo" comes from: "todo" is a parameter of a function put in "renders" at pushedFns\.ts:7:1 .*Write it there with the others: renders = \[\(todo\) => todo\.author\?\.name \?\? 'nobody', \.\.\.\]/),
+      expect.stringMatching(/^15:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:15:3/),
+      expect.stringMatching(/^21:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:21:3/),
+    ]);
+    expect(diagnostics.filter((d) => d.includes('NOGQL1055')).map((d) => d.split(' ')[0])).toEqual(['11:34', '17:10', '24:34']);
+    // The advice, written out: followed, and it runs.
+    expect(compile('pushedFnsAdvice.ts').diagnostics).toEqual([]);
+    expect((await run('pushedFnsAdvice.ts', 'ModuleList')).value).toEqual(['user 1', 'false']);
+    expect((await run('pushedFnsAdvice.ts', 'LocalList')).value).toEqual(['user 1']);
   });
 
   it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
