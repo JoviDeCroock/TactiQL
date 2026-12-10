@@ -20183,6 +20183,41 @@ export class ModuleAnalysis {
    * the checker names (the first of a list of function literals). Undefined for a call
    * the caller handles as a call of one function.
    */
+  /**
+   * The callee of a call the checker resolves to a function of the project the callee does not name: a value
+   * (`fns.values().next().value`, `list[i]`, `make()()`, `(a ? f : g)`, a loop's binding) whose type was made from
+   * that function, among others perhaps. Undefined where the callee names the function (`render(todo)`, an alias
+   * `const`, an import, an overload) or is a member call (`base.render(todo)`, see `memberImplementations`).
+   */
+  private typeOnlyCallee(call: Ast.CallExpression): Ast.Node | undefined {
+    const k = this.kind;
+    const declared = this.calleeFunction(call);
+    if (!declared || isExternalPath(declared.getSourceFile().fileName)) return undefined;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind === k.SuperKeyword || callee.kind === k.ThisKeyword) return undefined;
+    const named = this.functionFromExpression(callee);
+    if (named && same(named, declared)) return undefined;
+    // A member call of a method or a property declared in a class or an object (see `memberImplementations`); not a function
+    // declared on its own that the member's type was made from (`iterator.next().value`).
+    const member = callee.kind === k.PropertyAccessExpression ||
+      // (`row[renderRow](todo)` of a method named by a symbol too.)
+      (callee.kind === k.ElementAccessExpression && !this.isListValue((callee as Ast.ElementAccessExpression).expression));
+    if (member) {
+      let holder: Ast.Node | undefined = declared;
+      while (holder?.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const parent = holder?.parent;
+      if (declared.kind === k.MethodDeclaration || !parent ||
+          parent.kind === k.PropertyAssignment || parent.kind === k.PropertyDeclaration || parent.kind === k.ClassDeclaration ||
+          parent.kind === k.ClassExpression || parent.kind === k.ObjectLiteralExpression || this.isAssignment(parent)) return undefined;
+    }
+    // A function declared with that name in scope (`declare function`, a global a script implements, an overload).
+    if (callee.kind === k.Identifier) {
+      const declaration = this.declarationOf(callee);
+      if (declaration && (this.isFnNode(declaration) || declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause)) return undefined;
+    }
+    return callee;
+  }
+
   private spreadCallees(node: CallLike): { fixed: readonly number[]; tagged?: true } | undefined {
     if (node.kind === this.kind.JsxSelfClosingElement || node.kind === this.kind.JsxOpeningElement) {
       return this.spreadTagged(node as Ast.JsxSelfClosingElement | Ast.JsxOpeningElement);
@@ -20226,6 +20261,12 @@ export class ModuleAnalysis {
       unknown ??= binders.unknown;
     }
     if (unknown && !this.mayBeProjectFunction(call.expression)) unknown = undefined;
+    // The function the checker resolves the call to is the one that runs only where the callee names it (`renderDone(todo)`,
+    // an overload, a global a script implements, a method): of any other value (`fns.values().next().value`, an item, what
+    // a call returns) it is only the first of the functions the value's type was made from. Following the value found
+    // none there, nor anything it cannot see: the value is what the compiler cannot see.
+    const typeOnly = !fns.length && !found.params.length ? this.typeOnlyCallee(call) : undefined;
+    if (!unknown && typeOnly) unknown = typeOnly;
     if (!unknown) {
       if (!fns.length && !found.params.length) return undefined;
       if (fns.length === 1 && !found.params.length) {
@@ -20235,11 +20276,9 @@ export class ModuleAnalysis {
       this.spreadFunctions(call, fns, fixed);
       return { fixed };
     }
-    // A declared function the checker resolves the call to (an overload, a global a script implements) is the
-    // one that runs; a function literal or an object's method it names is only the first of those the callee's
-    // type was made from. A function value it names none for: see `sink`.
+    // A function value the checker names none for: see `sink`.
     const declared = !fns.length && !found.params.length ? this.calleeFunction(node) : undefined;
-    if (!fns.length && !found.params.length &&
+    if (!fns.length && !found.params.length && !typeOnly &&
         !(declared && (this.isFunctionLiteral(declared) || declared.parent?.kind === this.kind.ObjectLiteralExpression)) && !this.changedHolder(unknown) &&
         !this.keptLost.has(keyOf(unknown))) return undefined;
     this.reportUnresolved(call, unknown);

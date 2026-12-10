@@ -844,6 +844,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const fn of exported('qa8MapReaders.ts')) {
       expect([fn, (await runProgram('qa8MapReaders.ts', 'qa8MapReaders.ts', fn)).value]).toEqual([fn, ['todo 1', 'false']]);
     }
+    // Was: ValuesNext and MappedFrom selected text only; SetOf text only. Now: NOGQL1055 naming the value.
+    expect(compile('qa8MapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '6:10 NOGQL1055[call-function-list]', '9:10 NOGQL1055[call-function-list]', '13:30 NOGQL1055[call-function-list]',
+    ]);
+    expect(compile('qa8MapRefused.ts').diagnostics[2]!.message).toContain('what "qaMapSet" hands out when iterated is out of sight');
   });
 
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
