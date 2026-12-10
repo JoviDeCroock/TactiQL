@@ -9,6 +9,8 @@ import { TodoItem } from './TodoItem';
  * failed is asked again by the next tick, or now by "Refresh all" (`refetch(feed)`).
  * A todo added here shows at the start of this feed at once (`insert: { into: feed }`), and
  * one deleted here leaves it at once (`remove: { from: feed }`); other lists wait for the server.
+ * `stableUnder`: a todo's status does not move it in or out of the feed (it is every todo,
+ * oldest first), so a toggle patches the pages in place instead of asking each one again.
  */
 export function AllTodos() {
   const query = startQuery();
@@ -16,7 +18,7 @@ export function AllTodos() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
-    { pollInterval: 30_000 },
+    { pollInterval: 30_000, stableUnder: ['status'] },
   );
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {

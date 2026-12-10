@@ -1444,24 +1444,53 @@ updates them.
   selects only what the code reads.
 - **What refetches.** Each compiled operation lists every object type its response can
   contain; for a query the runtime passes them to urql as `additionalTypenames`. With
-  urql's default document cache, a mounted query is asked again after a mutation's result
-  only where the patch cannot be the whole answer: the query has a list of a type in the
-  result, or a link to it from an object it is not reached through by key (`list of Todo`,
-  `link to User from Todo`), even when that list came back empty and so had no `Todo` in it
-  to go by, or a root field that takes its key and another argument, which can stop
-  matching it (`todo(id:, status:)`: `todo(status:) may stop matching`); or it holds an
-  object of the result and reads a field of it the result does not carry, or one with
-  arguments; or the result moves a link the query follows to another object, or to none,
-  and does not carry every field the query reads there, at every level below, or the new
-  object is of another type of a union or interface (until the answer, the screen keeps
-  the former object: never one without a field the query selects). The compiler writes, per query, where it can hold
-  each type (`open` and `reads` in its artifact); when it cannot tell, the query is asked
-  as before. For example, if a toggle returns just the displayed todo's ID, a detail
-  reading `todo.status` refetches. This also applies when the mutation returns the todo
-  inside a list or an unkeyed payload. A nested link such as `todo.author { id }`
-  identifies the author and can update the link. A query not mounted, a feed, `api.watch` and `api.live` are asked again by
-  type as before, and so is every query on a mutation that `insert`s or `remove`s. The
-  `refetch` option of a mutation call changes that: `refetch: false` refetches nothing
+  urql's default document cache, a mounted reader (a component's query, a feed's pages,
+  `api.live`, `api.watch`) is asked again after a mutation's result only where the patch
+  cannot be the whole answer. The request log says why (`cause.rule`), and the mutation's
+  entry lists the readers left alone (`skipped`, with the rule's words: `patched`, `holds
+  none of its objects`):
+
+  | The reader | is asked again | `cause.rule` |
+  | --- | --- | --- |
+  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User` |
+  | has a root field that takes the key and another argument | always: it can stop matching | `todo(status:) may stop matching` |
+  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments` |
+  | follows a link the result moves (or sets to null) | unless the result carries every field it reads there, at every level, of the same type (until the answer the screen keeps the former object) | `Todo.author changed` |
+  | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
+  | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
+  | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
+  | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
+
+  The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
+  feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
+  so is a query not mounted. `nogql print <mutation>` says the same per query; in the todos
+  example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
+  pages):
+
+  ```text
+  # after toggleTodo, with urql's document cache (mounted queries):
+  #   AllTodosQuery: asked again: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   useViewerQuery: asked again: link to User from Query
+  #   SearchQuery: asked again: list of Todo, list of User
+  #   details_todoDetailsQuery: asked again: list of Todo
+  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+  #   pageQueries_todoHeaderQuery: patched
+  #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
+  #   report_allTexts_pageQuery: asked again: list of Todo
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  # note, about a possible future rule where links in a result do not count as returned:
+  #   AllTodosQuery: User only named by the result
+  #   useViewerQuery: User only named by the result
+  ```
+
+  `stableUnder` is the feed author's word that its filter and order do not depend on those
+  fields: left out, every loaded page is asked (one request per page too many, never a
+  stale list); a field its paged field takes as an argument (`todoPages(status:)`) is never
+  stable. A poll, `refetch(feed)` and new arguments ask as before. The `refetch` option of
+  a mutation call changes all of this: `refetch: false` refetches nothing
   (the result's patch is enough, a toggle say), `refetch: ['User']` refetches the queries
   of exactly those types. Either is for that call only: what it left out, the screen
   shows from the result's patch, which is then the author's to make enough; the next
@@ -2869,6 +2898,19 @@ With Cache Components (`cacheComponents: true`, Next.js 16):
 | Two `<Hydrate>`s with two apis | Each sends its own; the browser asks nothing. |
 | The visitor's api (flagged) in a dynamic hole (`<Suspense>` around the component that reads `cookies()`) | The shell holds the fallback; at request time the HTML pass renders the hole as the visitor, asking once. In `next dev`, Next.js renders each page's HTML again after the response to validate it; that pass asks nothing (no visitor is there). |
 | A flagged api in the static shell | Refused at build time (an error in the build's log); the shell holds the fallback. |
+
+Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's render:
+
+| Render | `<Hydrate>` | `api.fetch` / `api.preload` |
+| --- | --- | --- |
+| A request (the page, a route handler, `generateMetadata`, a server action) | Files the visitor's options; the HTML pass renders client components as the visitor. | As the visitor. |
+| A runtime prefetch (a route that reads `cookies()`, prefetched with its session data) | Sends what the server fetched to that visitor's router; no HTML pass runs. | As the visitor: the render is that visitor's alone. |
+| `'use cache: private'` | As in a request: never stored in a server cache across requests. | As the visitor. |
+| The build, a static shell, `generateStaticParams`, revalidation | Refused (an error in the log); client components render as an anonymous visitor. | Not reached: reading `cookies()` makes the part dynamic. |
+| `'use cache'`, `unstable_cache()` | Refused. | Throws, where the api is made or fetches: the entry would answer every visitor. Mark it `'use cache: private'`, or fetch outside and pass in what the cached part needs. |
+| Next.js's development validation of a page (after the response) | Its HTML pass sends nothing; what the payload holds renders. | — |
+
+A render type a later Next.js adds counts as a prerender (refused) until nogql knows it.
 
 ## Fragment arguments
 

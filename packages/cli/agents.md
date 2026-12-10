@@ -135,7 +135,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
@@ -241,7 +241,7 @@ its preload), later pages read `author` again by `node(id:)`, config `refetch` o
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
-refetches each page; the list changes once all agree.
+refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 

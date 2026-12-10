@@ -31,7 +31,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes } from './optimistic.ts';
-import { compactPlaces, mutationResultTypes, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -114,6 +114,8 @@ export interface LinkedOperation {
    * first page is selected in.
    */
   feed?: { type: string; via: string; parent: string } | undefined;
+  /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
+  pagedBy?: readonly string[] | undefined;
   /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
@@ -2347,6 +2349,9 @@ export class Compiler implements AnalysisHost {
         : undefined,
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
+        ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
+        : undefined,
       ...(test ? { test: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
@@ -2430,6 +2435,8 @@ export class Compiler implements AnalysisHost {
           // Where its lists are, for a page function whose value does not hold them as the data has them.
           const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
           if (lists.length) artifact.lists = lists;
+          // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
+          if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
         }
         if (linked.guards.length) artifact.guards = linked.guards;
       }

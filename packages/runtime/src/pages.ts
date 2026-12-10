@@ -163,6 +163,8 @@ interface Refresh extends Deferred {
 interface Feed {
   client: Client;
   artifact: OperationArtifact;
+  /** `stableUnder`: the fields of its items whose change does not move one (see refetch-rule.ts). */
+  stableUnder?: readonly string[] | undefined;
   query: DocumentInput;
   context: Partial<OperationContext>;
   callbacks: Callbacks;
@@ -1294,6 +1296,9 @@ export function createPages(host: PagesHost) {
     mounted.add(feed);
     const stop = optimism.watch(feed.client, {
       typenames: feed.artifact.typenames,
+      // What a mutation's result must carry for the pages not to be asked again (see refetch-rule.ts).
+      places: feed.artifact,
+      stableUnder: () => feed.stableUnder,
       // Page one handed over by the parent is the parent query's to show, patch and refresh.
       // The list of the previous arguments shown meanwhile (`keepPrevious`) is on screen too.
       shown: () => [
@@ -1511,6 +1516,7 @@ export function createPages(host: PagesHost) {
       site.draft = feed;
     }
     feed.partial = partial;
+    feed.stableUnder = options?.stableUnder;
     const current = feed;
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the

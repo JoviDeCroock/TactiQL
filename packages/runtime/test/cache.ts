@@ -6,12 +6,12 @@
  */
 import { cacheExchange, ssrExchange, subscriptionExchange, type Client } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
-import { mock } from '../src/testing.ts';
+import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
@@ -81,6 +81,25 @@ const deleteTodo = artifact('DeleteMutation', 'mutation DeleteMutation($id: ID!)
   entities: { Todo: { keys: ['id'], fields: [] } },
 });
 /** `mutation.addTodo({ text }, { insert })`. */
+/** The feed's pages with the lists the compiler writes: its items are a list, paged by `first` and `after`. */
+const feedRuled: OperationArtifact = { ...feedQuery, open: ['[Todo]'], pagedBy: ['after', 'first'] };
+/** The same, as if its field took `done` too (`todoPages(first:, after:, done:)`): a filter by it. */
+const feedByDone: OperationArtifact = { ...feedRuled, pagedBy: ['after', 'done', 'first'] };
+/** `mutation.rename({ id, text })`: its result carries the todo's text, which the feed does not show. */
+const rename = artifact('RenameMutation', 'mutation RenameMutation($id: ID!, $text: String!) { rename(id: $id, text: $text) { __typename id done text } }', {
+  typenames: ['Todo'],
+  entities: { Todo: { keys: ['id'], fields: ['done', 'text'] } },
+});
+/** `mutation.setDone({ id, done })` selecting only the todo's id: it changes the todo and says nothing of how. */
+const setDoneKeyOnly = artifact('SetDoneKeyOnly', 'mutation SetDoneKeyOnly($id: ID!, $done: Boolean!) { setDone(id: $id, done: $done) { __typename id } }', {
+  typenames: ['Todo'],
+  entities: { Todo: { keys: ['id'], fields: [] } },
+});
+/** One todo by id, with the lists the compiler writes: what it reads of the todo. */
+const todoQuery: OperationArtifact = {
+  ...query('TodoQuery', 'query TodoQuery($id: ID!) { todo(id: $id) { __typename id done } }'),
+  reads: { Todo: ['done'] },
+};
 const addTodo = artifact('AddMutation', 'mutation AddMutation($text: String!) { addTodo(text: $text) { __typename id done } }', {
   typenames: ['Todo'],
   entities: TODO,
@@ -140,12 +159,14 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     const data = startQuery(firstQuery, { limit: run + 2 });
     return h('p', null, `first ${show(data.todos.slice(0, 2))}`);
   }
-  function Feed() {
-    const feed = startPages<Connection>(
-      feedQuery,
-      (after = null) => [{ first: 2, after }, after],
-      (data) => (data as { todoPages: Connection }).todoPages,
-      (page) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
+  /** `ruled`: compiled with the lists (`feedRuled`, or the artifact given), with `stableUnder` when given. */
+  function Feed({ ruled, stableUnder }: { ruled?: boolean | OperationArtifact; stableUnder?: string[] }) {
+    const feed = (startPages as (...args: unknown[]) => Pages<Connection>)(
+      typeof ruled === 'object' ? ruled : ruled ? feedRuled : feedQuery,
+      (after: string | null = null) => [{ first: 2, after }, after],
+      (data: unknown) => (data as { todoPages: Connection }).todoPages,
+      (page: unknown) => ((page as Connection).pageInfo.hasNextPage ? (page as Connection).pageInfo.endCursor : undefined),
+      ...(stableUnder ? [{ stableUnder }] : []),
     );
     seen.feed = feed;
     return h('p', null, `feed ${show(feed.pages.flatMap((page) => page.edges).map((edge) => edge.node))}`);
@@ -157,6 +178,10 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
   function Mutator() {
     seen.mutate = startMutation();
     return null;
+  }
+  function Detail({ id }: { id: string }) {
+    const data = startQuery(todoQuery, { id }) as unknown as { todo: Todo };
+    return h('p', null, `detail ${show([data.todo])}`);
   }
   function Events({ refetch }: { refetch?: string[] }) {
     const event = startSubscription()(changed, 'todoChanged', {}, undefined, refetch ? { refetch } : undefined) as Todo | undefined;
@@ -1368,4 +1393,119 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       expect(asked()).toEqual([0, 1]);
     });
   }
+
+  for (const exchange of ['document cache', 'Graphcache'] as const) {
+    it(`asks the feed an insert goes into, and leaves a detail view of another todo alone (${exchange})`, async () => {
+      const server = createServer();
+      const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Feed, { key: 'feed' }), h(Detail, { key: 'detail', id: 't5' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('feed t1:o t2:odetail t5:o'));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await sleep(120);
+      const log = requestLog(client);
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
+      await until(() => expect(text()).toBe('feed t6:o t1:odetail t5:o'));
+      await sleep(80);
+      // The feed: the server decides where the todo goes. The detail holds none of the result's
+      // objects; with Graphcache nogql asks it after an insert, as before.
+      expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1);
+      expect(after(server, 'TodoQuery', 1)).toHaveLength(exchange === 'Graphcache' ? 1 : 0);
+      const mutation = log.find((entry) => entry.kind === 'mutation')!;
+      expect(mutation.skipped).toEqual(exchange === 'Graphcache' ? undefined : [{ operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' }]);
+      log.stop();
+    });
+  }
+
+  describe('a feed under the refetch rule', () => {
+    /** The feed with three pages loaded: t1 t2, t3 t4, t5. */
+    const loaded = async (exchange: typeof cacheExchange, props: { ruled?: boolean | OperationArtifact; stableUnder?: string[] }) => {
+      const server = createServer();
+      const client = start(server.client(exchange), h(Feed, { key: 'feed', ...props }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('feed t1:o t2:o'));
+      void seen.feed!.loadMore();
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o'));
+      void seen.feed!.loadMore();
+      await until(() => expect(text()).toBe(`feed ${ALL}`));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await sleep(120);
+      return { server, client, log: requestLog(client) };
+    };
+    const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');
+    const skippedPages = (log: ReturnType<typeof requestLog>) =>
+      (log.find((entry) => entry.kind === 'mutation')!.skipped ?? []).filter((entry) => entry.operation === 'Feed_feedPagesQuery').map((entry) => `${(entry.variables as { after: string | null }).after} ${entry.rule}`);
+
+    it('leaves the pages alone when the result changes only a field the feed names in stableUnder, of an item it holds', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
+      await sleep(80);
+      expect(after(server, 'Feed_feedPagesQuery', 1)).toEqual([]);
+      expect(skippedPages(log)).toEqual(['null holds none of its objects', 't2 patched', 't4 holds none of its objects']);
+      // refetch(feed) asks every page, as before.
+      log.clear();
+      await (bindings as unknown as { refetch(target: unknown): Promise<void> }).refetch(seen.feed);
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      log.stop();
+    });
+
+    it('asks every page without stableUnder, and says why', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true });
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(['list of Todo', 'list of Todo', 'list of Todo']);
+      log.stop();
+    });
+
+    it('asks every page when the result changes a field not in stableUnder, or has an item the feed does not hold', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      // The text may decide the order: the feed shows none of it, and does not say it is stable.
+      await seen.mutate(rename, 'rename', { id: 't3', text: 'renamed' });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo.text is not in stableUnder)'));
+      await sleep(80);
+      // A new todo, without an insert: it may belong in the feed.
+      log.clear();
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 2)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t6 is not in the feed)'));
+      log.stop();
+    });
+
+    it('asks every page when the mutation returns an item it holds with only its key: it can have changed it', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      await seen.mutate(setDoneKeyOnly, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (Todo t3 is returned with only its key)'));
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
+      log.stop();
+    });
+
+    it('never takes a field the feed is paged by as stable: the server filters by it', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: feedByDone, stableUnder: ['done'] });
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(3));
+      expect(pages(log).map((entry) => entry.cause?.rule)).toEqual(Array(3).fill('list of Todo (the feed is paged by done)'));
+      log.stop();
+    });
+
+    it('asks the pages that hold what a mutation removes from the feed, whatever stableUnder says', async () => {
+      const { server, log } = await loaded(cacheExchange, { ruled: true, stableUnder: ['done'] });
+      // As the compiler writes `remove: { from: feed, value: todo }`: the server took it out of the feed.
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true }, { remove: { from: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: 't3' } } });
+      await until(() => expect(after(server, 'Feed_feedPagesQuery', 1).length).toBeGreaterThan(0));
+      await sleep(80);
+      expect(pages(log).find((entry) => (entry.variables as { after: string | null }).after === 't2')?.cause?.rule).toBe('Todo removed');
+      log.stop();
+    });
+
+    it('changes nothing with Graphcache', async () => {
+      const { server, log } = await loaded(graphcache(), { ruled: true, stableUnder: ['done'] });
+      await seen.mutate(setDone, 'setDone', { id: 't3', done: true });
+      await until(() => expect(text()).toBe('feed t1:o t2:o t3:x t4:o t5:o'));
+      await sleep(80);
+      expect(after(server, 'Feed_feedPagesQuery', 1)).toEqual([]);
+      expect(log.find((entry) => entry.kind === 'mutation')!.skipped).toBeUndefined();
+      log.stop();
+    });
+  });
 }
