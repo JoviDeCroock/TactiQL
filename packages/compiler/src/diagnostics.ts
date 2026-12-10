@@ -3292,21 +3292,23 @@ const entries = {
   },
   NOGQL1346: {
     topic: 'later-parts',
-    title: 'A part that comes later is not built here yet',
+    title: "A mutation's or a subscription's result has no part that comes later",
     rule: 'Render it outside <Later>, or give the slow part a query of its own',
     explanation:
-      'One response delivered in parts is built for queries a component starts (startQuery(), a definition it starts): ' +
-      'a part inside a mutation\'s or a subscription\'s result, inside a feed\'s rows (startPages), or in api.live() data ' +
-      'is not built yet, nor a component given a value computed inside <Later> that <Later> cannot be handed (an item of ' +
-      'a list found there). The error says what to write today: the component outside <Later> (it comes with the rest), ' +
-      'or the slow part given a query of its own by id, a second request.',
+      'One response delivered in parts is built for queries: one a component starts (startQuery(), a definition), a ' +
+      "feed's pages (startPages: each page's request has the part of every row) and api.live() data. A mutation's " +
+      'result is awaited whole (await mutation.addTodo(...) resolves once, with all of it) and each event of a ' +
+      'subscription comes whole, so nothing could show a part of either earlier: <Later> around a component given such ' +
+      'a result is refused. So is a component given a value computed inside <Later> that <Later> cannot be handed (an ' +
+      'item of a list found there). The error says what to write: the component outside <Later> (it comes with the ' +
+      'result), or the slow part given a query of its own where it is shown (startQuery(todo) in it), a second request.',
     recipes: [
       {
         id: 'outside-later',
-        title: 'Render it outside <Later>: it comes with the rest (here, with each page of the feed)',
-        before: '<Later pending={<p>Loading…</p>}><Comments todo={edge.node} /></Later>',
-        after: '<Comments todo={edge.node} />',
-        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Feed() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        title: 'Render it outside <Later>: it comes with the result',
+        before: '<Later pending={<p>Loading…</p>}><Comments todo={latest} /></Later>',
+        after: '<Comments todo={latest} />',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Added() {\n  const latest = startSubscription().todoAdded({});\n  return latest ? {{recipe}} : null;\n}',
         reads: ['Comment.body'],
       },
     ],

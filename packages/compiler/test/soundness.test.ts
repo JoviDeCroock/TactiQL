@@ -882,6 +882,27 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([(await run('qa9Actions.ts', 'EitherHook', true)).value, (await run('qa9Actions.ts', 'EitherHook', false)).value]).toEqual(['a', 'b']);
   });
 
+  it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
+    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: it does not type-check
+    // (TS2339) and is undefined at run time whatever is selected. Written with await or .then, each way the member leaves
+    // the action is followed: the caller's reads are selected under it.
+    const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
+    const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
+    for (const name of ['Then_addTodoMutation', 'Destructured_addTodoMutation', 'InObject_addTodoMutation']) expect([name, docs[name]]).toEqual([name, expect.stringMatching(author)]);
+    expect(docs.useAddDone_addTodoMutation).toContain('addTodo(done: true, text: $text) { __typename author { __typename name } }');
+    expect(docs.useAdd_addTodoMutation).toContain('addTodo(text: $text) { __typename text }');
+    expect(docs.ListItem_addTodosMutation).toContain('addTodos(texts: $texts) { __typename text }');
+    expect(docs.Optional_updateTodoMutation).toContain('{ __typename author { __typename name } }');
+    expect(docs.Deeper_addTodoMutation).toContain('author { __typename todoPages_cfae54d3: todoPages(first: 1) { __typename edges { __typename } } }');
+    const runs: unknown[] = [];
+    for (const [fn, ...args] of [['Member'], ['Narrowed', true], ['Narrowed', false], ['Then'], ['Destructured'], ['InObject'], ['Deeper']] as [string, ...unknown[]][]) {
+      runs.push([fn, ...args, (await run('actionMembers.ts', fn, ...args)).value]);
+    }
+    expect(runs).toEqual([
+      ['Member', 'user 9'], ['Narrowed', true, 'x'], ['Narrowed', false, 'user 9'], ['Then', 'user 9'], ['Destructured', 'user 9'], ['InObject', ['user 9', 'o']], ['Deeper', 1],
+    ]);
+  });
+
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
@@ -950,6 +971,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       laterParts_PendingReadsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_PendingReads_Comments") ...laterParts_Title_todo }'),
       laterParts_EitherBranchQuery: expect.stringContaining('...laterParts_Details_todo @include(if: $not_open) ...laterParts_Details_todo @include(if: $open) @defer(label: "laterParts_EitherBranch_Details")'),
       laterParts_UnionPartQuery: expect.stringContaining('...laterParts_Found_item @defer(label: "laterParts_UnionPart_Found")'),
+      // A feed's rows (step 2): the pages operation has the part; a nested feed's page one is the parent's, later pages the pages operation's.
+      laterParts_FeedRows_feedPagesQuery: expect.stringContaining('node { __typename text ...laterParts_Comments_todo @defer(label: "laterParts_FeedRows_Comments") }'),
+      laterParts_NestedFeedQuery: expect.stringContaining('...laterParts_Row_todo'),
+      laterParts_NestedFeed_feedPagesQuery: expect.stringContaining('...laterParts_Row_todo'),
     });
     // A part that brings a field under @include: nothing tells it is in but the response being complete.
     expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_GuardedInside_Done", of: todo, has: [] }]}');
@@ -966,6 +991,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PendingReads: [[{ id: '1' }], 'todo 1', 'comment 0comment 1'],
       EitherBranch: [[{ id: '2', open: true }], '…', 'todo 2done'],
       UnionPart: [[], '…', 'todo 1user 2'],
+      FeedRows: [[], 'todo 1…todo 2…todo 3…', 'todo 1comment 0comment 1todo 2comment 0comment 1todo 3comment 0comment 1'],
+      NestedFeed: [[], 'user 0todo 01…todo 02…todo 03…', 'user 0todo 01comment 0comment 1todo 02comment 0comment 1todo 03comment 0comment 1'],
     };
     try {
       for (const [fn, [args, first, all]] of Object.entries(expected)) {

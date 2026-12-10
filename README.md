@@ -2889,9 +2889,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
-- Not built yet, each an error that says what to write today (NOGQL1346): a part inside a
-  mutation's or a subscription's result, inside a feed's rows, in `api.live()` data. `lazy()` never
-  makes a part; `<Later>` around a lazy component asks for its code and its data together.
+- In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
+  every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
+  with its parent's query, has the part there under the same label. In a signals component,
+  `<Later>` around a component given `api.live()` data defers it in the live query; what a
+  `computed` or an `effect` reads comes with the first part like any read outside `<Later>`.
+- A mutation's or a subscription's result has no part that comes later (NOGQL1346): a mutation's
+  result is awaited whole and each event of a subscription comes whole, so nothing could show a
+  part of either earlier. `lazy()` never makes a part; `<Later>` around a lazy component asks for
+  its code and its data together.
 
 ### What `<Later>` does while the page runs
 
@@ -4531,7 +4537,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
-| NOGQL1346 | A part step 1 does not build: inside a mutation's or subscription's result, a feed's rows, `api.live()` data, or a value computed inside `<Later>` | Render the component outside `<Later>` (it comes with the rest), or give the slow part a query of its own |
+| NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
 | NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
