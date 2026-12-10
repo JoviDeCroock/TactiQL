@@ -86,4 +86,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     expect(said.read).toHaveLength(3);
   });
 
+  it('#9: a guarded place and one that is not: the guard saves nothing, so nothing is said', () => {
+    const said = surfaces('f09', at('f09', 'todo.text'), [at('f09', 'todo.done &&')]);
+    expect(said).toEqual({
+      documents: ['query f09_AppQuery { todo { __typename done id ...f09_Details_todo } } fragment f09_Details_todo on Todo { __typename id text }'],
+      fields: [],
+      summary: [],
+      read: ['f09_AppQuery: '],
+      guard: [],
+      notes: [],
+      dev: { first: [], again: 0 },
+    });
+  });
+
+  it('#9: three places of one fragment, two guarded differently and one not: nothing is said', () => {
+    const said = surfaces('f09b', at('f09b', 'todo.text'), [at('f09b', 'todo.done &&'), at('f09b', 'todo.priority')]);
+    expect({ ...said, documents: undefined }).toEqual({
+      documents: undefined, fields: [], summary: [], read: ['f09b_AppQuery: '], guard: [], notes: [], dev: { first: [], again: 0 },
+    });
+  });
 });

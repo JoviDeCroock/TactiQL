@@ -370,6 +370,17 @@ export function spreadPlaces(spread: SpreadNode): readonly SpreadNode[] {
   return places;
 }
 
+/**
+ * Two ways an operation reaches the same field, one with a guard it drops and one without
+ * (`{todo.done && <Details todo={todo} />}<Details todo={todo} />`): the guard saves nothing,
+ * since the other way fetches the field whatever it says. The ways that drop one are left out,
+ * as `operationFields` leaves out a dropped guard when another read needs the field.
+ */
+function clean(inclusions: WhyInclusion[]): WhyInclusion[] {
+  const free = new Set(inclusions.filter((inclusion) => !inclusion.dropped?.length).map((inclusion) => `${inclusion.operation.name}\0${inclusion.path.join('.')}`));
+  return inclusions.filter((inclusion) => !inclusion.dropped?.length || !free.has(`${inclusion.operation.name}\0${inclusion.path.join('.')}`));
+}
+
 /** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
 interface ChainLink {
   root: RootIR;
@@ -884,7 +895,7 @@ class Why {
         out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
       }
     }
-    return out;
+    return clean(out);
   }
 
   /**
@@ -1003,6 +1014,13 @@ class Why {
       if (fragment) places.push({ root: fragment, chain: inclusion.chain, path: inclusion.path });
     }
     const contexts = new Map<number, GuardContext>();
+    // What each way in drops, by what it reaches: a way that drops nothing there makes the others' guards save nothing (see `clean`).
+    const pending: { at: string; guard: WhyDroppedGuard; fields: readonly string[]; path: readonly string[] }[] = [];
+    const free = new Set<string>();
+    const consider = (at: string, guards: readonly WhyDroppedGuard[], fields: readonly string[], path: readonly string[]) => {
+      if (!guards.length) free.add(at);
+      for (const guard of guards) pending.push({ at, guard, fields, path });
+    };
     for (const place of places) {
       if (place.chain.length) {
         // A field the fragment selects through this spread: its conditions have the spread's.
@@ -1010,9 +1028,9 @@ class Why {
         const key = firstKey(this.compiler, fragment.set, new Set());
         if (key !== undefined) {
           const at = [...place.path, key];
-          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, at), at, undefined, place.chain.length - 1)) {
-            add(guard, fieldNames(this.compiler, fragment.set, new Set()), place.path);
-          }
+          consider(`${place.chain.at(-1)!.spread.name}\0${place.path.join('.')}`,
+            this.droppedAlong(operation, place.chain, this.conditions(operation, at), at, undefined, place.chain.length - 1),
+            fieldNames(this.compiler, fragment.set, new Set()), place.path);
         }
       }
       const analysis = this.compiler.analyze(place.root.file);
@@ -1031,12 +1049,11 @@ class Why {
           const full = [...place.path, ...rootPath];
           const around = { text: analysis.sourceText.slice(read.start, read.end), file: analysis.file, ...this.position(read.start, analysis) };
           const guarded = { file: analysis.file, root: place.root, context, around, path: rootPath };
-          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length)) {
-            add(guard, [land.field], full.slice(0, -1));
-          }
+          consider(full.join('.'), this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length), [land.field], full.slice(0, -1));
         }
       }
     }
+    for (const { at, guard, fields, path } of pending) if (!free.has(at)) add(guard, fields, path);
     return [...out.values()];
   }
 
