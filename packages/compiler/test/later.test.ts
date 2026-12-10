@@ -19,6 +19,7 @@ import {
 } from '../src/index.ts';
 import { guardData } from '../../runtime/src/guard.ts';
 import { jsxToCalls } from './jsxCalls.ts';
+import { asSent } from '../src/link.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
 const module = (name: string) => join(root, 'src', 'later', `${name}.tsx`);
@@ -150,6 +151,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(flat(byName.lazyPart_LazyAloneQuery!.document)).toContain('text ...lazyComments_Comments_todo } }');
     expect(byName.lazyPart_LazyLaterQuery!.parts).toEqual([{ label: 'lazyPart_LazyLater_Comments', fragment: 'lazyComments_Comments_todo', path: ['todo_ddac779b'] }]);
     expect(flat(byName.lazyPart_LazyLaterQuery!.document)).toContain('...lazyComments_Comments_todo @defer(label: "lazyPart_LazyLater_Comments")');
+  });
+
+  it('the compiled document is the text urql sends, the same on both backends: a line break before the label, a string value', () => {
+    // `asSent` (link.ts): urql's sanitizeDocument ends the text before every string value with a line break, as in
+    // `todo(id: \n"1")`; the artifact holds that text, so the persisted id is of what goes on the wire (persisted-wire.test.ts).
+    const result = transform('tagParam');
+    const operation = result.operations.find((each) => each.name === 'tagParam_EitherTagQuery')!;
+    expect(operation.document).toContain('...tagParam_Comments_todo @defer(label: "tagParam_EitherTag_Comments")\n');
+    const artifact = JSON.parse(/const \$nogql_tagParam_EitherTagQuery = (\{.*?\});(?:const|\s*import)/.exec(result.code!)![1]!) as { document: string };
+    expect(artifact.document).toBe(asSent(operation.document));
+    expect(artifact.document).toContain('...tagParam_Comments_todo @defer(label: \n"tagParam_EitherTag_Comments")\n');
   });
 
   it('labels: the function after its module, as fragment names; two modules with one function name give a document two labels', () => {
