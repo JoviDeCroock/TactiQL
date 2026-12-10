@@ -20,7 +20,7 @@ import { pipe, subscribe } from 'wonka';
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
-import { letGo } from './ledger.ts';
+import { heldWhen, letGo } from './ledger.ts';
 import { isPartError, listen } from './reasons.ts';
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
@@ -174,6 +174,14 @@ function follow(client: Client): Map<number, Response> {
   }
   return byKey;
 }
+
+// Graphcache reads a request whose part failed or was cut as still coming (`hasNext`), and urql
+// holds its key then: it would drop every later ask of it, Graphcache's own after a write to its
+// cache included, and the page would stop following the cache (see `heldWhen` in ledger.ts).
+heldWhen((client, key) => {
+  const response = responses.get(client)?.get(key);
+  return !!response?.open && !!response.settled && !!response.result?.hasNext;
+});
 
 /** Results counted for `Response.results`. */
 const counted = new WeakSet<OperationResult>();

@@ -183,12 +183,29 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     ));
   }) as Client['executeRequestOperation'];
   client.reexecuteOperation = (operation: Operation) => {
+    // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
+    if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
+      ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+    }
     ledger.reexecute(operation);
     // urql dispatches what it queued a microtask later (queued first, so it runs before this);
     // a mutation whose result is passing has settled by then.
     if (operation.kind === 'query' && operation.context.requestPolicy === 'network-only') queueMicrotask(() => ensure(ledger, operation));
   };
   return view;
+}
+
+/** Whether urql holds a key whose response ended (see `heldWhen`). */
+let held: (client: Client, key: number) => boolean = () => false;
+
+/**
+ * Tells the ledger which keys urql holds although nothing of them is on its way: their latest
+ * result says `hasNext` once their response ended (Graphcache's read lacking a part that failed
+ * or was cut, see parts.ts). urql drops every ask of such a key that is not `network-only`, the
+ * cache's own after a write to it included: the ledger lets urql go of it first, as `forward` does.
+ */
+export function heldWhen(predicate: (client: Client, key: number) => boolean): void {
+  held = predicate;
 }
 
 /**

@@ -48,6 +48,11 @@ Every rule has a test; a new rule comes with one.
 
 - A response in parts that answers a request sent before the request of an answer already passed (a refetch answered after a mutation's re-ask) is dropped by `afterCacheExchange()` from its first payload to its last: no cache stores any of it, nothing of it shows, the log says `superseded` once, and the request is answered with its last payload. Mounting again reads the newer answer from the cache and sends nothing. — later.ts › after the first load › a response in parts that answers a request sent before the answer on screen (document cache, both bindings); later-compiled.test.ts › a response in parts older than the answer on screen (React, Preact)
 
+## Following the cache after a part failed
+
+- Graphcache reads a request whose part failed as still coming (`hasNext`), and urql holds its key then, dropping every ask of it that is not `network-only`. Once the response ended, the ledger lets urql go of the key before each such ask (`heldWhen` in ledger.ts, the predicate in parts.ts): the page follows every write to the cache, as it does without a failed part. — later.ts › Graphcache › another query writes the list in another order (nothing; a row's part failed)
+- Not yet: after a stream cut before the parts, Graphcache's read of the list is `partial` (the part's fields are missing) and the page's request was torn down: the page does not follow a write (QA11 #6, open).
+
 ## What a mount with a cache lacking a part does
 
 - urql's document cache kept the first payload of a response left midway (`hasNext`): no answer; the mount asks once, `network-only`. — later.ts › after the first load › the document cache keeps the first payload

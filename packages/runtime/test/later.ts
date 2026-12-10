@@ -43,6 +43,16 @@ export const todoFeed: OperationArtifact = {
   parts: [{ label: 'TodoFeed_Row_Comments', fragment: 'Comments_todo', path: ['todoList', '*'] }],
 };
 
+/** A list (not a feed) whose rows each have a part. */
+export const todosPage: OperationArtifact = {
+  kind: 'query',
+  id: 'todos-page',
+  name: 'TodosPageQuery',
+  document: `query TodosPageQuery { todos { __typename id text ...Comments_todo @defer(label: "Todos_Row_Comments") } }
+    fragment Comments_todo on Todo { comments(first: 20) { __typename body id } id }`,
+  parts: [{ label: 'Todos_Row_Comments', fragment: 'Comments_todo', path: ['todos', '*'] }],
+};
+
 /** `mutation.renameTodo({ id, text }, { optimistic })`, selecting the part's field too. */
 const renameTodo: OperationArtifact = {
   kind: 'mutation',
@@ -123,7 +133,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   const click = () => view.reset();
 
   let feedShown: { loadMore(): Promise<void> } | undefined;
-  function Row({ todo }: { todo: { text: string; comments: { body: string }[] } }) {
+  function Row({ todo, label = 'TodoFeed_Row_Comments' }: { todo: { text: string; comments: { body: string }[] }; label?: string }) {
     noteTodo(todo);
     return h(
       'li',
@@ -134,7 +144,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         {
           pending: h('span', null, '…'),
           fallback: (error: Error, retry: () => void) => h('button', { onClick: retry }, `failed: ${error.message}`),
-          $parts: [{ label: 'TodoFeed_Row_Comments', of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+          $parts: [{ label, of: todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
         },
         h(Comments, { todo }),
       ),
@@ -151,6 +161,10 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     feedShown = feed;
     shown = { data: feed, refetch: () => bindings.refetch(feed) };
     return h('ul', null, ...feed.pages.flat().map((todo: { id: string }) => h(Row, { key: todo.id, todo })), feed.hasMore ? '+' : '');
+  }
+  function Todos() {
+    const data = bindings.startQuery(todosPage);
+    return h('ul', null, ...data.todos.map((todo: { id: string; text: string; comments: { body: string }[] }) => h(Row, { key: todo.id, todo, label: 'Todos_Row_Comments' })));
   }
   const feedPage = (client: unknown) =>
     h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading feed'), fallback: (error: Error) => `feed failed: ${error.message}` }, h(TodoFeed, null)));
@@ -675,6 +689,25 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()]));
 
     failedRefresh(clientOf);
+
+    it.each(['nothing', 'a row\'s part failed'] as const)('another query writes the list in another order: the page follows each write (%s; QA11 #6)', async (what) => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request, todo) => what === 'a row\'s part failed' && request === 0 && todo === 't1';
+      const client = clientOf(server);
+      view.render(h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading list'), fallback: (error: Error) => `list failed: ${error.message}` }, h(Todos, null))));
+      const shows = {
+        nothing: 'first:hello;second:hiyo;',
+        'a row\'s part failed': 'first:failed: TodosPageQuery failed at todos.0.comments: the comments of t1 failed;second:hiyo;',
+      }[what];
+      await until(() => expect(view.text()).toBe(shows));
+      // Graphcache asks the page's query again after each write; urql held its key (its read says `hasNext`, lacking t1's part) and dropped every other ask.
+      for (const top of ['second', 'first', 'second']) {
+        server.todos.reverse();
+        await client.query('query Order { todos { __typename id } }', {}, { requestPolicy: 'network-only' }).toPromise();
+        await until(() => expect(view.text().startsWith(`${top}:`)).toBe(true));
+      }
+    });
 
     it('a <Later> showing a part\'s failure, then the Provider\'s client changes: the other client\'s data and part show; back, the first client\'s failure (QA11 #13)', async () => {
       reset();
