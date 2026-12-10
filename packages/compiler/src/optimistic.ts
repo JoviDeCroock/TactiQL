@@ -66,6 +66,12 @@ export interface OptimisticHost {
    * spreads it (nothing changes it or hands it on): its properties are known where it is spread.
    */
   knownObject?(node: Ast.Node): Ast.ObjectLiteralExpression | undefined;
+  /**
+   * The literal a name holds when the module declares it as a `const` of `false`, `undefined`
+   * or an array of strings that nothing changes (every use of it is a property's value):
+   * `refetch: TODOS` reads as `refetch: ['Todo']`.
+   */
+  knownLiteral?(node: Ast.Node): Ast.Node | undefined;
   /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
   report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
@@ -284,7 +290,9 @@ export function refetchOption(host: OptimisticHost, options: Ast.Node | undefine
       found = { kind: 'unknown', text: 'refetch' };
       continue;
     }
-    const value = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    const written = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    // A `const` the module declares with a literal: as if written here.
+    const value = (written.kind === k.Identifier && host.knownLiteral?.(written)) || written;
     if (value.kind === k.FalseKeyword) found = { kind: 'false' };
     else if (value.kind === k.Identifier && host.text(value) === 'undefined') found = { kind: 'none' };
     else if (value.kind === k.ArrayLiteralExpression && (value as Ast.ArrayLiteralExpression).elements.every((element) =>
@@ -1085,13 +1093,14 @@ export function listOptions(
   field: GraphQLField<unknown, unknown>,
   options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
-): { removed: string[]; fromFeed: string[] } {
+): { removed: string[]; fromFeed: string[]; feeds: (() => FeedOrigin)[] } {
   const where = `${field.name}()`;
   const removed: string[] = [];
   const fromFeed: string[] = [];
-  if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed);
+  const feeds: (() => FeedOrigin)[] = [];
+  if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
   if (options.insert) insertTarget(host, options.insert, where, entities);
-  return { removed, fromFeed };
+  return { removed, fromFeed, feeds };
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -1105,7 +1114,7 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
  * `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields;
  * `remove: { from: feed, value }`: the types removed from that feed only, in `fromFeed`.
  */
-function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[]): void {
+function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: (() => FeedOrigin)[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
@@ -1114,7 +1123,9 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
     const objects = propertyOf(host, node, 'value');
     host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
-    if (objects) removeTypes(host, objects, where, entities, fromFeed, fromFeed);
+    // Which feed: its startPages() calls, once the project is linked (`nogql print` asks that feed alone).
+    feeds.push(host.feedOrigin(from));
+    if (objects) removeTypes(host, objects, where, entities, fromFeed, fromFeed, feeds);
     return;
   }
   const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];

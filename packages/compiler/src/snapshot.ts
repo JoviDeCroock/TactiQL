@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, patchAsks, patchReaches } from './refetch-rule.ts';
+import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches } from './refetch-rule.ts';
 import { droppedGuard } from './guard-notes.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
@@ -282,6 +282,26 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
 }
 
 /**
+ * The reasons that always hold first, then those under one condition (`when ...: rule`)
+ * together, where the first of them is: a condition reads as covering what follows it.
+ */
+function grouped(reasons: readonly string[]): string[] {
+  const out: string[] = reasons.filter((reason) => !reason.startsWith('when '));
+  reasons = reasons.filter((reason) => reason.startsWith('when '));
+  const at = new Map<string, number>();
+  for (const reason of reasons) {
+    const when = /^(when [^:]*): (.*)$/.exec(reason);
+    const index = when ? at.get(when[1]!) : undefined;
+    if (when && index !== undefined) out[index] = `${out[index]}, ${when[2]}`;
+    else {
+      if (when) at.set(when[1]!, out.length);
+      out.push(reason);
+    }
+  }
+  return out;
+}
+
+/**
  * A mutation's `# after this mutation:` lines: what each query that can hold its types does
  * after it (`afterMutation`, as `nogql print` has it), and the queries a call's `patch` makes
  * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
@@ -293,7 +313,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   const reasons = new Map<string, string[]>();
   const patched = new Set<string>();
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
-  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
   const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
   const left = new Map<string, string>();
@@ -303,7 +323,12 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
       continue;
     }
     if (row.outcome === 'patched') patched.add(row.query);
-    for (const why of row.why) add(row.query, `${why.when ? `${why.when}: ` : ''}${why.rule}`);
+    // A feed asked for its list alone: the data decides, unless its call writes no stableUnder.
+    const feed = row.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
+    for (const why of row.why) {
+      const when = why.when ?? (feed?.may ? feed.when : undefined);
+      add(row.query, `${when ? `${when}: ` : ''}${why.rule}`);
+    }
   }
   if (refetch.kind === 'none') {
     // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
@@ -312,7 +337,12 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     }
     // `remove: { from: feed }`: that feed alone.
     for (const type of operation.removesFromFeed ?? []) {
-      for (const query of queries) if (query.pagedBy && query.typenames.includes(type)) add(query.name, `when it is the feed the call removes from: ${type} removed`);
+      for (const query of queries) {
+        if (!query.pagedBy || !query.typenames.includes(type)) continue;
+        // A feed the compiler follows to its startPages(): that one, where it holds the object.
+        if (!operation.removesFromFeeds) add(query.name, `when it is the feed the call removes from: ${type} removed`);
+        else if (operation.removesFromFeeds.includes(query.name)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+      }
     }
   }
   if (refetch.kind === 'types') {
@@ -322,6 +352,14 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
         add(query.name, `refetch: ${typesText(refetch.types)} names ${named.join(', ')}`);
         left.delete(query.name);
       }
+    }
+  }
+  // The lists the call inserts into: asked whatever `refetch` says (`inserts into Query.todos`).
+  for (const query of queries) {
+    for (const reason of insertReasons(operation.insertsInto ?? [], query)) {
+      const conditional = /^(.*) \((when .*)\)$/.exec(reason.why);
+      add(query.name, conditional ? `${conditional[2]}: ${conditional[1]}` : reason.why);
+      left.delete(query.name);
     }
   }
   const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
@@ -338,7 +376,8 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     const why = reasons.get(query);
     if (why?.length) {
       // The rule's reasons, then the patch's: `list of Todo; patch writes Todo.done`.
-      const rule = why.filter((each) => !each.startsWith('patch writes '));
+      // One condition once: `when the result's text is not what the feed shows: list of Todo, link to User from Todo`.
+      const rule = grouped(why.filter((each) => !each.startsWith('patch writes ')));
       const patch = why.filter((each) => each.startsWith('patch writes '));
       return `${query}: asked again: ${[rule.join(', '), patch.join(', ')].filter(Boolean).join('; ')}${may}`;
     }

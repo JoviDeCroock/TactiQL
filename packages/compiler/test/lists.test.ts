@@ -430,6 +430,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       { kind: 'types', types: [] },
       { kind: 'types', types: ['Todo'] },
       { kind: 'unknown', text: 'refetch' },
+      { kind: 'false' },
+      { kind: 'types', types: ['Todo'] },
+      { kind: 'unknown', text: 'GROWING' },
     ]);
   });
 

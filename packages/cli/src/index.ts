@@ -1146,7 +1146,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
     return rows.length ? { rows, others: queries.length - rows.length } : undefined;
   };
   // The types a query of the project can hold, by its name: what `refetch: ['Type']` asks.
