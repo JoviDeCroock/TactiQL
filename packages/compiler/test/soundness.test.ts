@@ -905,6 +905,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(either?.document).toContain('$limit');
   });
 
+  it('keeps a hoisted value that can throw behind a library call, a function declared without code, a getter or a read of what `!` asserts (QA10)', () => {
+    // Was (main at 114d2fa0): each of these but AssertBefore hoisted `1n / n` to the query start, silently: a library call
+    // was taken not to throw, and a function or getter declared without code too. JsonBefore compiled to
+    // `startQuery(..., { limit: 1n / n > 0n ? 1 : 2 })` before `JSON.parse(raw)`: JsonBefore('not json', 0n) threw a RangeError, not a SyntaxError.
+    expect(errors('qa10Library.ts')).toEqual([
+      '16:27 NOGQL1015', '21:34 NOGQL1015', '26:38 NOGQL1015', '31:35 NOGQL1015', '36:27 NOGQL1015', '41:27 NOGQL1015', '46:31 NOGQL1015', '51:35 NOGQL1015',
+    ]);
+    // Math's of numbers, Array.isArray, Number.isInteger and Object.is cannot throw: the value is a variable of the query, as before.
+    const quiet = compile('qa10Library.ts').operations.find((operation) => operation.name === 'qa10Library_QuietBeforeQuery');
+    expect(quiet?.document).toContain('$limit');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).

@@ -2388,6 +2388,8 @@ export class Compiler implements AnalysisHost {
       }
     }
     for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
+    // A file created where an import of one of them that resolves nowhere looks makes it resolve (see `unresolvedImports`).
+    for (const module of [...files, self]) for (const { candidates } of this.unresolvedImports(module)) for (const candidate of candidates) files.add(candidate);
     // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
     // another module, a class implementing an interface by its shape), whether or not this module reaches it. Those
     // writing a member of the name are among the modules reached; one that starts to is found by `names`.
@@ -2479,6 +2481,15 @@ export class Compiler implements AnalysisHost {
     for (const file of files) for (const reached of this.importClosure(this.analysisOf(file)?.file ?? file)) out.add(reached);
     for (const file of files) out.add(file);
     return out;
+  }
+
+  /**
+   * The relative imports of a project file that resolve to no file, with the paths a file created at would
+   * make each resolve (see `CallerIndex.unresolvedImportsOf`): `dependencyOf` lists them, since what does
+   * not exist yet is no import to follow, and a module created there changes what the file compiles to.
+   */
+  unresolvedImports(file: string): readonly { specifier: string; candidates: readonly string[] }[] {
+    return this.isProjectSource(file) ? this.callerIndex().unresolvedImportsOf(file) : [];
   }
 
   /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */
