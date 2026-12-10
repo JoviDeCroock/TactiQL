@@ -247,6 +247,7 @@ const hooks = {
       options.render();
     }
   },
+  libApply: <T>(box: T, done: (box: T) => void) => done(box),
 };
 
 /** What running a compiled module did: the variables each operation was sent with. */
@@ -2616,6 +2617,32 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} NOGQL1004`));
   });
 
+  it('takes the neighbours of a callback a helper runs to write what they write: in a loop, with a method, by a method, returned, bound, handed on, async, in a generator', async () => {
+    // Was: ForEachInside, ReturnedThenRun, BoundThenRun, BoundToHelper and StoredThenRun compiled with $n hoisted (the
+    // others: since the callback's parameter was followed, da182bdd). ForEachInside: a write under a parameter's element was
+    // named `[*]`, which no read's place matched (a write of `box.items[*].n` by `bumpAll(p)` alone too); ReturnedThenRun:
+    // `const run = pass(f)` called no function the checker names; bound: `bind` was not followed; StoredThenRun: `emit`
+    // runs an element of a list, a function the compiler cannot follow, which was taken to write nothing.
+    expect(errors('callbackNeighbours.ts')).toEqual(
+      ['20:43', '27:3', '32:3', '37:3', '54:3', '60:3', '71:3', '82:3', '87:3', '94:3', '104:9', '112:3', '128:19', '144:3'].map((at) => `${at} NOGQL1004`));
+    expect(exported('callbackNeighbours.ts')).toHaveLength(14);
+    // The review's bound functions (reviewCaught.ts, moved): NOGQL1004 now too.
+    expect(errors('boundWriteErrors.ts')).toEqual(['17:3 NOGQL1004', '24:3 NOGQL1004']);
+    // Not a write of what is read: the value sent is the one read.
+    const box = () => ({ n: 2, items: [{ n: 2, items: [] }] });
+    for (const name of exported('callbackNeighboursFine.ts')) {
+      const { sent } = await run('callbackNeighboursFine.ts', name, box(), box());
+      expect([name, sent]).toEqual([name, [{ operation: `callbackNeighboursFine_${name}Query`, variables: { n: 2 } }]]);
+    }
+    // Run by a library's helper, or by a helper a parameter holds (typed any here): it compiles, and the development
+    // check throws at the read. A guard such a write may change is widened.
+    const stale = /the value changed after that/;
+    const helper = <T>(value: T, done: (value: T) => void) => done(value);
+    for (const name of exported('callbackNeighboursCaught.ts')) {
+      await expect(run('callbackNeighboursCaught.ts', name, { n: 1 }, helper).then(() => name), name).rejects.toThrow(stale);
+    }
+  });
+
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
     // The review's false rejections, its snippets that compiled already, and more of the
     // same kind. Each runs with the development check on, which compares every argument at
@@ -2732,7 +2759,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       }
     }
     // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are NOGQL1004 now (callbacksRunErrors.ts).
-    expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 21);
+    // reviewCaught.ts had 21: Bind and CrossModuleBind are NOGQL1004 now (boundWriteErrors.ts).
+    expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 19);
   });
 
   it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
