@@ -63,6 +63,27 @@ const list: CompiledFeedDefinition = {
   pages: true,
 };
 const listKeyOf = (offset: number) => String(createRequest(toDocument(listArtifact), { offset, limit: 2 }).key);
+
+const tailArtifact: OperationArtifact = {
+  ...listArtifact,
+  name: 'feeds_tailPagesQuery',
+  id: 'tail',
+  document: 'query feeds_tailPagesQuery($offset: Int!, $limit: Int!) { todoList_1: todoTail(skip: $offset, limit: $limit) { __typename id text } }',
+};
+
+/**
+ * `list` read from its end: `definePages((query, offset = 0, size: number) => query.todoTail({ skip: offset, limit: size }),
+ * { previous: (page, offset) => ... })` over the list's mirror (`todoTail`, the todos reversed, counted from its end).
+ */
+const tail: CompiledFeedDefinition = {
+  artifact: tailArtifact,
+  arity: 1,
+  variables: (offset = 0, size) => [{ offset, limit: size }, offset],
+  read: (data) => (data as { todoList_1: Todo[] }).todoList_1,
+  previous: (page, offset) => ((page as Todo[]).length === 2 ? (offset as number) + 2 : null),
+  pages: true,
+};
+const tailKeyOf = (offset: number) => String(createRequest(toDocument(tailArtifact), { offset, limit: 2 }).key);
 const texts = (list: unknown) => (list as Todo[]).map((todo) => todo.text).join(' ');
 
 /** What `<Hydrate>` renders: the client component and what it sends. */
@@ -72,6 +93,8 @@ const server = createServer();
 let sent: HydrationPayload | undefined;
 /** What `<Hydrate>` sent of a feed definition's pages (see `list`). */
 let sentFeed: HydrationPayload | undefined;
+/** What `<Hydrate>` sent of a `{ previous }` feed definition's pages (see `tail`). */
+let sentTail: HydrationPayload | undefined;
 /** The script a server's inserted HTML sends with what a client component fetched (see `streamedScript`). */
 let streamed: string | undefined;
 
@@ -124,6 +147,21 @@ describe('connect(options) and <Hydrate> on the server', () => {
     await other.preload(list, 2);
     expect(Object.keys(payloadOf(await Hydrate({ api: other, children: null })).results)).toEqual([listKeyOf(0)]);
     sentFeed = first;
+  });
+
+  it('sends page one of a { previous } feed definition (its end), read with api.pages() or preloaded, and not the earlier pages', async () => {
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    const pages: string[] = [];
+    for await (const page of api.pages(tail, 2)) pages.push(texts(page));
+    // Page one is the list's end, then each page before the one before: the todos reversed, read from the end.
+    expect(pages).toEqual(['t2 t1', 't4 t3', 't6 t5', 't7']);
+    const first = payloadOf(await Hydrate({ api, children: null }));
+    expect(Object.keys(first.results)).toEqual([tailKeyOf(0)]);
+    expect(JSON.parse(first.results[tailKeyOf(0)]!.data!)).toEqual({ todoList_1: [{ __typename: 'Todo', id: 't2', text: 't2' }, { __typename: 'Todo', id: 't1', text: 't1' }] });
+    const other = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false });
+    await other.preload(tail, 2);
+    expect(Object.keys(payloadOf(await Hydrate({ api: other, children: null })).results)).toEqual([tailKeyOf(0)]);
+    sentTail = first;
   });
 
   it('sends a result again when the request fetched it again since (a boundary that streams later)', async () => {
@@ -286,6 +324,29 @@ describe('the tab client (React)', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(container.textContent).toBe('t1 t2 / t3 t4');
     expect(requests).toEqual(['feeds_listPagesQuery']);
+    act(() => root.unmount());
+  });
+
+  it("renders a { previous } feed definition's page one <Hydrate> sent without a request, and loadPrevious() puts the page before it first", async () => {
+    expect(sentTail).toBeDefined();
+    let feed: import('../src/index.ts').PreviousPages<Todo[]> | undefined;
+    function List() {
+      feed = bindings.startPages(tail, 2) as unknown as import('../src/index.ts').PreviousPages<Todo[]>;
+      return feed.pages.map(texts).join(' / ');
+    }
+    requests.length = 0;
+    const { container, root } = await render(
+      createElement(React.Suspense, { fallback: 'loading' },
+        createElement(HydrateClient, { results: sentTail!.results, sentAt: sentTail!.sentAt, config: sentTail!.config }, createElement(List))),
+    );
+    expect(container.textContent).toBe('t2 t1');
+    expect(feed!.hasPrevious).toBe(true);
+    expect(requests).toEqual([]);
+    await act(async () => void feed!.loadPrevious());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    // In list order: the page loaded later is the earlier one, so it comes first.
+    expect(container.textContent).toBe('t4 t3 / t2 t1');
+    expect(requests).toEqual(['feeds_tailPagesQuery']);
     act(() => root.unmount());
   });
 
