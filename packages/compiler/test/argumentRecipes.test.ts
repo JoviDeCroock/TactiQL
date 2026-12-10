@@ -78,7 +78,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a si
       const name = diagnostic.file.split('/').pop()!.replace(/\.tsx?$/, '');
       results.set(name, [...results.get(name) ?? [], diagnostic]);
     }
-  }, 1_800_000);
+  });
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });

@@ -172,7 +172,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a feed starte
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
     diagnostics = compiler.check().diagnostics;
-  }, 240_000);
+  });
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
