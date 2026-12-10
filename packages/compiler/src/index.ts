@@ -4,7 +4,7 @@ export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
 export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { configFileOf, defineConfig, loadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
+export { configFileOf, defineConfig, findConfigFile, loadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
 export type { NextOptions, NextRoutes } from './next.ts';
@@ -68,7 +68,7 @@ export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
-export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, type MutationAsk, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
+export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, type LaterMount, type MutationAsk, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {
   CHANGE_KINDS,

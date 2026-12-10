@@ -31,6 +31,7 @@ declare module '@nogql/runtime/react' {
   export const errorsOf: unknown;
   export const isStale: unknown;
   export const QueryBoundary: unknown;
+  export function Later(props: { pending?: unknown; fallback?: (error: Error, retry: () => void) => unknown; children?: unknown }): JSX.Element;
   export function useAction<A extends unknown[], R>(
     action: (...args: A) => Promise<R>,
   ): readonly [run: (...args: A) => Promise<R | undefined>, pending: boolean, error: Error | undefined];

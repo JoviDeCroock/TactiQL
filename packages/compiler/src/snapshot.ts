@@ -47,8 +47,9 @@ import {
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, patchReaches } from './refetch-rule.ts';
-import { droppedGuard } from './guard-notes.ts';
+import { afterMutation, patchAsks, patchReaches } from './refetch-rule.ts';
+import { askedOnce, droppedGuard } from './guard-notes.ts';
+import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 
@@ -101,6 +102,8 @@ export interface SnapshotOperation {
   fields: SnapshotField[];
   /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`), and the queries a call's `patch` makes asked again. */
   after: string[];
+  /** `startQuery(todo)`: how often it is asked, from where its object is handed (`asked once per item of todos that renders Details`). */
+  asked?: string[];
 }
 
 export interface Snapshot {
@@ -248,12 +251,19 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
     }
   }
   const queries = parts.filter((part) => part.operation.kind === 'query').map((part) => part.operation);
+  // How often each `startQuery(todo)` is asked: from where every other query hands it its object. Not kept with
+  // the section: it changes with the modules that render the component, not with its own.
+  const asked = askedLines(compiler, queries);
+  const withAsked = (section: SnapshotOperation): SnapshotOperation => {
+    const lines = asked.get(section.name);
+    return lines?.length ? { ...section, asked: lines } : section;
+  };
 
   return {
     operations: parts.map((part) => {
       const { operation } = part;
       const kept = operation.kind === 'mutation' ? undefined : sections?.get(part);
-      if (kept) return kept;
+      if (kept) return withAsked(kept);
       const byId = new Map(part.rows.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
         spreads: part.spreads,
@@ -276,9 +286,27 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
         after,
       };
       sections?.set(part, section);
-      return section;
+      return withAsked(section);
     }),
   };
+}
+
+/** The `# asked once per ...` lines of each `startQuery(todo)` operation, by name (none: a project without one). */
+function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const files = [...new Set(queries.map((query) => query.file))];
+  if (!files.some((file) => compiler.analyze(file)?.keyedQueries().length)) return out;
+  const sites = new Map<string, KeyedSite[]>();
+  for (const query of queries) {
+    const ir = compiler.analyze(query.file)?.operations.find((each) => each.name === query.name);
+    if (!ir || ir.definition) continue;
+    for (const site of keyedSitesIn(compiler, ir)) {
+      const name = site.query.operation.name;
+      sites.set(name, [...(sites.get(name) ?? []), site]);
+    }
+  }
+  for (const [name, each] of sites) out.set(name, askedOnce(each));
+  return out;
 }
 
 /**
@@ -288,19 +316,57 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
  * the request log names it.
  */
 function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
+  const refetch = operation.refetch ?? { kind: 'none' as const };
+  const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
   const reasons = new Map<string, string[]>();
-  for (const row of afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes)) {
-    reasons.set(row.query, row.outcome === 'patched' ? [] : [...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))]);
+  const patched = new Set<string>();
+  const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
+  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+  // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
+  const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
+  const left = new Map<string, string>();
+  for (const row of rows) {
+    if (!ruled) {
+      left.set(row.query, refetch.kind === 'false' ? 'refetch: false' : refetch.kind === 'types' && refetch.types.length ? `it holds none of the types refetch: ${typesText(refetch.types)} names` : 'refetch: [] names no type');
+      continue;
+    }
+    if (row.outcome === 'patched') patched.add(row.query);
+    for (const why of row.why) add(row.query, `${why.when ? `${why.when}: ` : ''}${why.rule}`);
   }
-  const patches = new Map<string, string[]>();
+  if (refetch.kind === 'none') {
+    // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
+    for (const type of operation.removes ?? []) {
+      for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+    }
+  }
+  if (refetch.kind === 'types') {
+    for (const query of queries) {
+      const named = query.typenames.filter((type) => refetch.types.includes(type));
+      if (named.length) {
+        add(query.name, `refetch: ${typesText(refetch.types)} names ${named.join(', ')}`);
+        left.delete(query.name);
+      }
+    }
+  }
+  const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
   for (const reach of operation.patch ? patchReaches(compiler.schema, operation.patch, operation.entities, queries) : []) {
-    const reason = `patch writes ${reach.field}${reach.carried ? ' unless the result carries it' : ''}`;
-    for (const query of reach.queries) patches.set(query, [...(patches.get(query) ?? []), reason]);
+    for (const ask of patchAsks(reach, operation, typenamesOf)) {
+      if (ask.asked === 'no') continue;
+      add(ask.query, `patch writes ${reach.field}${reach.carried ? ' unless the result carries it' : ''}`);
+      left.delete(ask.query);
+    }
   }
-  // A query the patch reaches is asked again even where the result would have patched it.
-  return [...new Set([...reasons.keys(), ...patches.keys()])].map((query) => {
-    const why = [reasons.get(query)?.join(', '), patches.get(query)?.join(', ')].filter(Boolean).join('; ');
-    return why ? `${query}: asked again: ${why}` : `${query}: patched`;
+  // `refetch` a variable: what the rule asks, unless what the call gives at run time says otherwise.
+  const may = refetch.kind === 'unknown' ? ` (unless refetch \`${refetch.text}\` says otherwise)` : '';
+  return [...new Set([...reasons.keys(), ...patched, ...left.keys()])].map((query) => {
+    const why = reasons.get(query);
+    if (why?.length) {
+      // The rule's reasons, then the patch's: `list of Todo; patch writes Todo.done`.
+      const rule = why.filter((each) => !each.startsWith('patch writes '));
+      const patch = why.filter((each) => each.startsWith('patch writes '));
+      return `${query}: asked again: ${[rule.join(', '), patch.join(', ')].filter(Boolean).join('; ')}${may}`;
+    }
+    return left.has(query) ? `${query}: not asked again: ${left.get(query)}` : `${query}: patched`;
   }).sort();
 }
 
@@ -539,6 +605,10 @@ const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => str
   optimistic: () => 'in an optimistic value',
 };
 
+/** A field's note where a part of the response (`<Later>`, `@defer`) starts, and where the first part comes back inside one. */
+const LATER_NOTE = 'later, in part ';
+const FIRST_PART_NOTE = 'with the first part';
+
 /** The fields of an operation's document, fragments flattened, in a stable order, with their notes. */
 function fieldsOf(
   compiler: Compiler,
@@ -606,14 +676,15 @@ function fieldsOf(
   merge(top, definition.selectionSet, rootType, '', []);
 
   const out: SnapshotField[] = [];
-  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node) => {
+  /** `part`: the part of the response the parent arrives with (`<Later>`), said once where a part starts. */
+  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node, part?: string) => {
     const sorted = [...nodes].sort((a, b) => (a.inline ? 1 : 0) - (b.inline ? 1 : 0) || compare(a.key, b.key));
     const names = new Map<string, number>();
     for (const node of sorted) if (!node.inline) names.set(node.name, (names.get(node.name) ?? 0) + 1);
     for (const node of sorted) {
       if (node.inline) {
         out.push({ text: node.key, depth, open: true, notes: [] });
-        emit(node.children, depth + 1, lists, parent);
+        emit(node.children, depth + 1, lists, parent, part);
         continue;
       }
       const row = rowOf(node.path, node.on, node.name);
@@ -625,6 +696,9 @@ function fieldsOf(
       if (node.list) notes.push('list');
       if (lists.length) notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
       if (row?.when && !directive) notes.push(`when ${row.when}`);
+      // Selected in two parts: it arrives with whichever comes first.
+      const own = row ? row.parts?.join(' or ') : part;
+      if (own !== part) notes.push(own ? `${LATER_NOTE}${own}` : FIRST_PART_NOTE);
       for (const entry of row?.because ?? []) {
         const reason = REASONS[entry.kind]?.(entry);
         if (reason && !notes.includes(reason)) notes.push(reason);
@@ -677,7 +751,7 @@ function fieldsOf(
       });
       // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
       const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
-      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node);
+      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node, own);
     }
   };
   emit(top, 1, []);
@@ -707,6 +781,7 @@ export function renderSnapshot(snapshot: Snapshot): string {
     while (closing.length) lines.push(`${'  '.repeat(closing.pop()!)}}`);
     lines.push('}');
     for (const after of operation.after) lines.push(`# after this mutation: ${after}`);
+    for (const asked of operation.asked ?? []) lines.push(`# ${asked}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -732,6 +807,11 @@ export function parseSnapshot(text: string): Snapshot {
     const after = /^# after this mutation: (.*)$/.exec(line);
     if (after) {
       current.after.push(after[1]!);
+      continue;
+    }
+    const asked = /^# (asked (?:once|\d+ times \([^)]*\)) per .*)$/.exec(line);
+    if (asked) {
+      (current.asked ??= []).push(asked[1]!);
       continue;
     }
     const provenance = /^\s*#@ (.*)$/.exec(line);
@@ -767,13 +847,19 @@ export function readSnapshot(file: string): string | undefined {
 export const CHANGE_KINDS = [
   'new-operation',
   'list-field',
+  'asked',
   'unconditional',
+  'first-part',
   'refetch',
+  'patch',
   'field',
   'arguments',
   'shared',
   'conditional',
+  'later',
   'patched',
+  'left-alone',
+  'unpatch',
   'removed-field',
   'removed-operation',
 ] as const;
@@ -795,8 +881,12 @@ export interface Change {
   because?: string;
   before?: string;
   after?: string;
-  /** `refetch` and `patched`: the query, and why. */
+  /** `refetch`, `patched` and `left-alone`: the query, and why; `patch` and `unpatch`: the queries the field's readers are. */
   query?: string;
+  /** A field that came inside a part of the response (`<Later>`): its label. */
+  part?: string;
+  /** `new-operation` and `asked`: how often a `startQuery(todo)` is asked (the snapshot's `# asked once per ...`). */
+  asked?: string[];
 }
 
 export interface OperationDiff {
@@ -820,19 +910,26 @@ interface Flat {
   /** The field's name and arguments, without directives. */
   bare: string;
   ancestors: string[];
+  /** The part of the response it arrives with (`<Later>`); absent: the first. */
+  part?: string;
 }
 
 /** The fields of an operation by their place: the ancestors' bare texts and their own. */
 function flatten(operation: SnapshotOperation): Map<string, Flat> {
   const out = new Map<string, Flat>();
   const stack: string[] = [];
+  const parts: (string | undefined)[] = [];
   for (const field of operation.fields) {
     stack.length = field.depth - 1;
+    parts.length = field.depth - 1;
     const bare = bareOf(field.text);
     const ancestors = [...stack];
     const key = [...ancestors, bare].join(' › ');
-    out.set(key, { key, parent: ancestors.join(' › '), field, bare, ancestors });
+    const note = field.notes.find((each) => each.startsWith(LATER_NOTE) || each === FIRST_PART_NOTE);
+    const part = note === undefined ? parts.at(-1) : note === FIRST_PART_NOTE ? undefined : note.slice(LATER_NOTE.length);
+    out.set(key, { key, parent: ancestors.join(' › '), field, bare, ancestors, ...(part ? { part } : {}) });
     stack.push(bare);
+    parts.push(part);
   }
   return out;
 }
@@ -863,10 +960,11 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
   for (const operation of after.operations) {
     const previous = old.get(operation.name);
     if (!previous) {
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(operation.asked?.length ? { asked: operation.asked } : {}) }] });
       continue;
     }
-    const changes = diffOperation(previous, operation);
+    // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
+    const changes = diffOperation(previous, operation, (name) => old.has(name) && now.has(name));
     if (!changes.length && previous.id === operation.id) continue;
     operations.push({
       name: operation.name,
@@ -892,7 +990,7 @@ function rootsOf(operation: SnapshotOperation): string {
   return [...flat.values()].filter((each) => !each.parent).map((each) => folded(flat, each.key)).join(' ');
 }
 
-function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Change[] {
+function diffOperation(before: SnapshotOperation, after: SnapshotOperation, existed: (query: string) => boolean = () => true): Change[] {
   const old = flatten(before);
   const now = flatten(after);
   const changes: Change[] = [];
@@ -940,6 +1038,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
       field: folded(now, key),
       ...(flat.parent ? { path: flat.parent } : {}),
       ...(lists.length ? { perItemOf: lists } : {}),
+      ...(flat.part ? { part: flat.part } : {}),
       ...(provenance && kind !== 'shared' ? { provenance } : {}),
       ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
       ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
@@ -968,17 +1067,72 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
       ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
     });
   }
+  // The same field, now in a part of the response (`<Later>`), or now with the first part: said
+  // where it changed, not for each field under it that moved with it.
+  for (const [key, flat] of now) {
+    const was = oldMoved.get(key);
+    if (!was || was.part === flat.part) continue;
+    const parent = now.get(flat.parent);
+    const wasParent = oldMoved.get(flat.parent);
+    if (parent && wasParent && parent.part === flat.part && wasParent.part === was.part) continue;
+    const lists = perItem(flat.field);
+    changes.push({
+      kind: flat.part ? 'later' : 'first-part',
+      field: flat.bare,
+      ...(flat.parent ? { path: flat.parent } : {}),
+      ...(lists.length ? { perItemOf: lists } : {}),
+      before: was.part ?? 'the first part',
+      after: flat.part ?? 'the first part',
+      ...(flat.part ? { part: flat.part } : {}),
+      ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
+    });
+  }
   // After a mutation: a query now asked again, or now patched.
   const outcome = (lines: readonly string[]) => new Map(lines.map((line) => {
     const index = line.indexOf(': ');
     return [line.slice(0, index), line.slice(index + 2)] as const;
   }));
+  // How often a `startQuery(todo)` is asked: where its component is rendered changed.
+  const askedBefore = (before.asked ?? []).join('; ');
+  const askedAfter = (after.asked ?? []).join('; ');
+  if (askedBefore !== askedAfter && askedAfter) changes.push({ kind: 'asked', asked: after.asked!, ...(askedBefore ? { before: askedBefore } : {}) });
   const was = outcome(before.after);
-  for (const [query, is] of outcome(after.after)) {
+  const is = outcome(after.after);
+  // The fields a call's `patch` writes that queries read, before and after: `patch writes Ticket.commentCount`.
+  const writes = (lines: ReadonlyMap<string, string>) => {
+    const out = new Map<string, string[]>();
+    for (const [query, line] of lines) {
+      for (const match of line.matchAll(/patch writes ([\w.]+)/g)) out.set(match[1]!, [...(out.get(match[1]!) ?? []), query]);
+    }
+    return out;
+  };
+  const wrote = writes(was);
+  const writing = writes(is);
+  const told = new Set<string>();
+  for (const [field, readers] of writing) {
+    if (wrote.has(field)) continue;
+    const asked = readers.filter((query) => !was.get(query)?.startsWith('asked again'));
+    for (const query of readers) told.add(query);
+    if (asked.length) changes.push({ kind: 'patch', field, query: asked.join(', ') });
+  }
+  for (const [field, readers] of wrote) {
+    if (writing.has(field)) continue;
+    // A reader asked by nothing else now (gone from the lines, patched, or left alone).
+    const left = readers.filter((query) => !is.get(query)?.startsWith('asked again') && existed(query));
+    for (const query of readers) told.add(query);
+    if (left.length) changes.push({ kind: 'unpatch', field, query: left.join(', ') });
+  }
+  const asked = (line: string | undefined) => !!line?.startsWith('asked again');
+  const reason = (line: string) => line.replace(/^(asked again|not asked again): /, '');
+  for (const [query, now] of is) {
     const previous = was.get(query);
-    if (previous === undefined || previous === is) continue;
-    if (is.startsWith('asked again') && previous === 'patched') changes.push({ kind: 'refetch', query, after: is.slice('asked again: '.length), before: previous });
-    else if (is === 'patched' && previous.startsWith('asked again')) changes.push({ kind: 'patched', query, before: previous.slice('asked again: '.length), after: is });
+    if (previous === now || told.has(query)) continue;
+    // A query the lines did not have after this mutation, though it was there: it was not asked.
+    if (previous === undefined && !existed(query)) continue;
+    const before = previous ?? 'not asked again';
+    if (asked(now) && !asked(before)) changes.push({ kind: 'refetch', query, after: reason(now), before });
+    else if (now === 'patched' && asked(before)) changes.push({ kind: 'patched', query, before: reason(before), after: now });
+    else if (now.startsWith('not asked again') && asked(before)) changes.push({ kind: 'left-alone', query, before: reason(before), after: reason(now) });
   }
   changes.sort((a, b) => CHANGE_KINDS.indexOf(a.kind) - CHANGE_KINDS.indexOf(b.kind));
   return changes;
@@ -1002,12 +1156,14 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 function headline(change: Change): string {
   switch (change.kind) {
     case 'new-operation':
-      return `new request: ${change.field}`;
+      return `new request: ${change.field}${change.asked ? `, ${change.asked.join('; ')}` : ''}`;
+    case 'asked':
+      return `~ ${change.asked!.join('; ')} now${change.before ? ` (was ${change.before})` : ''}`;
     case 'removed-operation':
       return `request removed: ${change.field}`;
     case 'list-field':
     case 'field':
-      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}`;
+      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
     case 'shared':
       return `+ ${change.field}   in the response${change.because ? `: ${change.because}` : ''}`;
     case 'removed-field':
@@ -1018,10 +1174,20 @@ function headline(change: Change): string {
       return `~ ${change.field} is fetched always now (was ${change.before})${change.perItemOf ? `, per item of ${change.perItemOf.join(' › ')}` : ''}`;
     case 'conditional':
       return `~ ${change.field} is fetched only ${change.after} now (was always)`;
+    case 'later':
+      return `~ ${change.field} now arrives later, in part ${change.after}${change.before === 'the first part' ? '' : ` (was in part ${change.before})`}${change.path ? `   in ${change.path}` : ''}`;
+    case 'first-part':
+      return `~ ${change.field} now comes with the first part (was later, in part ${change.before})${change.path ? `   in ${change.path}` : ''}`;
     case 'refetch':
-      return `~ ${change.query} is asked again after it: ${change.after} (was patched)`;
+      return `~ ${change.query} is asked again after it: ${change.after} (was ${change.before ?? 'patched'})`;
+    case 'patch':
+      return `~ this mutation now writes ${change.field} itself; ${change.query} ${change.query?.includes(', ') ? 'are' : 'is'} asked again after it`;
     case 'patched':
       return `~ ${change.query} is patched by it now (was asked again: ${change.before})`;
+    case 'left-alone':
+      return `~ ${change.query} is not asked again after it now: ${change.after} (was asked again: ${change.before})`;
+    case 'unpatch':
+      return `~ this mutation no longer writes ${change.field}; ${change.query} ${change.query?.includes(', ') ? 'are' : 'is'} not asked again for it`;
   }
 }
 

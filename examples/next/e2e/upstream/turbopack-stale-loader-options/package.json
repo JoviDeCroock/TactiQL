@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "name": "turbopack-stale-loader-options",
+  "scripts": { "repro": "node run.mjs" },
+  "dependencies": { "next": "16.5.0", "react": "19.3.1", "react-dom": "19.3.1" }
+}

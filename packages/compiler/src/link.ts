@@ -319,7 +319,7 @@ const bySite = (set: SelectionSet): SpreadNode[] =>
 
 /** Map key a linked spread prints under; sorting by it sorts by the printed line. */
 const spreadKey = (spread: SpreadNode): string =>
-  spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`);
+  spread.name + (spread.include === undefined ? '' : ` @include(if: $${spread.include})`) + (spread.defer === undefined ? '' : ` @defer ${spread.defer}`);
 
 /** A field that ends up in a response object, and the spread of the set it came through. */
 interface ReachedField {
@@ -1267,6 +1267,7 @@ class OperationLink {
     this.checkMerged(inlineSet);
     this.dropSelected(inlineSet, this.inlineFragments);
     for (const fragment of this.inlineFragments.values()) this.dropSelected(fragment.set, this.inlineFragments);
+    for (const set of [inlineSet, ...[...this.inlineFragments.values()].map((fragment) => fragment.set)]) this.keysBeforeParts(set, this.inlineFragments);
     let nativeSet: SelectionSet | undefined;
     if (this.mode === 'native') {
       nativeSet = this.native(operation.set, operation, []);
@@ -1274,6 +1275,7 @@ class OperationLink {
       this.pruneNative(nativeSet);
       // Native fragments may read their own arguments, which are not the operation's.
       this.dropSelected(nativeSet, this.nativeFragments);
+      for (const set of [nativeSet, ...[...this.nativeFragments.values()].map((fragment) => fragment.set)]) this.keysBeforeParts(set, this.nativeFragments);
     }
 
     // Folding constant guards can leave a variable unused, which GraphQL rejects.
@@ -2431,8 +2433,49 @@ class OperationLink {
    * as it is.
    */
   private isMerged(spread: SpreadNode, child: FragmentIR, env: Env | undefined, type: string): boolean {
+    // (A part of the response is a spread: its fields come later.)
+    if (spread.defer !== undefined) return false;
     const bookkeeping = child.consumer !== undefined || (spread.merge === true && child.on === type);
     return bookkeeping && resolveInclude(spread.include, env) === undefined && !this.linker.argumentsOf(child).length;
+  }
+
+  /**
+   * The key fields of each type a part (`<Later>`, a spread with `@defer`) selects inline fragments
+   * on, outside the part, where it is spread on a union or an interface without keys of its own
+   * (`result { ... on Todo { id } ... on User { id } ...Result @defer }`): an object's keys come with
+   * the first part. On a type with keys, `withKeys` (print.ts) selects them already.
+   */
+  private keysBeforeParts(root: SelectionSet, fragments: ReadonlyMap<string, FragmentIR>): void {
+    const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
+    // The types a set selects inline fragments on, through spreads that come with it.
+    const typesOf = (set: SelectionSet, seen: ReadonlySet<string>, out: Set<string>): void => {
+      for (const [type, inline] of set.inline) {
+        out.add(type);
+        typesOf(inline, seen, out);
+      }
+      for (const spread of set.spreads.values()) {
+        const fragment = spread.defer === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
+        if (!fragment) continue;
+        out.add(fragment.on);
+        typesOf(fragment.set, new Set([...seen, spread.name]), out);
+      }
+    };
+    walkSelectionSets(root, (set) => {
+      if (keysOf(set.type).length) return;
+      for (const spread of set.spreads.values()) {
+        const fragment = spread.defer !== undefined ? fragments.get(spread.name) : undefined;
+        if (!fragment) continue;
+        const types = new Set([fragment.on]);
+        typesOf(fragment.set, new Set([spread.name]), types);
+        for (const type of types) {
+          const keys = type === set.type ? [] : keysOf(type);
+          if (!keys.length) continue;
+          let inline = set.inline.get(type);
+          if (!inline) set.inline.set(type, (inline = { type, fields: new Map(), inline: new Map(), spreads: new Map() }));
+          for (const key of keys) if (!inline.fields.has(key)) inline.fields.set(key, { key, name: key, args: [], set: undefined, cond: null });
+        }
+      }
+    });
   }
 
   /**
@@ -2450,7 +2493,7 @@ class OperationLink {
         return true;
       }
       return [...set.spreads.values()].some((spread) => {
-        const fragment = spread.include === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
+        const fragment = spread.include === undefined && spread.defer === undefined && !seen.has(spread.name) ? fragments.get(spread.name) : undefined;
         if (!fragment || fragment.on !== set.type || fragment.arguments.length || spread.bindings?.length) return false;
         return selects(fragment.set, field, new Set([...seen, spread.name]));
       });

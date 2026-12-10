@@ -1,0 +1,138 @@
+/**
+ * The options Turbopack's loader runs with. Turbopack's persistent dev cache runs cached loader
+ * tasks again with the options of the config they were cached under, after that config changed
+ * (examples/next/e2e/upstream/turbopack-stale-loader-options): a worker is called with two
+ * option sets. The loader runs with withNogql's current options whatever a call carries, and a
+ * worker holds one session per project.
+ */
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { BuildSession } from '@nogql/compiler';
+import { withNogql } from '../src/index.ts';
+import nogqlLoader, { optionsVariable, sessionCount, type LoaderOptions } from '../src/loader.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-loader-options-')));
+const SNAPSHOT = 'nogql.operations.graphql';
+const config = { schema: 'schema.graphql', snapshot: true };
+const roots: string[] = [];
+afterEach(() => vi.restoreAllMocks());
+afterAll(() => {
+  for (const root of roots) delete process.env[optionsVariable(root)];
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+function project(name: string): string {
+  const root = join(scratch, name);
+  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  roots.push(root);
+  return root;
+}
+
+const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
+
+/** The loader of a `next dev` worker, called for every module of the project with `options`. */
+async function compile(root: string, options: LoaderOptions): Promise<void> {
+  for (const file of readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))) {
+    const resourcePath = join(root, 'src', file);
+    await new Promise<void>((resolve, reject) => {
+      nogqlLoader.call(
+        {
+          resourcePath,
+          mode: 'development',
+          getOptions: () => options,
+          async: () => (error: Error | null) => (error ? reject(error) : resolve()),
+          addDependency: () => {},
+          addContextDependency: () => {},
+          emitWarning: () => {},
+        },
+        readFileSync(resourcePath, 'utf8'),
+      );
+    });
+  }
+}
+
+/** The options withNogql gives Turbopack's rule (and puts where the loader finds them). */
+function ruleOptions(root: string, options: { snapshot?: boolean }): LoaderOptions {
+  const rules = withNogql({}, { root, config, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+  return Object.values(rules)[0]!.loaders[0]!.options;
+}
+
+describe("Turbopack's loader, called with options of an earlier config", { timeout: 120_000 }, () => {
+  it("runs with withNogql's current options and one session, whichever options a call carries", async () => {
+    const root = project('current');
+    const start = vi.spyOn(BuildSession.prototype, 'start');
+    // The config now says snapshot: false; a task cached under the config before it (which
+    // said nothing of the snapshot) runs first, then the current ones.
+    const current = ruleOptions(root, { snapshot: false });
+    expect(current.stamp).toMatch(/^[0-9a-f]{16}$/);
+    const stale: LoaderOptions = { root, config };
+    await compile(root, stale);
+    await compile(root, current);
+    await compile(root, stale);
+    await settle();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(sessionCount(root)).toBe(1);
+    expect(snapshot(root)).toBeUndefined();
+  });
+
+  it('makes its session again when the config changes, with the new options', async () => {
+    const root = project('changed');
+    const start = vi.spyOn(BuildSession.prototype, 'start');
+    await compile(root, ruleOptions(root, { snapshot: false }));
+    await settle();
+    expect(snapshot(root)).toBeUndefined();
+    // next dev again after the config changed (here, in the same process): the cached tasks
+    // still carry the old options.
+    const before = ruleOptions(root, { snapshot: false });
+    const after = ruleOptions(root, { snapshot: true });
+    expect(after.stamp).not.toBe(before.stamp);
+    await compile(root, before);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(sessionCount(root)).toBe(1);
+    const deadline = Date.now() + 30_000;
+    while (snapshot(root) === undefined && Date.now() < deadline) await settle();
+    expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+  });
+
+  it('without withNogql, keeps the session of the first options it was called with', async () => {
+    const root = project('alone');
+    const start = vi.spyOn(BuildSession.prototype, 'start');
+    await compile(root, { root, config, snapshot: false });
+    await compile(root, { root, config });
+    await settle();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(sessionCount(root)).toBe(1);
+    expect(snapshot(root)).toBeUndefined();
+  });
+});
+
+describe("withNogql's stamp, which the bundlers' persistent caches are keyed by", () => {
+  /** What withNogql makes of Next.js's webpack config: its cache's version. */
+  function webpackVersion(root: string, options: { verify?: boolean } = {}): string {
+    const config = { cache: { type: 'filesystem', version: 'next' } as { version?: string } };
+    withNogql({}, { root, ...options }).webpack!(config as never, { dev: true, isServer: false });
+    return config.cache.version!;
+  }
+
+  it("changes with withNogql's options and with the project's config file, which no module names as a dependency", () => {
+    const root = project('stamp');
+    const stampOf = (options: { verify?: boolean } = {}) => {
+      const rules = withNogql({}, { root, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+      return Object.values(rules)[0]!.loaders[0]!.options.stamp;
+    };
+    const first = stampOf();
+    expect(stampOf()).toBe(first);
+    expect(stampOf({ verify: false })).not.toBe(first);
+    // Webpack's cache: Next.js's version of it, and the stamp.
+    expect(webpackVersion(root)).toBe(`next|nogql:${first}`);
+    appendFileSync(join(root, 'nogql.config.ts'), '// Edited.\n');
+    expect(stampOf()).not.toBe(first);
+    expect(webpackVersion(root)).not.toBe(`next|nogql:${first}`);
+  });
+});
+

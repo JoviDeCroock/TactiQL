@@ -55,7 +55,9 @@ import { guardData, liveMocks, markStale, sentVariables, type MockedState } from
 import { toDocument, withTypenames, type QueryErrorEntry, type RefetchOptions } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { sameParam } from './pages.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason } from './reasons.ts';
+import { answeredSince, lastWrite } from './ledger.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
+import { followParts, pageError, partsMissing, place } from './parts.ts';
 
 export { defineQuery, isDefinition } from './client.ts';
 export type { ReadonlySignal } from '@preact/signals-core';
@@ -188,6 +190,8 @@ interface Watched {
   loading: boolean;
   /** The data kept on screen, stale, until `raw` is in (`keepPrevious`, or variables changed with the argument). */
   kept: Shown | undefined;
+  /** `raw` is a response in parts still arriving (`hasNext`, see parts.ts): its next payloads show as they come. */
+  open: boolean;
   stop(): void;
 }
 
@@ -225,6 +229,18 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
   const partial = !!options?.partial;
   const keep = !!options?.keepPrevious;
   const base = withTypenames(artifact, options?.context);
+  // Its response arrives in parts (`@defer`, see parts.ts): in the browser, a first load shows
+  // them as they come; a server's read waits for the complete result, as a component's does.
+  const parts = !!artifact.parts?.length && typeof window !== 'undefined';
+  /** The error of a result that is the live query's: with parts, not the errors its parts brought (their `<Later>` shows those). */
+  const own = (failed: CombinedError | undefined) => (parts ? pageError(failed) : failed);
+  /**
+   * A `<Later>`'s retry: asks the argument again, as `refetch` does (`refetch: retry`), sent at
+   * once: the part's response ended, and an ask of the key still on its way is no answer to
+   * wait for (Graphcache asks again by itself while its cache lacks a deferred field, and urql
+   * drops that ask, see `letGo` in ledger.ts).
+   */
+  const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => refetch('network-only', true)).catch(() => {});
   let active: Active | undefined;
   let observers = 0;
   let disposed = false;
@@ -252,13 +268,15 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
   const currentArg = () => (isSignal(argument) ? argument.peek() : argument);
 
   /** What the definition reads of a result, with optimistic values: the same object for the same data of the same client. */
-  const show = (client: Client, key: number, raw: unknown, param: unknown, variables: Record<string, unknown>) => {
+  const show = (client: Client, key: number, raw: unknown, param: unknown, variables: Record<string, unknown>, result?: OperationResult) => {
     const same = shown?.client === client;
     // A cache that builds new objects for each read (Graphcache) gives equal data for the same request: shown as before.
     if (same && shown!.raw !== raw && shown!.variables === variables && sameParam(shown!.raw, raw)) raw = shown!.raw;
     const patched = optimism.patch(client, key, raw, artifact.nullable);
     if (same && shown!.raw === raw && shown!.patched === patched && shown!.variables === variables && sameParam(shown!.param, param)) return shown!.value;
     const value = compiled.read(guardData(patched, artifact, variables, true), param);
+    // The objects the parts arrive on, for `<Later>` (see parts.ts).
+    if (parts) place(client, key, artifact, patched, retry, partial, result?.operation?.key === key ? result : undefined);
     shown = { client, key, raw, patched, param, variables, value };
     return value;
   };
@@ -350,7 +368,12 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     // With the errors a cache kept the data of (see `carried`); nothing after a failure, which asks again.
     const cached = readCache(client, query, variables, base);
     // What a cache has of the query in part is not in the cache, unless it shows partial data (see `cachePartial`).
-    if (cached && cached.data != null && (!cached.error || partial) && (partial || !cachePartial(cached))) {
+    // Nor are the first payloads of a response in parts it kept (a stream torn down midway), or a
+    // read lacking a part no response of it brought (see `partsMissing`): a subscriber asks.
+    if (
+      cached && cached.data != null && (!own(cached.error) || partial) && (partial || !cachePartial(cached)) &&
+      !cached.hasNext && !(parts && partsMissing(client, key, artifact, cached))
+    ) {
       const errors = partial ? errorEntries(query, cached.error) : NO_ERRORS;
       return { data: show(client, key, cached.data, param, sent), loading: false, error: undefined, client, key, variables: sent, stale: false, errors, param };
     }
@@ -448,7 +471,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     }
     // The variables the snapshot showed this request's data with: the same data is the same object.
     const sent = holding(client, key) && state.variables ? state.variables : sentVariables(variables);
-    const watched: Watched = { client, key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, stop: () => {} };
+    const watched: Watched = { client, key, variables: sent, param, raw: undefined, errors: NO_ERRORS, loading: true, kept: undefined, open: false, stop: () => {} };
     run.current = watched;
     if (skippedBy(artifact, variables)) {
       // Nothing is sent for this argument: the definition reads the empty root, as the answer it has.
@@ -467,6 +490,18 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       if (asked === 'network-only' || asked === 'cache-and-network') policy = 'cache-first';
     }
     if (preload) consumePreload(client, key);
+    let why: Parameters<typeof because>[0] = whyOf(request);
+    if (parts) {
+      // Seen from its first payload on (what Graphcache says of `hasNext` is not enough, see parts.ts).
+      followParts(client);
+      // What the cache hands out lacking a part (the first payloads urql's document cache kept of a
+      // response torn down midway; Graphcache's read of what it has) is no answer, and nothing more
+      // comes to it: with no request of it on its way, the network is asked (`stale`, `parts`).
+      if (requestPolicyOf(client, requested, policy) !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, artifact, readCache(client, query, variables, base))) {
+        policy = 'network-only';
+        why = { reason: 'stale', cause: { name: 'parts' } };
+      }
+    }
     const context = policy ? { ...base, requestPolicy: policy } : base;
     const previous = state;
     const stays = holds(previous, client, param, variables);
@@ -508,20 +543,29 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       // What a cache has of the query in part is no answer, unless it shows partial data: the
       // rest is on its way. Under `cache-only` it is not in the cache (see `cachePartial`).
       if (!partial && cachePartial(answer) && answer.operation.context.requestPolicy !== 'cache-only') return;
+      // A response in parts (`hasNext`) answers only a first load, from the network, in the browser
+      // (see parts.ts): its payloads show as they come. A refresh, a re-ask after a mutation, other
+      // variables while data stays on screen and a server's read show what they bring once complete.
+      if (answer.hasNext) {
+        const fresh = watched.raw === undefined ? !watched.kept : watched.open;
+        if (!parts || !fresh || answer.stale || answer.data == null || answer.operation.context.meta?.cacheOutcome === 'hit') return;
+      }
       // The errors a cache kept the data of come back with it, and an answer with neither
       // data nor errors is a failure: the same code as every other way of running a query.
       const result = carried(client, partial ? answer : answerOf(answer));
       answered = true;
       optimism.received(client, key, result);
       watched.loading = !!(result.stale || (result as { fetching?: boolean }).fetching);
+      watched.open = !!result.hasNext;
       const loadingNow = watched.loading;
-      if (result.error) {
-        const failure = queryError(artifact, query, result.error);
+      const failed = own(result.error);
+      if (failed) {
+        const failure = queryError(artifact, query, failed);
         if (result.data != null && partial) {
           // Data with errors: shown, with its errors, on a first load and a refresh alike.
           watched.raw = result.data;
           watched.errors = errorEntries(query, result.error);
-          publish({ data: show(client, key, result.data, watched.param, sent), loading: loadingNow, error: failure, client, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
+          publish({ data: show(client, key, result.data, watched.param, sent, result), loading: loadingNow, error: failure, client, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
           letGoOfKept();
         } else if (watched.raw !== undefined) {
           // A refresh that failed keeps the data on screen.
@@ -535,11 +579,12 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
       }
       if (result.data == null) return;
       watched.raw = result.data;
-      watched.errors = NO_ERRORS;
-      publish({ data: show(client, key, result.data, watched.param, sent), loading: loadingNow, error: undefined, client, key, variables: sent, stale: false, errors: NO_ERRORS, param: watched.param });
+      // Errors only its parts brought: their `<Later>`'s, listed with `partial`.
+      watched.errors = partial && result.error ? errorEntries(query, result.error) : NO_ERRORS;
+      publish({ data: show(client, key, result.data, watched.param, sent, result), loading: loadingNow, error: undefined, client, key, variables: sent, stale: false, errors: watched.errors, param: watched.param });
       letGoOfKept();
     };
-    const subscription = because(whyOf(request), () => client.query(query, variables, context)).subscribe(received);
+    const subscription = because(why, () => client.query(query, variables, context)).subscribe(received);
     watched.stop = () => {
       subscription.unsubscribe();
       unwatch();
@@ -628,7 +673,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
    * it; made while nothing does, `dispose()` does; another client (sign-out, another account)
    * lets go of it either way. Let go of, the promise rejects with an `AbortError`.
    */
-  const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
+  const refetch = (requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<void> => {
     if (disposed || mocked) return Promise.resolve();
     // The variables now: a value they read that is not a signal (a module object) may have changed.
     const asked = untracked(() => variablesOf(clientNow(), currentArg()));
@@ -647,10 +692,12 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     const unfollowClient = isSignal(clients) && !active ? followClient(clients, client, () => letGo((each) => each === refetching)) : undefined;
     const signal = refetching.controller.signal;
     const why = currentReason() ?? { reason: 'refetch' as const, cause: { name: 'refetch' } };
-    const ask = () => abortableResult(because(why, () => client.query(query, variables, { ...base, requestPolicy })), signal);
-    // A request of the key on its way (a poll, the cache asking again, a fetch elsewhere) is
-    // shared: its answer, given after the call, and nothing sent (as `refetch(query)`).
-    const onItsWay = requestPolicy === 'network-only' ? answerOnItsWay(client, key) : undefined;
+    // What it resolves with answers a request sent after this client's last write (see ledger.ts).
+    const since = lastWrite(client);
+    const ask = () => abortableResult(because(why, () => client.query(query, variables, { ...base, requestPolicy })), signal, (result) => answeredSince(client, result, since));
+    // A request of the key on its way (a poll, the cache asking again, a fetch elsewhere) sent
+    // after this client's last write is shared: its answer, and nothing sent (as `refetch(query)`).
+    const onItsWay = requestPolicy === 'network-only' && !now ? answerOnItsWay(client, key) : undefined;
     const answered = onItsWay ? untilAborted(onItsWay, signal).then((shared) => shared ?? ask()) : ask();
     return answered
       .finally(() => {
@@ -663,8 +710,9 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
         const result = carried(client, answer);
         optimism.answered(client, key, result);
         sync();
-        if (!result.error) return;
-        const failure = queryError(artifact, query, result.error);
+        const failed = own(result.error);
+        if (!failed) return;
+        const failure = queryError(artifact, query, failed);
         // What the refresh learned shows whether or not anything subscribes: a subscriber's
         // request got the same answer. With none, as for one: data with errors shows with
         // them (`partial`), else the data stays, and the error shows (until an answer without

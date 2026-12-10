@@ -119,7 +119,7 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
   const mutationOf = (log: RequestLog) => log.find((entry) => entry.kind === 'mutation')!;
   /**
    * The queries the mutation asked the server again, by name, with the rule's words: what the
-   * request log says (`-` where it gives none). Graphcache's own runs of a key from its data are not requests.
+   * request log says (`-` where it gives none: none does now). Graphcache's own runs of a key from its data are not requests.
    */
   const asked = (log: RequestLog) =>
     log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network')
@@ -195,7 +195,8 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       expect(asked(log)).toEqual(
         cache === 'document'
           ? ['CommentCountQuery: patch writes Ticket.commentCount', 'CommentsQuery: inserts into Ticket.comments']
-          : ['CommentCountQuery: patch writes Ticket.commentCount', 'CommentsQuery: -'],
+          // Graphcache's own ask of a list of the new comment's type: the cache's words (QA9 F).
+          : ['CommentCountQuery: patch writes Ticket.commentCount', 'CommentsQuery: it can hold Comment'],
       );
       expect(text()).toBe('comments: first/second;count: t1 2;');
     });
@@ -217,7 +218,7 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await settle();
       expect(asked(log)).toEqual(
         // Graphcache: the list a removal hides the row from is asked by nogql itself, as it is without a patch.
-        cache === 'document' ? ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: Ticket removed'] : ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: -'],
+        cache === 'document' ? ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: Ticket removed'] : ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: Ticket removed'],
       );
       expect(text()).toBe('list: t2 Login OPEN;open: 1;');
     });
@@ -351,8 +352,8 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await until(() => expect(server.after('CommentCountQuery', 2).length).toBeGreaterThan(0));
       await settle();
       expect(text()).toBe('count: t1 3;');
-      // The count is asked after the second settled: its answer has both comments.
-      expect(asked(log).every((line) => line.startsWith('CommentCountQuery'))).toBe(true);
+      // The count is asked after each settled, by the rule (patch writes it): the second's answer has both comments.
+      expect(asked(log)).toEqual(['CommentCountQuery: patch writes Ticket.commentCount', 'CommentCountQuery: patch writes Ticket.commentCount']);
     });
 
     it(`[${cache}] a signal reading the query (api.live): the patch shows in it, and its query is asked`, async () => {

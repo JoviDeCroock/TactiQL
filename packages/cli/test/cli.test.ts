@@ -347,7 +347,8 @@ describe('nogql CLI', () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await nogql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
@@ -358,7 +359,7 @@ describe('nogql CLI', () => {
     expect(mutation.afterMutation.queries).toContainEqual({
       query: 'TodoListQuery',
       outcome: 'asked',
-      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User', when: 'when the result names a User' }],
     });
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
@@ -377,8 +378,16 @@ describe('nogql CLI', () => {
         '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
+    // A query mounted later: older per type for the result's objects, per field for what patch writes beside it.
+    expect(stdout).toContain(
+      '# a query not mounted when it succeeds that can hold Team or Todo or User, or reads Query.openCount asks once when it next mounts ' +
+        'with a cached result from before it\n',
+    );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
+    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'] });
+    // A field no query reads makes nothing older.
+    expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
       expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
       expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
@@ -422,7 +431,7 @@ describe('nogql CLI', () => {
     expect(stdout).toContain('# after clearCompleted: refetch: [], so no query is asked again\n');
     // A type: the queries that can hold one, each reader by what it holds.
     expect(stdout).toContain(
-      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo, which it can hold), " +
+      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo), " +
         "PatchRefetchQuery (not asked again: it holds none of the types refetch: ['Todo'] names), ",
     );
     // A variable: may be, and on what it depends.
@@ -1093,8 +1102,11 @@ describe('nogql agents', () => {
     mutations: 115,
     'client-state': 120,
     testing: 185,
-    // The header runs a definition the details panel shares: its file, and the fixture of what that panel reads.
-    'later-parts': 115,
+    // <Later> and its document first; then, for a server without @defer, the header that runs a definition the
+    // details panel shares: its file, and the fixture of what that panel reads.
+    'later-parts': 160,
+    // startQuery(todo) and its document, a part behind a guard in a list, what a row costs, an optimistic object.
+    again: 105,
     // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
   };

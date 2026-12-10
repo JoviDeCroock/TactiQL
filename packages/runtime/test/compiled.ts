@@ -7,13 +7,19 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, subscriptionExchange } from '@urql/core';
-import { buildSchema, execute, parse } from 'graphql';
+import { buildSchema, execute, GraphQLSchema, parse } from 'graphql';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const app = join(here, '../../compiler/test/fixtures/app');
 const scratch = join(here, '.scratch', `compiled-${process.pid}`);
-const schema = buildSchema(readFileSync(join(app, 'schema.graphql'), 'utf8'));
+const declared = buildSchema(readFileSync(join(app, 'schema.graphql'), 'utf8'));
+// The fixture schema declares @defer for `<Later>`; graphql-js's execute() refuses a schema with
+// it. This executor answers in one piece, so it runs against the schema without the directive.
+const schema = new GraphQLSchema({
+  ...declared.toConfig(),
+  directives: declared.getDirectives().filter((directive) => directive.name !== 'defer' && directive.name !== 'stream'),
+});
 
 /** The server's data: a viewer, a few todos and their authors. */
 export function rootValue() {
@@ -66,7 +72,12 @@ export function executorClient(sent: Sent[]): Client {
         const query = request.query ?? '';
         sent.push({ operation: /^\w+ (\w+)/.exec(query)?.[1] ?? '?', variables });
         Promise.resolve().then(() => {
-          sink.next(execute({ schema, document: parse(query), rootValue: rootValue(), variableValues: variables }) as never);
+          // An executor that throws must fail the render, not leave it waiting for good.
+          try {
+            sink.next(execute({ schema, document: parse(query), rootValue: rootValue(), variableValues: variables }) as never);
+          } catch (error) {
+            sink.next({ errors: [{ message: `the test's executor threw: ${String((error as Error)?.message ?? error)}` }] } as never);
+          }
           sink.complete();
         });
         return { unsubscribe() {} };

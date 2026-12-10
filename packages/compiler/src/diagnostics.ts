@@ -125,6 +125,7 @@ export const codes = {
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
   visitorWithoutVisitor: 'NOGQL1270',
+  privateCacheNotPrefetched: 'NOGQL1271',
   helperOnScalar: 'NOGQL1161',
   typedAny: 'NOGQL1160',
   nestedNoRefetchPath: 'NOGQL1165',
@@ -144,6 +145,12 @@ export const codes = {
   snapshotMissing: 'NOGQL1341',
   guardDropped: 'NOGQL1342',
   wideKey: 'NOGQL1343',
+  laterRead: 'NOGQL1344',
+  laterDefersNothing: 'NOGQL1345',
+  laterNotBuilt: 'NOGQL1346',
+  laterNoDefer: 'NOGQL1347',
+  keyedNotHere: 'NOGQL1348',
+  keyedPerItem: 'NOGQL1349',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -2347,6 +2354,27 @@ const entries = {
       },
     ],
   },
+  NOGQL1271: {
+    title: "A private cache's entry stale too soon to be prefetched (note)",
+    topic: 'server-components',
+    rule: "Give a 'use cache: private' that fetches a stale of 30 seconds or more",
+    explanation:
+      "A <Link prefetch> to a route with Partial Prefetching (a runtime prefetch) renders it as the visitor ahead of the " +
+      "navigation, and holds what cookies and caches give. Next.js leaves a cache entry whose stale is under 30 seconds out " +
+      "of every prefetch (MIN_PREFETCHABLE_STALE): a 'use cache: private' function that runs a definition (api.fetch, " +
+      "api.preload) with such a cacheLife is asked when the visitor navigates, as if it were not cached. The note says the " +
+      "stale where the compiler reads it: a number written in the call, a profile of Next.js or of next.config's cacheLife, " +
+      "or, without a cacheLife() call, the default profile (experimental.staleTimes.static). Only a dev server says it, once " +
+      "per place.",
+    recipes: [
+      {
+        id: 'stale-30',
+        title: 'Keep the entry 30 seconds or more',
+        before: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 10 });",
+        after: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 30 });",
+      },
+    ],
+  },
   NOGQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
     topic: 'mutations',
@@ -3144,7 +3172,10 @@ const entries = {
       'item of a list it is in (a call that could move before startQuery() says how: const ok = isAdmin();). A guard on whether ' +
       'an object is there, a type check, a module constant and one around a single field are not noted. Notes are made by ' +
       'nogql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
-      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard).',
+      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard). ' +
+      'For a component, the part can read its object again by its key, startQuery(todo) in it: a request of its own, sent ' +
+      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }; nogql agents again). A ' +
+      'component given only its object\'s key fields is not noted: it fetches nothing the guard would save.',
     recipes: [
       {
         id: 'compute-before',
@@ -3172,6 +3203,17 @@ const entries = {
       {
         id: 'own-query',
         when: 'The guard is query data, or the part\'s own state: only some items show it',
+        title: 'Have the part read its object again by its key, startQuery(todo): a request of its own, sent only where it is shown',
+        before: 'return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;',
+        after: 'const more = startQuery(todo);\n  return <ul>{more.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;',
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  {{recipe}}\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {todo.done && <Details todo={todo} />}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body', 'Todo.done'],
+      },
+      {
+        id: 'query-by-id',
+        when: 'The type cannot be asked again by its key (no node(id:), no field the config can name)',
         title: 'Give the part its own query by id: a second request, only where it is shown',
         before: '{todo.done && <Details todo={todo} />}',
         after: '{todo.done && <DetailsById id={todo.id} />}',
@@ -3216,12 +3258,178 @@ const entries = {
       },
     ],
   },
+  NOGQL1344: {
+    topic: 'later-parts',
+    title: 'A read inside <Later> runs before the part arrives',
+    rule: 'Read it in a component rendered inside <Later>, given the object',
+    explanation:
+      '<Later> is a QueryBoundary whose children\'s data may arrive after the rest of the response: what the components ' +
+      'inside it read is one part of the response (@defer), and <Later> shows `pending` until that part is in. A read ' +
+      'written inside <Later> in the parent\'s own code (a child, `{todo.comments().length}`, or a prop, ' +
+      '`count={todo.comments().length}`) runs while the parent renders, before the part arrives: the field comes with the ' +
+      'first part and nothing waits for it. Reads of key fields (`key={todo.id}`) and the way to what a component is given ' +
+      '(`todo={todo.author}`, the list a `.map` inside it renders) are not said.',
+    recipes: [
+      {
+        id: 'component-inside',
+        title: 'Read it in a component inside <Later>: it is part of what comes later',
+        before: '<Later pending={<p>Loading…</p>}>{todo.comments({ first: 20 }).length} comments</Later>',
+        after: '<Later pending={<p>Loading…</p>}><CommentCount todo={todo} /></Later>',
+        setup: 'function CommentCount({ todo }: { todo: Todo }) {\n  return <>{todo.comments({ first: 20 }).length} comments</>;\n}\n' + 'export function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        reads: ['Todo.comments', 'Todo.text'],
+      },
+    ],
+  },
+  NOGQL1345: {
+    topic: 'later-parts',
+    title: '<Later> defers nothing',
+    rule: 'Put the component that reads the slow fields inside <Later>, or use QueryBoundary',
+    explanation:
+      'A part of the response is what the components rendered inside one <Later> read of the data they are given (a ' +
+      'fragment spread with @defer). A <Later> with no such component inside, or whose components read only what is read ' +
+      'outside it as well, defers nothing: it renders with the rest of the response, a QueryBoundary. The code works; the ' +
+      'warning says the part does not come later.',
+    recipes: [
+      {
+        id: 'component-inside',
+        title: 'Put the component that reads the slow fields inside <Later>',
+        before: '<Comments todo={todo} />\n    <Later pending={<p>Loading…</p>}><p>More</p></Later>',
+        after: '<Later pending={<p>Loading…</p>}><Comments todo={todo} /></Later>',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Page({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  if (!todo) return null;\n  return <article><h1>{todo.text}</h1>\n    {{recipe}}\n  </article>;\n}',
+        reads: ['Comment.body', 'Todo.text'],
+      },
+    ],
+  },
+  NOGQL1346: {
+    topic: 'later-parts',
+    title: 'A part that comes later is not built here yet',
+    rule: 'Render it outside <Later>, or give the slow part a query of its own',
+    explanation:
+      'One response delivered in parts is built for queries a component starts (startQuery(), a definition it starts): ' +
+      'a part inside a mutation\'s or a subscription\'s result, inside a feed\'s rows (startPages), or in api.live() data ' +
+      'is not built yet, nor a component given a value computed inside <Later> that <Later> cannot be handed (an item of ' +
+      'a list found there). The error says what to write today: the component outside <Later> (it comes with the rest), ' +
+      'or the slow part given a query of its own by id, a second request.',
+    recipes: [
+      {
+        id: 'outside-later',
+        title: 'Render it outside <Later>: it comes with the rest (here, with each page of the feed)',
+        before: '<Later pending={<p>Loading…</p>}><Comments todo={edge.node} /></Later>',
+        after: '<Comments todo={edge.node} />',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Feed() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body'],
+      },
+    ],
+  },
+  NOGQL1347: {
+    topic: 'later-parts',
+    title: 'The schema does not declare @defer',
+    rule: "Say `later: 'defer'` in the config if the server answers @defer; else give the slow part its own query",
+    explanation:
+      '<Later> asks for its part with @defer, which the server must answer: the compiler reads that from the schema. An ' +
+      'SDL without `directive @defer` is a server that may not (graphql-js 17 with experimentalExecuteIncrementally, ' +
+      'GraphQL Yoga and Apollo Server do; many do not). A server that answers it while its SDL leaves the directive ' +
+      "out is said in the config, `later: 'defer'`, and the directive counts as declared (the documents are validated " +
+      'with it). Without it, the recipe for a slow part is a query of its own (nogql agents later-parts).',
+    recipes: [
+      {
+        id: 'config-later',
+        title: "The server answers @defer: say so in the config",
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\nlater: 'defer',",
+      },
+    ],
+  },
+  NOGQL1348: {
+    topic: 'later-parts',
+    title: 'startQuery(object) cannot ask this object again by its key',
+    rule: 'Give the type a way to be asked by its key, or read the object where it is given',
+    explanation:
+      'startQuery(todo), given an object of the schema, reads it again in a request of its own, sent when the component ' +
+      'mounts: the component that renders it selects only its key, and what is read from the result is asked by that ' +
+      'key, with node(id:) when the type implements Node or the Query field the config names for the type (refetch: ' +
+      "{ Board: 'board' }), the way later pages of startPages(board, ...) are. It cannot be compiled when the type has " +
+      'neither (the error names the config line), when the type has no key at all, when the call is in a callback of a ' +
+      'list (a hook runs the same number of times on every render: render each item with a component of its own), or ' +
+      'when the object is not known where the call is.',
+    recipes: [
+      {
+        id: 'config-refetch',
+        when: 'The type has a Query field that takes its key fields as arguments',
+        title: 'Name the Query field that reads the type by its key in the config',
+        before: "export default defineConfig({ schema: 'schema.graphql' });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Board: 'board' } });",
+      },
+      {
+        id: 'read-with-parent',
+        when: 'The type has no key: nothing says which one to ask for',
+        title: 'Read it from the object itself: it comes with the query that renders the component',
+        before: 'const more = startQuery(stats);\n  return <p>{more.count}</p>;',
+        after: 'return <p>{stats.count}</p>;',
+      },
+      {
+        id: 'row-component',
+        when: 'The call is in a callback of a list',
+        title: 'Render each item with a component of its own, and read the item again in it',
+        before: '{todos.map((todo) => {\n      const more = startQuery(todo);\n      return <li key={todo.id}>{more.text}</li>;\n    })}',
+        after: '{todos.map((todo) => <Row key={todo.id} todo={todo} />)}',
+        setup:
+          'function Row({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <li>{more.text}</li>;\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>\n    {{recipe}}\n  </ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'given-object',
+        when: 'The object is computed where the call is, or comes from somewhere the compiler cannot follow',
+        title: 'Pass the object the component is given: a prop typed with a schema type',
+        before: 'const more = startQuery(pick(todos));',
+        after: 'const more = startQuery(todo);',
+      },
+    ],
+  },
+  NOGQL1349: {
+    topic: 'again',
+    title: 'startQuery(object) in every row of a list is a request per row (note)',
+    rule: 'Show it on demand, read it with the list, or keep it and say so',
+    explanation:
+      'startQuery(todo) reads the todo again in a request of its own, sent when the component mounts: rendered in every ' +
+      'row of a list without a guard, it is one request per row, each sent as the rows mount. The code works; this note ' +
+      'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
+      'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
+      'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +
+      'diff say it on the operation: "asked once per item of todos that renders Details". More: nogql agents again.',
+    recipes: [
+      {
+        id: 'on-demand',
+        when: 'The part is shown for some rows, or when asked',
+        title: 'Render it behind a guard: a row asks only when it shows the part',
+        before: '<Details todo={todo} />',
+        after: '{open && <Details todo={todo} />}',
+      },
+      {
+        id: 'with-the-list',
+        when: 'Every row shows it',
+        title: 'Read todo itself in the component: it comes with the list, in one request',
+        before: 'const more = startQuery(todo);\n  return <p>{more.author.name}</p>;',
+        after: 'return <p>{todo.author.name}</p>;',
+      },
+      {
+        id: 'fetch-anyway',
+        when: 'A request per row is what you want (each row loads on its own)',
+        title: "Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config's diagnostics)",
+        before: '<Details todo={todo} />',
+        after: '{/* nogql-ignore NOGQL1349: each row loads on its own */}\n<Details todo={todo} />',
+      },
+    ],
+  },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
     rule: 'Rename one of the functions or files',
     explanation:
       'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
-      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names.',
+      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names. So do the ' +
+      'labels of the parts of a response (`<Later>`: the function and the component inside it, after the module), which ' +
+      'a response tells its parts apart by.',
     recipes: [
       {
         id: 'rename',

@@ -21,6 +21,7 @@ import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
+import { onSuperseded } from './ledger.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
@@ -276,9 +277,11 @@ export interface RequestEntry {
    * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
    * answer (a render that suspended and started over, an unmount): a request it sent was aborted;
    * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): nogql
-   * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one).
+   * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
+   * `superseded` when it went to the network and its answer came after the answer to a request
+   * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts).
    */
-  outcome?: 'network' | 'cache' | 'failed' | 'cancelled';
+  outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
   readonly detail?: string | undefined;
   /**
@@ -288,6 +291,20 @@ export interface RequestEntry {
    * those it asked again.
    */
   skipped?: { readonly operation: string; readonly variables: Readonly<Record<string, unknown>>; readonly rule: string }[];
+  /**
+   * A query answered in parts (`@defer`, `<Later>`): each part the response announced or
+   * brought, in arrival order, with its `@defer` label and where it arrives (response keys and
+   * list positions). `outcome` once it came: `arrived`, or `failed` (it came as errors only).
+   * A part without one never came (the response is open, or ended without it).
+   */
+  parts?: RequestPart[];
+}
+
+/** A part of a response in parts (see `RequestEntry.parts`). */
+export interface RequestPart {
+  readonly label: string;
+  readonly path: readonly (string | number)[];
+  outcome?: 'arrived' | 'failed';
 }
 
 /** What `requestLog()` returns: the entries so far, in the order the operations were sent to the exchanges. */
@@ -308,6 +325,13 @@ export interface RequestLog extends Array<RequestEntry> {
    * property, not a method: `log.lines()` throws.
    */
   readonly lines: string[];
+  /**
+   * The parts of responses in parts as they came, one line each: `query TodoPageQuery: first part`,
+   * `query TodoPageQuery: TodoPage_Comments at todo` (`… failed` when it came as errors only),
+   * `query TodoPageQuery: complete`, or `query TodoPageQuery: ended without TodoPage_Comments at todo`
+   * when its stream ended before (a connection cut). A response in one piece has none. A new array at each read.
+   */
+  readonly parts: string[];
 }
 
 /**
@@ -320,7 +344,9 @@ function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']
   const data = typeof result.data === 'object' && result.data !== null;
   const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
   if (!data && (result.error || !cacheOnly)) return 'failed';
-  return cacheOnly || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+  // A read of the cache that lacks fields (`partial`) and is not stale: Graphcache hands one out as still coming when its cache lacks a deferred part.
+  const read = result.operation.context.meta?.cacheOutcome;
+  return cacheOnly || read === 'hit' || read === 'partial' ? 'cache' : 'network';
 }
 
 /** An answer from the network: data or an error the cache did not read (whichever operation carries it). */
@@ -379,7 +405,54 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     waiting.ready = true;
     printReady();
   };
+  /** The lines of `parts`, in arrival order. */
+  const partLines: string[] = [];
+  /** Per entry of a response in parts: its parts by graphql-js 17's `id`, once its first payload said it has more. */
+  const inParts = new WeakMap<RequestEntry, Map<string, RequestPart>>();
+  const partLine = (entry: RequestEntry, what: string) => {
+    const line = `${entry.kind} ${entry.operation}: ${what}`;
+    partLines.push(line);
+    print?.(line);
+  };
+  const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
+    payload(operation, payload) {
+      const tag = tagOf(operation);
+      const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
+      if (!entry) return;
+      let byPartId = inParts.get(entry);
+      if (!byPartId) {
+        // A response in one piece says nothing of parts.
+        if (!payload.hasNext) return;
+        inParts.set(entry, (byPartId = new Map()));
+        (entry.parts ??= []);
+        partLine(entry, 'first part');
+      }
+      for (const announced of payload.pending ?? []) {
+        const part: RequestPart = { label: announced.label ?? '', path: announced.path };
+        byPartId.set(announced.id, part);
+        entry.parts!.push(part);
+      }
+      for (const each of payload.incremental ?? []) {
+        // graphql-js 17 says a part is done in `completed` (below); the older format brings each part whole.
+        if (each.id !== undefined) continue;
+        const part: RequestPart = { label: each.label ?? '', path: each.path ?? [], outcome: each.data == null && each.errors?.length ? 'failed' : 'arrived' };
+        entry.parts!.push(part);
+        partLine(entry, partName(part));
+      }
+      for (const done of payload.completed ?? []) {
+        const part = byPartId.get(done.id);
+        if (!part || part.outcome) continue;
+        part.outcome = done.errors?.length ? 'failed' : 'arrived';
+        partLine(entry, partName(part));
+      }
+      if (payload.hasNext === false) partLine(entry, 'complete');
+      // The stream ended after a payload that said more comes (a connection cut).
+      if (payload.ended) {
+        const missing = entry.parts!.filter((part) => !part.outcome).map(partName);
+        partLine(entry, `ended${missing.length ? ` without ${missing.join(', ')}` : ''}`);
+      }
+    },
     skipped(mutation, operation, variables, rule) {
       const entry = mutation === undefined ? undefined : byId.get(mutation);
       if (entry) (entry.skipped ??= []).push({ operation, variables, rule });
@@ -387,7 +460,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     result(result) {
       const tag = tagOf(result.operation);
       // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
-      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one.
+      // network again, as an entry of its own (reason `stale`). Other stale answers repeat one: a
+      // stale hit of Graphcache (a re-ask after a mutation) goes on to the network under its own entry.
       const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
       const outcome = cached ? 'cache' : outcomeOf(result);
@@ -515,6 +589,15 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       else queueMicrotask(() => settle(entry));
     }
   })(client.operations$);
+  // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
+  const stopSuperseded = onSuperseded(client, (operation) => {
+    const tag = tagOf(operation);
+    const entry = tag && !cleared.has(tag.id) ? (byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined) : undefined;
+    if (!entry) return;
+    entry.outcome = 'superseded';
+    entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after a request sent later: not shown`;
+    if (print) settle(entry as RequestEntry);
+  });
   Object.defineProperties(log, {
     clear: { value: () => {
       log.splice(0);
@@ -522,16 +605,19 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
+      partLines.splice(0);
     } },
     stop: { value: () => {
       subscription.unsubscribe();
       stopListening();
+      stopSuperseded();
       // What was seen is printed as it is now.
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
     sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
-    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    parts: { get: () => [...partLines] },
+    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
   return log;
 }

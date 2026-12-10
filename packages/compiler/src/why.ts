@@ -8,7 +8,8 @@
  * selects nothing where it is written: the callers that pass schema data select what
  * the type names. `why` finds those call sites through the property's declaration.
  */
-import type { ArgumentSite, GuardContext, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+import { firstPartHas } from './later.ts';
+import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
@@ -87,6 +88,11 @@ export interface WhyInclusion {
   key?: { key: string; site: string; why: string };
   /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
   through?: { fragment: string; call: string }[];
+  /**
+   * Inside `<Later>` on the way: the part of the response the field is in (the innermost
+   * `@defer` label), and whether it comes with the first part anyway (selected outside it too).
+   */
+  part?: { label: string; first: boolean };
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
@@ -454,6 +460,102 @@ function fieldNames(compiler: Compiler, set: SelectionSet, seen: Set<string>): s
  * a hook or function given the data), a list, a field with arguments. Not one on whether an
  * object is there, and not one around a scalar read alone. For the note NOGQL1342.
  */
+/**
+ * A place an operation hands an object to a component that reads it again by its key
+ * (`startQuery(todo)` in Details, `<Details todo={todo} />` here): the request that component
+ * sends when it mounts, and how often.
+ */
+export interface KeyedSite {
+  /** The operation of `startQuery(todo)`, the component it is in, and the object as written there. */
+  query: KeyedQuery;
+  /**
+   * Where the object is handed over (`<Details todo={todo} />`), in the module of `file`: the JSX
+   * element that renders the component asking, also when a hook of it calls `startQuery(todo)`
+   * (`useMore(todo)` in Author: `<Author todo={todo} />`).
+   */
+  file: string;
+  start: number;
+  end: number;
+  /** The component that element renders (`Author`), and the value it is given there (`todo`, `todo.parent`). */
+  rendered: string;
+  value: string;
+  /** The operation it is handed from. */
+  from: string;
+  /** The list it is rendered for every item of, by field names from the operation (`todos`, `todoPages.edges`). */
+  list?: string;
+  /** A guard decides whether it renders, on the way from the operation to it. */
+  guarded: boolean;
+}
+
+const keyedOf = new WeakMap<ModuleAnalysis, KeyedQuery[]>();
+
+/** Where an operation hands objects to components that read them again by their key (see `KeyedSite`). */
+export function keyedSitesIn(compiler: Compiler, ir: OperationIR): KeyedSite[] {
+  const found: Found[] = [];
+  reachable(compiler, ir.set, [], [], found, ir);
+  const out: KeyedSite[] = [];
+  for (const inclusion of found) {
+    const link = inclusion.chain.at(-1)!;
+    const owner = compiler.analyze(link.spread.file);
+    if (!owner) continue;
+    let queries = keyedOf.get(owner);
+    if (!queries) keyedOf.set(owner, (queries = owner.keyedQueries()));
+    const reading = queries.filter((query) => query.fragments.includes(link.spread.name));
+    const at = compiler.analyze(link.root.file);
+    if (!reading.length || !at) continue;
+    const guarded = inclusion.chain.some((step) => {
+      const analysis = compiler.analyze(step.root.file);
+      return !!step.spread.cond?.size || (!!analysis && siteContextOf(analysis, step.root, step.spread).guards.length > 0);
+    });
+    const list = listOn(compiler, inclusion.chain);
+    // The element: the last spread on the way handed over at a JSX element (not a hook's call, not a function's).
+    let where = { analysis: at, place: at.handedAt(link.spread.start, link.spread.end), spread: link.spread };
+    for (const step of [...inclusion.chain].reverse()) {
+      const analysis = compiler.analyze(step.root.file);
+      const place = analysis?.handedAt(step.spread.start, step.spread.end);
+      if (!analysis || !place || analysis.sourceText[place.start] !== '<') continue;
+      where = { analysis, place, spread: step.spread };
+      break;
+    }
+    const { analysis, place, spread } = where;
+    const rendered = /^<([\w$.]+)/.exec(analysis.sourceText.slice(place.start, place.end))?.[1];
+    const value = analysis.sourceText.slice(spread.start, spread.end);
+    for (const query of reading) {
+      out.push({ query, file: analysis.file, start: place.start, end: place.end, rendered: rendered ?? query.component, value, from: ir.name, ...(list ? { list } : {}), guarded });
+    }
+  }
+  return out;
+}
+
+/** The first list on the way to a spread, by field names from the root it is in (`todoPages.edges`). */
+function listOn(compiler: Compiler, chain: readonly ChainLink[]): string | undefined {
+  let before: readonly string[] = [];
+  for (const link of chain) {
+    let set: SelectionSet | undefined = link.root.set;
+    const names: string[] = [];
+    for (const key of link.path.slice(before.length)) {
+      const found: { field: NonNullable<ReturnType<SelectionSet['fields']['get']>>; set: SelectionSet } | undefined = set && fieldIn(set, key);
+      if (!found) break;
+      names.push(found.field.name);
+      const definition = compiler.schema.field(found.set.type, found.field.name);
+      if (definition && isListType(getNullableType(definition.type))) return names.join('.');
+      set = found.field.set;
+    }
+    before = link.path;
+  }
+  return undefined;
+}
+
+function fieldIn(set: SelectionSet, key: string): { field: NonNullable<ReturnType<SelectionSet['fields']['get']>>; set: SelectionSet } | undefined {
+  const field = set.fields.get(key);
+  if (field) return { field, set };
+  for (const inline of set.inline.values()) {
+    const found = fieldIn(inline, key);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function droppedIn(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): DroppedIn[] {
   const analysis = compiler.analyze(ir.file);
   if (!analysis) return [];
@@ -898,7 +1000,9 @@ class Why {
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
+        const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
+        const part = label ? { part: { label, first: firstPartHas(operation.document, full, label) } } : {};
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
       }
     }
     return clean(out);

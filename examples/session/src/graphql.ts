@@ -8,6 +8,13 @@ import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
 export { QueryBoundary } from "@nogql/runtime/preact";
+import { QueryBoundary as $QueryBoundary } from "@nogql/runtime/preact";
+
+/**
+ * A `QueryBoundary` whose children's data may arrive after the rest of the response (`@defer`):
+ * `<Later pending={...} fallback={(error, retry) => ...}><Comments todo={todo} /></Later>`.
+ */
+export const Later: typeof $QueryBoundary = $QueryBoundary;
 
 /** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */
 export { temporaryId } from "@nogql/runtime/preact";
@@ -89,10 +96,13 @@ export const defineQuery: <F extends (query: Query, arg: never) => unknown>(call
  * Starts a query. Read fields off the returned object like plain data: the nogql
  * compiler follows what you read and builds the GraphQL operation from it. Given a
  * definition and its argument, runs the definition and returns what its callback returns.
+ * Given an object of the schema (`startQuery(todo)`), reads it again by its key in a request
+ * of its own, sent when the component mounts: what is read from the result is asked there.
  */
 export const startQuery: {
   (options?: $QueryOptions): Query;
   <R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $QueryOptions>): R;
+  <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;
 } = $startQuery as never;
 
 /** What `startPages()` returns: the pages loaded so far, and how to load the next one. */

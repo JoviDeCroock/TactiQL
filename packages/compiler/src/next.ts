@@ -19,6 +19,10 @@ export interface NextOptions {
   distDir?: string | undefined;
   /** The extensions of route files, `['tsx', 'ts', 'jsx', 'js']` by default. */
   pageExtensions?: readonly string[] | undefined;
+  /** The `stale` (seconds) of each `cacheLife` profile the config sets one for (NOGQL1271). */
+  cacheLife?: Readonly<Record<string, number>> | undefined;
+  /** `experimental.staleTimes.static` (seconds): the `stale` of the `default` profile when the config gives it none. */
+  staticStale?: number | undefined;
 }
 
 /** A Next.js project's route conventions, resolved against its root. */
@@ -30,6 +34,20 @@ export interface NextRoutes {
   pageExtensions: readonly string[];
   /** The build directory: nothing in it is a module of the app. */
   distDir: string;
+  /** The `stale` (seconds) of each `cacheLife` profile: Next.js's own, and the config's (NOGQL1271). */
+  staleOf: Readonly<Record<string, number>>;
+}
+
+/**
+ * Next.js leaves a cache entry whose `stale` is under this many seconds out of every prerender,
+ * a runtime prefetch's included (`MIN_PREFETCHABLE_STALE` of next/dist/server/use-cache).
+ */
+export const MIN_PREFETCHABLE_STALE = 30;
+
+/** Next.js's `cacheLife` profiles' `stale`, with `default` from `experimental.staleTimes.static` (300 s unless the config says). */
+function staleOfProfiles(options: NextOptions): Record<string, number> {
+  const staticStale = options.staticStale ?? 300;
+  return { default: staticStale, seconds: 30, minutes: 300, hours: 300, days: 300, weeks: 300, max: 300, ...options.cacheLife };
 }
 
 /** What runs a route file, for the messages. */
@@ -80,6 +98,7 @@ export function nextRoutes(root: string, options: NextOptions = {}): NextRoutes 
     srcDir,
     pageExtensions: options.pageExtensions?.length ? [...options.pageExtensions] : DEFAULT_EXTENSIONS,
     distDir: resolve(root, options.distDir ?? '.next'),
+    staleOf: staleOfProfiles(options),
   };
 }
 
@@ -101,10 +120,23 @@ export async function loadNextOptions(root: string): Promise<NextOptions | undef
 /** What of a Next.js config decides where its routes are: `withNogql()` and `loadNextOptions` both take them with this. */
 export function nextOptionsOf(config: Readonly<Record<string, unknown>>): NextOptions {
   const { distDir, pageExtensions } = config;
+  // The profiles of cacheLife that set a stale, and staleTimes.static: what a private cache's entry is prefetched by (NOGQL1271).
+  const cacheLife: Record<string, number> = {};
+  if (config['cacheLife'] && typeof config['cacheLife'] === 'object') {
+    for (const [name, profile] of Object.entries(config['cacheLife'] as Record<string, unknown>)) {
+      const stale = profile && typeof profile === 'object' ? (profile as Record<string, unknown>)['stale'] : undefined;
+      if (typeof stale === 'number') cacheLife[name] = stale;
+    }
+  }
+  const experimental = config['experimental'];
+  const staleTimes = experimental && typeof experimental === 'object' ? (experimental as Record<string, unknown>)['staleTimes'] : undefined;
+  const staticStale = staleTimes && typeof staleTimes === 'object' ? (staleTimes as Record<string, unknown>)['static'] : undefined;
   // Only the keys that are set: Turbopack takes loader options as JSON, and refuses an undefined.
   return {
     ...(typeof distDir === 'string' ? { distDir } : {}),
     ...(Array.isArray(pageExtensions) ? { pageExtensions: pageExtensions.filter((extension): extension is string => typeof extension === 'string') } : {}),
+    ...(Object.keys(cacheLife).length ? { cacheLife } : {}),
+    ...(typeof staticStale === 'number' ? { staticStale } : {}),
   };
 }
 
