@@ -1,0 +1,34 @@
+{
+  "name": "nogql-example-adopt-urql",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "codegen": "nogql codegen",
+    "check": "nogql check",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nogql/runtime": "workspace:*",
+    "@urql/core": "^6.0.4",
+    "@urql/exchange-graphcache": "^9.0.3",
+    "graphql": "^17.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "urql": "^5.0.5"
+  },
+  "devDependencies": {
+    "@nogql/cli": "workspace:*",
+    "@nogql/compiler": "workspace:*",
+    "@nogql/vite-plugin": "workspace:*",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "happy-dom": "^20.14.6",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

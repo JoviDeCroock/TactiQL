@@ -22,7 +22,6 @@ import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
-import type { Live } from './signals.ts';
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its
@@ -118,6 +117,18 @@ function answer(target: object, field: string, key: string, args: unknown, state
   return wrap(result, [...state.path, key === field ? field : `${field}(…)`], fields, state.scalars);
 }
 
+/**
+ * What `api.live()` returns, as `mockLive()` takes it: by its shape, so these types do not
+ * need `@preact/signals-core` in an app that does not use signals (its `tsc` without
+ * `skipLibCheck` reads them through the generated `graphql.testing.ts`).
+ */
+export interface LiveLike<T> {
+  readonly data: { readonly value: T | undefined };
+  readonly loading: { readonly value: boolean };
+  readonly error: { readonly value: Error | undefined };
+  dispose(): void;
+}
+
 /** What `mockLive()` sets besides the data. */
 export interface MockLiveState {
   /** `false` unless given. */
@@ -157,7 +168,7 @@ if (!onTestFinished && typeof globalAfterEach === 'function') {
  * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
-export function mockLive<T>(live: Live<T>, data: T | undefined, state: MockLiveState = {}): () => void {
+export function mockLive<T>(live: LiveLike<T>, data: T | undefined, state: MockLiveState = {}): () => void {
   const set = liveMocks.get(live);
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });

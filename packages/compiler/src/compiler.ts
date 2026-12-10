@@ -594,7 +594,7 @@ export class Compiler implements AnalysisHost {
   }
 
   static async create(config: ResolvedConfig): Promise<Compiler> {
-    const backend = await loadBackend(config.backend);
+    const backend = await loadBackend(config.backend, config.root);
     return new Compiler(config, backend, SchemaModel.fromFiles(config.schema));
   }
 

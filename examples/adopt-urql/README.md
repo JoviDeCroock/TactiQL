@@ -1,0 +1,89 @@
+# Adopt urql
+
+An app that already uses urql, with one screen moved to NoGQL: the way to try NoGQL without
+moving anything else. A library: the book list and the author list stay on urql's `useQuery`
+with `gql` documents; the book's details moved. All three run on the app's one client, with
+urql's document cache or with Graphcache (`?cache=graphcache` in the address). TypeScript 5.9:
+the app's `tsc` stays as it was, and the compiler runs on `tsrs`, which `@nogql/compiler` brings.
+
+## Read these first
+
+1. [`src/before/BookDetails.tsx`](src/before/BookDetails.tsx): the screen as it was, a
+   document, a result type and a loading and an error branch written by hand.
+2. [`src/BookDetails.tsx`](src/BookDetails.tsx#L5-L21): the same screen on NoGQL. It reads
+   `book.title`, `book.year`, `book.author.name` and how many books the author has; the
+   mutation is a call. [`src/App.tsx`](src/App.tsx) renders it inside `QueryRoot` (which
+   `nogql init` wrote), under the app's own `Provider` ([`src/main.tsx`](src/main.tsx)).
+3. [`src/client.ts`](src/client.ts#L10-L27): the app's client, unchanged but for
+   `...graphcache` (the keys and possible types `nogql codegen` writes), which `nogql init`
+   asked for when it found Graphcache.
+
+The query the compiler wrote from the screen, and its mutation:
+
+<!-- $ nogql print src/BookDetails.tsx -->
+```graphql
+# BookDetailsQuery (query) in src/BookDetails.tsx
+# id: 09860c32a01b08af422eea1a6d5ed4e6db39665231ec33d1ffb86b5da0df7205
+# $id: ID! = id
+# typenames: Author, Book
+query BookDetailsQuery($id: ID!) {
+  book_ddac779b: book(id: $id) {
+    __typename
+    author {
+      __typename
+      books {
+        __typename
+        id  # key
+      }
+      id  # key
+      name
+    }
+    id  # key
+    title
+    year
+  }
+}
+# why each field: nogql print BookDetailsQuery --json --fields
+
+# BookDetails_renameBookMutation (mutation) in src/BookDetails.tsx
+# id: c5e0fe0ddb8ef7d124c7e971bd4bea5de9c01ee3b5f301a45bc1a3a5d936c6e8
+# $id: ID! = id
+# $title: String! = `${book.title} (revised)`
+# typenames: Author, Book
+mutation BookDetails_renameBookMutation($id: ID!, $title: String!) {
+  renameBook(id: $id, title: $title) {  # the call
+    __typename
+    author {  # for other queries
+      __typename
+      id  # key
+    }
+    id  # key
+    title  # for other queries
+    year  # for other queries
+  }
+}
+# why each field: nogql print BookDetails_renameBookMutation --json --fields
+# after renameBook, with urql's document cache (mounted queries):
+#   BookDetailsQuery: asked again: list of Book
+
+```
+
+## What is shared, and what to know
+
+[`test/App.test.tsx`](test/App.test.tsx) runs each of these on both caches:
+
+- **One client**: the NoGQL screen uses the client of the `Provider` above it, with the app's
+  exchanges (an auth exchange included) and its cache.
+- **Reads**: with Graphcache, the details of a book the list and the author list fetched come
+  from the cache, no request (the app's `resolvers` say `book(id)` is `Book:id`). With the
+  document cache, the NoGQL query is its own document and is sent, as a new `useQuery` would be.
+- **A mutation on the urql side** (`useMutation(AddBook)`): the document cache asks again every
+  query whose result has a `Book`, the NoGQL one too; Graphcache asks again what the app's
+  `updates` invalidated, and the NoGQL query reads the author's books, so it is asked again too.
+- **A mutation on the NoGQL side** (`mutation.renameBook`): Graphcache writes the `Book` it
+  returns and the urql screens show the new title from the cache, no request; the document
+  cache asks the urql screens' queries again, as after their own mutations.
+- **Going back**: import `before/BookDetails` in `App.tsx` again. Nothing else changed.
+
+[`test/unit.test.ts`](test/unit.test.ts) is the app's CI: its tests, its `tsc` (TypeScript 5.9,
+`skipLibCheck` off: the generated modules and NoGQL's types included) and `nogql check`.
