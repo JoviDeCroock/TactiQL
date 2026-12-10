@@ -1076,10 +1076,13 @@ The kinds of change, most expensive first (the names `--fail-on` and `--json` us
 `new-operation` (a new request), `list-field` (a field fetched per item of a list, with the
 lists and their page size; a `why every item` line when one item was picked out of the list),
 `unconditional` (a field no longer under `@include`), `refetch` (a query a mutation now has
-asked again, where its result patched it: what `nogql print <mutation>` computes), `field`,
-`arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
-`patched`, `removed-field`, `removed-operation`. A changed persisted id is said once per
-operation.
+asked again, where its result patched it or its call's `refetch` left it alone: what `nogql
+print <mutation>` computes), `patch` (a call that now writes a field beside its result,
+`this mutation now writes Ticket.commentCount itself; CommentCountQuery is asked again after
+it`), `field`, `arguments`, `shared` (a field a read elsewhere puts in a mutation's
+response), `conditional`, `patched`, `left-alone` (a query a call's `refetch: false` or
+`refetch: ['Type']` no longer asks), `unpatch` (a call that no longer writes a field),
+`removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line

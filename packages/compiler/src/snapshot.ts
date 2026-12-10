@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, patchReaches } from './refetch-rule.ts';
+import { afterMutation, patchAsks, patchReaches } from './refetch-rule.ts';
 import { droppedGuard } from './guard-notes.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
@@ -288,19 +288,57 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
  * the request log names it.
  */
 function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
+  const refetch = operation.refetch ?? { kind: 'none' as const };
+  const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
   const reasons = new Map<string, string[]>();
-  for (const row of afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes)) {
-    reasons.set(row.query, row.outcome === 'patched' ? [] : [...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))]);
+  const patched = new Set<string>();
+  const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
+  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+  // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
+  const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
+  const left = new Map<string, string>();
+  for (const row of rows) {
+    if (!ruled) {
+      left.set(row.query, refetch.kind === 'false' ? 'refetch: false' : refetch.kind === 'types' && refetch.types.length ? `it holds none of the types refetch: ${typesText(refetch.types)} names` : 'refetch: [] names no type');
+      continue;
+    }
+    if (row.outcome === 'patched') patched.add(row.query);
+    for (const why of row.why) add(row.query, `${why.when ? `${why.when}: ` : ''}${why.rule}`);
   }
-  const patches = new Map<string, string[]>();
+  if (refetch.kind === 'none') {
+    // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
+    for (const type of operation.removes ?? []) {
+      for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+    }
+  }
+  if (refetch.kind === 'types') {
+    for (const query of queries) {
+      const named = query.typenames.filter((type) => refetch.types.includes(type));
+      if (named.length) {
+        add(query.name, `refetch: ${typesText(refetch.types)} names ${named.join(', ')}`);
+        left.delete(query.name);
+      }
+    }
+  }
+  const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
   for (const reach of operation.patch ? patchReaches(compiler.schema, operation.patch, operation.entities, queries) : []) {
-    const reason = `patch writes ${reach.field}${reach.carried ? ' unless the result carries it' : ''}`;
-    for (const query of reach.queries) patches.set(query, [...(patches.get(query) ?? []), reason]);
+    for (const ask of patchAsks(reach, operation, typenamesOf)) {
+      if (ask.asked === 'no') continue;
+      add(ask.query, `patch writes ${reach.field}${reach.carried ? ' unless the result carries it' : ''}`);
+      left.delete(ask.query);
+    }
   }
-  // A query the patch reaches is asked again even where the result would have patched it.
-  return [...new Set([...reasons.keys(), ...patches.keys()])].map((query) => {
-    const why = [reasons.get(query)?.join(', '), patches.get(query)?.join(', ')].filter(Boolean).join('; ');
-    return why ? `${query}: asked again: ${why}` : `${query}: patched`;
+  // `refetch` a variable: what the rule asks, unless what the call gives at run time says otherwise.
+  const may = refetch.kind === 'unknown' ? ` (unless refetch \`${refetch.text}\` says otherwise)` : '';
+  return [...new Set([...reasons.keys(), ...patched, ...left.keys()])].map((query) => {
+    const why = reasons.get(query);
+    if (why?.length) {
+      // The rule's reasons, then the patch's: `list of Todo; patch writes Todo.done`.
+      const rule = why.filter((each) => !each.startsWith('patch writes '));
+      const patch = why.filter((each) => each.startsWith('patch writes '));
+      return `${query}: asked again: ${[rule.join(', '), patch.join(', ')].filter(Boolean).join('; ')}${may}`;
+    }
+    return left.has(query) ? `${query}: not asked again: ${left.get(query)}` : `${query}: patched`;
   }).sort();
 }
 
@@ -769,11 +807,14 @@ export const CHANGE_KINDS = [
   'list-field',
   'unconditional',
   'refetch',
+  'patch',
   'field',
   'arguments',
   'shared',
   'conditional',
   'patched',
+  'left-alone',
+  'unpatch',
   'removed-field',
   'removed-operation',
 ] as const;
@@ -795,7 +836,7 @@ export interface Change {
   because?: string;
   before?: string;
   after?: string;
-  /** `refetch` and `patched`: the query, and why. */
+  /** `refetch`, `patched` and `left-alone`: the query, and why; `patch` and `unpatch`: the queries the field's readers are. */
   query?: string;
 }
 
@@ -866,7 +907,8 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
       operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
       continue;
     }
-    const changes = diffOperation(previous, operation);
+    // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
+    const changes = diffOperation(previous, operation, (name) => old.has(name) && now.has(name));
     if (!changes.length && previous.id === operation.id) continue;
     operations.push({
       name: operation.name,
@@ -892,7 +934,7 @@ function rootsOf(operation: SnapshotOperation): string {
   return [...flat.values()].filter((each) => !each.parent).map((each) => folded(flat, each.key)).join(' ');
 }
 
-function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Change[] {
+function diffOperation(before: SnapshotOperation, after: SnapshotOperation, existed: (query: string) => boolean = () => true): Change[] {
   const old = flatten(before);
   const now = flatten(after);
   const changes: Change[] = [];
@@ -974,11 +1016,42 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
     return [line.slice(0, index), line.slice(index + 2)] as const;
   }));
   const was = outcome(before.after);
-  for (const [query, is] of outcome(after.after)) {
+  const is = outcome(after.after);
+  // The fields a call's `patch` writes that queries read, before and after: `patch writes Ticket.commentCount`.
+  const writes = (lines: ReadonlyMap<string, string>) => {
+    const out = new Map<string, string[]>();
+    for (const [query, line] of lines) {
+      for (const match of line.matchAll(/patch writes ([\w.]+)/g)) out.set(match[1]!, [...(out.get(match[1]!) ?? []), query]);
+    }
+    return out;
+  };
+  const wrote = writes(was);
+  const writing = writes(is);
+  const told = new Set<string>();
+  for (const [field, readers] of writing) {
+    if (wrote.has(field)) continue;
+    const asked = readers.filter((query) => !was.get(query)?.startsWith('asked again'));
+    for (const query of readers) told.add(query);
+    if (asked.length) changes.push({ kind: 'patch', field, query: asked.join(', ') });
+  }
+  for (const [field, readers] of wrote) {
+    if (writing.has(field)) continue;
+    // A reader asked by nothing else now (gone from the lines, patched, or left alone).
+    const left = readers.filter((query) => !is.get(query)?.startsWith('asked again') && existed(query));
+    for (const query of readers) told.add(query);
+    if (left.length) changes.push({ kind: 'unpatch', field, query: left.join(', ') });
+  }
+  const asked = (line: string | undefined) => !!line?.startsWith('asked again');
+  const reason = (line: string) => line.replace(/^(asked again|not asked again): /, '');
+  for (const [query, now] of is) {
     const previous = was.get(query);
-    if (previous === undefined || previous === is) continue;
-    if (is.startsWith('asked again') && previous === 'patched') changes.push({ kind: 'refetch', query, after: is.slice('asked again: '.length), before: previous });
-    else if (is === 'patched' && previous.startsWith('asked again')) changes.push({ kind: 'patched', query, before: previous.slice('asked again: '.length), after: is });
+    if (previous === now || told.has(query)) continue;
+    // A query the lines did not have after this mutation, though it was there: it was not asked.
+    if (previous === undefined && !existed(query)) continue;
+    const before = previous ?? 'not asked again';
+    if (asked(now) && !asked(before)) changes.push({ kind: 'refetch', query, after: reason(now), before });
+    else if (now === 'patched' && asked(before)) changes.push({ kind: 'patched', query, before: reason(before), after: now });
+    else if (now.startsWith('not asked again') && asked(before)) changes.push({ kind: 'left-alone', query, before: reason(before), after: reason(now) });
   }
   changes.sort((a, b) => CHANGE_KINDS.indexOf(a.kind) - CHANGE_KINDS.indexOf(b.kind));
   return changes;
@@ -1019,9 +1092,15 @@ function headline(change: Change): string {
     case 'conditional':
       return `~ ${change.field} is fetched only ${change.after} now (was always)`;
     case 'refetch':
-      return `~ ${change.query} is asked again after it: ${change.after} (was patched)`;
+      return `~ ${change.query} is asked again after it: ${change.after} (was ${change.before ?? 'patched'})`;
+    case 'patch':
+      return `~ this mutation now writes ${change.field} itself; ${change.query} ${change.query?.includes(', ') ? 'are' : 'is'} asked again after it`;
     case 'patched':
       return `~ ${change.query} is patched by it now (was asked again: ${change.before})`;
+    case 'left-alone':
+      return `~ ${change.query} is not asked again after it now: ${change.after} (was asked again: ${change.before})`;
+    case 'unpatch':
+      return `~ this mutation no longer writes ${change.field}; ${change.query} ${change.query?.includes(', ') ? 'are' : 'is'} not asked again for it`;
   }
 }
 

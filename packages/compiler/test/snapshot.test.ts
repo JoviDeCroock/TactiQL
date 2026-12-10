@@ -130,6 +130,20 @@ const CASES: Case[] = [
   },
   { name: 'removed-field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', ''), kinds: ['removed-field'] },
   { name: 'removed-operation', edit: { 'Page.tsx': null }, kinds: ['removed-operation'] },
+  {
+    // The call writes the viewer's name beside the result: the sidebar, which reads it, is asked again after it.
+    name: 'patch',
+    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })"),
+    kinds: ['patch'],
+  },
+  // refetch: false: the list the cache would ask is left alone (QA9 F: such a call asks nothing).
+  { name: 'left-alone', edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: false })"), kinds: ['left-alone'] },
+  {
+    // refetch names User: the sidebar is asked, the list left alone.
+    name: 'refetch-types',
+    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: ['User'] })"),
+    kinds: ['refetch', 'left-alone'],
+  },
 ];
 
 /** The reverse of a case: the edited project is the base. */
@@ -139,6 +153,11 @@ const REVERSED: Case[] = [
     name: 'patched',
     edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
     kinds: ['removed-field', 'patched'],
+  },
+  {
+    name: 'unpatch',
+    edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { patch: { __typename: 'User', id: 'u1', name: 'x' } })"),
+    kinds: ['unpatch'],
   },
 ];
 
@@ -224,11 +243,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   it.each(CASES)('$name', async (each) => {
     const diff = await run(each, false);
     // A changed document is a changed persisted id, said once per operation; what the cache does after a mutation is not in it.
-    const documentChanged = diff.operations.filter((each) => each.status === 'changed' && each.changes.some((change) => change.kind !== 'refetch' && change.kind !== 'patched'));
+    const documentChanged = diff.operations.filter((each) => each.status === 'changed' && each.changes.some((change) => !['refetch', 'patched', 'patch', 'unpatch', 'left-alone'].includes(change.kind)));
     for (const operation of documentChanged) expect(operation.id).toBeDefined();
   });
   it.each(REVERSED)('$name', async (each) => {
     await run(each, true);
+  });
+
+  it('counts a call with refetch: false as asking nothing, and one with refetch types as asking those (QA9 F)', () => {
+    const lines = (edit: Record<string, string>) => project(edit).operations.find((operation) => operation.name === 'Add_addTodoMutation')!.after;
+    expect(lines(CASES.find((each) => each.name === 'left-alone')!.edit as Record<string, string>)).toEqual([
+      'ListQuery: not asked again: refetch: false',
+      'PageQuery: not asked again: refetch: false',
+    ]);
+    expect(lines(CASES.find((each) => each.name === 'refetch-types')!.edit as Record<string, string>)).toEqual([
+      "ListQuery: not asked again: it holds none of the types refetch: ['User'] names",
+      "PageQuery: not asked again: it holds none of the types refetch: ['User'] names",
+      "SidebarQuery: asked again: refetch: ['User'] names User",
+    ]);
   });
 
   it("a field fetched for every item because one was picked out of the list says so, with the README's way out", async () => {
