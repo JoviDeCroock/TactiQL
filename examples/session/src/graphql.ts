@@ -8,6 +8,13 @@ import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
 export { QueryBoundary } from "@nogql/runtime/preact";
+import { QueryBoundary as $QueryBoundary } from "@nogql/runtime/preact";
+
+/**
+ * A `QueryBoundary` whose children's data may arrive after the rest of the response (`@defer`):
+ * `<Later pending={...} fallback={(error, retry) => ...}><Comments todo={todo} /></Later>`.
+ */
+export const Later: typeof $QueryBoundary = $QueryBoundary;
 
 /** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */
 export { temporaryId } from "@nogql/runtime/preact";

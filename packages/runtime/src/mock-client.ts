@@ -105,6 +105,12 @@ export interface MockClientOptions {
   requestPolicy?: Operation['context']['requestPolicy'];
   /** The session the client is (`connect({ session })`): a test of an account switch under `<Hydrate>`. */
   session?: string;
+  /**
+   * `false`: a query's `@defer` parts come with the rest of its response, as from a server that
+   * does not split. By default each part comes on its own once its fields settle (a fixture's
+   * field may be a promise, or a function returning one), after the fields outside the parts.
+   */
+  defer?: boolean;
 }
 
 const NETWORK = Symbol.for('nogql.mockNetworkError');
@@ -151,6 +157,50 @@ interface Run {
   readonly variables: Record<string, unknown>;
   readonly fragments: ReadonlyMap<string, Definition>;
   readonly errors: { message: string; path: (string | number)[] }[];
+  /** Where the `@defer` parts met go, to run after: none, and they run with the rest. */
+  readonly parts?: Part[];
+}
+
+/** A `@defer` part met while running: its fields, on which object, where in the response. */
+interface Part {
+  label: string | undefined;
+  selections: readonly Selection[];
+  source: object;
+  typename: string;
+  path: (string | number)[];
+  names: readonly string[];
+}
+
+/** The `@defer` of a spread, when it defers (its `if` is not false): with its label. */
+function deferOf(node: Selection, variables: Record<string, unknown>): { label: string | undefined } | undefined {
+  const directive = node.directives?.find((each) => each.name.value === 'defer');
+  if (!directive) return undefined;
+  const condition = directive.arguments?.find((argument) => argument.name.value === 'if');
+  if (condition && valueOf(condition.value, variables) === false) return undefined;
+  const label = directive.arguments?.find((argument) => argument.name.value === 'label');
+  return { label: label ? String(valueOf(label.value, variables)) : undefined };
+}
+
+/** `data` with `part` merged at `path`: new objects on the path only, as urql merges a part. */
+function mergeAt(data: unknown, path: readonly (string | number)[], part: Record<string, unknown>): unknown {
+  if (data === null || typeof data !== 'object') return data;
+  if (!path.length) {
+    const out: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(part)) {
+      const before = out[key];
+      out[key] = before && value && typeof before === 'object' && typeof value === 'object' && !Array.isArray(value) ? mergeAt(before, [], value as Record<string, unknown>) : value;
+    }
+    return out;
+  }
+  const [step, ...rest] = path;
+  if (Array.isArray(data)) {
+    const out = [...data];
+    out[step as number] = mergeAt(out[step as number], rest, part);
+    return out;
+  }
+  const out = { ...(data as Record<string, unknown>) };
+  out[step as string] = mergeAt(out[step as string], rest, part);
+  return out;
 }
 
 function valueOf(node: ValueNode, variables: Record<string, unknown>): unknown {
@@ -227,22 +277,29 @@ class Executor {
   }
 
   /** The fields of a selection set for an object of a type, merged by response key (GraphQL's field collection). */
-  private collect(run: Run, selections: readonly Selection[], typename: string, out: Map<string, Selection[]>, seen: Set<string>): void {
+  private collect(run: Run, selections: readonly Selection[], typename: string, out: Map<string, Selection[]>, seen: Set<string>, deferred?: (selections: readonly Selection[], label: string | undefined) => void): void {
     for (const node of selections) {
       if (!included(node, run.variables)) continue;
+      const defer = node.kind !== 'Field' && deferred ? deferOf(node, run.variables) : undefined;
+      if (defer) {
+        // A part: run after the rest (see `Run.parts`), on the same object.
+        const fragment = node.kind === 'FragmentSpread' ? run.fragments.get(node.name!.value) : node;
+        if (fragment && this.matches(fragment.typeCondition?.name.value, typename)) deferred!(fragment.selectionSet!.selections, defer.label);
+        continue;
+      }
       if (node.kind === 'Field') {
         const key = node.alias?.value ?? node.name!.value;
         const list = out.get(key);
         if (list) list.push(node);
         else out.set(key, [node]);
       } else if (node.kind === 'InlineFragment') {
-        if (this.matches(node.typeCondition?.name.value, typename)) this.collect(run, node.selectionSet!.selections, typename, out, seen);
+        if (this.matches(node.typeCondition?.name.value, typename)) this.collect(run, node.selectionSet!.selections, typename, out, seen, deferred);
       } else if (node.kind === 'FragmentSpread') {
         const name = node.name!.value;
         const fragment = run.fragments.get(name);
         if (!fragment || seen.has(name) || !this.matches(fragment.typeCondition?.name.value, typename)) continue;
         seen.add(name);
-        this.collect(run, fragment.selectionSet.selections, typename, out, seen);
+        this.collect(run, fragment.selectionSet.selections, typename, out, seen, deferred);
       }
     }
   }
@@ -250,7 +307,8 @@ class Executor {
   /** `path` is the response's (response keys and indexes, as errors carry it); `names` the fields', as messages say it. */
   async object(run: Run, selections: readonly Selection[], source: object, typename: string, path: (string | number)[], names: readonly string[] = []): Promise<Record<string, unknown>> {
     const fields = new Map<string, Selection[]>();
-    this.collect(run, selections, typename, fields, new Set());
+    const parts = run.parts;
+    this.collect(run, selections, typename, fields, new Set(), parts && ((deferred, label) => parts.push({ label, selections: deferred, source, typename, path, names })));
     const out: Record<string, unknown> = {};
     // Fields run in turn, as a server runs a mutation's: a fixture's functions may count calls.
     for (const [key, nodes] of fields) out[key] = await this.field(run, typename, source, nodes, [...path, key], [...names, nodes[0]!.name!.value]);
@@ -403,14 +461,53 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
           if (!(error instanceof Bubble)) throw error;
           data = null;
         }
-        if (live()) send(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
+        const parts = fresh.parts;
+        if (!parts?.length || data === null) {
+          if (live()) send(makeResult(operation, fresh.errors.length ? { data, errors: fresh.errors } : { data }));
+          return;
+        }
+        await inParts(data, fresh, parts);
       } catch (error) {
         if (!live()) return;
         if (isNetworkError(error)) send(makeErrorResult(operation, error as Error));
         else send(makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] }));
       }
     };
-    if (kind !== 'subscription') return respond(root, run);
+    /**
+     * A query's `@defer` parts, each once its fields settle (a part a part defers comes after it):
+     * the first result has the rest, with `hasNext`; each part merges into new objects on its path,
+     * with the errors it brought after those before. A field that throws fails its part: a nullable
+     * one is null with its error, a non-null one leaves the part out, with its error.
+     */
+    const inParts = async (first: Record<string, unknown>, fresh: Run, parts: Part[]) => {
+      let data = first;
+      const errors = [...fresh.errors];
+      let running = 0;
+      if (live()) send(makeResult(operation, { data, ...(errors.length ? { errors } : {}), hasNext: true }));
+      await new Promise<void>((done) => {
+        const start = (part: Part) => {
+          running++;
+          const own: Run = { ...fresh, errors: [], parts: [] };
+          void executor
+            .object(own, part.selections, part.source, part.typename, part.path, part.names)
+            .then((value) => value, (error: unknown) => {
+              if (!(error instanceof Bubble)) own.errors.push({ message: error instanceof Error ? error.message : String(error), path: part.path });
+              return undefined;
+            })
+            .then((value) => {
+              running--;
+              if (value) data = mergeAt(data, part.path, value) as Record<string, unknown>;
+              errors.push(...own.errors);
+              // What this part defers comes after it.
+              if (value) own.parts!.forEach(start);
+              if (live()) send(makeResult(operation, { data, ...(errors.length ? { errors } : {}), hasNext: running > 0 }));
+              if (!running) done();
+            });
+        };
+        parts.forEach(start);
+      });
+    };
+    if (kind !== 'subscription') return respond(root, kind === 'query' && options.defer !== false ? { ...run, parts: [] } : run);
     // A subscription: its one root field gives events; each is answered as the field's value.
     const field = definition.selectionSet.selections.find((selection) => selection.kind === 'Field' && selection.name!.value !== '__typename');
     const name = field?.name?.value;

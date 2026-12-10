@@ -117,7 +117,9 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
   for (const [, spread] of byKey(set.spreads)) {
     const guarded = spread.include !== undefined && spread.include !== options.include;
     const args = spread.bindings ? printArguments(spread.bindings) : '';
-    lines.push(`${indent}...${spread.name}${args}${guarded ? ` @include(if: $${spread.include})` : ''}`);
+    // `@include` before `@defer`, the order urql and graphql-js print and accept.
+    const defer = spread.defer === undefined ? '' : ` @defer(label: ${JSON.stringify(spread.defer)})`;
+    lines.push(`${indent}...${spread.name}${args}${guarded ? ` @include(if: $${spread.include})` : ''}${defer}`);
   }
 
   // GraphQL does not allow empty selection sets; `__typename` is always selectable.
