@@ -20017,7 +20017,7 @@ export class ModuleAnalysis {
       const text = this.text(node.tagName);
       const local = unknown.getSourceFile().fileName === this.file;
       const made = this.skipOuter(unknown);
-      if (made.kind === k.CallExpression && this.lazyComponent(made as Ast.CallExpression) === 'unread') {
+      if (made.kind === k.CallExpression && this.unreadLoader(made as Ast.CallExpression)) {
         // `lazy(() => import(path))`: a loader the compiler cannot read (one it reads is followed, see `lazyComponent`).
         this.report('error', codes.callbackUnbound, node.tagName,
           `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
@@ -21289,19 +21289,27 @@ export class ModuleAnalysis {
    * handed no loader.
    */
   lazyComponent(call: Ast.CallExpression): { fn: FnNode; loaded: Loaded } | 'unread' | undefined {
+    // Asked of every call a value may come from, several times each: the syntax first, the checker only for a loader.
+    if (this.lazyComponents.has(call)) return this.lazyComponents.get(call);
+    const found = this.readLazyComponent(call);
+    this.lazyComponents.set(call, found);
+    return found;
+  }
+
+  private readonly lazyComponents = new Map<Ast.CallExpression, { fn: FnNode; loaded: Loaded } | 'unread' | undefined>();
+
+  private readLazyComponent(call: Ast.CallExpression): { fn: FnNode; loaded: Loaded } | 'unread' | undefined {
     const k = this.kind;
-    if (!this.isExternalCall(call)) return undefined;
-    let loader = loaderArgument(k, call);
+    const first = loaderArgument(k, call);
+    if (!first) return undefined;
+    // A function written in the call that loads no module (`useMemo(() => ...)`, `map((todo) => ...)`): no loader.
+    if (this.isFunctionLiteral(this.skipOuter(first)) && !loadsModule(k, this.skipOuter(first))) return undefined;
+    const loader = this.constLoader(first);
     if (!loader) return undefined;
-    for (let depth = 0; depth < 8 && loader.kind === k.Identifier; depth++) {
-      const declaration = this.declarationOf(loader);
-      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
-        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
-      if (!initializer) break;
-      loader = this.skipOuter(initializer);
-    }
     const loaded = loadedBy(k, loader);
-    if (!loaded) return this.isLoader(loader) ? 'unread' : undefined;
+    // A loader handed in (a prop, a parameter) is told by its type where the error needs it: see `unreadLoader`.
+    if (!loaded) return this.isFunctionLiteral(loader) && loadsModule(k, loader) && this.isExternalCall(call) ? 'unread' : undefined;
+    if (!this.isExternalCall(call)) return undefined;
     const target = this.symbolAt(loaded.specifier)?.declarations[0]?.resolve()?.getSourceFile().fileName;
     if (!target || isExternalPath(target)) return 'unread';
     for (const declaration of this.host.exportsNamed(target, loaded.name)) {
@@ -21309,6 +21317,29 @@ export class ModuleAnalysis {
       if (fn) return { fn, loaded };
     }
     return 'unread';
+  }
+
+  /** The loader a `lazy()` / `dynamic()` argument is: itself, or what the `const` it names holds (of this module or one it imports). */
+  private constLoader(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let loader = this.skipOuter(node);
+    for (let depth = 0; depth < 8 && loader.kind === k.Identifier; depth++) {
+      const declaration = this.declarationOf(loader);
+      const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+        ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) break;
+      loader = this.skipOuter(initializer);
+    }
+    return loader;
+  }
+
+  /** Whether a library call is made from a loader the compiler cannot read (`lazyComponent`'s `unread`, or a loader handed in by its type). */
+  private unreadLoader(call: Ast.CallExpression): boolean {
+    const lazy = this.lazyComponent(call);
+    if (lazy) return lazy === 'unread';
+    const first = loaderArgument(this.kind, call);
+    const loader = first && this.constLoader(first);
+    return !!loader && !this.isFunctionLiteral(loader) && this.isExternalCall(call) && this.isLoader(loader);
   }
 
   /**
