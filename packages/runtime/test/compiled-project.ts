@@ -2,7 +2,7 @@
  * A small project compiled by the nogql compiler and imported from its output, as
  * later-compiled.test.ts does: the artifacts and `$parts` are the compiler's own.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
@@ -42,9 +42,11 @@ export async function build(name: string, framework: Framework, sdl: string, fil
     writeFileSync(join(out, 'tsconfig.json'), tsconfig(false));
     const compiled: Record<string, string> = {};
     const notes: string[] = [];
-    for (const file of ['graphql.ts', ...Object.keys(files)]) {
+    // The generated companions too (`graphql.cache.ts` with `graphcache: true`), as the schema module.
+    const companions = ['graphql.cache.ts'].filter((file) => existsSync(join(root, 'src', file)));
+    for (const file of ['graphql.ts', ...companions, ...Object.keys(files)]) {
       const path = join(root, 'src', file);
-      const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true });
+      const result = file === 'graphql.ts' || companions.includes(file) ? undefined : compiler.transform(path, undefined, { verify: true });
       const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
       const errors = said.filter((line) => !/NOGQL1349/.test(line));
       notes.push(...said);
