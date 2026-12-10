@@ -14119,12 +14119,13 @@ export class ModuleAnalysis {
       const type = getNullableType(field.type);
       return isListType(type) || this.schema.isComposite(getNamedType(type).name);
     }));
-    if (!heavy.length && fields.length <= WIDE_KEY) return;
+    // One field it can name costs what reading it by name does (`todo[k]` with `k: 'author'` is `todo.author`).
+    if (fields.length <= 1 || (!heavy.length && fields.length <= WIDE_KEY)) return;
     const light = fields.filter((key) => !heavy.includes(key));
     const narrow = (light.length ? light.slice(0, 3) : fields.slice(0, 1)).map((key) => `'${key}'`).join(' | ');
     this.report('warning', codes.wideKey, at,
       `"${this.text(at)}" can read ${fields.length} fields of ${typenames.join(' or ')} by "${this.text(expression)}" (${fields.join(', ')}), so each is selected wherever this is read` +
-      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} whole selection${heavy.length === 1 ? '' : 's'}` : '') +
+      (heavy.length ? `, ${heavy.map((name) => `"${name}"`).join(', ')} with ${heavy.length === 1 ? 'its' : 'their'} key fields and what is read from ${heavy.length === 1 ? 'it' : 'them'}, a list for every item` : '') +
       `. Type the key as the fields it reads (${narrow}), or read each field by name.`,
       { recipe: 'narrow-key' });
   }

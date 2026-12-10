@@ -208,4 +208,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       '17:23 [own-query] "todo.done" is query data, and a query cannot depend on its own answer',
     ]);
   });
+
+  /** The NOGQL1343 warnings of a module: `line:column message`. */
+  const wideKeys = (name: string) => compiler.transform(module(name))!.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1343')
+    .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
+
+  it('#11: a key that can name one field is that field: no warning, whatever it names', () => {
+    expect(wideKeys('f11')).toEqual([]);
+    expect(compiler.transform(module('f11'))!.operations[0]!.document.replace(/\s+/g, ' ').trim()).toBe('query f11_AppQuery { todo { __typename author { __typename id name } id } }');
+  });
 });

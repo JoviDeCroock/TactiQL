@@ -3144,8 +3144,9 @@ const entries = {
     rule: 'Type the key as the fields it reads',
     explanation:
       'A computed key (`todo[key]`) typed as a union of field names selects every field it can name, wherever the read is ' +
-      'followed: `keyof Todo` selects every field of Todo, a list or an object with its whole selection, for every item. ' +
-      'It compiles and works; this warning says what it costs when the key can name a list or an object field, or more ' +
+      'followed: `keyof Todo` selects every field of Todo, a list or an object with its key fields and what is read from it, ' +
+      'for every item. It compiles and works; this warning says what it costs when the key can name more than one field and ' +
+      'one of them is a list or an object, or more ' +
       'than five fields (a union written by hand names the two or three a column or a sort reads: past five it is most ' +
       'often keyof the type). A key typed `string` is the names the calls of its function pass (or NOGQL1013), and is not said.',
     recipes: [
