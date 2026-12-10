@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
@@ -150,7 +151,7 @@ describe.each<Framework>(['react', 'preact'])("the README's <Later> example, com
       log.stop();
       view.unmount();
     }
-  }, 300_000);
+  }, compileLimit(1));
 });
 
 describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read in the part, data in pending (%s)', (framework) => {
@@ -180,5 +181,5 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read 
         view.unmount();
       }
     }
-  }, 300_000);
+  }, compileLimit(1));
 });

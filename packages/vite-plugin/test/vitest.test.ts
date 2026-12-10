@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves `@nogql/vite-plugin`, the runtime and Vitest.
@@ -89,7 +90,7 @@ describe('vitest with the module cache on disk', () => {
       { name: 'Ada', email: true },
       { name: 'Ada', email: true },
     ]);
-  }, 240_000);
+  }, compileLimit(4));
 
   it('reruns, in watch mode, the tests of the modules whose output a change changes, with that output', async () => {
     const root = project('watch');
@@ -110,5 +111,5 @@ describe('vitest with the module cache on disk', () => {
     }
     expect(log(root, 'reads')).toEqual([ada, contactEmail, allEmail]);
     expect(log(root, 'name').slice(0, 2)).toEqual([{ name: 'Ada', email: false }, { name: 'Ada', email: true }]);
-  }, 240_000);
+  }, compileLimit(2));
 });

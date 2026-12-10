@@ -9,6 +9,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import {
   BuildSession,
   CHANGE_KINDS,
@@ -204,7 +205,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
     present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => {
     compiler?.close();
     if (root) rmSync(root, { recursive: true, force: true });
@@ -489,7 +490,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       session.close();
       rmSync(dev, { recursive: true, force: true });
     }
-  }, 300_000);
+  }, compileLimit(2));
 
   it('is the same whatever order the operations come in, and after a rebuild', async () => {
     const result = compiler.check();
@@ -501,7 +502,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     } finally {
       again.close();
     }
-  }, 300_000);
+  }, compileLimit(1));
 
   it('leaves out the operations only tests start, as the manifest does', () => {
     const snapshot = project({ 'List.test.tsx': "import { startQuery } from './graphql';\nexport function Probe() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.done);\n}\n" });
@@ -520,7 +521,7 @@ describe("a mutation call's patch in the snapshot", () => {
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler?.close());
 
   it('says which queries a patch makes asked again after the mutation, as the request log names it', () => {

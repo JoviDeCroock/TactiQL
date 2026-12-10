@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 import { until } from './scenarios.ts';
 
@@ -400,7 +401,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   let built: Awaited<ReturnType<typeof project>>;
   beforeAll(async () => {
     built = await setup(backend);
-  }, 240_000);
+  }, compileLimit(13));
 
   async function mount(entry: string, component: string, props: Record<string, unknown>) {
     const { Provider } = await import('../src/preact.ts');
@@ -474,7 +475,7 @@ export function Wrong() {
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await view.unmount();
-  }, 240_000); // it compiles a project of its own
+  }, compileLimit(5)); // it compiles a project of its own
 
   it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {
     const view = await mount('Count.js', 'Count', { id: 't1' });

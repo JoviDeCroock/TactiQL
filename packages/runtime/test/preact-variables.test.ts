@@ -1,6 +1,7 @@
 import { Window } from 'happy-dom';
 import { Client, cacheExchange, subscriptionExchange } from '@urql/core';
 import { expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { OperationArtifact } from '../src/index.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -33,7 +34,7 @@ function Todo({ detailed }: { detailed: boolean }) {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
-it('waits for the result of new variables instead of rendering the previous one', { timeout: 5000 }, async () => {
+it('waits for the result of new variables instead of rendering the previous one', { timeout: compileLimit(1) }, async () => {
   const client = new Client({
     url: 'http://localhost/graphql',
     exchanges: [
