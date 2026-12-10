@@ -39,7 +39,10 @@ interface Row { method: string; sites: number; fixture: string; why: boolean }
 /** The table of SOUNDNESS.md. */
 function rows(): Row[] {
   const out: Row[] = [];
-  for (const line of readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8').split('\n')) {
+  // (The section "The table": other tables of the file are not rows.)
+  const text = readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8');
+  const section = text.slice(text.indexOf('\n## The table\n'), text.indexOf('\n## ', text.indexOf('\n## The table\n') + 1));
+  for (const line of section.split('\n')) {
     const cells = line.split(' | ');
     const method = /^\| `(\w+)`$/.exec(cells[0] ?? '')?.[1];
     if (!method) continue;

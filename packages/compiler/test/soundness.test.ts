@@ -2581,6 +2581,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([value, Object.values(sent[0]!.variables!)]).toEqual([[1, 8], [1]]);
   });
 
+  it("counts what a ring's function writes through the ring when its summary was made while the ring was in progress", () => {
+    // Was (80792dc6): Both compiled with $n, silently. `member`'s summary made while `head` was being summarized has, for
+    // what `head` writes, the assumption made for a function in progress (not counted as a write); it was used again after
+    // `head` was done, in the same summary of `both`. Before 80792dc6, and now: NOGQL1004 at both.
+    expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
+  });
+
+  it('takes a call to throw when what it runs throws however deep, or in a ring of functions that call each other', () => {
+    // Was (stack/trio13): DeepBefore and Answer compiled, hoisting `1n / d` past the call. A call five functions down was
+    // taken not to throw past four; Answer's `request(n, d)`, reached while RingBefore's walk was still in `request`, was
+    // taken not to throw and kept so. Now each function's code is walked once, and a ring gets its answer when its walk ends.
+    expect(errors('throwingRings.ts')).toEqual(['28:35 NOGQL1015', '41:33 NOGQL1015', '51:34 NOGQL1015']);
+    // A ring that throws nowhere: the value is a variable of the query, as before.
+    const quiet = compile('throwingRings.ts').operations.find((operation) => operation.name === 'throwingRings_QuietRingBeforeQuery');
+    expect(quiet?.document).toContain('$limit');
+  });
+
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
     // The review's false rejections, its snippets that compiled already, and more of the
     // same kind. Each runs with the development check on, which compares every argument at
