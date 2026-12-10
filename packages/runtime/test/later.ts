@@ -102,7 +102,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     const documentCache = cache === 'document cache';
 
     describe('a first load in parts', () => {
-      it.each(['incremental', 'legacy'] as Format[])('shows the first part, then the comments: one request, siblings off the path render once (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('shows the first part, then the comments: one request, siblings off the path render once (%s)', async (format) => {
         reset();
         const server = createDeferServer({ format });
         const comments = gate();
@@ -167,7 +167,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
 
     describe('a part that does not arrive', () => {
-      it.each(['incremental', 'legacy'] as Format[])('fails: its <Later> shows the fallback with the error, the rest stays; retry asks again and shows it when complete (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('fails: its <Later> shows the fallback with the error, the rest stays; retry asks again and shows it when complete (%s)', async (format) => {
         reset();
         const server = createDeferServer({ format });
         server.failComments = (request) => request === 0;
@@ -191,9 +191,9 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         log.stop();
       });
 
-      it('the response ends without it (the stream is cut): the fallback says the part did not arrive', async () => {
+      it.each(['incremental', 'event-stream'] as Format[])('the response ends without it (the stream is cut): the fallback says the part did not arrive (%s)', async (format) => {
         reset();
-        const server = createDeferServer();
+        const server = createDeferServer({ format });
         server.cutAfter = (request) => (request === 0 ? 1 : undefined);
         view.render(page(clientOf(server)));
         await until(() => expect(view.text()).toBe('first;viewer me;failed: the part TodoPage_Comments did not arrive'));
@@ -298,7 +298,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       const notes = (client: unknown, partial: boolean) =>
         h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(NotePage, { id: 't1', partial })));
 
-      it.each(['incremental', 'legacy'] as Format[])('a nullable field of a part that failed: its <Later> shows the fallback; with partial: true, the field is null and errorsOf lists it (%s)', async (format) => {
+      it.each(['incremental', 'legacy', 'event-stream'] as Format[])('a nullable field of a part that failed: its <Later> shows the fallback; with partial: true, the field is null and errorsOf lists it (%s)', async (format) => {
         const server = createDeferServer({ format });
         server.failNote = () => true;
         view.render(notes(clientOf(server), false));

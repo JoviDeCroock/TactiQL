@@ -1,8 +1,10 @@
 /**
- * A GraphQL server that answers `@defer` in parts, behind a real `multipart/mixed`
- * `Response` (a `fetch` the client is given; no network): graphql-js 17.1's
+ * A GraphQL server that answers `@defer` in parts, behind a real streamed `Response` (a
+ * `fetch` the client is given; no network): graphql-js 17.1's
  * `experimentalExecuteIncrementally` (the format with `pending`, `incremental` by `id` and
- * `completed`), its `legacyExecuteIncrementally` (parts by `path` and `label`), or a server
+ * `completed`), its `legacyExecuteIncrementally` (parts by `path` and `label`), both over
+ * `multipart/mixed`; the first over `text/event-stream` (`event-stream`: an event `next` per
+ * payload and `complete` at the end, as a GraphQL over SSE server sends them); or a server
  * that never splits (`execute`: the deferred fields come with the rest).
  *
  * A part comes when its fields' resolvers settle: `server.hold` holds a todo's comments
@@ -47,7 +49,7 @@ const plainSchema = buildSchema(sdl.replace(/^\s*directive @defer.*$/m, ''));
 /** And refuses `@defer` in a document: such a server ignores it, as if it were not there. */
 const withoutDefer = (document: DocumentNode): DocumentNode => visit(document, { [Kind.DIRECTIVE]: (node) => (node.name.value === 'defer' ? null : undefined) });
 
-export type Format = 'incremental' | 'legacy' | 'single';
+export type Format = 'incremental' | 'legacy' | 'event-stream' | 'single';
 
 /** A promise and what releases it. */
 export function gate<T = void>() {
@@ -134,8 +136,12 @@ export function createDeferServer(options: { format?: Format } = {}) {
       }
       const cut = server.cutAfter(number);
       const encoder = new TextEncoder();
+      const events = server.format === 'event-stream';
       // The boundary right after each part, as servers write it: urql hands a part out once the boundary after it is in.
-      const part = (payload: unknown) => encoder.encode(`${sent.length === 1 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+      const part = (payload: unknown) =>
+        encoder.encode(events
+          ? `event: next\ndata: ${JSON.stringify(payload)}\n\n`
+          : `${sent.length === 1 ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
       const stream = new ReadableStream<Uint8Array>({
         // Not awaited: a stream's reads wait for `start` to settle.
         start(controller) {
@@ -149,12 +155,13 @@ export function createDeferServer(options: { format?: Format } = {}) {
             for await (const payload of result.subsequentResults as AsyncIterable<unknown>) {
               if (send(payload)) return controller.close();
             }
-            controller.enqueue(encoder.encode('--\r\n'));
+            controller.enqueue(encoder.encode(events ? 'event: complete\ndata:\n\n' : '--\r\n'));
             controller.close();
           })();
         },
       });
-      return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
+      const type = events ? 'text/event-stream; charset=utf-8' : 'multipart/mixed; boundary="-"; deferSpec=20220824';
+      return new Response(stream, { headers: { 'Content-Type': type } });
     },
   };
   return server;
