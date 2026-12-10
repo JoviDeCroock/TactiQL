@@ -19610,13 +19610,14 @@ export class ModuleAnalysis {
    */
   private laterAround(node: Ast.Node): Ast.JsxElement | undefined {
     const k = this.kind;
-    for (let parent = node.parent; parent; parent = parent.parent) {
+    for (let child: Ast.Node = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
       if (this.isFunctionBoundary(parent)) {
         if (!this.isArrayCallback(parent)) return undefined;
         continue;
       }
-      // (The element's own tag: `<Later>` is not inside itself.)
-      if (parent.kind === k.JsxElement && !(node.kind === k.JsxOpeningElement && same(parent, node.parent)) && this.isLaterTag((parent as Ast.JsxElement).openingElement)) {
+      // Its own tag and attributes are not inside it: `<Later>` is not inside itself, and what
+      // `pending` or `fallback` renders shows while the part is on its way, so it comes with the first.
+      if (parent.kind === k.JsxElement && !same((parent as Ast.JsxElement).openingElement, child) && this.isLaterTag((parent as Ast.JsxElement).openingElement)) {
         this.laterElements.set((parent as Ast.JsxElement).openingElement.getStart(this.sourceFile), parent as Ast.JsxElement);
         return parent as Ast.JsxElement;
       }
@@ -19743,11 +19744,8 @@ export class ModuleAnalysis {
       }
       node.forEachChild(visit);
     };
+    // (Not its attributes: `pending` and `fallback` render instead of the children, with the first part.)
     for (const child of later.children) visit(child);
-    for (const attribute of later.openingElement.attributes.properties) {
-      // `pending` and `fallback` render instead of the children: not a read of the part.
-      void attribute;
-    }
     return out;
   }
 

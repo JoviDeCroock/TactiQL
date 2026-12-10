@@ -110,6 +110,66 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(diagnostics('covered')).toEqual(['NOGQL1345 11:61']);
   });
 
+  it('a field read outside <Later> only under another condition does not cover the part (QA10 #1)', () => {
+    // `open ? <Later><Title /></Later> : <Title />`: `text` under $not_open outside, under $open in the part.
+    expect(diagnostics('chosen')).toEqual(['NOGQL1345 16:88']);
+    const operation = transform('chosen').operations.find((each) => each.name === 'chosen_ChosenQuery')!;
+    expect(flat(operation.document)).toContain('...chosen_Title_todo @include(if: $not_open) ...chosen_Title_todo @include(if: $open) @defer(label: "chosen_Chosen_Title")');
+    const fields = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
+    expect(fields.annotated).not.toContain('with the first part');
+    expect(fields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toEqual(['chosen_Chosen_Title']);
+    // `{open && <Title />}{open && <Later><Title /></Later>}`: whenever the part is there, so is `text` (NOGQL1345 above).
+    const same = transform('chosen').operations.find((each) => each.name === 'chosen_SameConditionQuery')!;
+    const sameFields = operationFields(compiler, same, readIndex(compiler, fieldModules([same])));
+    expect(sameFields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toBeUndefined();
+    const partOf = (line: number, column: number) => why(compiler, module('chosen'), line, column)?.operations?.map((each) => each.part ?? null);
+    // `todo.text` in Title: in Chosen's part (not with the first), in SameCondition's part (with the first).
+    expect(partOf(4, 21)).toEqual(expect.arrayContaining([{ label: 'chosen_Chosen_Title', first: false }, { label: 'chosen_SameCondition_Title', first: true }]));
+  });
+
+  it('a part on a union or an interface has the keys of each member it selects outside it (QA10 #2)', () => {
+    const result = transform('union');
+    expect(result.diagnostics).toEqual([]);
+    const [union, member] = result.operations.map((operation) => flat(operation.document));
+    expect(union).toContain('result { __typename ... on Todo { __typename id } ... on User { __typename id } ...union_Result_item @defer(label: "union_Union_Result") }');
+    // A member's fragment spread on the union.
+    expect(member).toContain('result { __typename ... on Todo { __typename id } ...union_TodoText_todo @defer(label: "union_Member_TodoText") }');
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    for (const operation of result.operations) expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
+  });
+
+  it('has is [] when a field of the part has no path that tells it came: under @include, keyed by a variable, in a guarded spread (QA10 #3)', () => {
+    const result = transform('guarded');
+    expect(result.diagnostics).toEqual([]);
+    expect(flat(result.operations[0]!.document)).toContain('done @include(if: $open)');
+    expect(result.code).toContain('$parts={[{ label: "guarded_Guarded_Done", of: todo, has: [] }]}');
+    expect(result.code).toContain('$parts={[{ label: "guarded_GuardedChild_Parts", of: todo, has: [] }]}');
+  });
+
+  it('one <Later> site reached by two objects, or a list, is one label in the document: no NOGQL2001 (QA10 #6)', () => {
+    const result = transform('shared');
+    expect(result.diagnostics).toEqual([]);
+    const shared = result.operations.find((each) => each.name === 'shared_SharedThreeQuery')!;
+    expect(shared.parts).toEqual([
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todo_58c353e4'] },
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todo_6eb47651'] },
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todos', '*'] },
+    ]);
+    expect(flat(shared.document).match(/@defer/g)).toHaveLength(1);
+    expect(result.code).toContain('$parts={[{ label: "shared_SlowRow_Comments", of: todo, has: [["comments_253c1bf9","*","body"],["comments_253c1bf9","*","id"]] }]}');
+  });
+
+  it('what pending and fallback render comes with the first part; a pending inside another <Later> with its part (QA10 #7)', () => {
+    const result = transform('pending');
+    expect(result.diagnostics).toEqual([]);
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, flat(operation.document)]));
+    expect(documents.pending_PendingQuery).toContain('...pending_Comments_todo @defer(label: "pending_Pending_Comments") ...pending_Title_todo }');
+    expect(documents.pending_FallbackQuery).toContain('...pending_Comments_todo @defer(label: "pending_Fallback_Comments") ...pending_Title_todo }');
+    expect(documents.pending_NestedQuery).toContain('...pending_Comments_todo @defer(label: "pending_Nested_Comments") ...pending_Title_todo @defer(label: "pending_Nested_Title")');
+    expect(result.code).toContain('<Later pending={<Title todo={todo} />} $parts={[{ label: "pending_Pending_Comments", of: todo, has: [["comments_253c1bf9","*","body"],["comments_253c1bf9","*","id"]] }]}>');
+    expect(result.code).toContain('<Later pending="outer" $parts={[{ label: "pending_Nested_Title", of: todo, has: [["text"]] }]}>');
+  });
+
   it('print, --fields and why say which part a field arrives with; a field read outside <Later> too comes with the first', () => {
     const file = module('first');
     const operation = transform('first').operations[0]!;

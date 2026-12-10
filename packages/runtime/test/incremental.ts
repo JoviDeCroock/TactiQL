@@ -26,9 +26,14 @@ export const sdl = /* GraphQL */ `
     """Nullable: a resolver that throws gives null and an error."""
     note: String
   }
+  type User {
+    id: ID!
+    name: String!
+  }
   type Query {
     todo(id: ID!): Todo
     todos: [Todo!]!
+    viewer: User!
   }
   type Mutation {
     renameTodo(id: ID!, text: String!): Todo
@@ -68,6 +73,8 @@ export function createDeferServer(options: { format?: Format } = {}) {
     ] as Todo[],
     /** Every request: its operation name and variables, in order. */
     requests: [] as { operation: string; variables: Record<string, unknown> }[],
+    /** The requests the client aborted (urql tore them down), by number. */
+    aborted: [] as number[],
     /** Each payload sent, by request number (from 0), as the client receives it. */
     payloads: [] as unknown[][],
     /** What a todo's comments wait for before they resolve (a part that is late), by request number and todo. */
@@ -87,6 +94,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
       const body = JSON.parse(String(init?.body)) as { query: string; operationName?: string; variables?: Record<string, unknown> };
       const number = server.requests.push({ operation: body.operationName ?? '', variables: body.variables ?? {} }) - 1;
       const sent: unknown[] = (server.payloads[number] = []);
+      init?.signal?.addEventListener('abort', () => server.aborted.push(number));
       const comments = (todo: Todo) => async () => {
         await server.hold(number, todo.id);
         if (server.failComments(number, todo.id)) throw new Error(`the comments of ${todo.id} failed`);
@@ -100,6 +108,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
       const rootValue = {
         todo: ({ id }: { id: string }) => resolved(server.todos.find((todo) => todo.id === id)),
         todos: () => server.todos.map(resolved),
+        viewer: () => ({ id: 'u1', name: 'me' }),
         renameTodo: ({ id, text }: { id: string; text: string }) => {
           const todo = server.todos.find((candidate) => candidate.id === id);
           if (todo) todo.text = text;

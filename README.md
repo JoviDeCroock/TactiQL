@@ -298,7 +298,11 @@ export function BookDetails({ id }: { id: string }) {
   field, and the other way round; spread the generated `graphcache` into the app's
   `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
   `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
-  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)). With urql's document
+  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)); without it, a
+  NoGQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
+  to objects the cache lacks) shows its loading state for good in production, and the line that
+  fixes it is `exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]`.
+  With urql's document
   cache each query is its own document, as two `useQuery` documents are.
 - **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
   every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
@@ -2161,10 +2165,18 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
   in. A refetch called while a request for the same data is on its way (another refetch, a
-  poll, the cache asking again, a `network-only` fetch elsewhere) shares it: it takes that
-  request's answer, which the server gives after the call, and sends nothing; when urql
-  lets go of that request before its answer (its last reader left), the refetch asks
-  itself. The fresh data shows in the next render; a variable read before the `await`
+  poll, the cache asking again, a `network-only` fetch elsewhere) shares it when that
+  request was sent after this client's last mutation (sent or settled): it takes that
+  request's answer and sends nothing. That answer can be as old as the request has been on
+  its way: a change made elsewhere meanwhile is seen by the next refetch. A request sent
+  before the client's last mutation is not shared: the refetch sends its own, so `await
+  mutation(...)` then `await refetch(query)`, or a `catch` that refetches after a failed
+  mutation, shows data from after it (after a mutation whose result asks the query again,
+  the refetch shares that request). When urql lets go of the request before its answer
+  (its last reader left), the refetch asks itself. An answer never replaces a newer one:
+  for the same query and variables, an answer to a request sent before the request of an
+  answer already shown is dropped before the cache stores it (the request log's outcome
+  `superseded`), by `afterCacheExchange()`, which `connect()` puts after the cache. The fresh data shows in the next render; a variable read before the `await`
   keeps its old value: after `await refetch(query)`, `query` is still the data of the
   render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
@@ -2856,18 +2868,76 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   the function after its module as fragment names have it (`TodoPage_Comments` in `TodoPage.tsx`,
   `list_Row_Comments` for `Row` in `list.tsx`), so two modules' parts never share one. The label
   is in the document, so in the persisted id. In a list row, `<Later>` in the row's
-  component is one part per row.
+  component is one part per row; so is a component with `<Later>` rendered for two objects
+  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
+- What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
+  component given there (`pending={<Title todo={todo} />}`) is not part of it, its data comes
+  with the first part.
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
   the part arrives (NOGQL1344). A field also read outside `<Later>` comes with the first part, key
-  fields always; `nogql print` says so on the field (`# with the first part: also read at ...`) and
-  `nogql why` on a read inside a part names the part. A `<Later>` that defers nothing is NOGQL1345.
+  fields always (of each member, for a union's object); `nogql print` says so on the field
+  (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
+  part. A read outside under another condition does not count: in `open ? <Later><Title
+  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A `<Later>`
+  that defers nothing is NOGQL1345.
+- `<Later>` shows its children when every field the part brings is on its object. A part with a
+  field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
+  component's) cannot be told by its fields: that `<Later>` shows its children once the whole
+  response is complete.
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
 - Not built yet, each an error that says what to write today (NOGQL1346): a part inside a
   mutation's or a subscription's result, inside a feed's rows, in `api.live()` data. `lazy()` never
   makes a part; `<Later>` around a lazy component asks for its code and its data together.
+
+### What `<Later>` does while the page runs
+
+- **One request.** The first payload answers a first load: the page renders with it, each
+  `<Later>` whose part has not come shows `pending`, and only the objects on a part's path are
+  new when it arrives, so memoized components beside it do not render again. A server that
+  answers in one piece never shows `pending`.
+- **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
+  `keepPrevious` with new variables and a server's render show what they bring once the
+  response is complete; a `<Later>` never goes back to `pending` for data on screen.
+- **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
+  under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
+  and shows its answer once complete. With `partial: true`, a nullable field that failed is
+  `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
+  shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
+- **Leaving the page midway** ends the response with its last reader; coming back asks once
+  (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
+  midway, which is no answer.
+- **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
+  brought, so a `<Later>` never shows its children early.
+- **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
+  only when complete: the HTML has every part, and the browser hydrates it without a request.
+- **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
+  `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
+  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed`. A part that fails as a whole in graphql-js 17 arrives as
+  `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
+- **Graphcache** (9.0.3): as above. Graphcache hands out a read of its cache that lacks a
+  deferred part as still coming, also once nothing of it is on its way, and urql (6.0.4) then
+  forwards no other request of that query. nogql knows when the response ended: after a part that
+  failed or a connection cut, `<Later>` shows its fallback, and `retry` sends one request
+  (nogql lets urql go of the query first). Mounting a query whose cached data lacks a part (the page
+  was left midway, or other queries wrote the rest) asks once (`stale`, cause `parts`). Memoized
+  components beside a part render again when it arrives: Graphcache builds each result anew.
+- **Why did it fetch?** Each entry of a response in parts lists its parts (`entry.parts`:
+  `label`, `path`, `outcome`), and `log.parts` has them in arrival order:
+
+  ```txt
+  query TodoPageQuery: first part
+  query TodoPageQuery: TodoPage_Comments at todo_ddac779b
+  query TodoPageQuery: complete
+  ```
+
+  (`… failed` for a part that came as errors only, `ended without TodoPage_Comments at todo_ddac779b`
+  for a cut stream; the development console prints the same lines.)
+- **Tests**: `mockClient` answers `@defer` with no new syntax: a part comes once its fields
+  settle (a fixture's field may be a promise), after the rest; a field that throws fails its
+  part. `mockClient(fixture, { defer: false })` never splits.
 
 ## The same object again, by its key
 
@@ -3972,11 +4042,13 @@ An entry means nogql started an operation, not that an HTTP request was sent. A 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
-answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
-was aborted). `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
-to the network, in order, what the cache answered and what urql let go of left out.
-`log.lines` gives every entry as one line in a stable form, with `[cache]` or `[cancelled]`
-at the end of one that was no request (both are properties: `log.lines()` throws);
+answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
+was aborted), and `superseded` when it went to the network and its answer came after the
+answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
+showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network (a superseded one too), in order, what the cache answered and what urql let
+go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+`[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
@@ -4068,7 +4140,11 @@ how the cache learns about a mutation.
   the dispatch caused by the answer nogql asked for, of a query whose own last answer came
   from such an ask too): development names the loop, the log marks the ask `cancelled`
   ("not asked, two queries undo each other's data"), and the readers keep what they show.
-  `context.fetchOptions` stays yours: nogql neither reads nor replaces it.
+  `context.fetchOptions` stays yours: nogql neither reads nor replaces it. The same exchange,
+  with either cache, drops a network answer whose request was sent before the request of an
+  answer it passed already for the same query and variables, before the cache stores it: a
+  slow refresh from before a mutation that answers after the mutation's refetch did never
+  replaces it, on screen or in the cache (the request log's outcome `superseded`).
 
   ```ts fragment
   import { afterCacheExchange } from '@nogql/runtime';

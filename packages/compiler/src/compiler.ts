@@ -29,7 +29,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
-import { emptyParts, operationParts, partKeys, type OperationPart } from './later.ts';
+import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -2428,10 +2428,11 @@ export class Compiler implements AnalysisHost {
         }
         parts = [];
       } else {
-        // One label for two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        // One label on two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        const twice = labelsTwice(result.document);
         const seen = new Set<string>();
         for (const part of parts) {
-          if (seen.has(part.label)) {
+          if (twice.has(part.label) && seen.has(part.label)) {
             const sites = [...new Set(files)].flatMap((file) => {
               const analysis = this.analysisOf(file);
               return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));

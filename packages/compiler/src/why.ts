@@ -979,7 +979,7 @@ class Why {
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
         const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
-        const part = label ? { part: { label, first: firstPartHas(operation.document, full) } } : {};
+        const part = label ? { part: { label, first: firstPartHas(operation.document, full, label) } } : {};
         out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
       }
     }
