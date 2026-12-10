@@ -3159,6 +3159,17 @@ const entries = {
         reads: ['Comment.body'],
       },
       {
+        id: 'write-if',
+        when: 'The guard is a switch on a value the query could compute (a prop, state declared before startQuery())',
+        title: 'Test it with if or ?: : the query keeps those as @include, not a switch case',
+        before: "switch (mode) {\n    case 'full': return <Details todo={todo} />;\n    default: return null;\n  }",
+        after: "return mode === 'full' ? <Details todo={todo} /> : null;",
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
+          "export function Page({ mode }: { mode: 'full' | 'short' }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Comment.body'],
+      },
+      {
         id: 'own-query',
         when: 'The guard is query data, or the part\'s own state: only some items show it',
         title: 'Give the part its own query by id: a second request, only where it is shown',
@@ -3188,8 +3199,9 @@ const entries = {
     rule: 'Type the key as the fields it reads',
     explanation:
       'A computed key (`todo[key]`) typed as a union of field names selects every field it can name, wherever the read is ' +
-      'followed: `keyof Todo` selects every field of Todo, a list or an object with its whole selection, for every item. ' +
-      'It compiles and works; this warning says what it costs when the key can name a list or an object field, or more ' +
+      'followed: `keyof Todo` selects every field of Todo, a list or an object with its key fields and what is read from it, ' +
+      'for every item. It compiles and works; this warning says what it costs when the key can name more than one field and ' +
+      'one of them is a list or an object, or more ' +
       'than five fields (a union written by hand names the two or three a column or a sort reads: past five it is most ' +
       'often keyof the type). A key typed `string` is the names the calls of its function pass (or NOGQL1013), and is not said.',
     recipes: [

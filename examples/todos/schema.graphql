@@ -8,6 +8,8 @@ type Query {
   """Any object with an id: how a list that belongs to it reads it again."""
   node(id: ID!): Node
   viewer: User!
+  """How many todos are open: a count no mutation returns, which a call's `patch` writes while it runs."""
+  openCount: Int!
 }
 
 interface Node {

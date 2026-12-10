@@ -1,0 +1,21 @@
+type Query {
+  todo: Todo!
+  todos: [Todo!]!
+  viewer: User!
+  openCount: Int!
+  count(kind: String!): Int!
+  stats: Stats!
+}
+type Todo {
+  id: ID!
+  text: String!
+  done: Boolean!
+  summary: String!
+  priority: Int!
+  status: String!
+  author: User!
+  comments(first: Int!): [Todo!]!
+}
+type User { id: ID!, name: String!, todoCount: Int! }
+type Stats { amount: Int! }
+type Mutation { toggleTodo(id: ID!): Todo!, clear: Boolean! }
