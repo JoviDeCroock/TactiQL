@@ -16,3 +16,4 @@ examples/*/src/nogql-fixtures
 examples/*/src/nogql-screens
 examples/todos/test/printed/src/nogql-fixtures
 packages/compiler/test/.scratch
+packages/cli/test/.scratch

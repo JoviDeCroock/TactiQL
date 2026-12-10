@@ -1,0 +1,39 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "ListQuery",
+      "kind": "query",
+      "at": "src/List.tsx:9",
+      "status": "changed",
+      "id": {
+        "before": "7a918b8689e8",
+        "after": "d1eccd27a4ef"
+      },
+      "changes": [
+        {
+          "kind": "arguments",
+          "before": "todos(limit: 50)",
+          "after": "todos(limit: 20)"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 0,
+    "unconditional": 0,
+    "refetch": 0,
+    "field": 0,
+    "arguments": 1,
+    "shared": 0,
+    "conditional": 0,
+    "patched": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

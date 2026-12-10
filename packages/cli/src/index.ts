@@ -54,8 +54,14 @@ import {
   type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
+  snapshotDiagnostic,
+  snapshotFile,
+  snapshotState,
+  writeSnapshot,
+  CHANGE_KINDS,
   type WhyGuarded,
 } from '@nogql/compiler';
+import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
@@ -88,14 +94,37 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
-    usage: 'nogql codegen [--check]',
-    summary: 'Generate the TypeScript schema module from the GraphQL schema',
+    usage: 'nogql codegen [--check] [--snapshot]',
+    summary: 'Generate the TypeScript schema module from the GraphQL schema, and the operations snapshot',
     details:
       'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
       'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
       'exits 1 when a generated file is not what codegen would write (for CI). Warns (NOGQL1250) when the installed\n' +
-      'Graphcache is older than 8.1, which ignores possibleTypes.',
+      'Graphcache is older than 8.1, which ignores possibleTypes.\n' +
+      'The operations snapshot (nogql.operations.graphql, the config\'s snapshot): every request the app sends, field by\n' +
+      'field, with where each field is read and how many times it is fetched, for pull requests to show what a change\n' +
+      'costs. Written when the config names it or the file is there; --snapshot writes it the first time. It compiles the\n' +
+      'project, and is not written while the project has errors. After a merge conflict in it, run codegen: it never\n' +
+      'reads the old one.',
     example: 'nogql codegen --check',
+  },
+  diff: {
+    usage: 'nogql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
+    summary: 'Say what a change costs on the network: the operations against the base branch\'s snapshot',
+    details:
+      'Compiles the working tree\'s operations and compares them with the snapshot committed at the base, read with git\n' +
+      'show (no checkout, no install): by default where this branch left origin/HEAD (its merge base), which the first\n' +
+      'line names; --base <ref> names another branch or commit (its merge base with HEAD). Most expensive first: a new\n' +
+      'request, a field fetched per item of a list (with the page size, and why every item when one item was picked out\n' +
+      'of the list), a field fetched always that was under @include, a query a mutation now has asked again, a field,\n' +
+      'arguments changed, a field a read elsewhere puts in a mutation\'s response (mutationResults: \'shared\'), then a\n' +
+      'field put under @include, a query a mutation now patches, removed fields and operations; a changed persisted id\n' +
+      'once per operation. --markdown: a summary line per operation with the details folded, for a pull request\n' +
+      'comment. --json: { base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after },\n' +
+      'changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }],\n' +
+      `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
+      'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
+    example: 'nogql diff --base origin/main --markdown',
   },
   check: {
     usage: 'nogql check [files...] [--fix]',
@@ -431,6 +460,10 @@ export async function main(argv: string[]): Promise<void> {
         fix: { type: 'boolean' },
         topics: { type: 'boolean' },
         all: { type: 'boolean' },
+        snapshot: { type: 'boolean' },
+        base: { type: 'string' },
+        markdown: { type: 'boolean' },
+        'fail-on': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -442,7 +475,7 @@ export async function main(argv: string[]): Promise<void> {
     if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
-    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], dryRun: values['dry-run'] });
+    process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     const message = (error as Error).message;
@@ -622,6 +655,28 @@ async function fixProject(context: Context, configFile: string | undefined, args
   return fixed;
 }
 
+/**
+ * Codegen's operations snapshot: compiled from the whole project, written when it differs
+ * (never with --check). Not written while the project has errors or cannot be compiled.
+ */
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string }> {
+  const file = context.display(context.config.snapshot!.file);
+  try {
+    return await withCompiler(context, configFile, (compiler) => {
+      const result = compiler.check();
+      if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        return { file, stale: false, written: false, skipped: 'the project has errors ("nogql check" lists them); run codegen again once it compiles' };
+      }
+      const state = snapshotState(compiler, result.operations, true)!;
+      const stale = state.current !== state.text;
+      return { file, stale, written: !check && writeSnapshot(state) };
+    });
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return { file, stale: false, written: false, skipped: `the project does not compile: ${error.message}` };
+  }
+}
+
 /** Resolves module arguments, which must be part of the project. */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
@@ -652,6 +707,10 @@ async function run(
     fix?: boolean | undefined;
     topics?: boolean | undefined;
     all?: boolean | undefined;
+    snapshot?: boolean | undefined;
+    base?: string | undefined;
+    markdown?: boolean | undefined;
+    failOn?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -677,17 +736,21 @@ async function run(
       }
       const warning = (config.graphcache ?? dependsOnGraphcache(config.root)) ? graphcacheVersionDiagnostic(config.root) : undefined;
       const diagnostics = warning ? [warning] : [];
+      // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
+      if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');
+      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false) : undefined;
       // --check: a generated file that differs is an error, for CI.
-      const ok = !options.check || !stale.length;
+      const ok = !options.check || (!stale.length && !snapshot?.stale);
       if (context.json) {
         context.emit({
           ok,
           diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
           output: context.display(config.output),
           files: files.map((file) => context.display(file)),
-          changed: options.check ? false : stale.length > 0,
-          ...(options.check ? { stale: stale.map((file) => context.display(file)) } : {}),
+          changed: options.check ? false : stale.length > 0 || !!snapshot?.written,
+          ...(options.check ? { stale: [...stale.map((file) => context.display(file)), ...(snapshot?.stale ? [snapshot.file] : [])] } : {}),
           unconfiguredScalars: unconfigured,
+          ...(snapshot ? { snapshot } : {}),
         });
       } else {
         context.report(diagnostics);
@@ -695,6 +758,8 @@ async function run(
           const changed = stale.includes(file);
           console.log(`${options.check ? (changed ? 'Out of date:' : 'Up to date:') : changed ? 'Wrote' : 'Up to date:'} ${context.display(file)}`);
         }
+        if (snapshot?.skipped) context.log(`Not written: ${snapshot.file}: ${snapshot.skipped}`);
+        else if (snapshot) console.log(`${options.check ? (snapshot.stale ? 'Out of date:' : 'Up to date:') : snapshot.written ? 'Wrote' : 'Up to date:'} ${snapshot.file}`);
         if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);
@@ -709,7 +774,21 @@ async function run(
         // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line.
         const notes = compiler.notes(checked.operations);
         const result = { ...checked, diagnostics: [...checked.diagnostics, ...notes] };
-        const ok = context.report(result.diagnostics);
+        // The whole project: its operations snapshot is what codegen would write (once it compiles).
+        let diagnostics = result.diagnostics;
+        let unkept: string | undefined;
+        if (!files) {
+          const errors = diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+          const state = errors ? undefined : snapshotState(compiler, result.operations);
+          const stale = state && snapshotDiagnostic(compiler.config, state, (file) => context.display(file));
+          if (stale) diagnostics = [...diagnostics, stale];
+          const asked = compiler.config.snapshot;
+          if (asked && !asked.explicit && !snapshotFile(compiler.config)) {
+            unkept = `no operations snapshot: "nogql codegen --snapshot" writes ${context.display(asked.file)} (every request, field by field, ` +
+              'with where each field is read): commit it, and pull requests show what a change costs ("nogql diff"). "snapshot: false" in the config stops this note.';
+          }
+        }
+        const ok = context.report(diagnostics);
         // The topics of the agents' guide these files use, and a guide another version wrote.
         const topics = compiler.topics(files);
         const stale = staleGuide(context.config.root);
@@ -721,8 +800,8 @@ async function run(
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note ? { notes: [note] } : {}),
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            ...(note || unkept ? { notes: [note, unkept].filter(Boolean) } : {}),
+            diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
               kind: operation.kind,
@@ -747,12 +826,15 @@ async function run(
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
           if (note) context.log(`Note: ${note}`);
+          if (unkept) context.log(`Note: ${unkept}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
           if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }
         return ok ? 0 : 1;
       });
     }
+    case 'diff':
+      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, options));
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
