@@ -3947,6 +3947,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
+    it('tells the runtime what a feed is paged by: the arguments down to its list, never stable after a mutation', () => {
+      const { code } = compiler.transform(file('pages/Feed.tsx'))!;
+      const pagedBy = [...code!.matchAll(/"name":"(\w+PagesQuery)"[^;]*?"pagedBy":(\[.*?\])/g)].map(([, name, found]) => `${name} ${found}`);
+      expect(pagedBy).toMatchInlineSnapshot(`
+        [
+          "Feed_feedPagesQuery ["after","first","status"]",
+          "Feed_Offsets_feedPagesQuery ["limit","offset"]",
+          "Feed_Board_openPagesQuery ["after","first","status"]",
+          "Feed_Board_donePagesQuery ["after","first","status"]",
+          "Feed_Discussed_feedPagesQuery ["limit","offset"]",
+        ]
+      `);
+    });
+
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
       const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);

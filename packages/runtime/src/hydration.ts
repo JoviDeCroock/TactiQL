@@ -34,7 +34,7 @@ import {
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender } from '@nogql/runtime/request';
+import { currentRender, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -332,6 +332,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     );
   }
   if (shared && onServer() && process.env.NODE_ENV !== 'production') checkShared(options);
+  if (clientComponentsAsVisitor && onServer()) refuseVisitorIn(currentRender(), 'was made');
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
@@ -753,6 +754,27 @@ export function fileVisitor(client: Client, release: (run: () => void) => boolea
 /** How many entries the registry holds: for tests. */
 export const visitorsFiled = (): number => visitors().size;
 
+/**
+ * A visitor's api in a cache whose entries answer every visitor (`'use cache'`,
+ * `unstable_cache`): what it fetched would be kept for the next visitor. Thrown, naming the
+ * cache and the two ways out; anything else goes on.
+ */
+function refuseVisitorIn(scope: RenderScope | undefined, what: string): void {
+  if (scope?.kind !== 'cache') return;
+  const where = scope.name === 'unstable-cache' ? 'unstable_cache()' : "a 'use cache' function or component";
+  throw new Error(
+    `nogql: an api with clientComponentsAsVisitor: true ${what} inside ${where}, whose result is kept for every visitor: ` +
+      "one visitor's data would answer the next. Mark it 'use cache: private' (kept for this visitor only), or fetch outside " +
+      'the cached function and pass it what it needs.',
+  );
+}
+
+/** Refuses a fetch by a visitor's api inside a cache shared by every visitor (see `refuseVisitorIn`). */
+export function refuseInSharedCache(client: Client, operation: string): void {
+  if (!onServer() || !hydrations.get(client)?.visitor) return;
+  refuseVisitorIn(currentRender(), `fetched ${operation}`);
+}
+
 /** Whether a client's options are the visitor's (`clientComponentsAsVisitor`). */
 export const isVisitorClient = (client: Client): boolean => !!hydrations.get(client)?.visitor;
 
@@ -789,10 +811,13 @@ export function visitorClient(config: BrowserClientConfig, handle: string | unde
   // every page so, after the response). Asking there sends the query a second time for HTML
   // nobody receives, as the visitor while the entry is filed and anonymously once it is
   // gone: what the payload holds is answered, nothing is sent.
-  if (currentRender()?.kind === 'prerender') return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
+  if (sharedRender(currentRender())) return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
   const filed = visitors().get(handle);
   return filed && (filed.client ??= createClient(filed.options, tabId(config)));
 }
+
+/** A render whose output serves more than one visitor (a prerender, a shared cache). */
+export const sharedRender = (scope: RenderScope | undefined): boolean => scope?.kind === 'prerender' || scope?.kind === 'cache';
 
 /** In place of the exchange that sends: takes every operation and answers none (what was restored is answered before it). */
 const unanswered: Exchange = () => (operations) => pipe(operations, filter((_operation): _operation is never => false));
