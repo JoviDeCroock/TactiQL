@@ -930,6 +930,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
   });
 
+  it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
+    // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
+    // only addFirst, the function the checker names), and AnyEither compiled without NOGQL1160, fetching no done: both silent.
+    const result = compile('valueCalleeSites.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 NOGQL1160']);
+    const fill = result.operations.find((operation) => operation.name === 'valueCalleeSites_FillEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(fill).toMatch(/viewer \{ __typename todos \{ __typename (id )?text/);
+  });
+
   // For AP-b (failing, so skipped): a component a parameter names inside <Later> is followed (both reads fetched) but its
   // <Later> is said to defer nothing (NOGQL1345) and nothing is deferred; by name, both are deferred.
   it.skip('defers a component a parameter names inside <Later> as one rendered by name', () => {
