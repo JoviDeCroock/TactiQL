@@ -385,6 +385,27 @@ export function matrixScenarios(view: View, bindings: any) {
       }
     });
 
+    // Forced: a refetch answered with neither data nor errors is no longer on its way: the
+    // next refetch asks, and does not wait for it.
+    it('a refetch after one answered with neither data nor errors asks itself', async () => {
+      const { client, responses, requests } = server();
+      const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read: (root: any) => root.user_12345678.name };
+      let handle: object;
+      function Definition({ id }: { id: string }) {
+        handle = {};
+        return String(bindings.startQuery(def, id, {}, handle));
+      }
+      view.render(bounded(client, h(Definition, { id: 'A' })));
+      await until(() => expect(view.text()).toBe('A'));
+      responses.A = () => ({ data: null });
+      await bindings.refetch(handle!).catch(() => undefined);
+      responses.A = healthy;
+      const before = requests.length;
+      const second = bindings.refetch(handle!).then(() => 'answered');
+      expect(await Promise.race([second, wait(500).then(() => 'waiting')])).toBe('answered');
+      expect(requests.length).toBe(before + 1);
+    });
+
     // Forced: the request on its way is let go of before its answer (its last reader left,
     // and urql tears it down): the refetch asks itself, and takes that answer.
     it.skipIf(cache === 'none')('a refetch whose request on its way is let go of asks itself', async () => {

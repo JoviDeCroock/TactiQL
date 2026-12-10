@@ -296,10 +296,16 @@ export function operationOf(source: unknown): Operation | undefined {
 }
 
 /** Results of an operation, reported to the log, and a mutation's types remembered for `attribute`. */
-/** A result the network gave (not a read of the cache): data or an error, not a cache hit. */
+/**
+ * A result the network gave, not a read of the cache: an answer with neither data nor errors
+ * too. A `cache-only` read gives one only when Graphcache hands it a network answer (the
+ * newest operation of the key): with data or an error, not a miss.
+ */
 function answersNetwork(result: OperationResult): boolean {
   const read = result.operation.context.meta?.cacheOutcome;
-  return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';
+  if (read === 'hit' || read === 'partial') return false;
+  if (result.operation.context.requestPolicy !== 'cache-only') return true;
+  return (typeof result.data === 'object' && result.data !== null) || !!result.error;
 }
 
 /** The key's request on its way answered (or was let go of: `undefined`). */
