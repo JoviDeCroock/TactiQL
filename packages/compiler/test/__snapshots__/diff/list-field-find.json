@@ -32,11 +32,13 @@
     "new-operation": 0,
     "list-field": 1,
     "unconditional": 0,
+    "first-part": 0,
     "refetch": 0,
     "field": 0,
     "arguments": 0,
     "shared": 0,
     "conditional": 0,
+    "later": 0,
     "patched": 0,
     "removed-field": 0,
     "removed-operation": 0

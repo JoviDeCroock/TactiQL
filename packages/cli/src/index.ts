@@ -1539,6 +1539,11 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
         lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
       }
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
+      if (inclusion.part) {
+        lines.push(inclusion.part.first
+          ? `    inside <Later> (part ${inclusion.part.label}), but it comes with the first part: it is also read outside <Later>`
+          : `    arrives with part ${inclusion.part.label} (<Later>), after the first part`);
+      }
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
       }

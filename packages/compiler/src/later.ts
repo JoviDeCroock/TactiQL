@@ -52,6 +52,40 @@ export function operationParts(schema: GraphQLSchema, document: string): Operati
 }
 
 /**
+ * Whether a field at a response path comes with the first part: it is selected there outside
+ * every deferred spread (key fields are, and what is read outside `<Later>` too).
+ */
+export function firstPartHas(document: string, path: readonly string[]): boolean {
+  if (!document.includes('@defer')) return true;
+  const parsed = parse(document, { noLocation: true });
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+  // The selection sets at a key of a set, at once: through inline fragments and spreads without @defer.
+  const at = (set: SelectionSetNode, key: string, out: (SelectionSetNode | null)[], seen: ReadonlySet<string>): void => {
+    for (const selection of set.selections) {
+      if (selection.kind === Kind.FIELD) {
+        if ((selection.alias?.value ?? selection.name.value) === key) out.push(selection.selectionSet ?? null);
+      } else if (selection.directives?.some((directive) => directive.name.value === 'defer')) {
+        continue;
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        at(selection.selectionSet, key, out, seen);
+      } else if (!seen.has(selection.name.value)) {
+        const fragment = fragments.get(selection.name.value);
+        if (fragment) at(fragment.selectionSet, key, out, new Set([...seen, selection.name.value]));
+      }
+    }
+  };
+  let sets: (SelectionSetNode | null)[] = parsed.definitions.flatMap((definition) => (definition.kind === Kind.OPERATION_DEFINITION ? [definition.selectionSet] : []));
+  for (const key of path) {
+    const next: (SelectionSetNode | null)[] = [];
+    for (const set of sets) if (set) at(set, key, next, new Set());
+    if (!next.length) return false;
+    sets = next;
+  }
+  return true;
+}
+
+/**
  * The labels of parts that bring nothing the first part does not: every field of the deferred
  * fragment (deeply) is also selected outside it on the same object, so it is there at once.
  */

@@ -12,7 +12,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, validate } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, type BackendName, type NogqlConfig } from '../src/index.ts';
+import {
+  Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, snapshotOf, why,
+  type BackendName, type NogqlConfig,
+} from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
 const module = (name: string) => join(root, 'src', 'later', `${name}.tsx`);
@@ -92,6 +95,48 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
 
   it('a part whose every field is read outside it too is NOGQL1345', () => {
     expect(diagnostics('covered')).toEqual(['NOGQL1345 11:61']);
+  });
+
+  it('print, --fields and why say which part a field arrives with; a field read outside <Later> too comes with the first', () => {
+    const file = module('first');
+    const operation = transform('first').operations[0]!;
+    const fields = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
+    expect(fields.annotated).toContain('text  # with the first part: also read at src/later/first.tsx:11');
+    expect(Object.fromEntries(fields.rows.filter((row) => row.field !== '__typename').map((row) => [row.path, row.part ?? null]))).toEqual({
+      todo_ddac779b: null,
+      'todo_ddac779b.id': null,
+      'todo_ddac779b.text': null,
+      'todo_ddac779b.comments_eff763b6': 'First_Details',
+      'todo_ddac779b.comments_eff763b6.body': 'First_Details',
+      'todo_ddac779b.comments_eff763b6.id': 'First_Details',
+    });
+    const partOf = (line: number, column: number) => why(compiler, file, line, column)?.operations?.map((each) => each.part ?? null);
+    // `todo.comments(...)` and `todo.text` in Details, `todo.text` in First.
+    expect(partOf(4, 62)).toEqual([{ label: 'First_Details', first: false }]);
+    expect(partOf(4, 31)).toEqual([{ label: 'First_Details', first: true }]);
+    expect(partOf(11, 30)).toEqual([null]);
+  });
+
+  it('the snapshot says where a part starts; nogql diff says a field that moved into or out of one', () => {
+    const operations = ['page', 'first'].flatMap((name) => transform(name).operations);
+    const text = renderSnapshot(snapshotOf(compiler, operations));
+    expect(text).toContain('    comments(first: 20) {  # list · later, in part TodoPage_Comments\n');
+    expect(renderSnapshot(parseSnapshot(text))).toBe(text);
+    // The same page before <Later>: every field with the first part.
+    const before = parseSnapshot(text.replace(/ · later, in part \w+/g, ''));
+    const base = { ref: 'main', commit: '0123456789', mergeBase: true };
+    const later = diffSnapshots(before, parseSnapshot(text));
+    expect(formatDiff(later, base)).toContain(
+      'page_TodoPageQuery   src/later/page.tsx › TodoPage\n' +
+      '  ~ comments(first: 20) now arrives later, in part TodoPage_Comments   in todo(id: $id)\n' +
+      '      read at src/later/page.tsx › Comments\n');
+    expect(diffJson(later, base).counts).toMatchObject({ later: 2, 'first-part': 0, field: 0, 'removed-field': 0 });
+    const back = diffSnapshots(parseSnapshot(text), before);
+    expect(formatDiff(back, base)).toContain('  ~ comments(first: 20) now comes with the first part (was later, in part TodoPage_Comments)   in todo(id: $id)\n');
+    expect(diffJson(back, base).counts).toMatchObject({ later: 0, 'first-part': 2 });
+    // A field that comes inside a part is said with it.
+    const added = diffSnapshots(parseSnapshot(text.replace(/\n +#@ read at src\/later\/page\.tsx › Comments\n +body {2}# per item of comments\(first: 20\)/, '')), parseSnapshot(text));
+    expect(formatDiff(added, base)).toContain('  + body   per item of comments(first: 20), later, in part TodoPage_Comments\n');
   });
 });
 
