@@ -344,7 +344,9 @@ function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']
   const data = typeof result.data === 'object' && result.data !== null;
   const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
   if (!data && (result.error || !cacheOnly)) return 'failed';
-  return cacheOnly || result.operation.context.meta?.cacheOutcome === 'hit' ? 'cache' : 'network';
+  // A read of the cache that lacks fields (`partial`) and is not stale: Graphcache hands one out as still coming when its cache lacks a deferred part.
+  const read = result.operation.context.meta?.cacheOutcome;
+  return cacheOnly || read === 'hit' || read === 'partial' ? 'cache' : 'network';
 }
 
 /** An answer from the network: data or an error the cache did not read (whichever operation carries it). */

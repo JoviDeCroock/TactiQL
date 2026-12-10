@@ -2901,12 +2901,13 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
   `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed`. A part that fails as a whole in graphql-js 17 arrives as
   `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
-- **Graphcache** (9.0.3): a first load in parts is as above. Graphcache reads a query whose cache
-  lacks a deferred field as still coming, and urql sends no other request of it until a result
-  says it is complete: after a part that failed, a connection cut or leaving midway, a `<Later>`
-  can stay `pending` and its retry send nothing. Development says so when it happens. On
-  Graphcache, a part that can fail is better a query of its own ([A part that may come
-  later](#a-part-that-may-come-later)).
+- **Graphcache** (9.0.3): as above. Graphcache hands out a read of its cache that lacks a
+  deferred part as still coming, also once nothing of it is on its way, and urql (6.0.4) then
+  forwards no other request of that query. nogql knows when the response ended: after a part that
+  failed or a connection cut, `<Later>` shows its fallback, and `retry` sends one request
+  (nogql lets urql go of the query first). Mounting a query whose cached data lacks a part (the page
+  was left midway, or other queries wrote the rest) asks once (`stale`, cause `parts`). Memoized
+  components beside a part render again when it arrives: Graphcache builds each result anew.
 - **Why did it fetch?** Each entry of a response in parts lists its parts (`entry.parts`:
   `label`, `path`, `outcome`), and `log.parts` has them in arrival order:
 

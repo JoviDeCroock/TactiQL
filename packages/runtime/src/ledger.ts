@@ -166,6 +166,21 @@ function forward(ledger: Ledger, operation: Operation): void {
   ledger.reexecute(operation);
 }
 
+/**
+ * Lets urql go of a query's key it holds. urql forwards no request of a key from its request
+ * until a result of it says it is complete (urql 6.0.4); Graphcache (9.0.3) hands a read of
+ * its cache that lacks a deferred part out as still coming (`hasNext`), also when nothing of it
+ * is on its way (the part failed, the stream was cut), so every later ask of the key, its own
+ * included, is dropped. urql lets a key go when it is asked for it with another policy while
+ * it holds it, and forwards nothing for that ask: the next ask is forwarded. Only for a key
+ * urql holds (its latest result says `hasNext`): otherwise that ask would be forwarded.
+ */
+export function letGo(client: Client, operation: Operation): void {
+  const ledger = ledgers.get(client);
+  const reexecute = ledger ? ledger.reexecute : (each: Operation) => client.reexecuteOperation(each);
+  reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+}
+
 /** A network answer of the key came, or urql let go of the key (`undefined`): what waits for it hears. */
 function settle(ledger: Ledger, key: number, result: OperationResult | undefined): void {
   const waiting = ledger.waiting.get(key);

@@ -53,7 +53,7 @@ import {
 import { isRestored } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, place } from './parts.ts';
+import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -569,7 +569,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     key: number,
     context: Partial<OperationContext>,
     again = false,
-    parts = false,
+    /** The operation's artifact when it has parts (see parts.ts), in the browser. */
+    parts?: OperationArtifact,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, context);
@@ -589,10 +590,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const started: Awaited = { result: undefined, promise: undefined! };
       const patches = optimism.patches(client);
       const policy = requestPolicyOf(client, createRequest(query, variables), context.requestPolicy);
-      // An operation with parts is answered by its first payload (see parts.ts). The first
-      // payloads a cache kept of a response torn down midway are not one, and nothing more comes
-      // to them: with no request of it on its way, the network is asked (`stale`, `parts`).
-      const kept = parts && policy !== 'network-only' && readCache(client, query, variables, context)?.hasNext && !readingNow(client, key);
+      // An operation with parts is answered by its first payload (see parts.ts). What a cache
+      // hands out lacking a part (the first payloads urql's document cache kept of a response torn
+      // down midway; Graphcache's read of what it has) is not one, and nothing more comes to it:
+      // with no request of it on its way, the network is asked (`stale`, `parts`).
+      const kept = parts && policy !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, parts, readCache(client, query, variables, context));
       const later = (result: OperationResult) => partCame(client, key, result);
       const asked = kept
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
@@ -1297,7 +1299,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts));
+          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined));
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);

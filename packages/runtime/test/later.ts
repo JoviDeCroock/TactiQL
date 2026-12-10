@@ -346,13 +346,14 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   });
 
   /**
-   * Graphcache (9.0.3, with afterCacheExchange() after it, as the README builds it) reads a query
-   * whose cache lacks a deferred field as `partial` with `hasNext: true`, for as long as it lacks it,
-   * and asks the network again by itself; urql's client (6.0.4) sends no other request of a key
-   * until a result of it says it is complete. A first load in parts is as on the other caches.
-   * After a part that failed, a stream cut, or a remount midway, <Later> may stay pending and its
-   * retry send nothing, or not, depending on when Graphcache's own ask runs: not pinned here (see
-   * `stuck` in parts.ts, which says so in development when it can tell).
+   * Graphcache (9.0.3, with afterCacheExchange() after it, as the README builds it) hands a read of
+   * its cache that lacks a deferred part out as still coming (`hasNext`), also once nothing of it
+   * is on its way, and urql's client (6.0.4) then holds the key: it forwards no other ask of it,
+   * Graphcache's own included. nogql knows when the response ended: the boundary shows its
+   * fallback, its retry lets urql go of the key first (see `letGo` in ledger.ts), and a reader
+   * that mounts what the cache lacks a part of, with no response of it ended, asks once (`stale`,
+   * `parts`). Each case below waits for events only: another reader's read of the cache is the
+   * one that makes urql hold the key.
    */
   describe('Graphcache', () => {
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()]));
@@ -371,6 +372,111 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       expect(server.requests).toHaveLength(1);
       expect(renders.sibling).toBe(2);
       expect(log.parts).toEqual(['query TodoPageQuery: first part', 'query TodoPageQuery: TodoPage_Comments at todo', 'query TodoPageQuery: complete']);
+      log.stop();
+    });
+
+    /** Another reader of the page's query: Graphcache reads it from its cache, lacking the part, as still coming. */
+    const reader = (client: any) =>
+      new Promise<() => void>((resolve) => {
+        const subscription = client.query(toDocument(todoPage), { id: 't1' }).subscribe((result: { hasNext?: boolean; operation: { context: { meta?: { cacheOutcome?: string } } } }) => {
+          if (result.operation.context.meta?.cacheOutcome === 'partial') queueMicrotask(() => resolve(() => subscription.unsubscribe()));
+        });
+      });
+
+    it.each([false, true])('a part that failed: the fallback with its error; retry sends one request, which shows the part (another reader read the cache meanwhile: %s)', async (readMeanwhile) => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 0;
+      const again = gate();
+      server.hold = (request) => (request === 1 ? again.promise : undefined);
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      // Graphcache hands a read of its cache out as still coming (`hasNext`), and urql then holds the query's key.
+      const stop = readMeanwhile ? await reader(client) : undefined;
+      expect(server.requests).toHaveLength(1);
+      click();
+      await until(() => expect(server.requests).toHaveLength(2));
+      expect(view.text()).toBe('first;viewer me;Loading comments…');
+      again.release();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(server.requests).toHaveLength(2);
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch: retry)']);
+      stop?.();
+      log.stop();
+    });
+
+    it.each([false, true])('a stream cut before the part: the fallback says it did not arrive; retry sends one request, which shows the part (another reader read the cache meanwhile: %s)', async (readMeanwhile) => {
+      reset();
+      const server = createDeferServer();
+      server.cutAfter = (request) => (request === 0 ? 1 : undefined);
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: the part TodoPage_Comments did not arrive'));
+      const stop = readMeanwhile ? await reader(client) : undefined;
+      expect(server.requests).toHaveLength(1);
+      click();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(server.requests).toHaveLength(2);
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch: retry)']);
+      stop?.();
+      log.stop();
+    });
+
+    it('a page left midway: the request is torn down; mounted again, one request (stale: parts), which shows the part', async () => {
+      reset();
+      const server = createDeferServer();
+      const first = gate();
+      const second = gate();
+      server.hold = (request) => (request === 0 ? first.promise : second.promise);
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+      view.render(h('p', null, 'away'));
+      await until(() => expect(server.aborted).toEqual([0]));
+      view.render(page(client));
+      await until(() => expect(server.requests).toHaveLength(2));
+      second.release();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(server.requests).toHaveLength(2);
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (stale: parts)']);
+      first.release();
+      log.stop();
+    });
+
+    it('what other queries wrote lacks the part: mounting asks once (stale: parts), which shows it', async () => {
+      reset();
+      const server = createDeferServer();
+      const client = clientOf(server);
+      await client.query('query Warm($id: ID!) { viewer { __typename id name } todo(id: $id) { __typename id text } }', { id: 't1' }).toPromise();
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(server.requests.map((request) => request.operation)).toEqual(['Warm', 'TodoPageQuery']);
+      expect(log.sent).toEqual(['query TodoPageQuery (stale: parts)']);
+      log.stop();
+    });
+
+    it('a part that failed, then the page left and mounted again: the fallback again, nothing sent; retry sends one request', async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 0;
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      view.render(h('p', null, 'away'));
+      await until(() => expect(view.text()).toBe('away'));
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      expect(server.requests).toHaveLength(1);
+      click();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(server.requests).toHaveLength(2);
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch: retry)']);
       log.stop();
     });
   });

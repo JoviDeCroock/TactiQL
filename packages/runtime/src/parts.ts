@@ -18,9 +18,8 @@ import { pipe, subscribe } from 'wonka';
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
+import { letGo } from './ledger.ts';
 import { isPartError, listen } from './reasons.ts';
-
-declare const process: { env: { NODE_ENV?: string } };
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
 export interface OperationPart {
@@ -129,38 +128,15 @@ function follow(client: Client): Map<number, Response> {
         settle(response);
       },
     });
-    // urql lets go of a request when its last reader leaves: no part of it comes after that.
+    // urql lets go of a request when its last reader leaves: no part of it comes after that. A
+    // response that ended before stays ended (a reader that subscribes again between renders
+    // lets go of it too); one left midway is no answer to what it lacks (see `partsMissing`).
     pipe(client.operations$, subscribe((operation: Operation) => {
       const response = operation.kind === 'teardown' ? known.get(operation.key) : undefined;
-      if (response) Object.assign(response, { open: false, streaming: undefined });
+      if (response) Object.assign(response, response.settled ? { open: false } : { open: false, streaming: undefined });
     }));
   }
   return byKey;
-}
-
-/** What `stuck` said, by client: once per request, part and case. */
-const said = new WeakMap<Client, Set<string>>();
-
-/**
- * Development: a `<Later>` that waits for good on Graphcache. Graphcache reads a query whose
- * cache lacks a deferred field as `partial` with `hasNext: true`, also when no response of it is
- * on its way (its part failed, or its stream was left midway), and urql's client sends no other
- * request of a key until a result of it says it is complete (urql 6.0.4, Graphcache 9.0.3).
- */
-function stuck(place: Place, response: Response, what: 'waits for' | 'retried'): void {
-  if (process.env.NODE_ENV === 'production' || response.read !== 'partial' || !response.result?.hasNext || response.streaming === true) return;
-  let seen = said.get(place.client);
-  if (!seen) said.set(place.client, (seen = new Set()));
-  const id = `${place.key} ${place.label} ${what}`;
-  if (seen.has(id)) return;
-  seen.add(id);
-  console.warn(
-    `nogql: <Later> ${what} the part ${place.label} of ${place.artifact.name}, and no response of ${place.artifact.name} is on its way: ` +
-      'Graphcache reads it as still coming for as long as its cache lacks the part\'s fields (the part failed, or its response was left ' +
-      `midway), and urql sends no other request of ${place.artifact.name} until a result says it is complete, so ` +
-      (what === 'retried' ? 'this retry sends nothing. ' : 'it stays pending. ') +
-      'urql\'s document cache does not have this: on Graphcache, a part that can fail is better a query of its own.',
-  );
 }
 
 /** Results counted for `Response.results`. */
@@ -305,7 +281,6 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       }
       if (coming(response)) {
         pending = true;
-        stuck(place, response!, 'waits for');
         return;
       }
       // An entry that can tell nothing by its fields (`has: []`) is in once the response is complete, unless it failed.
@@ -323,6 +298,7 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
 /** A `<Later>` retrying: the requests of its objects without their parts are asked again. */
 export function retryParts(parts: readonly LaterPart[] | undefined): void {
   const asked = new Set<() => void>();
+  const held = new Set<Response>();
   for (const part of parts ?? []) {
     walk(part.of, part.path ?? [], [], (object) => {
       const places = places_.get(object) ?? [];
@@ -330,7 +306,12 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
       if (part.has.length && arrived(object, part.has) && !places.some((place) => partErrors(place, part).length)) return;
       for (const place of places) {
         const response = responses.get(place.client)?.get(place.key);
-        if (response) stuck(place, response, 'retried');
+        // Its latest result says more comes and nothing of it streams: a read of Graphcache's cache
+        // lacking the part. urql holds the key then and would drop the retry (see `letGo`).
+        if (response?.result?.hasNext && response.streaming !== true && !held.has(response)) {
+          held.add(response);
+          letGo(place.client, response.result.operation);
+        }
         asked.add(place.retry);
         // Asked again: pending until its first answer.
         if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined });
@@ -340,37 +321,73 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
   for (const retry of asked) retry();
 }
 
-/** The response keys each part brings on its object, by artifact and label: from the document's deferred fragment. */
-const partKeys = new WeakMap<OperationArtifact, Map<string, Set<string>>>();
+/**
+ * The response keys each part brings on its object, by artifact and label: from the document's
+ * deferred fragment (`all`), and those no `@include` or `@skip` makes optional (`certain`).
+ */
+const partKeys = new WeakMap<OperationArtifact, Map<string, { all: Set<string>; certain: Set<string> }>>();
+
+const conditional = (selection: { directives?: readonly { name: { value: string } }[] | undefined }) =>
+  !!selection.directives?.some((directive) => directive.name.value === 'include' || directive.name.value === 'skip');
 
 function keysOf(artifact: OperationArtifact, part: OperationPart): Set<string> {
+  return partKeysOf(artifact, part).all;
+}
+
+function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Set<string>; certain: Set<string> } {
   let byLabel = partKeys.get(artifact);
   if (!byLabel) partKeys.set(artifact, (byLabel = new Map()));
   let keys = byLabel.get(part.label);
   if (!keys) {
-    keys = new Set();
+    const found = (keys = { all: new Set<string>(), certain: new Set<string>() });
     const document = artifact.document ? (toDocument(artifact) as DocumentNode) : undefined;
     const fragments = new Map<string, SelectionSetNode>();
     for (const definition of document?.definitions ?? []) {
       if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition.selectionSet);
     }
     const seen = new Set<string>();
-    const collect = (selections: SelectionSetNode | undefined) => {
+    const collect = (selections: SelectionSetNode | undefined, optional: boolean) => {
       for (const selection of selections?.selections ?? []) {
-        if (selection.kind === Kind.FIELD) keys!.add(selection.alias?.value ?? selection.name.value);
-        else if (selection.kind === Kind.INLINE_FRAGMENT) collect(selection.selectionSet);
+        const maybe = optional || conditional(selection);
+        if (selection.kind === Kind.FIELD) {
+          const key = selection.alias?.value ?? selection.name.value;
+          found.all.add(key);
+          if (!maybe) found.certain.add(key);
+        } else if (selection.kind === Kind.INLINE_FRAGMENT) collect(selection.selectionSet, maybe);
         else if (!seen.has(selection.name.value)) {
           // A fragment the deferred one spreads on the same object comes with it.
           seen.add(selection.name.value);
-          collect(fragments.get(selection.name.value));
+          collect(fragments.get(selection.name.value), maybe);
         }
       }
     };
     seen.add(part.fragment);
-    collect(fragments.get(part.fragment));
+    collect(fragments.get(part.fragment), false);
     byLabel.set(part.label, keys);
   }
   return keys;
+}
+
+/**
+ * Whether a reader mounting a request with parts asks the network for it (`stale`, `parts`):
+ * what the cache hands out lacks a part, and no response of the request ended here without it
+ * (that one's `<Later>` shows its fallback, whose retry asks). urql's document cache keeps the
+ * first payloads of a response torn down midway, as still coming (`hasNext`); Graphcache reads
+ * what its cache has, lacking the part's fields (a response left midway, or data other queries
+ * wrote), and its own ask of the network is dropped by urql (see `letGo` in ledger.ts).
+ */
+export function partsMissing(client: Client, key: number, artifact: OperationArtifact, cached: OperationResult | null | undefined): boolean {
+  if (!cached || cached.data == null) return false;
+  if (cached.hasNext) return true;
+  if (responses.get(client)?.get(key)?.settled) return false;
+  return (artifact.parts ?? []).some((part) => {
+    const { certain } = partKeysOf(artifact, part);
+    let missing = false;
+    walk(cached.data, part.path, [], (object) => {
+      for (const key of certain) if (!(key in object)) missing = true;
+    });
+    return missing;
+  });
 }
 
 /** Whether the response path (list positions as numbers) is the part's (`"*"` for every item). */
