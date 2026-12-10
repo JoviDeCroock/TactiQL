@@ -134,4 +134,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       '38:38 [own-query] "item.done" is query data, and a query cannot depend on its own answer',
     ]);
   });
+
+  it('#22: an optional call of a reader chosen by query data says its guard on every surface', () => {
+    const said = surfaces('f22', at('f22', 'todo.text', 1), [at('f22', 'todo.done')]);
+    expect(said).toEqual({
+      documents: ['query f22_AppQuery { todo { __typename done id ...f22_details_todo } } fragment f22_details_todo on Todo { __typename id text }'],
+      fields: ['todo.text: todo.done @8:11 (query data)'],
+      summary: ['todo.done @8:11: todo.text'],
+      read: ['f22_AppQuery: todo.done @8:11 (query data)'],
+      guard: ['f22_AppQuery: todo.done (query data): todo.text'],
+      notes: ['NOGQL1342 @8:11 [own-query]'],
+      dev: { first: ['NOGQL1342 @8:11'], again: 0 },
+    });
+  });
+
+  it('#22: ?. on a call, on a member and on an element of a value chosen by query data', () => {
+    const fields = (line: number) => {
+      const name = `n10_${{ 44: 'OptionalCall', 49: 'OptionalMember', 54: 'OptionalElement' }[line]}Query`;
+      const operation = compiler.transform(module('n10'))!.operations.find((each) => each.name === name)!;
+      return operationFields(compiler, operation, readIndex(compiler, fieldModules([operation]))).rows
+        .flatMap((row) => row.because.flatMap((entry) => 'ignoredGuard' in entry && entry.ignoredGuard ? [`${row.path}: ${entry.ignoredGuard.text} @${entry.ignoredGuard.line}`] : []));
+    };
+    expect(fields(44)).toEqual(['todo.text: todo.done @44']);
+    expect(fields(49)).toEqual(['todo.summary: todo.done @49']);
+    expect(fields(54)).toEqual(['todo.summary: todo.done @54', 'todo.text: todo.done @54']);
+    // A note for the reader (a spread); a scalar read alone is said in print --fields and why only.
+    expect(notesOf('n10').filter((note) => /^4[4-9]|^5/.test(note))).toEqual(['44:11 [own-query] "todo.done" is query data, and a query cannot depend on its own answer']);
+  });
 });

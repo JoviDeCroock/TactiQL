@@ -3337,6 +3337,22 @@ export class ModuleAnalysis {
       if (switched && (why === 'a value the query cannot compute where it starts' || why === 'not a parameter or a value every query computes')) why = 'tested by a switch case';
       guards.push({ ...range, text: this.text(guard), why, positive });
     };
+    // `(cond ? f : undefined)?.(x)`, `(cond ? todo : null)?.text`: what is reached only while `cond` holds (or does not).
+    const optional = (node: Ast.Node): void => {
+      if (node.kind !== k.CallExpression && node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression) return;
+      if (!(node as Ast.CallExpression).questionDotToken) return;
+      const callee = this.skipOuter((node as Ast.CallExpression).expression);
+      if (callee.kind !== k.ConditionalExpression) return;
+      const { condition, whenTrue, whenFalse } = callee as Ast.ConditionalExpression;
+      const nullish = (branch: Ast.Node) => {
+        const inner = this.skipOuter(branch);
+        return inner.kind === k.NullKeyword || (inner.kind === k.Identifier && (inner as Ast.Identifier).text === 'undefined') || inner.kind === k.VoidExpression;
+      };
+      if (nullish(whenFalse) && !nullish(whenTrue)) add(condition, true, node);
+      else if (nullish(whenTrue) && !nullish(whenFalse)) add(condition, false, node);
+    };
+    optional(access);
+    if (access.parent && same((access.parent as Ast.PropertyAccessExpression).name ?? access.parent, access)) optional(access.parent);
     let child: Ast.Node = access;
     for (let node = access.parent; node && !stops.some((stop) => same(stop, node)); child = node, node = node.parent) {
       if (nested(node)) {
@@ -3357,6 +3373,7 @@ export class ModuleAnalysis {
         }
         continue;
       }
+      if (node.kind === k.CallExpression && (node as Ast.CallExpression).arguments.some((argument) => same(argument, child))) optional(node);
       if (node.kind === k.CaseClause || node.kind === k.DefaultClause) {
         // A clause of `switch (todo.status)`: only for its case (a default: for none of the others).
         const statement = node.parent?.parent;
