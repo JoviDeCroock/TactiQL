@@ -240,7 +240,7 @@ its preload); later pages read `author` by `node(id:)`, config `refetch` or the 
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
-refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place.
+refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place. A chat (opens at its end): `{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }` with `last`/`before`; pages in list order, `hasPrevious`/`loadPrevious()` (no `loadMore()`); insert with `at: 'end'` (NOGQL1296): no refetch.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 

@@ -2600,7 +2600,65 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   its first paint) has it. A list of its own is preloaded as a feed definition
   ([below](#a-list-defined-outside-components-definepages)).
 
-There is no `loadPrevious` yet.
+### A list read from its end: `{ previous }`
+
+A chat, a log, an activity list opens at its newest entries, and the reader scrolls up for
+older ones. In place of the second function, `{ previous }` gives the parameter of the page
+*before* a page:
+
+```tsx
+// src/Chat.tsx
+import { startMutation, startPages, temporaryId } from './graphql';
+
+export function Chat({ channel }: { channel: string }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  const mutation = startMutation();
+  const send = (text: string) =>
+    mutation.sendMessage({ channel, text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } });
+  return (
+    <section>
+      {feed.hasPrevious && <button disabled={feed.loading} onClick={() => feed.loadPrevious()}>Earlier</button>}
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}</ul>
+      <button onClick={() => send('hi')}>Send</button>
+    </section>
+  );
+}
+```
+
+- `feed.pages` is in list order: the oldest page loaded first, the page the feed opened with
+  last. `hasPrevious` and `loadPrevious()` are `hasMore` and `loadMore()` for the other end:
+  the same promise, the same errors, one page at a time. The generated module types the feed
+  by its direction: `loadMore()` on a `{ previous }` feed is a type error, and so is
+  `loadPrevious()` on a forward one. `{ next }` is the second function written as an object.
+- Every rule above holds with the ends swapped. Page one is the page the default parameter
+  asked for (the newest), and the chain runs outward from it: a refresh asks page one again
+  with its own parameter, then each earlier page with the parameter the refreshed page gives,
+  as many as were loaded, shown together (never `last: n` from the oldest cursor). An object
+  shows once, at its place nearest page one. A page that says there is none before it ends
+  the chain. The request log names an earlier page `page (page: previous)`
+  (`cause.direction: 'previous'`).
+- `insert` into a `{ previous }` feed names its end (NOGQL1296): `at: 'end'` (a message sent)
+  shows at once, at the end of page one, and with cursors it asks the feed nothing again: an
+  item appended at the end the feed is anchored to moves no boundary of an earlier page, so
+  the server's object takes the value's place and no page is refetched (the request log lists
+  each page under the mutation's `skipped`, `appended at the end of a { previous } feed`;
+  `stableUnder` is not consulted for them). With offsets counted from the end it would move
+  every boundary, so an offset feed's pages are asked again as for any insert. `at: 'start'`
+  shows once `hasPrevious` is false. With Graphcache, the cache itself asks again the lists
+  of a type a mutation returns a new object of, unless an updater of the mutation's field
+  says what changes (one that changes nothing will do: the insert shows the message).
+- The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
+  with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
+  `{ previous }` feed and with `first`/`after` in a forward one.
+- `definePages(page, { previous })` defines one outside components; `api.live()` of it has
+  `hasPrevious` and `loadPrevious()`. A fixture of `mockClient` answers it as the server
+  would: the field function gets `last` and `before`.
+- Both directions on one feed (a list opened in its middle) are not built yet:
+  `{ next, previous }` together is NOGQL1295. Start two feeds from the entry's cursor, one
+  each way.
 
 ### A list defined outside components: `definePages()`
 
