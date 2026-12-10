@@ -280,13 +280,12 @@ function rewritten(ledger: Ledger, result: OperationResult): void {
   if (process.env.NODE_ENV === 'production' || ledger.told) return;
   ledger.told = true;
   console.warn(
-    `nogql: an answer of ${operationName(result.operation)} came out of the cache under the operation of a request answered ` +
-      'already: a normalized cache (Graphcache) hands every answer out as the latest request of its query and variables, so ' +
-      'with two of them on their way at once, nothing after the cache can tell which request an answer is for. An answer from ' +
-      'before a mutation can then show as if from after it, let go of its optimistic value and settle a refetch() with ' +
-      "pre-mutation data. nogql tells them apart where it sees what the cache forwards: add afterCacheExchange() from '@nogql/runtime' " +
-      'right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] (connect(options) ' +
-      'does it by itself).',
+    `nogql: the user can see data from before the mutation: an answer of ${operationName(result.operation)} came out of the cache ` +
+      'under the operation of a request answered already. A normalized cache (Graphcache) hands every answer out as the latest ' +
+      'request of its query and variables, so with two of them on their way at once nothing after the cache can tell which ' +
+      'request an answer is for: one from before a mutation shows as if from after it, lets go of its optimistic value and ' +
+      "settles a refetch(). The line that fixes it: add afterCacheExchange() from '@nogql/runtime' right after the cache, " +
+      'exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] (connect(options) does it by itself).',
   );
 }
 

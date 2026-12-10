@@ -13,7 +13,7 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { makeOperation, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, fetchExchange, makeOperation, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { answerSince, answersNetwork, keepLedger, onItsWaySince, superseded, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
@@ -284,34 +284,124 @@ const AFTER_CACHE = Symbol.for('nogql.afterCache');
  * (`exchanges: [cacheExchange(...), afterCacheExchange(), fetchExchange]`). nogql needs it
  * with Graphcache, to see the cache drop its own ask of a query (see `dropped`).
  * `connect(options)` puts it there by itself; a client the app makes takes this line. It
- * changes nothing of what passes.
+ * changes nothing of what passes. Listed above the cache (a query it passed unmarked comes
+ * back with the cache's `cacheOutcome`), it stops at the first such answer and development
+ * says the line to write (see `misplaced`).
  */
 export function afterCacheExchange(): Exchange {
   const exchange: Exchange = ({ client, forward }) => {
-    observing.add(client);
-    const known = tagging.get(client);
-    if (known) known.observes = true;
-    const forwarding = (operation: Operation) => {
-      const state = tagging.get(client);
-      if (!state) return;
-      if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
-      const own = tagOf(operation);
-      if (own) state.forwarded.add(own);
-      if (operation.kind === 'query') state.sending.add(operation.key);
-    };
-    // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
-    const answered = (result: OperationResult) => {
-      if (result.operation.kind === 'query' && !result.hasNext) tagging.get(client)?.sending.delete(result.operation.key);
-    };
-    // An answer older than one passed already is dropped here, before the cache stores it (see ledger.ts).
-    return (operations$) => pipe(forward(pipe(operations$, onPush(forwarding))), filter((result) => !superseded(client, result)), onPush(answered));
+    watch(client);
+    let above = false;
+    const unmarked = new Set<number>();
+    const below = afterCache(client, forward, () => !above);
+    return (operations$) =>
+      pipe(
+        operations$,
+        onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key)))),
+        below,
+        onPush((result: OperationResult) => {
+          if (above || !unmarked.has(result.operation.key) || !outcomeOf(result.operation)) return;
+          above = true;
+          misplaced(client, result.operation);
+        }),
+      );
   };
   return Object.assign(exchange, { [AFTER_CACHE]: true });
+}
+
+/**
+ * `connect(options)`: the exchanges, with what `afterCacheExchange()` does right after the one
+ * that is the cache, found by what it does, not by where it is: urql's `cacheExchange`, else the
+ * exchange that takes a query in without the cache's mark (`context.meta.cacheOutcome`) and
+ * forwards it with it, as both urql's cache and Graphcache (9.0.3) do with a miss. Each
+ * exchange is watched; until the cache is seen, the place right before urql's `fetchExchange`
+ * acts (else before the last exchange: no cache, or a client that has asked nothing yet).
+ */
+export function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
+  if (exchanges.some(isAfterCache)) return [...exchanges];
+  // A first exchange that passes everything: the place above the first of the list.
+  const all: Exchange[] = [({ forward }) => forward, ...exchanges];
+  const known = all.indexOf(cacheExchange);
+  const network = all.indexOf(fetchExchange);
+  const fallback = known > -1 ? known : network > 0 ? network - 1 : all.length - 2;
+  const caches = new WeakMap<Client, number>();
+  return all.map((exchange, index): Exchange => (input) => {
+    const { client } = input;
+    watch(client);
+    const unmarked = new Set<number>();
+    const acts = () => (caches.get(client) ?? fallback) === index;
+    // It took the query in unmarked and forwards it marked: this exchange is the cache.
+    const seen = (operation: Operation) => {
+      if (!caches.has(client) && cacheable(operation) && unmarked.has(operation.key) && outcomeOf(operation)) caches.set(client, index);
+    };
+    const io = exchange({ ...input, forward: afterCache(client, input.forward, acts, seen) });
+    return (operations$) =>
+      io(pipe(operations$, onPush((operation: Operation) => void (cacheable(operation) && (outcomeOf(operation) ? unmarked.delete(operation.key) : unmarked.add(operation.key))))));
+  });
 }
 
 /** Whether an exchange is `afterCacheExchange()`'s. */
 export function isAfterCache(exchange: Exchange): boolean {
   return !!(exchange as unknown as Record<symbol, unknown>)[AFTER_CACHE];
+}
+
+/** A query a cache answers or forwards marked (urql's cache and Graphcache mark what they forward). */
+function cacheable(operation: Operation): boolean {
+  return operation.kind === 'query' && operation.context.requestPolicy !== 'network-only';
+}
+
+/** What a cache marked the operation with (`miss` on what it forwards, `hit` on what it answered). */
+function outcomeOf(operation: Operation): unknown {
+  return operation.context.meta?.cacheOutcome;
+}
+
+/** The client sees what its cache forwards. */
+function watch(client: Client): void {
+  observing.add(client);
+  const known = tagging.get(client);
+  if (known) known.observes = true;
+}
+
+/**
+ * What `afterCacheExchange()` does right after the cache, while `acts()`: it records what the
+ * cache forwards (by tag, and the keys of queries on their way), and drops an answer older than
+ * one it passed already before the cache stores it (see `superseded` in ledger.ts).
+ */
+function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, seen?: (operation: Operation) => void): ExchangeIO {
+  const forwarding = (operation: Operation) => {
+    seen?.(operation);
+    const state = tagging.get(client);
+    if (!state || !acts()) return;
+    if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
+    const own = tagOf(operation);
+    if (own) state.forwarded.add(own);
+    if (operation.kind === 'query') state.sending.add(operation.key);
+  };
+  // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
+  const answered = (result: OperationResult) => {
+    if (acts() && result.operation.kind === 'query' && !result.hasNext) tagging.get(client)?.sending.delete(result.operation.key);
+  };
+  return (operations$) => pipe(forward(pipe(operations$, onPush(forwarding))), filter((result) => !acts() || !superseded(client, result)), onPush(answered));
+}
+
+/**
+ * Development: `afterCacheExchange()` is listed above the cache, where what it drops the cache
+ * has stored already. It stops (the client is as one without it) and says the line, once.
+ */
+function misplaced(client: Client, operation: Operation): void {
+  observing.delete(client);
+  const state = tagging.get(client);
+  if (state) {
+    state.observes = false;
+    state.sending.clear();
+  }
+  if (process.env.NODE_ENV === 'production') return;
+  console.warn(
+    `nogql: afterCacheExchange() is listed above the cache: an answer of ${nameOf(operation)} came back to it from the cache. ` +
+      'Above the cache it cannot drop an answer from before a mutation before the cache stores it, so the user can see data ' +
+      'from before the mutation. Put it right after the cache: exchanges: [cacheExchange, afterCacheExchange(), fetchExchange] ' +
+      '(with Graphcache, cacheExchange({ ...graphcache })). Until then nogql leaves it out on this client.',
+  );
 }
 
 /** How long a reader waits on a cache's ask with no result before development says why (see `dropped`). */

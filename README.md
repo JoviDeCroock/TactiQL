@@ -4268,10 +4268,16 @@ how the cache learns about a mutation.
   ```
 
   Right after the cache: an exchange between them that holds operations (an async
-  `mapExchange`, an auth exchange refreshing a token) goes after it. Without it nogql cannot
-  see what the cache forwards and asks nothing (the readers wait, as on urql alone); in
+  `mapExchange`, an auth exchange refreshing a token) goes after it. `connect(options)` finds
+  the cache wherever it is in your list, by what it does (urql's `cacheExchange`, or the
+  exchange that forwards a query marked as a miss of its cache, as Graphcache does), not by
+  where it is. Listed above the cache, the exchange sees its own query come back from the
+  cache: development says the line once, and nogql leaves the exchange out on that client
+  (above the cache it would drop what the cache has stored already). Without it nogql cannot
+  see what the cache forwards and asks nothing (the readers wait, as on urql alone), nor tell
+  which request an answer is for: the user can see data from before a mutation. In
   development it says which line to add, once, when a reader still waits on such an ask a
-  few seconds later. `nogql init` writes the line into a client it makes, and names the file
+  few seconds later or when such an answer comes. `nogql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
 
 ## Coming from Relay
