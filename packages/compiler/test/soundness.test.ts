@@ -13,11 +13,16 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
+
+/** The view library's again: the oracle's startQuery answers at once, and no key is temporary, so it never reads the client. */
+const again = createAgain(() => undefined as never);
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
+import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 /**
@@ -125,124 +130,16 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
  * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
  * each helper run once as a module whose exports the imports name.
  */
-/**
- * JSX as calls of `$h(type, props, ...children)`, for `runProgram`: the tags its fixtures write (elements, fragments,
- * attributes written out or `{expression}`, spread attributes, text and `{expression}` children). Strings and comments are
- * copied as they are; a `<` starts a tag where an expression may start (after `(`, `,`, `=`, `?`, `:`, `{`, `[`, `=>`,
- * `&&`, `||`, `return`) and a letter or `>` follows it.
- */
-const jsxToCalls = (source: string): string => {
-  let out = '';
-  let i = 0;
-  const skipString = (at: number): number => {
-    const quote = source[at]!;
-    let j = at + 1;
-    while (j < source.length && source[j] !== quote) j += source[j] === '\\' ? 2 : 1;
-    return j + 1;
-  };
-  /** The end of the `{...}` that starts at `at` (after its `}`). */
-  const balanced = (at: number): number => {
-    let depth = 0;
-    let j = at;
-    while (j < source.length) {
-      const c = source[j]!;
-      if (c === "'" || c === '"' || c === '`') { j = skipString(j); continue; }
-      if (c === '{') depth++;
-      if (c === '}' && --depth === 0) return j + 1;
-      j++;
-    }
-    throw new Error(`unbalanced { at ${at}`);
-  };
-  const startsTag = (at: number): boolean => {
-    if (!/[A-Za-z>]/.test(source[at + 1] ?? '')) return false;
-    const before = source.slice(0, at).trimEnd();
-    return /(?:[(,=?:{[]|=>|&&|\|\||\breturn)$/.test(before) && !/[<>!=]=$/.test(before);
-  };
-  const element = (at: number): [string, number] => {
-    let j = at + 1;
-    let name = '';
-    while (/[\w$.]/.test(source[j]!)) name += source[j++];
-    const attributes: string[] = [];
-    const children: string[] = [];
-    let closed = false;
-    for (;;) {
-      while (/\s/.test(source[j]!)) j++;
-      if (source.startsWith('/>', j)) { j += 2; closed = true; break; }
-      if (source[j] === '>') { j++; break; }
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`...(${jsxToCalls(source.slice(j + 1, end - 1).trim().replace(/^\.\.\./, ''))})`);
-        j = end;
-        continue;
-      }
-      let attribute = '';
-      while (/[\w$-]/.test(source[j]!)) attribute += source[j++];
-      if (source[j] !== '=') { attributes.push(`${JSON.stringify(attribute)}: true`); continue; }
-      j++;
-      if (source[j] === '{') {
-        const end = balanced(j);
-        attributes.push(`${JSON.stringify(attribute)}: (${jsxToCalls(source.slice(j + 1, end - 1))})`);
-        j = end;
-      } else {
-        const end = skipString(j);
-        attributes.push(`${JSON.stringify(attribute)}: ${source.slice(j, end)}`);
-        j = end;
-      }
-    }
-    if (!closed) {
-      for (;;) {
-        if (source.startsWith('</', j)) { j = source.indexOf('>', j) + 1; break; }
-        if (source[j] === '{') {
-          const end = balanced(j);
-          const inner = source.slice(j + 1, end - 1).trim();
-          if (inner && !inner.startsWith('/*')) children.push(`(${jsxToCalls(inner)})`);
-          j = end;
-        } else if (source[j] === '<') {
-          const [code, end] = element(j);
-          children.push(code);
-          j = end;
-        } else {
-          let text = '';
-          while (j < source.length && source[j] !== '{' && source[j] !== '<') text += source[j++];
-          const kept = text.replace(/\s+/g, ' ').trim();
-          if (kept) children.push(JSON.stringify(kept));
-        }
-      }
-    }
-    const type = !name ? '$Fragment' : /^[a-z]/.test(name) ? JSON.stringify(name) : name;
-    // <Later>'s children render when their part of the response came: a function, see `JSX_RUNTIME`.
-    if (name === 'Later') return [`$h(Later, { ${[...attributes, `children: () => [${children.join(', ')}]`].join(', ')} })`, j];
-    return [`$h(${[type, `{ ${attributes.join(', ')} }`, ...children].join(', ')})`, j];
-  };
-  while (i < source.length) {
-    const c = source[i]!;
-    if (c === "'" || c === '"' || c === '`') {
-      const end = skipString(i);
-      out += source.slice(i, end);
-      i = end;
-    } else if (source.startsWith('//', i)) {
-      const end = source.indexOf('\n', i);
-      out += source.slice(i, end < 0 ? source.length : end);
-      i = end < 0 ? source.length : end;
-    } else if (c === '<' && startsTag(i)) {
-      const [code, end] = element(i);
-      out += code;
-      i = end;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-};
+// JSX as calls of `$h(type, props, ...children)`, for `runProgram`: see jsxCalls.ts (the TypeScript parser finds it).
+afterAll(closeJsxParser);
 
 /**
  * What `runProgram` gives a program for JSX and the libraries its fixtures import: components called with their props,
  * elements as their text; `lazy()` (React, `preact/compat`) and `dynamic()` (`next/dynamic`) as React runs them: the first
  * render throws the promise of the chunk, which `import()` loads a tick later, and the render after it renders what it loaded.
  * `<Later>`: as the runtime decides from what the compiler hands it (`$parts`): its children once, on every object each part
- * is reached by, every path of `has` is there, else its `pending`; `'leak'` renders them whatever the data has, what the
- * oracle has to catch.
+ * is reached by, every path of `has` is there (`has: []`: once the response is complete), else its `pending`; `'leak'`
+ * renders them whatever the data has, what the oracle has to catch.
  */
 const JSX_RUNTIME = `
 const $in = (value, path) => {
@@ -251,7 +148,9 @@ const $in = (value, path) => {
   return typeof value === 'object' && path[0] in value && $in(value[path[0]], path.slice(1));
 };
 const $reached = (value, path) => !path.length ? [value] : value == null ? [] : path[0] === '*' ? value.flatMap((item) => $reached(item, path.slice(1))) : $reached(value[path[0]], path.slice(1));
-const Later = (props) => $later === 'leak' || (props.$parts ?? []).every((part) => $reached(part.of, part.path ?? []).every((object) => part.has.every((path) => $in(object, path))))
+const Later = (props) => $later === 'leak' || (props.$parts ?? []).every((part) => part.has.length
+  ? $reached(part.of, part.path ?? []).every((object) => part.has.every((path) => $in(object, path)))
+  : $later === 'all')
   ? $text(props.children())
   : $text(props.pending);
 const $Fragment = (props) => props.children;
@@ -555,14 +454,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         // (A module imported for what it does, `import './patch'`, too.)
         .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // `startQuery(todo)`: the runtime's own again (the object read again by its key, over startQuery below).
+        .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, later, ...Object.values(hooks))[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', '$again', '$isTemporaryKey', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, later, again, isTemporaryKey, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
 
@@ -936,6 +837,112 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
   });
 
+  // QA9: the checker's declaration taken for the function a value-callee runs, place by place (see oracleMatrix.test.ts).
+  it('runs a parameter\'s default where the argument passed may be undefined, as well as what is passed (QA9)', async () => {
+    // Was (merge/an-8 at 113e9e0): done only, silently (the default has a fragment since QA8 #4, and only the argument was
+    // followed); main at 65e8e9c7: NOGQL1001 at each default's read.
+    expect(compile('qa9Defaults.ts').diagnostics).toEqual([]);
+    for (const fn of ['MaybeGiven', 'MaybeAliased', 'MaybeApplied']) {
+      expect([fn, (await run('qa9Defaults.ts', fn, true)).value, (await run('qa9Defaults.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
+
+  it('follows every function of a const Map through map.forEach (QA9)', async () => {
+    // Was (main at 65e8e9c7): NOGQL1055 at the call in the callback.
+    expect(compile('qa9MapForEach.ts').diagnostics).toEqual([]);
+    expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
+    expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
+  });
+
+  it('reads what each function a value-callee may be returns, not what the first one does (QA9)', async () => {
+    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap NOGQL1001 (the candidates are typed through an alias, so
+    // the checker names no function); typed by inference instead, the second's result fetched only `author { __typename }`.
+    // MethodAlias (a method a prototype write replaces, read into a const) selected the comment's author without its name.
+    expect(compile('qa9Returned.ts').diagnostics).toEqual([]);
+    for (const fn of ['Aliased', 'Keyed', 'EitherObject']) {
+      expect([fn, (await run('qa9Returned.ts', fn, true)).value, (await run('qa9Returned.ts', fn, false)).value]).toEqual([fn, 'user 1', 'user 9']);
+    }
+    expect([(await run('qa9Returned.ts', 'FromMap', true)).value, (await run('qa9Returned.ts', 'FromMap', false)).value]).toEqual(['user 2', 'user 9']);
+    expect((await run('qa9Returned.ts', 'MethodAlias')).value).toBe('user 2');
+    expect(documents('qa9Returned.ts').qa9Returned_MethodAliasQuery).toMatch(/comments[^}]*author \{[^}]*\bname\b/);
+  });
+
+  it('runs every function a pattern binding or a helper writing into a const may hold (QA9)', async () => {
+    // Was (main at 65e8e9c7): the first function only, silently: Destructured selected text (qaMakeText, which the checker
+    // names), WrittenByHelper text (qaSetHeldDone's write into the object through its parameter unseen).
+    expect(compile('qa9Callees.ts').diagnostics).toEqual([]);
+    for (const fn of ['Destructured', 'WrittenByHelper']) {
+      expect([fn, (await run('qa9Callees.ts', fn, true)).value, (await run('qa9Callees.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
+
+  it('reads what the action of each hook a value may be returns (QA9)', async () => {
+    // Was (main at 65e8e9c7): useQaAddDone's mutation selected nothing, silently: the run was useQaAdd's only.
+    expect(compile('qa9Actions.ts').diagnostics).toEqual([]);
+    expect([(await run('qa9Actions.ts', 'EitherHook', true)).value, (await run('qa9Actions.ts', 'EitherHook', false)).value]).toEqual(['a', 'b']);
+  });
+
+  it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
+    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
+    // selected, refused as NOGQL1350 (below). Written with await or .then, each way the member leaves
+    // the action is followed: the caller's reads are selected under it.
+    const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
+    const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
+    for (const name of ['Then_addTodoMutation', 'Destructured_addTodoMutation', 'InObject_addTodoMutation']) expect([name, docs[name]]).toEqual([name, expect.stringMatching(author)]);
+    expect(docs.useAddDone_addTodoMutation).toContain('addTodo(done: true, text: $text) { __typename author { __typename name } }');
+    expect(docs.useAdd_addTodoMutation).toContain('addTodo(text: $text) { __typename text }');
+    expect(docs.ListItem_addTodosMutation).toContain('addTodos(texts: $texts) { __typename text }');
+    expect(docs.Optional_updateTodoMutation).toContain('{ __typename author { __typename name } }');
+    expect(docs.Deeper_addTodoMutation).toContain('author { __typename todoPages_cfae54d3: todoPages(first: 1) { __typename edges { __typename } } }');
+    const runs: unknown[] = [];
+    for (const [fn, ...args] of [['Member'], ['Narrowed', true], ['Narrowed', false], ['Then'], ['Destructured'], ['InObject'], ['Deeper']] as [string, ...unknown[]][]) {
+      runs.push([fn, ...args, (await run('actionMembers.ts', fn, ...args)).value]);
+    }
+    expect(runs).toEqual([
+      ['Member', 'user 9'], ['Narrowed', true, 'x'], ['Narrowed', false, 'user 9'], ['Then', 'user 9'], ['Destructured', 'user 9'], ['InObject', ['user 9', 'o']], ['Deeper', 1],
+    ]);
+  });
+
+  it("refuses a member read off a mutation call's promise, naming it (NOGQL1350, AN's audit)", () => {
+    const result = compile('actionMembersRefused.ts');
+    const found = result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.match(/^"([^"]+)"/)?.[1]}`);
+    expect(found).toEqual([
+      '7:38 NOGQL1350 author',
+      '18:50 NOGQL1350 0',
+      '19:48 NOGQL1350 author',
+      '21:13 NOGQL1350 author',
+      '21:21 NOGQL1350 text',
+      '24:55 NOGQL1350 author',
+      '29:10 NOGQL1350 done',
+    ]);
+    expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
+      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
+  it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
+    // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
+    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '36:35 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+  });
+
+  it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
+    const docs = documents('qa9Proof.tsx');
+    for (const name of ['qa9Proof_useQaOpenPagesQuery', 'qa9Proof_useQaDonePagesQuery', 'qa9Proof_useQaFirstQuery', 'qa9Proof_useQaSecondQuery']) {
+      expect([name, /\btext\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+    }
+    for (const name of ['qa9Proof_EitherContextQuery', 'qa9Proof_EitherContextQuery2']) expect([name, /\bdone\b/.test(docs[name] ?? '')]).toEqual([name, true]);
+  });
+
+  it('keeps a hoisted value that can throw behind a call of a value that may be a function that throws (QA9)', () => {
+    // Was (main at 65e8e9c7): Reassigned and Passed hoisted `1n / n` to the query start, silently: the checker names qaQuiet
+    // for the `let`, a function type for the parameter, neither of which throws; Passed(0n) threw a RangeError, not 'zero input'.
+    expect(errors('qa9Throwing.ts')).toEqual(['23:27 NOGQL1015', '30:27 NOGQL1015']);
+    // Either of two functions that cannot throw: the value is a variable of the query, as before.
+    const either = compile('qa9Throwing.ts').operations.find((operation) => operation.name === 'qa9Throwing_EitherQuietQuery');
+    expect(either?.document).toContain('$limit');
+  });
+
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
@@ -976,7 +983,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       laterParts_InRowsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_Row_Comments")'),
       laterParts_UnderConditionQuery: expect.stringContaining('...laterParts_Comments_todo @include(if: $open) @defer(label: "laterParts_UnderCondition_Comments")'),
       laterParts_OverlappingQuery: expect.stringContaining('author { __typename name } ...laterParts_Avatar_todo @defer(label: "laterParts_Overlapping_Avatar")'),
+      laterParts_GuardedInsideQuery: expect.stringContaining('fragment laterParts_Done_todo_6d130b6f on Todo { __typename done @include(if: $open) text }'),
+      // What `pending` renders: with the first part.
+      laterParts_PendingReadsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_PendingReads_Comments") ...laterParts_Title_todo }'),
+      laterParts_EitherBranchQuery: expect.stringContaining('...laterParts_Details_todo @include(if: $not_open) ...laterParts_Details_todo @include(if: $open) @defer(label: "laterParts_EitherBranch_Details")'),
+      laterParts_UnionPartQuery: expect.stringContaining('...laterParts_Found_item @defer(label: "laterParts_UnionPart_Found")'),
+      // A feed's rows (step 2): the pages operation has the part; a nested feed's page one is the parent's, later pages the pages operation's.
+      laterParts_FeedRows_feedPagesQuery: expect.stringContaining('node { __typename text ...laterParts_Comments_todo @defer(label: "laterParts_FeedRows_Comments") }'),
+      laterParts_NestedFeedQuery: expect.stringContaining('...laterParts_Row_todo'),
+      laterParts_NestedFeed_feedPagesQuery: expect.stringContaining('...laterParts_Row_todo'),
     });
+    // A part that brings a field under @include: nothing tells it is in but the response being complete.
+    expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_GuardedInside_Done", of: todo, has: [] }]}');
+    expect(compile('laterParts.tsx').diagnostics).toEqual([]);
     // What tells that a part is in: a path to each leaf it brings, not the author the first part has too.
     expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_Overlapping_Avatar", of: todo, has: [["author","avatar_b2d56369"]] }]}');
     const expected: Record<string, [unknown[], unknown, unknown]> = {
@@ -985,6 +1004,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       InRows: [[], 'todo 1…todo 2…', 'todo 1comment 0comment 1todo 2comment 0comment 1'],
       UnderCondition: [[{ id: '1', open: true }], 'todo 1…', 'todo 1comment 0comment 1'],
       Overlapping: [[{ id: '1' }], 'user 1…', 'user 1'],
+      GuardedInside: [[{ id: '2', open: true }], 'todo 2…', 'todo 2todo 2done'],
+      PendingReads: [[{ id: '1' }], 'todo 1', 'comment 0comment 1'],
+      EitherBranch: [[{ id: '2', open: true }], '…', 'todo 2done'],
+      UnionPart: [[], '…', 'todo 1user 2'],
+      FeedRows: [[], 'todo 1…todo 2…todo 3…', 'todo 1comment 0comment 1todo 2comment 0comment 1todo 3comment 0comment 1'],
+      NestedFeed: [[], 'user 0todo 01…todo 02…todo 03…', 'user 0todo 01comment 0comment 1todo 02comment 0comment 1todo 03comment 0comment 1'],
     };
     try {
       for (const [fn, [args, first, all]] of Object.entries(expected)) {
@@ -995,13 +1020,36 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         expect([fn, (await runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args)).value]).toEqual([fn, all]);
         // And it would see <Later>'s children rendered before their part came.
         later = 'leak';
-        await expect(runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args), fn).rejects.toThrow(/"(done|comments_f42f3e5c|avatar_\w+)"/);
+        await expect(runProgram('laterParts.tsx', 'laterParts.tsx', fn, ...args), fn).rejects.toThrow(/"(done|text|comments_f42f3e5c|avatar_\w+)"/);
       }
       later = 'first';
       expect((await runProgram('laterParts.tsx', 'laterParts.tsx', 'UnderCondition', { id: '1', open: false })).value).toBe('todo 1');
+      // The other branch renders Details at once: it comes with the first part.
+      expect((await runProgram('laterParts.tsx', 'laterParts.tsx', 'EitherBranch', { id: '2', open: false })).value).toBe('todo 2done');
     } finally {
       later = 'all';
     }
+  });
+
+  it('startQuery(todo): the component asks its object again by its key when it mounts, and reads what that selects', async () => {
+    const documents = Object.fromEntries(compile('againByKey.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
+    expect(documents.againByKey_AuthorQuery).toBe(
+      'query againByKey_AuthorQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename ... on Todo { __typename author { __typename name } done id } } } ');
+    // The oracle: a read of a field the second operation does not select throws; each mounted Author sends it.
+    const list = await runProgram('againByKey.tsx', 'againByKey.tsx', 'List');
+    expect(list.value).toBe('todo 1: user 1todo 2: user 2 done');
+    expect(list.sent).toEqual([
+      { operation: 'againByKey_ListQuery', variables: {} },
+      { operation: 'againByKey_AuthorQuery', variables: { id: '1', keyed: true } },
+      { operation: 'againByKey_AuthorQuery', variables: { id: '2', keyed: true } },
+    ]);
+    // Behind a guard: asked only where it shows.
+    expect((await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '1' })).sent.map((each) => each.operation)).toEqual(['againByKey_ShownQuery']);
+    const shown = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '2' });
+    expect([shown.value, shown.sent.map((each) => each.operation)]).toEqual(['todo 2todo 2: user 2 done', ['againByKey_ShownQuery', 'againByKey_AuthorQuery']]);
+    // `startQuery(primary ?? secondary)` sends the key of the object the expression gives, not the object (QA10 #5).
+    const either = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Either', { first: '1', second: '2' });
+    expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {

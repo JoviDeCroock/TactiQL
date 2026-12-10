@@ -40,7 +40,11 @@ export const TOPICS = {
   },
   'later-parts': {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
-    task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one',
+    task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one; `startQuery(todo)` reads an object again by its key, a request when its component mounts',
+  },
+  again: {
+    aliases: ['same-object', 'refetch-by-key', 'by-key', 'keyed', 'startquery-object', 'per-row', 'on-demand'],
+    task: 'A part fetched only where it is shown: `startQuery(todo)` reads an object again by its key, a request of its own when the component mounts; behind a guard a row asks only when it shows it, in every row it is a request per row (NOGQL1349)',
   },
   costs: {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
@@ -64,6 +68,8 @@ export interface TopicHost {
   readonly kind: typeof Ast.SyntaxKind;
   readonly serverComponents: boolean;
   sourceFileOf(file: string): Ast.SourceFile | undefined;
+  /** What the module's compiled operations say that its syntax does not: a startQuery(object) (again), parts (later-parts). */
+  compiled?(file: string): Iterable<Topic>;
 }
 
 /** A module of the project or of nogql: where names such as `mock` mean ours. */
@@ -232,6 +238,7 @@ export function topicsIn(host: TopicHost, files: readonly string[]): Topic[] {
   for (const file of files) {
     const sourceFile = host.sourceFileOf(file);
     if (sourceFile) for (const topic of topicsOf(host, sourceFile)) found.add(topic);
+    for (const topic of host.compiled?.(file) ?? []) found.add(topic);
   }
   return TOPIC_NAMES.filter((topic) => found.has(topic));
 }

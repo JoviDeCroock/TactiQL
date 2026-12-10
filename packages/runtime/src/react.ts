@@ -10,6 +10,8 @@ export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
 export { connect, defineQuery } from './client.ts';
 export { temporaryId } from './index.ts';
+export { isTemporaryKey } from './again.ts';
+import { againTarget, createAgain } from './again.ts';
 export { QueryError } from './errors.ts';
 export { HydrateNow as Hydrate, type HydrateProps } from './hydrate.ts';
 export type {
@@ -68,7 +70,7 @@ function useClient(entry: string): Client {
   return client;
 }
 
-export const { startQuery, startMutation, startSubscription, startPages, refetch, errorsOf, isStale, useAction } = createBindings({
+const bindings = createBindings({
   useQuery,
   useClient,
   useState,
@@ -79,6 +81,14 @@ export const { startQuery, startMutation, startSubscription, startPages, refetch
   // React reads the server snapshot while it hydrates the server's HTML, and on the server.
   useHydrating: () => useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML),
 });
+export const { startQuery, startMutation, startSubscription, startPages, useAction } = bindings;
+/** `refetch`, `errorsOf` and `isStale` of what `startQuery(todo)` returned are of its own query (see `againTarget`). */
+export const refetch: typeof bindings.refetch = (target, options) => bindings.refetch(againTarget(target), options);
+export const errorsOf: typeof bindings.errorsOf = (target) => bindings.errorsOf(againTarget(target));
+export const isStale: typeof bindings.isStale = (target) => bindings.isStale(againTarget(target));
+
+/** `startQuery(todo)` as compiled: the object again by its key, waiting on this client's overlays while its key is temporary (see again.ts). */
+export const again = createAgain(useClient);
 
 export interface QueryBoundaryProps {
   children?: ReactNode;

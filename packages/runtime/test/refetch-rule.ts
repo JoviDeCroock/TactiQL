@@ -209,7 +209,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status CLOSED;'));
     expect(sent(log)).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
-    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline');
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline(first:)');
   });
 
   it.each(['setStatus', 'setStatusPayload'])('refreshes a field with arguments when %s returns only the key of the displayed object', async (field) => {
@@ -227,7 +227,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     }, field, { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status CLOSED;other: t2 opened;'));
     expect(server.after('TimelineQuery').map((request) => request.variables.id)).toEqual(['t1']);
-    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline');
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline(first:)');
   });
 
   it('asks again a list of the type, and a link to it from an object nothing anchors', async () => {
@@ -318,7 +318,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
-    expect(queried(log)!.cause?.rule).toBeUndefined();
+    // No rule of nogql's decided: the cache asked it by the types it can hold.
+    expect(queried(log)!.cause?.rule).toBe('it can hold Customer, Member, Ticket');
   });
 
   it('changes nothing for a mutation whose result has no keyed object: nothing asked, and the note says so', async () => {
@@ -384,7 +385,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Ada;'), 150);
     await settle();
     expect(server.after('TicketQuery', 2)).toEqual([]);
-    expect(mutationOf(log).skipped).toBeUndefined();
+    // The request log says the option is why.
+    expect(mutationOf(log).skipped?.map((skip) => `${skip.operation}: ${skip.rule}`)).toEqual(['TicketQuery: refetch: false']);
   });
 
   it('changes nothing with Graphcache: it asks nothing again by type, a list neither', async () => {
@@ -486,7 +488,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     const id = mutationOf(log).id;
     expect(sent(log).sort()).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${id}`, `query UnlistedQuery (mutation: setStatus) after ${id}`].sort());
-    expect(log.find((entry) => entry.operation === 'TimelineQuery')!.cause?.rule).toBe('reads Ticket.timeline');
+    expect(log.find((entry) => entry.operation === 'TimelineQuery')!.cause?.rule).toBe('reads Ticket.timeline(first:)');
   });
 
   it('asks again after a mutation whose refetch named other types, at the next mutation that needs it', async () => {

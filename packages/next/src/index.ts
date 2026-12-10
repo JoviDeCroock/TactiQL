@@ -10,10 +10,12 @@
  * - Turbopack: `@nogql/next/loader` in `turbopack.rules`, for the project's modules. Turbopack
  *   runs loaders in worker processes, each with a compiler that sees the whole project.
  */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
-import type { LoaderOptions } from './loader.ts';
+import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
 
 export interface NogqlNextOptions extends BuildOptions {
@@ -89,6 +91,17 @@ const INSERT_HTML = '@nogql/runtime/insert-html';
  */
 const REQUEST = '@nogql/runtime/request';
 
+/** `@nogql/next` as it is installed: its version and its loader's code, for the loader's `stamp`. */
+function installed(): string {
+  const parts: string[] = [];
+  for (const path of ['../package.json', './loader.js']) {
+    try {
+      parts.push(readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8'));
+    } catch {}
+  }
+  return parts.join('\0');
+}
+
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
@@ -113,6 +126,10 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   if (options.snapshot !== undefined) loader.snapshot = options.snapshot;
+  loader.stamp = createHash('sha256').update(JSON.stringify(loader)).update('\0').update(installed()).digest('hex').slice(0, 16);
+  // The loader runs with these whatever options a task of Turbopack's persistent cache carries
+  // (see `optionsVariable`): Turbopack's workers start from this process's environment.
+  process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
   return {
     ...nextConfig,
     turbopack: {

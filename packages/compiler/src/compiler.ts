@@ -22,14 +22,15 @@ import {
   type Passed,
   type PropertyValues,
   type Returned,
+  laterRefusal,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
-import { guardNotes } from './guard-notes.ts';
-import { emptyParts, operationParts, partKeys, type OperationPart } from './later.ts';
+import { guardNotes, keyedNotes } from './guard-notes.ts';
+import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -2415,23 +2416,22 @@ export class Compiler implements AnalysisHost {
         }
         return undefined;
       };
-      const where = operation.operation !== 'query' ? `in a ${operation.operation}'s result`
-        : owner.isPages(operation) || operation.feed ? "in a feed's rows (startPages)" : undefined;
-      if (where) {
+      // A mutation's or a subscription's result comes whole: no part of it can show earlier.
+      if (operation.operation !== 'query') {
         for (const part of parts) {
           const found = siteOf(part.label);
           if (!found) continue;
           const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
           diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
-            `A part that comes later ${where} is not built yet, so <Later> cannot defer <${name}>: ${operation.name} renders it there. ` +
-            `Today, render <${name}> outside <Later> (it comes with the rest), or give the slow part a query of its own by id.`, { recipe: 'outside-later' }));
+            laterRefusal(operation.operation, name, operation.name), { recipe: 'outside-later' }));
         }
         parts = [];
       } else {
-        // One label for two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        // One label on two parts (two modules of one name, as for fragments): the response cannot tell them apart.
+        const twice = labelsTwice(result.document);
         const seen = new Set<string>();
         for (const part of parts) {
-          if (seen.has(part.label)) {
+          if (twice.has(part.label) && seen.has(part.label)) {
             const sites = [...new Set(files)].flatMap((file) => {
               const analysis = this.analysisOf(file);
               return (analysis?.laterSites ?? []).filter((site) => site.label === part.label).map((site) => ({ analysis: analysis!, site }));
@@ -2610,6 +2610,8 @@ export class Compiler implements AnalysisHost {
     // definitions compiled with the check loads no view library either.
     if (verify) declarations = analysis.verifyDeclarations(coreRuntimeOf(this.config.runtime) ?? this.config.runtime) + declarations;
     declarations = analysis.ambientImports() + declarations;
+    // `again` is the view library's (it reads the client of the Provider above): the configured runtime's.
+    declarations = analysis.againDeclarations(this.config.runtime) + declarations;
     if (snapshots.length) declarations = `import { guardSnapshot as ${SNAPSHOT_BINDING} } from ${JSON.stringify(coreRuntimeOf(this.config.runtime) ?? this.config.runtime)};` + declarations;
 
     // Rewrites compose inside-out; two that partly overlap cannot both be applied.
@@ -2815,7 +2817,22 @@ export class Compiler implements AnalysisHost {
       kind: this.backend.ast.SyntaxKind,
       serverComponents: this.config.serverComponents,
       sourceFileOf: (file) => this.sourceFileOf(file),
+      compiled: (file) => this.compiledTopics(file),
     }, files ?? this.sourceFiles());
+  }
+
+  /**
+   * The topics a module's compiled operations say: one that reads an object again by its key
+   * (`startQuery(todo)`, again), one whose document has parts (later-parts), which its syntax
+   * alone cannot tell (the object's type, a <Later> in another module).
+   */
+  private compiledTopics(file: string): Topic[] {
+    const analysis = this.analyze(file);
+    if (!analysis) return [];
+    const found: Topic[] = [];
+    if (analysis.keyedQueries().length) found.push('again');
+    if (analysis.laterSites.length || analysis.operations.some((operation) => this.link(operation).parts?.length)) found.push('later-parts');
+    return found;
   }
 
   check(files?: readonly string[]): CheckResult {
@@ -2886,7 +2903,7 @@ export class Compiler implements AnalysisHost {
       const ir = this.noted.get(operation);
       if (!ir) continue;
       let notes = this.notesOf.get(operation);
-      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      if (!notes) this.notesOf.set(operation, notes = [...guardNotes(this, ir, operation), ...keyedNotes(this, ir, operation)]);
       out.push(...notes);
     }
     return this.shown(unique(out));

@@ -10,12 +10,15 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSchema, parse, validate } from 'graphql';
+import { stripTypeScriptTypes } from 'node:module';
+import { buildSchema, executeSync, parse, validate } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, snapshotOf, why,
   type BackendName, type NogqlConfig,
 } from '../src/index.ts';
+import { guardData } from '../../runtime/src/guard.ts';
+import { jsxToCalls } from './jsxCalls.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
 const module = (name: string) => join(root, 'src', 'later', `${name}.tsx`);
@@ -82,15 +85,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(documents('reads').reads_AuthorQuery).toContain('...reads_Comments_todo @defer(label: "reads_Author_Comments")');
   });
 
-  it('a part in a feed\'s rows is NOGQL1346, written there or in a fragment the rows render', () => {
-    const result = transform('refused');
+  it('a part in a feed\'s rows: one part per row of every page, the same label in page one and later pages (step 2)', () => {
+    const result = transform('feed');
+    expect(result.diagnostics).toEqual([]);
+    const byName = Object.fromEntries(result.operations.map((operation) => [operation.name.replace(/^feed_/, ''), operation]));
+    const rows = (...path: string[]) => [...path, 'edges', '*', 'node'];
+    // A root feed: each page's request is the same document, the @defer in it; the row's object is `of`.
+    expect(byName.Feed_feedPagesQuery!.parts).toEqual([{ label: 'feed_Feed_Comments', fragment: 'feed_Comments_todo', path: rows('todoPages_2e050dfb') }]);
+    expect(flat(byName.Feed_feedPagesQuery!.document)).toContain('node { __typename id ...feed_Comments_todo @defer(label: "feed_Feed_Comments") }');
+    // A row component with a part: the fragment the rows spread defers it.
+    expect(byName.FeedRows_feedPagesQuery!.parts).toEqual([{ label: 'feed_Row_Comments', fragment: 'feed_Comments_todo', path: rows('todoPages_2e050dfb') }]);
+    // A feed whose page one comes with the viewer's query: one site, one label, in the parent's document and the pages operation's.
+    expect(byName.NestedQuery!.parts).toEqual([{ label: 'feed_Nested_Comments', fragment: 'feed_Comments_todo', path: rows('viewer', 'todoPages_3d09cbcb') }]);
+    expect(byName.Nested_feedPagesQuery!.parts).toEqual(byName.NestedQuery!.parts);
+    const code = result.code!;
+    expect(code).toContain('$parts={[{ label: "feed_Feed_Comments", of: edge.node, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');
+    expect(code).toContain('$parts={[{ label: "feed_Row_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');
+  });
+
+  it('a part of a mutation\'s or a subscription\'s result is NOGQL1346, saying it comes whole', () => {
+    const result = transform('whole');
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
-      'NOGQL1346 17:37 outside-later',
-      'NOGQL1346 25:51 outside-later',
+      'NOGQL1346 10:45 outside-later',
+      'NOGQL1346 16:36 outside-later',
     ]);
-    expect(result.diagnostics[0]!.message).toBe("A part that comes later in a feed's rows (startPages) is not built yet, so <Later> cannot defer <Comments>. " +
-      "Today, render <Comments> outside <Later> (it comes with each page), or give the row's slow part a query of its own by id.");
-    expect(result.code).toBeUndefined();
+    expect(result.diagnostics[0]!.message).toBe("<Later> cannot defer <Comments> in a subscription's result: each event of a subscription comes whole, so nothing could " +
+      'show a part of it earlier. Render <Comments> outside <Later> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).');
+    expect(result.diagnostics[1]!.message).toContain("in a mutation's result: a mutation's result is awaited whole (await mutation.addTodo(...) resolves once, with all of it)");
+    for (const operation of result.operations) expect(operation.document).not.toContain('@defer');
   });
 
   it('labels: the function after its module, as fragment names; two modules with one function name give a document two labels', () => {
@@ -108,6 +130,66 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
 
   it('a part whose every field is read outside it too is NOGQL1345', () => {
     expect(diagnostics('covered')).toEqual(['NOGQL1345 11:61']);
+  });
+
+  it('a field read outside <Later> only under another condition does not cover the part (QA10 #1)', () => {
+    // `open ? <Later><Title /></Later> : <Title />`: `text` under $not_open outside, under $open in the part.
+    expect(diagnostics('chosen')).toEqual(['NOGQL1345 16:88']);
+    const operation = transform('chosen').operations.find((each) => each.name === 'chosen_ChosenQuery')!;
+    expect(flat(operation.document)).toContain('...chosen_Title_todo @include(if: $not_open) ...chosen_Title_todo @include(if: $open) @defer(label: "chosen_Chosen_Title")');
+    const fields = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
+    expect(fields.annotated).not.toContain('with the first part');
+    expect(fields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toEqual(['chosen_Chosen_Title']);
+    // `{open && <Title />}{open && <Later><Title /></Later>}`: whenever the part is there, so is `text` (NOGQL1345 above).
+    const same = transform('chosen').operations.find((each) => each.name === 'chosen_SameConditionQuery')!;
+    const sameFields = operationFields(compiler, same, readIndex(compiler, fieldModules([same])));
+    expect(sameFields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toBeUndefined();
+    const partOf = (line: number, column: number) => why(compiler, module('chosen'), line, column)?.operations?.map((each) => each.part ?? null);
+    // `todo.text` in Title: in Chosen's part (not with the first), in SameCondition's part (with the first).
+    expect(partOf(4, 21)).toEqual(expect.arrayContaining([{ label: 'chosen_Chosen_Title', first: false }, { label: 'chosen_SameCondition_Title', first: true }]));
+  });
+
+  it('a part on a union or an interface has the keys of each member it selects outside it (QA10 #2)', () => {
+    const result = transform('union');
+    expect(result.diagnostics).toEqual([]);
+    const [union, member] = result.operations.map((operation) => flat(operation.document));
+    expect(union).toContain('result { __typename ... on Todo { __typename id } ... on User { __typename id } ...union_Result_item @defer(label: "union_Union_Result") }');
+    // A member's fragment spread on the union.
+    expect(member).toContain('result { __typename ... on Todo { __typename id } ...union_TodoText_todo @defer(label: "union_Member_TodoText") }');
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    for (const operation of result.operations) expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
+  });
+
+  it('has is [] when a field of the part has no path that tells it came: under @include, keyed by a variable, in a guarded spread (QA10 #3)', () => {
+    const result = transform('guarded');
+    expect(result.diagnostics).toEqual([]);
+    expect(flat(result.operations[0]!.document)).toContain('done @include(if: $open)');
+    expect(result.code).toContain('$parts={[{ label: "guarded_Guarded_Done", of: todo, has: [] }]}');
+    expect(result.code).toContain('$parts={[{ label: "guarded_GuardedChild_Parts", of: todo, has: [] }]}');
+  });
+
+  it('one <Later> site reached by two objects, or a list, is one label in the document: no NOGQL2001 (QA10 #6)', () => {
+    const result = transform('shared');
+    expect(result.diagnostics).toEqual([]);
+    const shared = result.operations.find((each) => each.name === 'shared_SharedThreeQuery')!;
+    expect(shared.parts).toEqual([
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todo_58c353e4'] },
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todo_6eb47651'] },
+      { label: 'shared_SlowRow_Comments', fragment: 'shared_Comments_todo', path: ['todos', '*'] },
+    ]);
+    expect(flat(shared.document).match(/@defer/g)).toHaveLength(1);
+    expect(result.code).toContain('$parts={[{ label: "shared_SlowRow_Comments", of: todo, has: [["comments_253c1bf9","*","body"],["comments_253c1bf9","*","id"]] }]}');
+  });
+
+  it('what pending and fallback render comes with the first part; a pending inside another <Later> with its part (QA10 #7)', () => {
+    const result = transform('pending');
+    expect(result.diagnostics).toEqual([]);
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name, flat(operation.document)]));
+    expect(documents.pending_PendingQuery).toContain('...pending_Comments_todo @defer(label: "pending_Pending_Comments") ...pending_Title_todo }');
+    expect(documents.pending_FallbackQuery).toContain('...pending_Comments_todo @defer(label: "pending_Fallback_Comments") ...pending_Title_todo }');
+    expect(documents.pending_NestedQuery).toContain('...pending_Comments_todo @defer(label: "pending_Nested_Comments") ...pending_Title_todo @defer(label: "pending_Nested_Title")');
+    expect(result.code).toContain('<Later pending={<Title todo={todo} />} $parts={[{ label: "pending_Pending_Comments", of: todo, has: [["comments_253c1bf9","*","body"],["comments_253c1bf9","*","id"]] }]}>');
+    expect(result.code).toContain('<Later pending="outer" $parts={[{ label: "pending_Nested_Title", of: todo, has: [["text"]] }]}>');
   });
 
   it('print, --fields and why say which part a field arrives with; a field read outside <Later> too comes with the first', () => {
@@ -259,29 +341,77 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
     writeFileSync(join(dir, 'src', 'signalsLater.tsx'),
       "import { Later, type Todo } from './graphql';\n" +
       "import { todo } from './queries';\n" +
-      'function Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n' +
+      'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 7 }).map((comment) => <li key={comment.body}>{comment.body}</li>)}</ul>;\n}\n' +
       'export function Signals() {\n  const current = todo.data.value;\n  if (!current) return null;\n' +
-      '  return <article><h1>{current.text}</h1><Later pending="…"><Comments todo={current} /></Later></article>;\n}\n');
+      '  return <article><h1>{current.text}</h1><Later pending="…"><Comments todo={current} /></Later></article>;\n}\n' +
+      // What the part reads, also read by a computed (queries.ts `author`): it comes with the first part.
+      'function Byline({ todo }: { todo: Todo }) {\n  return <p>{todo.author?.name}</p>;\n}\n' +
+      'export function Authored() {\n  const current = todo.data.value;\n  return current && <Later pending="…"><Byline todo={current} /></Later>;\n}\n');
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('api.live() data in <Later> is NOGQL1346, saying the signals form of a part of its own', async () => {
+  it('api.live() data in <Later>: the live query has the part (step 2); what a computed also reads comes with the first part', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
     try {
       compiler.writeSchemaModule();
       compiler.update();
       const result = compiler.transform(join(dir, 'src', 'signalsLater.tsx'))!;
-      expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1346 9:61']);
-      expect(result.diagnostics[0]!.message).toBe(
-        'A part that comes later in api.live() data is not built yet, so <Later> cannot defer <Comments>. Today, with signals, give the slow part a ' +
-        'definition of its own and a live query of its own beside the fast one (export const comments = defineQuery((query, id: string) => ' +
-        'query.todo({ id })?.comments({ first: 20 }) ?? null); export const currentComments = connect(client).live(comments, selectedId)), read in ' +
-        '<Comments> rendered without <Later>: each is sent when first read, and the slow one no longer holds up the fast one. Or render it outside ' +
-        '<Later>: it comes with the live query.');
-      // Nothing deferred: the live query's document has no @defer, and its reads are in it.
-      const live = compiler.check().operations.find((operation) => operation.name === 'queries_todoQueryQuery')!;
-      expect(live.document).not.toContain('@defer');
-      expect(live.document).toContain('comments');
+      expect(result.diagnostics).toEqual([]);
+      expect(result.code).toContain('<Later pending="…" $parts={[{ label: "signalsLater_Signals_Comments", of: current, has: [["comments_41d61a09","*","body"]] }]}>');
+      const checked = compiler.check();
+      const live = checked.operations.find((operation) => operation.name === 'queries_todoQueryQuery')!;
+      expect(live.parts).toEqual([
+        { label: 'signalsLater_Authored_Byline', fragment: 'signalsLater_Byline_todo', path: ['todo_ddac779b'] },
+        { label: 'signalsLater_Signals_Comments', fragment: 'signalsLater_Comments_todo', path: ['todo_ddac779b'] },
+      ]);
+      expect(flat(live.document)).toContain('...signalsLater_Comments_todo @defer(label: "signalsLater_Signals_Comments")');
+      // Byline reads author.name, which queries.ts's computed `author` reads too: it comes with the first part, and the part defers nothing.
+      expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1345 16:40']);
+    } finally {
+      compiler.close();
+    }
+  }, 300_000);
+
+  it('the oracle: a signals component renders with the live query\'s first part, <Later>\'s children once their part came', async () => {
+    const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
+    try {
+      compiler.writeSchemaModule();
+      compiler.update();
+      const { code } = compiler.transform(join(dir, 'src', 'signalsLater.tsx'))!;
+      const { document } = compiler.check().operations.find((operation) => operation.name === 'queries_todoQueryQuery')!;
+      const schema = buildSchema(readFileSync(join(dir, 'schema.graphql'), 'utf8'));
+      const author = { id: 'u1', name: 'Ada', avatar: () => 'avatar', todos: [] };
+      const rootValue = {
+        todo: ({ id }: { id: string }) => ({
+          id, text: `todo ${id}`, done: true, tags: ['a'], note: () => 'note', author,
+          comments: ({ first }: { first?: number }) => Array.from({ length: first ?? 1 }, (_, index) => ({ id: `c${index}`, body: `comment ${index}`, author })),
+        }),
+      };
+      // The first part: the document without its deferred spreads; every part: without @defer. Read through the development guard.
+      const answer = (parts: 'first' | 'all') => {
+        const sent = parts === 'all' ? document.replace(/\s*@defer\(label:\s*"[^"]*"\)/g, '') : document.replace(/\.\.\.[\w$]+\s*@defer\(label:\s*"[^"]*"\)/g, '');
+        const result = executeSync({ schema, document: parse(sent), rootValue, variableValues: { id: '1' } });
+        expect(result.errors).toBeUndefined();
+        const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', name: 'queries_todoQueryQuery', id: 'todo', document: sent }, { id: '1' }) as Record<string, unknown>;
+        return Object.values(data)[0];
+      };
+      // <Later> as the runtime decides: its children once every path of has is there on the objects $parts reaches.
+      const has = (value: unknown, path: readonly string[]): boolean =>
+        value == null || !path.length || (path[0] === '*' ? Array.isArray(value) && value.every((item) => has(item, path.slice(1))) : typeof value === 'object' && path[0]! in value && has((value as Record<string, unknown>)[path[0]!], path.slice(1)));
+      const render = (data: unknown, leak = false): string => {
+        const text = (node: unknown): string => (Array.isArray(node) ? node.map(text).join('') : node == null || typeof node === 'boolean' ? '' : String(node));
+        const Later = (props: { $parts?: { of: unknown; has: string[][] }[]; pending: unknown; children: () => unknown }) =>
+          text(leak || (props.$parts ?? []).every((part) => part.has.every((path) => has(part.of, path))) ? props.children() : props.pending);
+        const $h = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) =>
+          typeof type === 'function' ? type({ ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) }) : text(children);
+        const source = stripTypeScriptTypes(jsxToCalls(code!).replace(/import[^;]*;/g, '').replace(/\bexport\s+(?=function)/g, ''));
+        const module = new Function('$h', 'Later', 'todo', `${source}\nreturn { Signals };`) as (...args: unknown[]) => { Signals: () => unknown };
+        return text(module($h, Later, { data: { value: data } }).Signals());
+      };
+      expect(render(answer('first'))).toBe('todo 1…');
+      expect(render(answer('all'))).toBe('todo 1' + Array.from({ length: 7 }, (_, index) => `comment ${index}`).join(''));
+      // And it would see <Later>'s children rendered before their part came.
+      expect(() => render(answer('first'), true)).toThrow(/comments_41d61a09/);
     } finally {
       compiler.close();
     }

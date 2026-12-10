@@ -25,6 +25,7 @@
 import { relative } from 'node:path';
 import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { Compiler, LinkedOperation } from './compiler.ts';
+import { conditionsOf, implied } from './later.ts';
 import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
 
 export const BECAUSE_KINDS = ['read', 'structural', 'call', 'key', 'typename', 'cache', 'otherQueries', 'feed', 'entity', 'optimistic', 'siteKey'] as const;
@@ -195,6 +196,8 @@ interface Occurrence {
   node: FieldNode;
   /** Inside a part of the response: the innermost `@defer` label on the way, and the fragment it is on. */
   part?: { label: string; fragment: string } | undefined;
+  /** The `@include` and `@skip` conditions on the way (see `conditionsOf`). */
+  conditions: readonly string[];
 }
 
 /** Each field of an operation's document, by response path, through its fragments. */
@@ -203,27 +206,28 @@ function occurrences(document: DocumentNode, root: string, schema: Compiler['sch
   for (const definition of document.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
   const operation = document.definitions.find((definition) => definition.kind === Kind.OPERATION_DEFINITION);
   const out: Occurrence[] = [];
-  const walk = (set: SelectionSetNode, on: string, path: string[], spreads: readonly string[], part: Occurrence['part']) => {
+  const walk = (set: SelectionSetNode, on: string, path: string[], spreads: readonly string[], part: Occurrence['part'], conditions: readonly string[]) => {
     for (const selection of set.selections) {
+      const here = [...conditions, ...conditionsOf(selection.directives)];
       if (selection.kind === Kind.INLINE_FRAGMENT) {
-        walk(selection.selectionSet, selection.typeCondition?.name.value ?? on, path, spreads, part);
+        walk(selection.selectionSet, selection.typeCondition?.name.value ?? on, path, spreads, part, here);
       } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
         const fragment = fragments.get(selection.name.value);
         const label = selection.directives?.find((directive) => directive.name.value === 'defer')?.arguments?.find((argument) => argument.name.value === 'label')?.value;
         const inner = label?.kind === Kind.STRING ? { label: label.value, fragment: selection.name.value } : part;
-        if (fragment && !spreads.includes(fragment.name.value)) walk(fragment.selectionSet, fragment.typeCondition.name.value, path, [...spreads, fragment.name.value], inner);
+        if (fragment && !spreads.includes(fragment.name.value)) walk(fragment.selectionSet, fragment.typeCondition.name.value, path, [...spreads, fragment.name.value], inner, here);
       } else {
         const key = selection.alias?.value ?? selection.name.value;
         const at = [...path, key];
-        out.push({ path: at, on, node: selection, part });
+        out.push({ path: at, on, node: selection, part, conditions: here });
         if (selection.selectionSet) {
           const type = schema.field(on, selection.name.value)?.type;
-          walk(selection.selectionSet, type ? getNamedType(type).name : on, at, spreads, part);
+          walk(selection.selectionSet, type ? getNamedType(type).name : on, at, spreads, part, here);
         }
       }
     }
   };
-  if (operation?.kind === Kind.OPERATION_DEFINITION) walk(operation.selectionSet, root, [], [], undefined);
+  if (operation?.kind === Kind.OPERATION_DEFINITION) walk(operation.selectionSet, root, [], [], undefined, []);
   return out;
 }
 
@@ -275,15 +279,17 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
   const byPath = reads.get(operation.name);
   const cache = new Map<string, DocumentNode | null>();
   const rows = new Map<string, { row: FieldRow; nodes: FieldNode[] }>();
-  // Inside a part (`<Later>`): each occurrence there, and the rows also selected outside every part.
+  // Inside a part (`<Later>`): each occurrence there, and the conditions of each outside every part.
   const inParts = new Map<string, Occurrence[]>();
-  const first = new Set<string>();
+  const outside = new Map<string, (readonly string[])[]>();
+  // An occurrence in a part comes with the first part when the field is selected outside whenever the part selects it.
+  const atOnce = (id: string, occurrence: Occurrence) => !!outside.get(id)?.some((conditions) => implied(conditions, occurrence.conditions));
   for (const occurrence of found) {
     const { path, on, node, part } = occurrence;
     const field = node.name.value;
     const id = `${path.join('.')}|${on}|${field}`;
     if (part) inParts.set(id, [...(inParts.get(id) ?? []), occurrence]);
-    else first.add(id);
+    else outside.set(id, [...(outside.get(id) ?? []), occurrence.conditions]);
     const existing = rows.get(id);
     if (existing) {
       existing.nodes.push(node);
@@ -315,17 +321,18 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
     rows.set(id, { row: { path: path.join('.'), on, field, ...(when ? { when } : {}), because }, nodes: [node] });
   }
 
-  // A field of a part arrives with it, unless it is selected outside every part too.
+  // A field of a part arrives with it, unless it is selected outside every part too whenever a part selects it.
   for (const [id, occurrences] of inParts) {
     const row = rows.get(id)?.row;
-    if (row && !first.has(id)) row.parts = [...new Set(occurrences.map((occurrence) => occurrence.part!.label))].sort();
+    const later = occurrences.filter((occurrence) => !atOnce(id, occurrence));
+    if (row && later.length) row.parts = [...new Set(later.map((occurrence) => occurrence.part!.label))].sort();
   }
   // Comments on what no read selected, on the lines they are printed on.
   const comments = new Map<number, Set<string>>();
   // A field of a part that comes with the first part (read outside <Later> too, not a key field): where.
   for (const [id, occurrences] of inParts) {
     const row = rows.get(id)?.row;
-    if (!row || !first.has(id) || row.field === '__typename' || row.because.some((entry) => entry.kind === 'key')) continue;
+    if (!row || row.parts || row.field === '__typename' || row.because.some((entry) => entry.kind === 'key')) continue;
     for (const { node, part } of occurrences) {
       const base = part!.fragment.replace(/_[0-9a-f]{8}$/, '');
       const outside = row.because.find((entry): entry is ReadBecause =>

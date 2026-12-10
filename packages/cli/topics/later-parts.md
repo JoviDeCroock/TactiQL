@@ -4,6 +4,7 @@ One request, its answer in parts: what the components inside `<Later>` read come
 (`@defer`), when the server answers `@defer` (its schema declares the directive, or the config says
 `later: 'defer'`). Without that, the part that may come later is a component with its own query, both
 preloaded together; a list that arrives in pieces is a feed (`startPages()`, `nogql agents pagination`).
+`startQuery(todo)` in a component reads its object again by its key, its own request: `nogql agents again`.
 
 ## One request, the slow part later: `<Later>`
 
@@ -44,8 +45,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   parent (`{todo.comments().length}`) runs before the part arrives (NOGQL1344).
 - A field also read outside `<Later>` comes with the first part, key fields always: `nogql print` says so on
   the field, `nogql why` names the part a read arrives with. A `<Later>` that defers nothing is NOGQL1345.
-- Not built yet (NOGQL1346): a part in a mutation's or subscription's result, in a feed's rows, in
-  `api.live()` data. `lazy()` never makes a part; `<Later>` around a lazy component asks for code and data together.
+- A feed's rows (`startPages`) and `api.live()` data have parts too; a mutation's or subscription's result comes
+  whole, so it has none (NOGQL1346). `lazy()` never makes a part; `<Later>` around a lazy component asks for code and data together.
 - A schema without `directive @defer` makes `<Later>` NOGQL1347: say `later: 'defer'` in the config if the
   server answers it anyway, or use the recipe below.
 
