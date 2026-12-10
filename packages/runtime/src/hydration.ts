@@ -149,11 +149,6 @@ interface Hydration {
    * `<Hydrate>` (a urql Provider) takes the boundary's (see `nameTab`).
    */
   tabs: Set<string>;
-  /**
-   * The scripts of inserted HTML this client was the first of its tab's clients to be named
-   * for (see `claimStreamed`): only it takes their results, whichever client asks later.
-   */
-  streams: WeakSet<object>;
   /** The session `connect({ session })` named: the payloads and scripts that name it are this client's. */
   session: string | undefined;
   /**
@@ -359,7 +354,6 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const hydration: Hydration = {
     config,
     tabs: new Set(tab === undefined ? [] : [tab]),
-    streams: new WeakSet(),
     session,
     successor: false,
     companions: new Set(),
@@ -923,7 +917,11 @@ function streamedList(): Streamed[] {
   return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
 }
 
-/** Scripts some client of their tab took as its own, and which (see `claimStreamed`). */
+/**
+ * Scripts some client of their tab took as its own, and which (see `claimStreamed`): the
+ * first of the tab's clients named for it; only it (and the clients it shares with) takes
+ * their results, whichever client asks later.
+ */
 const claimedStreams = new WeakMap<object, Hydration>();
 
 /**
@@ -948,7 +946,6 @@ function claimStreamed(hydration: Hydration): void {
       if (owner !== undefined ? taker !== hydration && !(taker && sharesWith(hydration, taker)) : hydration.successor) continue;
     }
     claimedStreams.set(entry, hydration);
-    hydration.streams.add(entry);
     if (request !== undefined && !ownerOf(requestOwners.get(request) ?? null)) requestOwners.set(request, new WeakRef(hydration));
   }
 }
@@ -966,9 +963,9 @@ function ownStreamed(hydration: Hydration): Streamed[] {
   if (onServer() || !hydration.tabs.size) return [];
   claimStreamed(hydration);
   return streamedList().filter((entry) => {
-    if (hydration.streams.has(entry)) return true;
     const taker = claimedStreams.get(entry);
-    return !!taker && taker !== hydration && hydration.tabs.has(entry.tab) && sharesWith(hydration, taker);
+    if (taker === hydration) return true;
+    return !!taker && hydration.tabs.has(entry.tab) && sharesWith(hydration, taker);
   });
 }
 
