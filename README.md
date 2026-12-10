@@ -924,18 +924,19 @@ A details panel given `todos.find(...)` that starts reading the todo's comments 
 in the component and this in the snapshot's diff:
 
 ```diff
--# ListQuery · query · src/List.tsx:9 · id 7a918b8689e8
-+# ListQuery · query · src/List.tsx:9 · id cf6411874d27
+-# ListQuery · query · src/List.tsx › List · id 7a918b8689e8
++# ListQuery · query · src/List.tsx › List · id cf6411874d27
  query ListQuery {
+   #@ read at src/List.tsx › List
    todos(limit: 50) {  # list
-     #@ read at src/List.tsx:10
++    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
 +    comments(first: 5) {  # list · per item of todos(limit: 50)
-+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
++      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
 +      body  # per item of todos(limit: 50) › comments(first: 5)
-+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
++      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
 +      id  # per item of todos(limit: 50) › comments(first: 5) · key
-+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
 +    }
+     #@ read at src/List.tsx › List
      id  # per item of todos(limit: 50) · key
 ```
 
@@ -999,10 +1000,16 @@ operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
-  added, with the `#@` line under it. After a field: `list`, `per item of` the lists it is
+  added, with the `#@` line above it. After a field: `list`, `per item of` the lists it is
   under, why no read selects it (`key`, `for the cache`, `for other queries`, `first page of
-  ...`). Under it: where it is read, and for a field under a list where the item came from. A
-  mutation ends with what each query does after it. `__typename` and aliases are left out.
+  ...`). Above it: where it is read, and for a field under a list where the item came from. A
+  mutation ends with what each query does after it.
+- **Places, not lines.** The file names a place as the module and the named functions around
+  the code, outermost first: `src/TodoItem.tsx › TodoItem`, `src/TodoItem.tsx › TodoItem ›
+  onToggle` for a named function inside it (an unnamed callback is its function's place).
+  Reads of a field in one place are one entry. A line added above a read changes nothing in
+  the file; a read moved to another function changes the lines that name it. `nogql diff`,
+  `nogql why` and `nogql print --fields` compile the working tree and give lines. `__typename` and aliases are left out.
   Operations only tests start are left out, as in the manifest; the id shown is the first 12
   characters of the persisted id (the manifest stays the one list of ids). Never edit it.
 - **Keeping it current.** `nogql codegen` writes it (it compiles the project, and writes

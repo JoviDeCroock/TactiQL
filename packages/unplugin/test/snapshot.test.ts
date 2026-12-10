@@ -78,7 +78,7 @@ describe('the operations snapshot in watch mode', { timeout: 180_000 }, () => {
       expect(written(root)).toBe(first);
       edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
       await context.rebuild();
-      expect(snapshot(root)).toContain('    email\n    #@ read at src/contact.ts:8\n');
+      expect(snapshot(root)).toContain('    #@ read at src/contact.ts › viewerContact\n    email\n');
     } finally {
       await context.dispose();
     }

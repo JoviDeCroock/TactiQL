@@ -105,8 +105,9 @@ describe('the snapshot in codegen and check', () => {
     const first = nogql(root, 'codegen', '--snapshot');
     expect(first.stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
-    expect(text).toContain('# ListQuery · query · src/List.tsx:9 · id ');
-    expect(text).toContain('    text  # per item of todos(limit: 50)\n    #@ read at src/Details.tsx:5, src/List.tsx:5 · from src/List.tsx:13 `todos.find((todo) => todo.id === selected)`\n');
+    // Places, not lines: the module and the function around the code.
+    expect(text).toContain('# ListQuery · query · src/List.tsx › List · id ');
+    expect(text).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`\n    text  # per item of todos(limit: 50)\n');
     // Kept from now on: the file is there.
     expect(nogql(root, 'codegen').stdout).toContain(`Up to date: ${SNAPSHOT}\n`);
     expect(nogql(root, 'check').stderr).not.toContain('Note:');
@@ -123,17 +124,17 @@ describe('the snapshot in codegen and check', () => {
     expect(ci.status).toBe(1);
     expect(ci.json.stale).toEqual([SNAPSHOT]);
     expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
-    // codegen: one line added for the read, and the one under it that says where.
+    // codegen: one line added for the read, and the one above it that says where.
     expect(nogql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     const added = readFileSync(join(root, SNAPSHOT), 'utf8').split('\n').filter((line) => !text.split('\n').includes(line));
     // And addTodo's response: the list reads done now (mutationResults: 'shared').
     expect(added).toEqual([
-      expect.stringMatching(/^# Add_addTodoMutation · mutation · src\/Add\.tsx:5 · id \w{12}$/),
+      expect.stringMatching(/^# Add_addTodoMutation · mutation · src\/Add\.tsx › Add · id \w{12}$/),
+      '    #@ for other queries (Todo.done): src/Details.tsx › Details',
       '    done  # for other queries',
-      '    #@ for other queries (Todo.done): src/Details.tsx:5',
-      expect.stringMatching(/^# ListQuery · query · src\/List\.tsx:9 · id \w{12}$/),
+      expect.stringMatching(/^# ListQuery · query · src\/List\.tsx › List · id \w{12}$/),
+      '    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
       '    done  # per item of todos(limit: 50)',
-      '    #@ read at src/Details.tsx:5 · from src/List.tsx:13 `todos.find((todo) => todo.id === selected)`',
     ]);
     expect(nogql(root, 'check').status).toBe(0);
 

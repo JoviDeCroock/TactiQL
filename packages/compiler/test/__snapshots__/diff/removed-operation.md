@@ -4,7 +4,7 @@
 <summary><code>PageQuery</code>: request removed: todo(id: $id) { id text }</summary>
 
 ```text
-PageQuery   src/Page.tsx:4
+PageQuery   src/Page.tsx › Page
   request removed: todo(id: $id) { id text }
 ```
 </details>

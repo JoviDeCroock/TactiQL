@@ -8,19 +8,27 @@
  *
  * The format, which `parseSnapshot` reads back:
  *
- *     # TodoListQuery · query · src/TodoList.tsx:12 · id 6b5e6908aeb0
+ *     # TodoListQuery · query · src/TodoList.tsx › TodoList · id 6b5e6908aeb0
  *     query TodoListQuery($limit: Int) {
+ *       #@ read at src/TodoList.tsx › TodoList
  *       todos(limit: $limit) {  # list
- *         #@ read at src/TodoList.tsx:12
+ *         #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
  *         text  # per item of todos(limit: $limit)
- *         #@ read at src/TodoItem.tsx:28 · from src/TodoList.tsx:50 `todo`
  *       }
  *     }
  *     # after this mutation: TodoListQuery asked again: list of Todo
  *
- * One field is one line, its provenance the `#@` line under it. Fragments are flattened
- * into the operation (a field's cost depends on where it lands, not on the fragment it was
- * written in), aliases left out unless two siblings need them, `__typename` left out.
+ * One field is one line, and its provenance the `#@` line just above it, as a comment
+ * stands above the code it is about: a read added is the field's line and that one.
+ * Fragments are flattened into the operation (a field's cost depends on where it lands, not
+ * on the fragment it was written in), aliases left out unless two siblings need them,
+ * `__typename` left out.
+ *
+ * Places are a module and the named functions around the code, outermost first
+ * (`src/TodoItem.tsx › TodoItem › onToggle`), never line numbers: a line added above a
+ * read changes no byte of the file, and the file changes when a read moves to another
+ * function. Reads of a field in one place are one entry. `nogql diff` compiles the working
+ * tree and shows the lines there (`lines`, `line`: never written to the file).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
@@ -59,7 +67,8 @@ export const SNAPSHOT_HEADER = [
   '# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.',
   '# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.',
   '# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,',
-  '# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.',
+  '# for other queries, ...). Above it, `#@`: where it is read, as module › function. No',
+  '# line numbers: a line added above a read changes nothing here. `__typename` is left out.',
 ];
 
 export interface SnapshotField {
@@ -70,15 +79,19 @@ export interface SnapshotField {
   open: boolean;
   /** What follows the field: `list`, `per item of todos(limit: $limit)`, `key`, `when ...`. */
   notes: string[];
-  /** The `#@` line: where it is read, from where, for whom. */
+  /** The `#@` line: where it is read, from where, for whom, by place (`src/TodoItem.tsx › TodoItem`). */
   provenance?: string;
+  /** The same with `file:line` for each place, from the compiled working tree: what `nogql diff` shows. Not in the file. */
+  lines?: string;
 }
 
 export interface SnapshotOperation {
   name: string;
   kind: string;
-  /** `src/TodoList.tsx:12`: where it starts. */
+  /** `src/TodoList.tsx › TodoList`: where it starts. */
   at: string;
+  /** `src/TodoList.tsx:12`, from the compiled working tree. Not in the file. */
+  line?: string;
   /** The persisted id's first 12 characters: a view of the id, never read back as one. */
   id: string;
   /** `query TodoListQuery($limit: Int)` */
@@ -172,30 +185,31 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
   const operations = [...unique.values()].sort((a, b) => compare(a.name, b.name) || compare(a.id, b.id));
   const reads = readIndex(compiler, compiler.sourceFiles());
   const rows = new Map(operations.map((operation) => [operation, operationFields(compiler, operation, reads).rows]));
+  const places = new Places(compiler, display);
 
   // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
-  const queryReads = new Map<string, Set<string>>();
+  const queryReads = new Map<string, Map<string, string>>();
   for (const operation of operations) {
     if (operation.kind !== 'query') continue;
     for (const row of rows.get(operation)!) {
-      const sites = readSites(row, display);
+      const sites = readSites(row, places);
       if (!sites.length) continue;
       const key = `${row.on}.${row.field}`;
-      const set = queryReads.get(key) ?? new Set<string>();
-      for (const site of sites) set.add(site);
-      queryReads.set(key, set);
+      const map = queryReads.get(key) ?? new Map<string, string>();
+      for (const site of sites) if (!map.has(site.place)) map.set(site.place, site.line);
+      queryReads.set(key, map);
     }
   }
   const queries = operations.filter((operation) => operation.kind === 'query');
 
   return {
     operations: operations.map((operation) => {
-      const spreads = spreadSites(compiler, operation, display);
+      const spreads = spreadSites(compiler, operation, places);
       const byId = new Map(rows.get(operation)!.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
         spreads,
-        display,
-        shared: (on, field) => [...(queryReads.get(`${on}.${field}`) ?? [])].sort(compareSites),
+        places,
+        shared: (on, field) => [...(queryReads.get(`${on}.${field}`) ?? [])].map(([place, line]) => ({ place, line })).sort((a, b) => compare(a.place, b.place)),
       });
       const document = parse(operation.document);
       const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
@@ -205,10 +219,12 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
             .map((row) => row.outcome === 'patched' ? `${row.query}: patched` : `${row.query}: asked again: ${[...new Set(row.why.map((why) => `${why.when ? `${why.when}: ` : ''}${why.rule}`))].join(', ')}`)
             .sort()
         : [];
+      const start = startOf(compiler, operation);
       return {
         name: operation.name,
         kind: operation.kind,
-        at: `${display(operation.file)}:${lineOf(compiler, operation)}`,
+        at: places.place(operation.file, start),
+        line: places.line(operation.file, start),
         id: operation.id.slice(0, 12),
         signature: `${operation.kind} ${operation.name}${variables}`,
         fields,
@@ -219,36 +235,78 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
 }
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-/** `src/a.tsx:9` before `src/a.tsx:10`. */
-const compareSites = (a: string, b: string) => {
-  const [fa, la] = splitSite(a);
-  const [fb, lb] = splitSite(b);
-  return compare(fa, fb) || la - lb || compare(a, b);
-};
-const splitSite = (site: string): [string, number] => {
-  const match = /^(.*):(\d+)/.exec(site);
-  return match ? [match[1]!, Number(match[2])] : [site, 0];
-};
 
-/** The 1-based line an operation starts at in its module. */
-function lineOf(compiler: Compiler, operation: LinkedOperation): number {
-  const analysis = compiler.analyze(operation.file);
-  const ir = analysis?.operations.find((each) => each.name === operation.name);
-  if (!analysis || !ir) return 1;
-  return analysis.sourceText.slice(0, ir.start).split('\n').length;
+/** A place in the code, as the file names it (`src/TodoItem.tsx › TodoItem`), and as `nogql diff` shows it (`src/TodoItem.tsx:28`). */
+interface Site {
+  place: string;
+  line: string;
 }
 
-/** The reads of a field row, as `file:line`, in order. */
-function readSites(row: FieldRow, display: (file: string) => string): string[] {
-  const sites = row.because
-    .filter((entry): entry is ReadBecause => entry.kind === 'read' || entry.kind === 'structural')
-    .map((entry) => `${display(entry.file)}:${entry.line}`);
-  return [...new Set(sites)].sort(compareSites);
+/**
+ * Places by offset: a module, then the named functions around the offset, outermost first
+ * (see `ModuleAnalysis.enclosingFunctions`).
+ */
+class Places {
+  private compiler: Compiler;
+  readonly display: (file: string) => string;
+  constructor(compiler: Compiler, display: (file: string) => string) {
+    this.compiler = compiler;
+    this.display = display;
+  }
+
+  place(file: string, offset: number): string {
+    const names = this.compiler.analyze(file)?.enclosingFunctions(offset) ?? [];
+    return [this.display(file), ...names].join(' › ');
+  }
+
+  line(file: string, offset: number): string {
+    const text = this.compiler.analyze(file)?.sourceText ?? '';
+    return `${this.display(file)}:${text.slice(0, offset).split('\n').length}`;
+  }
+
+  /** A 1-based line and column, as reads have them, as an offset. */
+  offset(file: string, line: number, column: number): number {
+    const text = this.compiler.analyze(file)?.sourceText ?? '';
+    let at = 0;
+    for (let current = 1; current < line; current++) {
+      const next = text.indexOf('\n', at);
+      if (next < 0) break;
+      at = next + 1;
+    }
+    return at + column - 1;
+  }
 }
 
-/** Where each fragment of an operation is first spread (`src/AllTodos.tsx:40 \`todos.find(...)\``), and at which response path. */
-function spreadSites(compiler: Compiler, operation: LinkedOperation, display: (file: string) => string): Map<string, { site: string; path: string }> {
-  const sites = new Map<string, { site: string; path: string }>();
+/** Where an operation starts in its module. */
+function startOf(compiler: Compiler, operation: LinkedOperation): number {
+  return compiler.analyze(operation.file)?.operations.find((each) => each.name === operation.name)?.start ?? 0;
+}
+
+/** The reads of a field row by place (one entry for every read in one place), sorted; each with its first line. */
+function readSites(row: FieldRow, places: Places): Site[] {
+  const sites = new Map<string, { line: string; at: number }>();
+  for (const entry of row.because) {
+    if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
+    const read = entry as ReadBecause;
+    const place = places.place(read.file, places.offset(read.file, read.line, read.column));
+    const known = sites.get(place);
+    if (!known || read.line < known.at) sites.set(place, { line: `${places.display(read.file)}:${read.line}`, at: read.line });
+  }
+  return [...sites].map(([place, { line }]) => ({ place, line })).sort((a, b) => compare(a.place, b.place));
+}
+
+/** `read at a, b and 3 more`, by place for the file and by line for the diff. */
+function listed(sites: readonly Site[], max: number): { place: string; line: string } {
+  const list = (key: 'place' | 'line') => {
+    const all = sites.map((site) => site[key]);
+    return all.length > max ? `${all.slice(0, max).join(', ')} and ${all.length - max} more` : all.join(', ');
+  };
+  return { place: list('place'), line: list('line') };
+}
+
+/** Where each fragment of an operation is first spread (`src/AllTodos.tsx › AllTodos \`todos.find(...)\``), and at which response path. */
+function spreadSites(compiler: Compiler, operation: LinkedOperation, places: Places): Map<string, Site & { path: string }> {
+  const sites = new Map<string, Site & { path: string }>();
   const seen = new Set<string>();
   const walk = (set: SelectionSet | undefined, file: string, path: string) => {
     if (!set) return;
@@ -261,9 +319,8 @@ function spreadSites(compiler: Compiler, operation: LinkedOperation, display: (f
       const analysis = compiler.analyze(file);
       if (analysis) {
         const text = analysis.sourceText.slice(spread.start, spread.end).replace(/\s+/g, ' ').trim();
-        const line = analysis.sourceText.slice(0, spread.start).split('\n').length;
-        const short = text.length > 48 ? `${text.slice(0, 45)}...` : text;
-        sites.set(spread.name, { site: `${display(file)}:${line} \`${short}\``, path });
+        const short = `\`${text.length > 48 ? `${text.slice(0, 45)}...` : text}\``;
+        sites.set(spread.name, { place: `${places.place(file, spread.start)} ${short}`, line: `${places.line(file, spread.start)} ${short}`, path });
       }
     }
     if (seen.has(`${spread.file} ${spread.name}`)) return;
@@ -306,7 +363,7 @@ function fieldsOf(
   compiler: Compiler,
   operation: LinkedOperation,
   rowOf: (path: string, on: string, field: string) => FieldRow | undefined,
-  context: { spreads: Map<string, { site: string; path: string }>; display: (file: string) => string; shared: (on: string, field: string) => string[] },
+  context: { spreads: Map<string, Site & { path: string }>; places: Places; shared: (on: string, field: string) => Site[] },
 ): SnapshotField[] {
   const { schema } = compiler;
   const document: DocumentNode = parse(operation.document);
@@ -386,14 +443,18 @@ function fieldsOf(
         const reason = REASONS[entry.kind]?.(entry);
         if (reason && !notes.includes(reason)) notes.push(reason);
       }
-      const parts: string[] = [];
-      const sites = row ? readSites(row, context.display) : [];
-      if (sites.length) parts.push(`read at ${sites.length > 4 ? `${sites.slice(0, 4).join(', ')} and ${sites.length - 4} more` : sites.join(', ')}`);
+      // Each part by place (the file) and by line (the diff).
+      const parts: { place: string; line: string }[] = [];
+      const sites = row ? readSites(row, context.places) : [];
+      if (sites.length) {
+        const read = listed(sites, 4);
+        parts.push({ place: `read at ${read.place}`, line: `read at ${read.line}` });
+      }
       // Under a list: where the data was first handed on inside the list's items, which says
       // whether every item is read or one picked out of them (`todos.find(...)`).
       // The innermost list that has one, so a field of a nested list says where its outer item came from.
       if (lists.length && row) {
-        let best: { site: string; path: string } | undefined;
+        let best: (Site & { path: string }) | undefined;
         for (const { path: list } of [...lists].reverse()) {
           for (const entry of row.because) {
             if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
@@ -404,13 +465,20 @@ function fieldsOf(
           }
           if (best) break;
         }
-        if (best) parts.push(`from ${best.site}`);
+        if (best) parts.push({ place: `from ${best.place}`, line: `from ${best.line}` });
       }
       if (row?.because.some((entry) => entry.kind === 'otherQueries')) {
         const shared = context.shared(node.on, node.name);
-        if (shared.length) parts.push(`for other queries (${node.on}.${node.name}): ${shared.length > 3 ? `${shared.slice(0, 3).join(', ')} and ${shared.length - 3} more` : shared.join(', ')}`);
+        if (shared.length) {
+          const named = listed(shared, 3);
+          const label = `for other queries (${node.on}.${node.name}): `;
+          parts.push({ place: label + named.place, line: label + named.line });
+        }
       }
-      out.push({ text, depth, open: node.children.length > 0, notes, ...(parts.length ? { provenance: parts.join(' · ') } : {}) });
+      out.push({
+        text, depth, open: node.children.length > 0, notes,
+        ...(parts.length ? { provenance: parts.map((part) => part.place).join(' · '), lines: parts.map((part) => part.line).join(' · ') } : {}),
+      });
       // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
       const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
       if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node);
@@ -432,14 +500,14 @@ export function renderSnapshot(snapshot: Snapshot): string {
   for (const operation of snapshot.operations) {
     lines.push('', `# ${operation.name} · ${operation.kind} · ${operation.at} · id ${operation.id}`, `${operation.signature} {`);
     const closing: number[] = [];
-    operation.fields.forEach((field, index) => {
+    for (const field of operation.fields) {
       while (closing.length && closing.at(-1)! >= field.depth) lines.push(`${'  '.repeat(closing.pop()!)}}`);
       const indent = '  '.repeat(field.depth);
+      // Above the field it is about, at its indent.
+      if (field.provenance) lines.push(`${indent}#@ ${field.provenance}`);
       lines.push(`${indent}${field.text}${field.open ? ' {' : ''}${field.notes.length ? `  # ${field.notes.join(' · ')}` : ''}`);
-      if (field.provenance) lines.push(`${indent}${field.open ? '  ' : ''}#@ ${field.provenance}`);
       if (field.open) closing.push(field.depth);
-      void index;
-    });
+    }
     while (closing.length) lines.push(`${'  '.repeat(closing.pop()!)}}`);
     lines.push('}');
     for (const after of operation.after) lines.push(`# after this mutation: ${after}`);
@@ -451,16 +519,17 @@ export function renderSnapshot(snapshot: Snapshot): string {
 export function parseSnapshot(text: string): Snapshot {
   const operations: SnapshotOperation[] = [];
   let current: SnapshotOperation | undefined;
-  let last: SnapshotField | undefined;
+  /** A `#@` line: the provenance of the field on the next line. */
+  let pending: string | undefined;
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
-    const header = /^# (\S+) · (\w+) · (\S+) · id (\w+)$/.exec(line);
+    const header = /^# (\S+) · (\w+) · (.+) · id (\w+)$/.exec(line);
     if (header) {
       const signature = (lines[++index] ?? '').replace(/ \{$/, '');
       current = { name: header[1]!, kind: header[2]!, at: header[3]!, id: header[4]!, signature, fields: [], after: [] };
       operations.push(current);
-      last = undefined;
+      pending = undefined;
       continue;
     }
     if (!current) continue;
@@ -471,14 +540,17 @@ export function parseSnapshot(text: string): Snapshot {
     }
     const provenance = /^\s*#@ (.*)$/.exec(line);
     if (provenance) {
-      if (last) last.provenance = provenance[1]!;
+      pending = provenance[1]!;
       continue;
     }
     if (/^\s*\}$/.test(line) || !line.trim() || /^#/.test(line)) continue;
     const field = /^( +)(.*?)( \{)?(?: {2}# (.*))?$/.exec(line);
     if (!field) continue;
-    last = { text: field[2]!, depth: field[1]!.length / 2, open: !!field[3], notes: field[4] ? field[4].split(' · ') : [] };
-    current.fields.push(last);
+    current.fields.push({
+      text: field[2]!, depth: field[1]!.length / 2, open: !!field[3], notes: field[4] ? field[4].split(' · ') : [],
+      ...(pending !== undefined ? { provenance: pending } : {}),
+    });
+    pending = undefined;
   }
   return { operations };
 }
@@ -595,7 +667,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
   for (const operation of after.operations) {
     const previous = old.get(operation.name);
     if (!previous) {
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation) }] });
       continue;
     }
     const changes = diffOperation(previous, operation);
@@ -603,7 +675,7 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
     operations.push({
       name: operation.name,
       kind: operation.kind,
-      at: operation.at,
+      at: operation.line ?? operation.at,
       status: 'changed',
       ...(previous.id !== operation.id ? { id: { before: previous.id, after: operation.id } } : {}),
       changes,
@@ -659,18 +731,21 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
     if (added.includes(flat.parent)) continue;
     const field = flat.field;
     const lists = perItem(field);
-    const shared = field.provenance && /for other queries \(([^)]+)\): (.*)$/.exec(field.provenance);
+    // By line when the snapshot was just compiled (the working tree), else by place.
+    const provenance = field.lines ?? field.provenance;
+    const parts = provenance?.split(' · ') ?? [];
+    const shared = parts.map((part) => /^for other queries \(([^)]+)\): (.*)$/.exec(part)).find(Boolean);
     const kind: ChangeKind = before.kind !== 'query' && field.notes.includes('for other queries')
       ? 'shared'
       : lists.length || field.notes.includes('list') ? 'list-field' : 'field';
-    const from = field.provenance && /from (\S+ `[^`]*`)/.exec(field.provenance)?.[1];
+    const from = parts.find((part) => part.startsWith('from '));
     changes.push({
       kind,
       field: folded(now, key),
       ...(flat.parent ? { path: flat.parent } : {}),
       ...(lists.length ? { perItemOf: lists } : {}),
-      ...(field.provenance && kind !== 'shared' ? { provenance: field.provenance } : {}),
-      ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^.*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
+      ...(provenance && kind !== 'shared' ? { provenance } : {}),
+      ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
       ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
     });
   }
@@ -694,7 +769,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation): Cha
       ...(lists.length ? { perItemOf: lists } : {}),
       before: wasWhen || 'always',
       after: isWhen || 'always',
-      ...(flat.field.provenance ? { provenance: flat.field.provenance } : {}),
+      ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
     });
   }
   // After a mutation: a query now asked again, or now patched.

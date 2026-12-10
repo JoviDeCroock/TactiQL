@@ -64,13 +64,13 @@ describe('the operations snapshot in development', { timeout: 180_000 }, () => {
       // Started: written once the compiler is up (a server compiles on its first request, or its warmup).
       await server.transformRequest('/src/queries.ts');
       const first = await until(root, '# queries_viewerQuery');
-      expect(first).toContain('# queries_viewerQuery · query · src/queries.ts:');
+      expect(first).toContain('# queries_viewerQuery · query · src/queries.ts');
       expect(first).not.toContain('email');
       edit(root, 'contact.ts', 'return user?.name;', 'return user?.email;');
       // What the server's watcher reports, now rather than when the file system gets to it.
       server.watcher.emit('change', join(root, 'src', 'contact.ts'));
       const second = await until(root, 'email');
-      expect(second).toContain('    email\n    #@ read at src/contact.ts:8\n');
+      expect(second).toContain('    #@ read at src/contact.ts › viewerContact\n    email\n');
     } finally {
       await server.close();
     }

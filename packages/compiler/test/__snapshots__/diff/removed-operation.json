@@ -8,7 +8,7 @@
     {
       "name": "PageQuery",
       "kind": "query",
-      "at": "src/Page.tsx:4",
+      "at": "src/Page.tsx › Page",
       "status": "removed",
       "changes": [
         {

@@ -29,10 +29,12 @@ ListQuery   src/List.tsx:9
 ## The snapshot: `nogql.operations.graphql`
 
 - One line per field of every request, in a stable order; after it `list`, `per item of ...`, or why no read
-  selects it (`key`, `for other queries`); under it `#@ read at file:line`, and for a field under a list where the
-  item came from. A mutation ends with what each query does after it (`asked again: list of Todo`, `patched`).
+  selects it (`key`, `for other queries`); above it `#@ read at src/TodoItem.tsx › TodoItem` (module and named
+  functions, no line numbers: `nogql diff` gives those), and for a field under a list where the item came from. A
+  mutation ends with what each query does after it (`asked again: list of Todo`, `patched`).
 - `nogql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `nogql check` fails when it is
   stale (NOGQL1340). Never edit it; after a merge conflict in it, run `nogql codegen`. Commit it with the change.
+- `nogql check <files>` does not look at it: a snapshot is of the whole project, and a check of some files is not.
 - A project made by `nogql init` has it (`snapshot: true`). An older one: `nogql codegen --snapshot` once, then
   commit the file; `snapshot: false` in the config turns it off. Operations only tests start are left out.
 

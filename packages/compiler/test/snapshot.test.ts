@@ -1,8 +1,9 @@
 /**
  * The operations snapshot and `nogql diff`: each kind of change as a pair of projects (the
  * base, and the base with one edit), on both backends, in the three formats; the snapshot
- * file is the same whatever order the modules come in and after a rebuild, and one read
- * added is one line added (with the line under it that says where it is read).
+ * file is the same whatever order the modules come in and after a rebuild, one read added is
+ * one line added (with the line above it that says where it is read), and the file names
+ * places, not lines: lines added above a read change no byte of it.
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -198,9 +199,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   const run = async (each: Case, reversed: boolean) => {
     const before = project(reversed ? each.edit : {});
     const after = project(reversed ? {} : each.edit);
-    // What the diff reads: the base's file, as git show gives it.
-    const diff = diffSnapshots(parseSnapshot(renderSnapshot(before)), parseSnapshot(renderSnapshot(after)));
-    expect(diff).toEqual(diffSnapshots(before, after));
+    // As nogql diff reads them: the base's file as git show gives it, the working tree compiled (with its lines).
+    const diff = diffSnapshots(parseSnapshot(renderSnapshot(before)), after);
+    // The same changes as between the two files; only where they are told differs (lines, not places).
+    const placeless = (each: typeof diff) => each.operations.map(({ at, ...operation }) => ({
+      ...operation,
+      changes: operation.changes.map(({ provenance, because, ...change }) => change),
+    }));
+    expect(placeless(diff)).toEqual(placeless(diffSnapshots(parseSnapshot(renderSnapshot(before)), parseSnapshot(renderSnapshot(after)))));
+    expect(placeless(diff)).toEqual(placeless(diffSnapshots(before, after)));
     const kinds = [...new Set(diff.operations.flatMap((operation) => operation.changes.map((change) => change.kind)))];
     expect(kinds.sort()).toEqual([...each.kinds].sort());
     // Most expensive first.
@@ -247,7 +254,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
       perItemOf: ['todos(limit: 50)'],
       everyItem: LIST_ITEM_COST,
     });
-    expect(list!.changes[0]!.provenance).toMatch(/^read at src\/Details\.tsx:5 · from src\/List\.tsx:14 `todos\.find\(\(todo\) => todo\.id === selected\)`$/);
+    // In the diff, lines of the working tree; in the file, places.
+    expect(list!.changes[0]!.provenance).toBe('read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`');
+    const [placed] = diffSnapshots(before, parseSnapshot(renderSnapshot(after))).operations;
+    expect(placed!.changes[0]).toMatchObject({
+      provenance: 'read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
+      everyItem: LIST_ITEM_COST,
+    });
     // A row of the list reads its item: every item is shown, nothing to say.
     const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find((operation) => operation.kind === 'query')!;
     expect(rows.changes[0]!.everyItem).toBeUndefined();
@@ -262,28 +275,74 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     expect(topic).toContain(shared.slice(shared.indexOf('Add_addTodoMutation')));
   });
 
-  it('one read added is one line added, and the line under it that says where it is read', () => {
+  /** As git counts them: the lines of `a` not in `b`, each line as often as it is there. */
+  const minus = (a: string[], b: string[]) => {
+    const left = [...b];
+    return a.filter((line) => {
+      const at = left.indexOf(line);
+      if (at < 0) return true;
+      left.splice(at, 1);
+      return false;
+    });
+  };
+
+  it('one read added is one line added, and the line above it that says where it is read', () => {
     const before = renderSnapshot(project({})).split('\n');
     const after = renderSnapshot(project(CASES[3]!.edit)).split('\n');
-    // As git counts them: lines taken away and lines added, each line as often as it is there.
-    const minus = (a: string[], b: string[]) => {
-      const left = [...b];
-      return a.filter((line) => {
-        const at = left.indexOf(line);
-        if (at < 0) return true;
-        left.splice(at, 1);
-        return false;
-      });
-    };
-    const removed = minus(before, after);
-    const added = minus(after, before);
     // The operation's header holds its persisted id.
-    expect(removed).toEqual([expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx:4 · id \w{12}$/)]);
-    expect(added).toEqual([
-      expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx:4 · id \w{12}$/),
+    expect(minus(before, after)).toEqual([expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/)]);
+    expect(minus(after, before).sort()).toEqual([
+      '    #@ read at src/Sidebar.tsx › Sidebar',
       '    avatar(size: 24)',
-      '    #@ read at src/Sidebar.tsx:5',
+      expect.stringMatching(/^# SidebarQuery · query · src\/Sidebar\.tsx › Sidebar · id \w{12}$/),
     ]);
+    // The `#@` line is the field's under it.
+    const at = after.indexOf('    avatar(size: 24)');
+    expect(after[at - 1]).toBe('    #@ read at src/Sidebar.tsx › Sidebar');
+  });
+
+  it('names places, not lines: blank lines and an import added at the top of a module change no byte', () => {
+    const before = renderSnapshot(project({}));
+    const shifted = Object.fromEntries(Object.entries(APP).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`]));
+    expect(renderSnapshot(project(shifted))).toBe(before);
+    // The diff, from the working tree, shows the lines where they are now.
+    const diff = diffSnapshots(parseSnapshot(before), project({ ...shifted, ...Object.fromEntries(Object.entries(CASES[3]!.edit).map(([name, text]) => [name, `import type {} from './graphql';\n\n\n\n${text}`])) }));
+    expect(diff.operations[0]).toMatchObject({ at: 'src/Sidebar.tsx:8', changes: [{ kind: 'field', provenance: 'read at src/Sidebar.tsx:9' }] });
+  });
+
+  it('a read moved to another component changes exactly the lines that name where it is read, and the persisted id', () => {
+    const before = renderSnapshot(project({})).split('\n');
+    // Details no longer reads the text; a new Title component, given the same todo, does.
+    const after = renderSnapshot(project({
+      'Details.tsx': `import type { Todo } from './graphql';
+
+function Title({ todo }: { todo: Todo }) {
+  return <b>{todo.text}</b>;
+}
+
+export function Details({ todo }: { todo: Todo | undefined }) {
+  if (!todo) return null;
+  return <p><Title todo={todo} /></p>;
+}
+`,
+    })).split('\n');
+    const lines = (place: string) => [
+      // The mutation's response selects the text for the reads of other queries: this one among them.
+      `    #@ for other queries (Todo.text): ${place}, src/List.tsx › Row, src/Page.tsx › Page`,
+      // The document has Title's fragment now: another persisted id.
+      expect.stringMatching(/^# ListQuery · query · src\/List\.tsx › List · id \w{12}$/),
+      `    #@ read at ${place}, src/List.tsx › Row · from src/List.tsx › List \`todos.find((todo) => todo.id === selected)\``,
+    ];
+    expect(minus(before, after)).toEqual(lines('src/Details.tsx › Details'));
+    expect(minus(after, before)).toEqual(lines('src/Details.tsx › Title'));
+  });
+
+  it('two reads in one function are one place; a named function inside a component is a place of its own', () => {
+    const twice = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 title={todo?.text}>{todo?.text}</h1>')));
+    expect(twice).toBe(renderSnapshot(project({})));
+    expect(twice).toContain('    #@ read at src/Page.tsx › Page\n    text\n');
+    const inner = renderSnapshot(project(replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1 onClick={function onShow() { alert(todo?.text); }}>{todo?.text}</h1>')));
+    expect(inner).toContain('    #@ read at src/Page.tsx › Page, src/Page.tsx › Page › onShow\n    text\n');
   });
 
   it('is the same whatever order the operations come in, and after a rebuild', async () => {

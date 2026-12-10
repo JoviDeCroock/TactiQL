@@ -1,4 +1,4 @@
 nogql diff against origin/main (merge base 012345678): 1 request removed.
 
-PageQuery   src/Page.tsx:4
+PageQuery   src/Page.tsx › Page
   request removed: todo(id: $id) { id text }
