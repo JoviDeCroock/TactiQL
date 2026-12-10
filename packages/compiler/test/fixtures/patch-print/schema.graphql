@@ -1,0 +1,45 @@
+# The runtime's help desk (packages/runtime/test/helpdesk.ts) without the `run` arguments, which only its
+# hand-written scenarios give (to keep their requests apart): patch-print.test.ts runs what this compiles against it.
+type Query {
+  viewer: Member!
+  ticket(id: ID!): Ticket
+  openTicket(id: ID!, status: String!): Ticket
+  tickets: [Ticket!]!
+  "How many tickets are open: a value of the root, which a patch writes as { __typename: 'Query', openCount }."
+  openCount: Int!
+}
+type Member { id: ID! name: String! assignedTicket: Ticket contact: Contact manager: Member }
+type Comment { id: ID! text: String! ticket: Ticket! }
+type Person { id: ID! name: String! }
+type Company { id: ID! name: String! domain: String! }
+union Contact = Person | Company
+type Customer { id: ID! name: String! }
+type Event { id: ID! text: String! }
+type Ticket {
+  id: ID!
+  subject: String!
+  status: String!
+  internalNote: String
+  assignee: Member
+  customer: Customer!
+  contact: Contact
+  timeline(first: Int!): [Event!]!
+  comments: [Comment!]!
+  commentCount: Int!
+}
+type StatusPayload { ticket: Ticket }
+union Touched = Ticket | Customer
+type Mutation {
+  setStatus(id: ID!, status: String!): Ticket!
+  setStatusPayload(id: ID!, status: String!): StatusPayload!
+  assign(id: ID!, member: ID): Ticket!
+  closeAll: [Ticket!]!
+  touch(id: ID!): Touched
+  markRead(id: ID!): Boolean!
+  switchContact(id: ID!, to: ID): Ticket!
+  addComment(ticket: ID!, text: String!): Comment!
+  addCommentToTicket(ticket: ID!, text: String!): Ticket!
+  deleteTicket(id: ID!): Ticket
+  "Closes a ticket: a mutation that returns a scalar."
+  close(id: ID!): Boolean!
+}

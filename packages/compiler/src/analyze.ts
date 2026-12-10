@@ -24,7 +24,7 @@ import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from '
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
-import { listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -4408,9 +4408,20 @@ export class ModuleAnalysis {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
       const read = readOptions(host, options, `${field.name}()`);
-      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both.
-      if (read.optimistic && read.patch && !this.schema.compositeFieldType(field)) {
-        this.report('error', codes.optimisticPatch, read.patch,
+      // `optimistic: undefined`, `patch: undefined`: given as nothing, which is not given.
+      for (const option of ['optimistic', 'patch'] as const) {
+        const value = read[option];
+        if (value && !alternatives(host, value).nodes.length) delete read[option];
+      }
+      // A mutation that returns no object has one typed patch: its optimistic value or `patch`, not both. Both
+      // given is both written as objects for sure: one that may be nothing (`c ? { ... } : undefined`) is not.
+      const given = (value: Ast.Node | undefined) => {
+        if (!value) return false;
+        const { nodes, empty } = alternatives(host, value);
+        return !empty && nodes.every((node) => this.skipOuter(node).kind !== this.kind.Identifier);
+      };
+      if (given(read.optimistic) && given(read.patch) && !this.schema.compositeFieldType(field)) {
+        this.report('error', codes.optimisticPatch, read.patch!,
           `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
           'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
           "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });
@@ -4420,8 +4431,12 @@ export class ModuleAnalysis {
         operation.patch = patchShape(host, field, read.patch, writes);
         if (operation.patch) operation.patchWrites = writes;
       }
+      const refetch = refetchOption(host, options);
+      if (refetch.kind !== 'none') operation.refetch = refetch;
+      if (read.insert) operation.insertCall = true;
       const entities: NonNullable<OperationIR['entities']> = {};
-      listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      const { removed } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      if (removed.length) operation.removeCall = removed;
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
@@ -4581,8 +4596,35 @@ export class ModuleAnalysis {
       nameOfProperty: (name) => this.nameOfProperty(name),
       text: (node) => this.text(node),
       carriedAt: (node) => this.facts.carried(this.typeAt(node)),
+      knownObject: (node) => this.knownObject(node),
       report: (code, node, message, recipe) => this.report('error', code, node, message, ...([{ recipe }] as unknown as ExtraArgs<typeof code>)),
     };
+  }
+
+  /**
+   * The object literal a name holds: a `const` of this module, not exported, initialized with
+   * one, that the module only spreads (`{ ...options }`), so nothing changes it or hands it on.
+   */
+  private knownObject(node: Ast.Node): Ast.ObjectLiteralExpression | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== node.getSourceFile().fileName) return undefined;
+    const list = declaration.parent;
+    if (!list || list.kind !== k.VariableDeclarationList || !((list as Ast.VariableDeclarationList).flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const statement = list.parent;
+    if (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    if (name.kind !== k.Identifier || !initializer) return undefined;
+    const literal = this.skipOuter(initializer);
+    if (literal.kind !== k.ObjectLiteralExpression) return undefined;
+    const spreadOnly = this.usesOf(name as Ast.Identifier).every((use) => {
+      let at: Ast.Node = use;
+      while (at.parent && at.parent.kind !== k.SpreadAssignment && same(this.skipOuter(at.parent), at)) at = at.parent;
+      return at.parent?.kind === k.SpreadAssignment;
+    });
+    return spreadOnly ? literal as Ast.ObjectLiteralExpression : undefined;
   }
 
   /**
