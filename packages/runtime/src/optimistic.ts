@@ -2820,6 +2820,7 @@ function confirm(
   for (const inserted of overlay.inserts) types.add(inserted.type);
   const fields = [...entities].filter(([key]) => !returned.has(key)).map(([, entity]) => entity);
   if (types.size || fields.length) patched(store, types, fields);
+  const written = new Set([...types, ...fields.map((entity) => entity.typename)]);
   if (!changes(overlay)) {
     if (pending) {
       store.overlays = store.overlays.filter((candidate) => candidate !== overlay);
@@ -2844,8 +2845,9 @@ function confirm(
         if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
       }
     }
-    // A key loading to replace what a view shows (`keepPrevious`) may answer with data from before.
-    if (!shows && !replacing(store, types).length) return;
+    // A key loading to replace what a view shows (`keepPrevious`), or a feed's later page on its
+    // way, may answer with data from before: of the result's types, or of what `patch` writes.
+    if (!shows && !replacing(store, written).length) return;
     activate(store);
     store.overlays.push(overlay);
     store.overlays.sort(bySeq);
@@ -2855,7 +2857,7 @@ function confirm(
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
   for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
-  for (const key of replacing(store, types)) if (!shown.has(key)) overlay.held.add(key);
+  for (const key of replacing(store, written)) if (!shown.has(key)) overlay.held.add(key);
   for (const [key, data] of shown) {
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
