@@ -105,4 +105,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       documents: undefined, fields: [], summary: [], read: ['f09b_AppQuery: '], guard: [], notes: [], dev: { first: [], again: 0 },
     });
   });
+
+  /** The notes of each function of a module, by its line: `line: guard (why) [recipe]`. */
+  const notesOf = (name: string) => compiler.notes(compiler.transform(module(name))!.operations)
+    .map((note) => `${note.line}:${note.column} [${note.recipe}] ${note.message.slice(0, note.message.indexOf(', so the query'))}`);
+
+  it('#10: a switch on query data says its guard on every surface', () => {
+    const said = surfaces('f10', at('f10', 'todo.text'), [at('f10', 'todo.status')]);
+    expect(said).toEqual({
+      documents: ['query f10_AppQuery { todo { __typename id status ...f10_Details_todo } } fragment f10_Details_todo on Todo { __typename id text }'],
+      fields: ['todo.text: todo.status @8:11 (query data)'],
+      summary: ['todo.status @8:11: todo.text'],
+      read: ['f10_AppQuery: todo.status @8:11 (query data)'],
+      guard: ['f10_AppQuery: todo.status (query data): todo.text'],
+      notes: ['NOGQL1342 @8:11 [own-query]'],
+      dev: { first: ['NOGQL1342 @8:11'], again: 0 },
+    });
+  });
+
+  it('#10: a switch with fall-through, with default, on a prop; an else-if chain; a filter before a map', () => {
+    expect(notesOf('n10').filter((note) => !/^4[4-9]|^5/.test(note))).toEqual([
+      // A switch on a prop: kept by an if or ?:, not by a case.
+      `7:11 [write-if] "mode" is tested by a switch case`,
+      '12:11 [own-query] "todo.status" is query data, and a query cannot depend on its own answer',
+      '23:11 [own-query] "todo.status" is query data, and a query cannot depend on its own answer',
+      '32:12 [own-query] "todo.priority > 2" is query data, and a query cannot depend on its own answer',
+      `31:7 [own-query] "todo.status === 'new'" is query data, and a query cannot depend on its own answer`,
+      '38:38 [own-query] "item.done" is query data, and a query cannot depend on its own answer',
+    ]);
+  });
 });

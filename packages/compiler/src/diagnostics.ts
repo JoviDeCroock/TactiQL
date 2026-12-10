@@ -3104,6 +3104,17 @@ const entries = {
         reads: ['Comment.body'],
       },
       {
+        id: 'write-if',
+        when: 'The guard is a switch on a value the query could compute (a prop, state declared before startQuery())',
+        title: 'Test it with if or ?: : the query keeps those as @include, not a switch case',
+        before: "switch (mode) {\n    case 'full': return <Details todo={todo} />;\n    default: return null;\n  }",
+        after: "return mode === 'full' ? <Details todo={todo} /> : null;",
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
+          "export function Page({ mode }: { mode: 'full' | 'short' }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Comment.body'],
+      },
+      {
         id: 'own-query',
         when: 'The guard is query data, or the part\'s own state: only some items show it',
         title: 'Give the part its own query by id: a second request, only where it is shown',

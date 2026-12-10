@@ -3304,7 +3304,7 @@ export class ModuleAnalysis {
     };
     const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
-    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node): void => {
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node, switched = false): void => {
       // `user && user.handle === 'ada'` holding is each part holding: the test of whether the object is there is none.
       const inner = this.skipOuter(guard);
       if (inner.kind === k.BinaryExpression) {
@@ -3332,13 +3332,35 @@ export class ModuleAnalysis {
           return;
         }
       }
-      const why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
+      let why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
+      // A switch on a value the query could compute: the query keeps an `if` or `?:`, not a `case`.
+      if (switched && (why === 'a value the query cannot compute where it starts' || why === 'not a parameter or a value every query computes')) why = 'tested by a switch case';
       guards.push({ ...range, text: this.text(guard), why, positive });
     };
     let child: Ast.Node = access;
     for (let node = access.parent; node && !stops.some((stop) => same(stop, node)); child = node, node = node.parent) {
       if (nested(node)) {
         readIn ??= node;
+        continue;
+      }
+      // The item of `list.filter((item) => item.done).map((item) => ...)`: only those the filter keeps.
+      if (this.isFunctionLiteral(node) && this.isArrayCallback(node)) {
+        let receiver = this.calleeMember((node.parent as Ast.CallExpression).expression)?.receiver;
+        while (receiver && receiver.kind === k.CallExpression) {
+          const filter = receiver as Ast.CallExpression;
+          const member = this.calleeMember(filter.expression);
+          if (member?.name !== 'filter') break;
+          const predicate = filter.arguments[0] && this.skipOuter(filter.arguments[0]);
+          const body = predicate && this.isFunctionLiteral(predicate) ? (predicate as Ast.ArrowFunction).body : undefined;
+          if (body && body.kind !== k.Block) add(body, true, node);
+          receiver = member.receiver;
+        }
+        continue;
+      }
+      if (node.kind === k.CaseClause || node.kind === k.DefaultClause) {
+        // A clause of `switch (todo.status)`: only for its case (a default: for none of the others).
+        const statement = node.parent?.parent;
+        if (statement?.kind === k.SwitchStatement) add((statement as Ast.SwitchStatement).expression, node.kind === k.CaseClause, node, true);
         continue;
       }
       if (node.kind === k.IfStatement) {
