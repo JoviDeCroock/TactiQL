@@ -1771,6 +1771,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('compiles a call that runs every implementation again when a type a module writing one imports changes', () => {
+    // The writer's class is a ShapePainter only as dispatchShapeKind.ts says: an edit there, which writes no member of
+    // the name, changes what the caller runs (was: the writer's imports were not among its dependencies after 6d00724f).
+    const kind = file('dispatchShapeKind.ts');
+    const original = readFileSync(kind, 'utf8');
+    const before = compile('dispatchShapeCaller.ts');
+    const compiler = compilerOf('dispatchShapeCaller.ts');
+    expect(before.diagnostics).toEqual([]);
+    expect(before.depends.files).toContain(kind);
+    expect(compiler.writesMember(kind, before.depends.names)).toBe(false);
+    expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).not.toMatch(/\btags\b/);
+    try {
+      compiler.update({ overlay: { [kind]: original.replace("'other'", "'painter'") } });
+      expect(compiler.changes(before.depends, new Set([kind]), new Set())).toBe(true);
+      expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).toMatch(/\btags\b/);
+    } finally {
+      compiler.update({ overlay: { [kind]: original } });
+    }
+  });
+
   it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
     // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was NOGQL1018 at each).
     expect(compile('helpersPassedTwice.ts').diagnostics).toEqual([]);
