@@ -286,9 +286,7 @@ const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs',
  * `nogql check` sees the routes where the build does.
  */
 export async function loadConfig(cwd: string = process.cwd(), file?: string, next?: NextOptions): Promise<ResolvedConfig> {
-  const path = file
-    ? resolve(cwd, file)
-    : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
+  const path = findConfigFile(cwd, file);
   if (!path || !existsSync(path)) {
     throw new Error(`nogql: no config found in ${cwd}. Create a nogql.config.ts that exports { schema: "schema.graphql" }.`);
   }
@@ -376,6 +374,11 @@ function configModules(file: string): string[] {
 }
 
 /** The config file of a project: the one it was loaded from, else the first of the names loadConfig looks for in its root. */
+/** The config file of the project in `cwd` (`file`, resolved, else the first of nogql.config.* there), before it is loaded. */
+export function findConfigFile(cwd: string, file?: string): string | undefined {
+  return file ? resolve(cwd, file) : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
+}
+
 export function configFileOf(config: ResolvedConfig): string | undefined {
   return config.configFile ?? CONFIG_FILES.map((name) => resolve(config.root, name)).find((candidate) => existsSync(candidate));
 }

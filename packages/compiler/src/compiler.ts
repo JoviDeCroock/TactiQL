@@ -58,6 +58,7 @@ import {
 } from './ir.ts';
 import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
 import { testReadProblems, type TestReadsHost } from './test-reads.ts';
+import { MIN_PREFETCHABLE_STALE } from './next.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
@@ -3234,6 +3235,102 @@ export class Compiler implements AnalysisHost {
 
   private server(): ServerGraph {
     return (this.serverGraph ??= new ServerGraph(this));
+  }
+
+  /**
+   * NOGQL1271, a note of a dev server: a function whose body starts with 'use cache: private'
+   * runs a definition (api.fetch, api.preload) and keeps its entry for a `stale` under 30 s,
+   * which Next.js leaves out of every prefetch. The `stale` is what its `cacheLife()` call
+   * says where the compiler can read it (a number written in the call, a profile of Next.js
+   * or of next.config), else the `default` profile's; a value it cannot read says nothing.
+   */
+  cacheLifeNotes(file: string): Diagnostic[] {
+    const next = this.config.next;
+    const analysis = this.analyze(file);
+    const sourceFile = analysis && this.sourceFileOf(analysis.file);
+    if (!this.config.serverComponents || !next || !analysis || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
+    const k = this.backend.ast.SyntaxKind;
+    // The local names of next/cache's cacheLife.
+    const cacheLifeNames = new Set<string>();
+    for (const statement of sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      if ((declaration.moduleSpecifier as Ast.StringLiteral).text !== 'next/cache') continue;
+      const named = declaration.importClause?.namedBindings;
+      if (named?.kind !== k.NamedImports) continue;
+      for (const element of (named as Ast.NamedImports).elements) {
+        const imported = (element.propertyName ?? element.name).text;
+        if (imported === 'cacheLife' || imported === 'unstable_cacheLife') cacheLifeNames.add(element.name.text);
+      }
+    }
+    const directiveOf = (node: Ast.Node): string | undefined => {
+      const body = (node as Ast.FunctionLikeDeclaration).body;
+      if (!body || body.kind !== k.Block) return undefined;
+      for (const statement of (body as Ast.Block).statements) {
+        const expression = (statement as Ast.ExpressionStatement).expression;
+        if (statement.kind !== k.ExpressionStatement || expression.kind !== k.StringLiteral) break;
+        const text = (expression as Ast.StringLiteral).text;
+        if (text === 'use cache' || text.startsWith('use cache:')) return text;
+      }
+      return undefined;
+    };
+    const isFunction = (node: Ast.Node) =>
+      node.kind === k.FunctionDeclaration || node.kind === k.FunctionExpression || node.kind === k.ArrowFunction || node.kind === k.MethodDeclaration;
+    const out: Diagnostic[] = [];
+    const visit = (node: Ast.Node) => {
+      if (isFunction(node) && directiveOf(node) === 'use cache: private') check(node);
+      node.forEachChild(visit);
+    };
+    // One private cache: the definitions it runs, and the stale its cacheLife() calls give (none: the default profile).
+    const check = (fn: Ast.Node) => {
+      const runs: Ast.CallExpression[] = [];
+      const lives: { call: Ast.CallExpression; stale: number | undefined; said: string }[] = [];
+      const inside = (node: Ast.Node) => {
+        // A function of its own with a cache directive is another entry.
+        if (node !== fn && isFunction(node) && directiveOf(node)) return;
+        if (node.kind === k.CallExpression) {
+          const call = node as Ast.CallExpression;
+          const use = analysis.definitionUse(call);
+          if (use && (use.kind === 'fetch' || use.kind === 'preload')) runs.push(call);
+          const callee = call.expression;
+          if (callee.kind === k.Identifier && cacheLifeNames.has((callee as Ast.Identifier).text)) {
+            const arg = call.arguments[0];
+            if (arg?.kind === k.StringLiteral) {
+              const name = (arg as Ast.StringLiteral).text;
+              lives.push({ call, stale: next.staleOf[name], said: `cacheLife('${name}')` });
+            } else if (arg?.kind === k.ObjectLiteralExpression) {
+              const property = (arg as Ast.ObjectLiteralExpression).properties.find((each) =>
+                each.kind === k.PropertyAssignment && (each.name as Ast.Identifier).text === 'stale') as Ast.PropertyAssignment | undefined;
+              const value = property?.initializer;
+              if (!property) lives.push({ call, stale: next.staleOf['default'], said: 'cacheLife() without a stale' });
+              else if (value?.kind === k.NumericLiteral) lives.push({ call, stale: Number((value as Ast.NumericLiteral).text), said: `cacheLife({ stale: ${(value as Ast.NumericLiteral).text} })` });
+              else lives.push({ call, stale: undefined, said: '' });
+            } else {
+              lives.push({ call, stale: undefined, said: '' });
+            }
+          }
+        }
+        node.forEachChild(inside);
+      };
+      inside(fn);
+      if (!runs.length) return;
+      const entries = lives.length ? lives : [{ call: undefined, stale: next.staleOf['default'], said: "Next.js's default profile (experimental.staleTimes.static)" }];
+      for (const { call, stale, said } of entries) {
+        if (stale === undefined || stale >= MIN_PREFETCHABLE_STALE) continue;
+        const at = call ?? fn;
+        const start = at.getStart(sourceFile);
+        const run = runs[0]!;
+        const { line } = sourceFile.getLineAndCharacterOfPosition(run.getStart(sourceFile));
+        out.push(analysis.diagnostic('note', codes.privateCacheNotPrefetched, start, call ? call.end : start + 1,
+          `This 'use cache: private' entry is stale after ${stale} s (${said}), and Next.js leaves an entry whose stale is under ` +
+          `${MIN_PREFETCHABLE_STALE} s out of every prefetch: a <Link prefetch> to the route (a runtime prefetch) holds no data of ` +
+          `${sourceFile.text.slice(run.expression.getStart(sourceFile), run.expression.end)}(...) at line ${line + 1}, which the visitor's navigation then waits for. ` +
+          `Give it ${MIN_PREFETCHABLE_STALE} s or more (cacheLife({ stale: ${MIN_PREFETCHABLE_STALE} })) to have it prefetched; or keep it fresher on purpose with ` +
+          `// nogql-ignore ${codes.privateCacheNotPrefetched} on the line before.`));
+      }
+    };
+    visit(sourceFile);
+    return this.shown(out);
   }
 
   /** With `serverComponents`: hooks in a server module (NOGQL1185), a client made at its top level (NOGQL1186). */
