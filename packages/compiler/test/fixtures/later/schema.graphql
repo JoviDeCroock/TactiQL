@@ -19,6 +19,6 @@ type Todo {
   comments(first: Int!): [Comment!]!
 }
 type Comment { id: ID!, body: String! }
-type User { id: ID!, name: String! }
+type User { id: ID!, name: String!, todoPages(first: Int!, after: String): TodoConnection! }
 type Mutation { toggleTodo(id: ID!): Todo! }
 type Subscription { todoChanged: Todo! }

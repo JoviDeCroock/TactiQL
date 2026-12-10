@@ -1,0 +1,41 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "Add_addTodoMutation",
+      "kind": "mutation",
+      "at": "src/Add.tsx:5",
+      "status": "changed",
+      "changes": [
+        {
+          "kind": "patch",
+          "field": "User.name",
+          "query": "SidebarQuery"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 0,
+    "asked": 0,
+    "unconditional": 0,
+    "first-part": 0,
+    "refetch": 0,
+    "patch": 1,
+    "field": 0,
+    "arguments": 0,
+    "shared": 0,
+    "conditional": 0,
+    "later": 0,
+    "patched": 0,
+    "left-alone": 0,
+    "unpatch": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

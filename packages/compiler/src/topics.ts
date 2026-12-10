@@ -68,6 +68,8 @@ export interface TopicHost {
   readonly kind: typeof Ast.SyntaxKind;
   readonly serverComponents: boolean;
   sourceFileOf(file: string): Ast.SourceFile | undefined;
+  /** What the module's compiled operations say that its syntax does not: a startQuery(object) (again), parts (later-parts). */
+  compiled?(file: string): Iterable<Topic>;
 }
 
 /** A module of the project or of nogql: where names such as `mock` mean ours. */
@@ -236,6 +238,7 @@ export function topicsIn(host: TopicHost, files: readonly string[]): Topic[] {
   for (const file of files) {
     const sourceFile = host.sourceFileOf(file);
     if (sourceFile) for (const topic of topicsOf(host, sourceFile)) found.add(topic);
+    for (const topic of host.compiled?.(file) ?? []) found.add(topic);
   }
   return TOPIC_NAMES.filter((topic) => found.has(topic));
 }

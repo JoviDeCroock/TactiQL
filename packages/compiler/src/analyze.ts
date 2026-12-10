@@ -754,6 +754,18 @@ const ITEM_RESULTS = new Set(['find', 'findLast', 'filter', 'values', 'entries',
  * after the code around the call has run, or never call it: handing them one changes
  * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
  */
+/**
+ * NOGQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
+ * `<Later>` would wait for all of it: there is nothing to show earlier.
+ */
+export function laterRefusal(operation: 'mutation' | 'subscription', name: string, by?: string): string {
+  const whole = operation === 'mutation'
+    ? "a mutation's result is awaited whole (await mutation.addTodo(...) resolves once, with all of it)"
+    : 'each event of a subscription comes whole';
+  return `<${LATER}> cannot defer <${name}> in a ${operation}'s result${by ? ` (${by} renders it there)` : ''}: ${whole}, so nothing could show a part of it earlier. ` +
+    `Render <${name}> outside <${LATER}> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).`;
+}
+
 const LATER_BUILTINS = new Set([
   'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',
   'removeEventListener', 'then', 'catch', 'finally', 'defineProperty', 'defineProperties', 'bind', 'MutationObserver',
@@ -3776,6 +3788,39 @@ export class ModuleAnalysis {
     return operation;
   }
 
+  /**
+   * NOGQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
+   * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select.
+   */
+  private checkPromiseMember(call: Ast.CallExpression): void {
+    const k = this.kind;
+    let node: Ast.Node = call;
+    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression ||
+      node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    const parent = node.parent;
+    let members: { name: string; at: Ast.Node }[] = [];
+    if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === node) {
+      const name = (parent as Ast.PropertyAccessExpression).name;
+      members = [{ name: this.nameOfProperty(name) ?? this.text(name), at: parent }];
+    } else if (parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === node) {
+      members = [{ name: this.text((parent as Ast.ElementAccessExpression).argumentExpression), at: parent }];
+    } else if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node &&
+      (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern) {
+      members = ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements.map((element) => ({
+        name: this.text((element.propertyName ?? element.name) as Ast.Node),
+        at: element,
+      }));
+    }
+    for (const member of members) {
+      if (member.name === 'then' || member.name === 'catch' || member.name === 'finally') continue;
+      const callText = `${this.text(call.expression)}(...)`;
+      this.report('error', codes.mutationPromiseMember, member.at,
+        `"${member.name}" is read off the promise ${callText} returns (a mutation's call is sent and resolves later), not off its result: it is undefined, ` +
+        `whatever the mutation selects. Await the call first, (await ${callText}).${member.name}, or take it in .then((result) => result.${member.name}).`,
+        { recipe: 'await-first' });
+    }
+  }
+
   /** The name a function has of its own (a declaration's, or the variable it initializes); undefined for a callback. */
   private ownName(fn: Ast.Node): string | undefined {
     const k = this.kind;
@@ -4565,6 +4610,7 @@ export class ModuleAnalysis {
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
     operation.outsideRender = `a ${kind} is sent where it is called, which may be outside rendering (an event handler)`;
+    if (kind === 'mutation') this.checkPromiseMember(call);
     const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
     if (spread) {
       // The compiled call puts the artifact first and the variables in their own
@@ -19855,30 +19901,14 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1346: a part where step 1 does not build one, said at the element: in a mutation's or a
-   * subscription's result, in a feed's rows, in `api.live` data. The spread is fetched with the rest.
+   * NOGQL1346: a part in a mutation's or a subscription's result, said at the element. Its result
+   * comes whole (a mutation's is awaited once, each event of a subscription is one), so nothing could
+   * show a part of it earlier. The spread is fetched with the rest.
    */
   private laterRefused(root: RootIR, element: Ast.Node): boolean {
+    if (root.kind !== 'operation' || root.operation === 'query') return false;
     const name = this.text((element as Ast.JsxOpeningElement).tagName);
-    let where: string | undefined;
-    let today: string | undefined;
-    if (root.kind === 'operation' && root.operation !== 'query') {
-      where = `in a ${root.operation}'s result`;
-      today = `render <${name}> outside <${LATER}> (it comes with the result), or start a query for it where it is shown (startQuery().todo({ id }))`;
-    } else if (root.kind === 'operation' && this.operationMeta.get(root)?.pages?.kind === 'pages') {
-      where = "in a feed's rows (startPages)";
-      today = `render <${name}> outside <${LATER}> (it comes with each page), or give the row's slow part a query of its own by id`;
-    } else if (root.kind === 'fragment' && this.liveReaders.has(root)) {
-      where = 'in api.live() data';
-      // A signals component's own words: the two-definition form (README "A part that may come later"), with live().
-      today = 'with signals, give the slow part a definition of its own and a live query of its own beside the fast one ' +
-        '(export const comments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null); ' +
-        `export const currentComments = connect(client).live(comments, selectedId)), read in <${name}> rendered without <${LATER}>: ` +
-        'each is sent when first read, and the slow one no longer holds up the fast one. Or render it outside <Later>: it comes with the live query';
-    }
-    if (!where) return false;
-    this.report('error', codes.laterNotBuilt, element,
-      `A part that comes later ${where} is not built yet, so <${LATER}> cannot defer <${name}>. Today, ${today}.`, { recipe: 'outside-later' });
+    this.report('error', codes.laterNotBuilt, element, laterRefusal(root.operation, name), { recipe: 'outside-later' });
     return true;
   }
 

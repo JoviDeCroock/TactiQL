@@ -86,6 +86,24 @@ interface Response {
 }
 const responses = new WeakMap<Client, Map<number, Response>>();
 
+/** What a `<Later>` showing `pending` listens to: told when a response in parts changed (see `onPartsChange`). */
+const partsListeners = new Set<() => void>();
+
+/**
+ * Listens to the responses in parts: a payload, a result, a request let go of. A `<Later>`
+ * showing `pending` reads its status again then: its parent renders again when the data it
+ * reads changes, but a part that failed or a stream that was cut may change nothing of it (a
+ * live query's signals hand out the same object). Returns the stop.
+ */
+export function onPartsChange(listener: () => void): () => void {
+  partsListeners.add(listener);
+  return () => void partsListeners.delete(listener);
+}
+
+const partsChanged = () => {
+  for (const listener of [...partsListeners]) listener();
+};
+
 /** Follows the client's responses in parts from now on: before a request with parts is sent, so its first payload is seen. */
 export function followParts(client: Client): void {
   follow(client);
@@ -113,6 +131,7 @@ function follow(client: Client): Map<number, Response> {
           response.results = (response.results ?? 0) + 1;
         }
         settle(response);
+        partsChanged();
       },
       payload: (operation, payload) => {
         if (operation.kind !== 'query') return;
@@ -126,6 +145,7 @@ function follow(client: Client): Map<number, Response> {
           if (payload.hasNext === false) response.streaming = false;
         }
         settle(response);
+        partsChanged();
       },
     });
     // urql lets go of a request when its last reader leaves: no part of it comes after that. A
@@ -133,7 +153,9 @@ function follow(client: Client): Map<number, Response> {
     // lets go of it too); one left midway is no answer to what it lacks (see `partsMissing`).
     pipe(client.operations$, subscribe((operation: Operation) => {
       const response = operation.kind === 'teardown' ? known.get(operation.key) : undefined;
-      if (response) Object.assign(response, response.settled ? { open: false } : { open: false, streaming: undefined });
+      if (!response) return;
+      Object.assign(response, response.settled ? { open: false } : { open: false, streaming: undefined });
+      partsChanged();
     }));
   }
   return byKey;

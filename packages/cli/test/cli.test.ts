@@ -347,7 +347,8 @@ describe('nogql CLI', () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await nogql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
@@ -358,7 +359,7 @@ describe('nogql CLI', () => {
     expect(mutation.afterMutation.queries).toContainEqual({
       query: 'TodoListQuery',
       outcome: 'asked',
-      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User', when: 'when the result names a User' }],
     });
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
@@ -377,8 +378,16 @@ describe('nogql CLI', () => {
         '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
+    // A query mounted later: older per type for the result's objects, per field for what patch writes beside it.
+    expect(stdout).toContain(
+      '# a query not mounted when it succeeds that can hold Team or Todo or User, or reads Query.openCount asks once when it next mounts ' +
+        'with a cached result from before it\n',
+    );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
+    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'] });
+    // A field no query reads makes nothing older.
+    expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
       expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
       expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
@@ -422,7 +431,7 @@ describe('nogql CLI', () => {
     expect(stdout).toContain('# after clearCompleted: refetch: [], so no query is asked again\n');
     // A type: the queries that can hold one, each reader by what it holds.
     expect(stdout).toContain(
-      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo, which it can hold), " +
+      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo), " +
         "PatchRefetchQuery (not asked again: it holds none of the types refetch: ['Todo'] names), ",
     );
     // A variable: may be, and on what it depends.
@@ -1257,6 +1266,29 @@ describe('nogql check: the topics of the agents guide', () => {
     }
     // The whole project: each topic it uses once, in the guide's order (client-state has no syntax of its own: found by name only).
     expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
+  });
+
+  it('names again for a module with startQuery(object), later-parts for one whose operation has a part another module defers', async () => {
+    // What only the compiled operations tell: the object's type makes startQuery(todo) a read by key, the <Later> is in another module.
+    const dir = mkdtempSync(join(scratch, 'compiled-topics-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write('nogql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    write('src/Details.tsx', "import { startQuery, type Todo } from './graphql';\n\nexport function Details({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <p>{more.done ? 'done' : 'open'}</p>;\n}\n");
+    write('src/Selected.tsx', "import { Details } from './Details';\nimport { startQuery } from './graphql';\n\nexport function Selected({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n");
+    write('src/Row.tsx', "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
+      "export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending=\"…\"><Comments todo={todo} /></Later></li>;\n}\n");
+    write('src/List.tsx', "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n");
+    expect(nogqlIn(dir, 'codegen').status).toBe(0);
+    const expected: Record<string, string[]> = { 'src/Details.tsx': ['again'], 'src/Selected.tsx': [], 'src/Row.tsx': ['later-parts'], 'src/List.tsx': ['later-parts'] };
+    for (const [file, topics] of Object.entries(expected)) {
+      const { json } = await check(dir, file, '--json');
+      expect([file, json.diagnostics, json.topics]).toEqual([file, [], topics]);
+    }
   });
 
   it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {

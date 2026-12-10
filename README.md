@@ -1087,12 +1087,15 @@ lists and their page size; a `why every item` line when one item was picked out 
 `asked` (how often a `startQuery(todo)` is asked changed: `~ asked once per item of todos that
 renders Details now (was asked once per Details mounted)`; a new one says it on its `new request`
 line), `unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
-in a part of the response, now with the first part), `refetch` (a query a mutation now has
-asked again, where its result patched it: what `nogql print <mutation>` computes), `field`,
+in a part of the response, now with the first part), `refetch` (a query a mutation now has asked
+again, where its result patched it or its call's `refetch` left it alone: what `nogql print
+<mutation>` computes), `patch` (a call that now writes a field beside its result, `this mutation
+now writes Ticket.commentCount itself; CommentCountQuery is asked again after it`), `field`,
 `arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
 `later` (a field now in a part of the response, `<Later>`: `~ comments(first: 20) now arrives
-later, in part TodoPage_Comments`), `patched`, `removed-field`, `removed-operation`. A changed persisted id is said once per
-operation.
+later, in part TodoPage_Comments`), `patched`, `left-alone` (a query a call's `refetch: false` or
+`refetch: ['Type']` no longer asks), `unpatch` (a call that no longer writes a field),
+`removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
@@ -1482,7 +1485,9 @@ it threw (cleared by the next call): an `Error`, or one made of anything else th
 value as its `cause`. `pending` is `true` while a call runs. `run` is the
 same function on every render, and calls the `fn` of the last render. The compiler follows
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
-is selected, as when the mutation is called directly. `fn` may take schema data
+is selected, as when the mutation is called directly; so is a member of the result `fn` returns
+(`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
+read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
@@ -1839,35 +1844,38 @@ updates them.
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
-  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User` |
+  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User from Todo` |
   | has a root field that takes the key and another argument | always: it can stop matching | `todo(status:) may stop matching` |
-  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments` |
+  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments(first:)` |
   | follows a link the result moves (or sets to null) | unless the result carries every field it reads there, at every level, of the same type (until the answer the screen keeps the former object) | `Todo.author changed` |
   | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
-  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
+  | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
-  so is a query not mounted. `nogql print <mutation>` says the same per query; in the todos
+  so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
+  words (a type the result holds only through a link it may not have is `when the result
+  names a User`); in the todos
   example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
   pages):
 
   ```text
   # after toggleTodo, with urql's document cache (mounted queries):
-  #   AllTodosQuery: asked again: link to User from Query
-  #   AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   useViewerQuery: asked again: link to User from Query
-  #   SearchQuery: asked again: list of Todo, list of User
+  #   AllTodosQuery: asked again when the result names a User: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   useViewerQuery: asked again when the result names a User: link to User from Query
+  #   SearchQuery: asked again: list of Todo; when the result names a User: list of User
+  #   TeamQuery: asked again: list of Todo; when the result names a User: link to User from Todo
   #   details_todoDetailsQuery: asked again: list of Todo
   #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
-  #   pageQueries_todoHeaderQuery: patched
+  #   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Comment, Query, Todo
   #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
   #   report_allTexts_pageQuery: asked again: list of Todo
-  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
   # note, about a possible future rule where links in a result do not count as returned:
   #   AllTodosQuery: User only named by the result
   #   useViewerQuery: User only named by the result
@@ -1889,7 +1897,11 @@ updates them.
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
-  call's or the client's) is `cache-only`. Data is as new as the moment its request went
+  call's or the client's) is `cache-only`. A type counts for the objects a result returns,
+  what `remove` and `insert` change and what `refetch: ['Type']` names; what `patch` writes
+  beside the result counts per field: a patch of `Ticket.commentCount` makes older a cached
+  query that reads a ticket's `commentCount`, not a ticket page that does not, and one of
+  `Query.openCount` every query that reads `openCount`. `nogql print <mutation>` says which. Data is as new as the moment its request went
   to the network: a preload sent before the patch, Graphcache's answers and data server
   rendering restored count as older. When that request fails, the next mount asks again.
   A query that is on screen while the patch happens shows the patch instead.
@@ -2889,9 +2901,17 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
-- Not built yet, each an error that says what to write today (NOGQL1346): a part inside a
-  mutation's or a subscription's result, inside a feed's rows, in `api.live()` data. `lazy()` never
-  makes a part; `<Later>` around a lazy component asks for its code and its data together.
+- In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
+  every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
+  with its parent's query, has the part there under the same label. In a signals component,
+  `<Later>` around a component given `api.live()` data defers it in the live query; what a
+  `computed` or an `effect` reads comes with the first part like any read outside `<Later>`. The
+  runtime shows these parts as below.
+- A part inside a mutation's or a subscription's result is an error (NOGQL1346). A mutation's
+  result is awaited whole: `await mutate()` resolves with it, its optimistic value gives way to it
+  and the cache writes it once, so nothing shows its first payload early. Each event of a
+  subscription is already whole. `lazy()` never makes a part; `<Later>` around a lazy component
+  asks for its code and its data together.
 
 ### What `<Later>` does while the page runs
 
@@ -2912,11 +2932,22 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   midway, which is no answer.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
+- **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
+  as it comes; a refresh of a page shows it once complete. A row's part that fails is that row's
+  `<Later>`'s: the page and the other rows stay, and `retry` asks that page again
+  (`page ... (refetch: retry)` in the request log).
+- **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
+  it brings once complete. Its `error` signal is the query's own: errors only a part brought are
+  that part's `<Later>`'s (with `partial`, `errorsOf(data)` lists them). A `<Later>` waiting for a
+  part listens to the response itself, so a part that fails shows its fallback also when the live
+  query's data stays the same object.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
   `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
-  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed`. A part that fails as a whole in graphql-js 17 arrives as
+  `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed` and over
+  `text/event-stream` (GraphQL over SSE: an `event: next` per payload, `event: complete` at the
+  end). A part that fails as a whole in graphql-js 17 arrives as
   `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
 - **Graphcache** (9.0.3): as above. Graphcache hands out a read of its cache that lacks a
   deferred part as still coming, also once nothing of it is on its way, and urql (6.0.4) then
@@ -4078,7 +4109,7 @@ expect(log.sent).toEqual([
 | `client` | The client of a `connect(signal)` changed (sign-in, another account): a live query or `api.watch` asks the new one (the operation) | Nothing: a new session has none of the last one's data; `api.preload` on sign-in starts it sooner |
 | `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
-| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why the patch was not enough: `list of Ticket`, `link to Ticket`, `reads Ticket.timeline`). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
@@ -4531,10 +4562,11 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
-| NOGQL1346 | A part step 1 does not build: inside a mutation's or subscription's result, a feed's rows, `api.live()` data, or a value computed inside `<Later>` | Render the component outside `<Later>` (it comes with the rest), or give the slow part a query of its own |
+| NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
 | NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
+| NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`): undefined whatever is selected | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
