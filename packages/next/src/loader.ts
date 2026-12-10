@@ -5,8 +5,7 @@
  * the same documents for the server graph and the client graph.
  */
 import { createHash } from 'node:crypto';
-import { writeFileSync, readFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { statSync } from 'node:fs';
 import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
@@ -15,6 +14,8 @@ export interface LoaderOptions {
   root: string;
   config?: NogqlConfig | string;
   verify?: boolean;
+  /** The manifest of the build that is running (see `BuildOptions.buildManifest`). */
+  buildManifest?: string;
   /** What of the Next.js config decides where its routes are (see `withNogql`). */
   next?: NextOptions;
   /** False: `next dev` leaves the operations snapshot alone (see `BuildOptions.snapshot`). */
@@ -103,6 +104,7 @@ async function runningFor({ options, current }: { options: LoaderOptions; curren
       const session = new BuildSession({
         ...(options.config !== undefined ? { config: options.config } : {}),
         ...(options.verify !== undefined ? { verify: options.verify } : {}),
+        ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
         ...(options.next !== undefined ? { next: options.next } : {}),
         ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
       });
@@ -142,26 +144,22 @@ function catchUp(running: Running): void {
 
 /**
  * The persisted manifest of the whole project, written when it changes: each worker
- * compiles a part of the modules, and every one of them writes the same file.
+ * compiles a part of the modules, and every one of them writes the same file (see
+ * `BuildSession.writeManifest`: `next dev` writes only the one in the build directory).
  */
 function writeManifest(running: Running): void {
   const { session } = running;
-  const file = session.config.persisted?.manifest;
-  if (!file || !session.compiler) return;
-  const { manifest } = session.compiler.check();
-  const sorted = Object.fromEntries(Object.entries(manifest).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  const text = JSON.stringify(sorted, null, 2) + '\n';
+  if (!session.config.persisted || !session.compiler) return;
+  let text: string;
+  try {
+    text = session.manifest();
+  } catch {
+    // Two operations share a name: the module that has one reports NOGQL2001.
+    return;
+  }
   if (text === running.manifest) return;
   running.manifest = text;
-  let current: string | undefined;
-  try {
-    current = readFileSync(file, 'utf8');
-  } catch {}
-  if (current === text) return;
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, text);
-  renameSync(temporary, file);
+  session.writeManifest();
 }
 
 export default function nogqlLoader(this: LoaderContext, code: string): void {

@@ -140,6 +140,8 @@ export const codes = {
   pagesSourceNullable: 'NOGQL1235',
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
+  importCasing: 'NOGQL1260',
+  stripWithGraphcache: 'NOGQL1261',
   testReadsMore: 'NOGQL1320',
   snapshotStale: 'NOGQL1340',
   snapshotMissing: 'NOGQL1341',
@@ -3099,6 +3101,44 @@ const entries = {
         title: 'Or stop generating the options (the config)',
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\ngraphcache: false,",
+      },
+    ],
+  },
+  NOGQL1260: {
+    title: 'An import names a file in other case',
+    rule: "Write the file's name as it is on disk",
+    explanation:
+      'On a case-insensitive volume (macOS, Windows by default) `./todorow` finds `TodoRow.tsx`, and bundlers build it. The type ' +
+      'checker then knows the module by whichever spelling it saw first: the names of its fragments, and so the ids of the ' +
+      'operations, depend on it (a dev server or watcher starts the checker again when the module with the import changes). ' +
+      'On a case-sensitive volume (Linux, CI) the import does not resolve at all. The compiler does not ' +
+      'guess which spelling is meant: write the one on disk.',
+    recipes: [
+      {
+        id: 'file-name-case',
+        when: 'An import spells the file in another case than the file on disk',
+        title: "Write the file's name as it is on disk",
+        before: "import { TodoRow } from '../todos/todorow';",
+        after: "import { TodoRow } from '../todos/TodoRow';",
+      },
+    ],
+  },
+  NOGQL1261: {
+    title: 'Graphcache with persisted.stripDocuments',
+    rule: 'Keep the documents for Graphcache; send ids with @urql/exchange-persisted',
+    explanation:
+      'Graphcache writes a result into its normalized cache by walking the query document of the operation. `stripDocuments` ' +
+      'removes the document text from compiled operations (clients send ids only), so Graphcache has nothing to walk. ' +
+      "`'production'` strips in production builds only: the app works in development and breaks once deployed. To send ids " +
+      'and keep the documents, use @urql/exchange-persisted with generateHash: persistedHash: it sends the id first and the ' +
+      'text when the server does not know it.',
+    recipes: [
+      {
+        id: 'persisted-exchange',
+        when: 'The client uses Graphcache and the config strips documents',
+        title: 'Keep the documents and send ids with @urql/exchange-persisted',
+        before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
+        after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
       },
     ],
   },

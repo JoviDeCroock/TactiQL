@@ -31,8 +31,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
  * (they were about two thirds of the time of a check of the app). A new fixture goes here.
  */
 const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
-/** The project a fixture module is in: its own, or the app. */
-const projectOf = (name: string) => (existsSync(join(own, 'src', 'soundness', name)) ? own : root);
+/**
+ * A prototype set to one the compiler cannot tell (`Object.setPrototypeOf(x, loadPrototype())`)
+ * makes a call of every method of that name in its project NOGQL1055: that fixture is a
+ * project of its own, so that the others need not avoid it.
+ */
+const unknownPrototype = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'unknown-prototype');
+/** The project a fixture module is in: the unknown prototype's, its own, or the app. */
+const projectOf = (name: string) =>
+  [unknownPrototype, own].find((project) => existsSync(join(project, 'src', 'soundness', name))) ?? root;
 const file = (name: string) => join(projectOf(name), 'src', 'soundness', name);
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
@@ -252,18 +259,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   let compiler: Compiler;
   /** The compiler of the soundness tests' own project (see `own`). */
   let ownCompiler: Compiler;
+  /** The compiler of the unknown prototype's project (see `unknownPrototype`). */
+  let unknownCompiler: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
     ownCompiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
+    unknownCompiler = await Compiler.create(resolveConfig({ root: unknownPrototype, schema: 'schema.graphql', backend, keyFields: false }));
   });
   afterAll(() => {
     compiler.close();
     ownCompiler.close();
+    unknownCompiler.close();
   });
 
   /** The compiler of the project a fixture module is in. */
-  const compilerOf = (name: string) => (projectOf(name) === own ? ownCompiler : compiler);
+  const compilerOf = (name: string) => {
+    const project = projectOf(name);
+    return project === own ? ownCompiler : project === unknownPrototype ? unknownCompiler : compiler;
+  };
   const compile = (name: string, verify = false) => compilerOf(name).transform(file(name), undefined, { verify })!;
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
@@ -1728,6 +1742,33 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const caller = compile('dispatchCaller.ts');
     expect(caller.diagnostics).toEqual([]);
     expect(caller.dependencies).toContain(file('dispatchPlain.ts'));
+    // A second call of the same member on the same type takes the answer computed for the first: it depends on the same.
+    expect(compile('dispatchSharedQuery.ts').depends.names).toContain('paintOnce');
+    const again = compile('dispatchSharedFragment.ts');
+    expect(again.diagnostics).toEqual([]);
+    expect(again.depends.names).toContain('paintOnce');
+    expect(again.dependencies).toContain(file('dispatchPlain.ts'));
+  });
+
+  it('compiles a call that runs every implementation again when a module it does not import starts writing one', () => {
+    const plain = file('dispatchPlain.ts');
+    const original = readFileSync(plain, 'utf8');
+    const before = compile('dispatchCaller.ts');
+    const compiler = compilerOf('dispatchCaller.ts');
+    // What it looked up by name, rather than every module of the project: an edit elsewhere leaves it alone.
+    expect(before.depends.names).toContain('render');
+    expect(compiler.writesMember(plain, before.depends.names)).toBe(false);
+    expect(Object.values(documents('dispatchCaller.ts')).join('\n')).not.toMatch(/\btags\b/);
+    try {
+      compiler.update({
+        overlay: { [plain]: "import type { Todo } from '../graphql';\nimport { DispatchBase } from './dispatchBase';\n\n// Overrides render now.\nexport class DispatchPlain extends DispatchBase {\n  render(todo: Todo): unknown {\n    return todo.tags;\n  }\n}\n" },
+      });
+      // What a session asks of the changed module: it writes a member the caller looked up.
+      expect(compiler.writesMember(plain, before.depends.names)).toBe(true);
+      expect(Object.values(documents('dispatchCaller.ts')).join('\n')).toMatch(/\btags\b/);
+    } finally {
+      compiler.update({ overlay: { [plain]: original } });
+    }
   });
 
   it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
@@ -2531,6 +2572,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const { value: got, sent } = await run('fieldWrites.ts', name, arg);
       expect([name, got, Object.values(sent[0]!.variables!)]).toEqual([name, value, [1]]);
     }
+  });
+
+  it('summarizes a ring of functions that call each other and hand on a callback once per function, not per path through it', async () => {
+    // 16 functions, each calling two others of the ring with the callback: 2^16 paths, of which
+    // each summary used to walk every one (a feed's request -> answer -> retry closures did the same).
+    const { value, sent } = await run('fieldWritesRing.ts', 'Ringed', { n: 1 });
+    expect([value, Object.values(sent[0]!.variables!)]).toEqual([[1, 8], [1]]);
   });
 
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {

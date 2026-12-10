@@ -73,6 +73,8 @@ export const notCompiled: Record<string, string> = {
   'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
   'NOGQL1250/stop-generating': 'a nogql.config.ts change',
+  'NOGQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (NOGQL1260)"',
+  'NOGQL1261/persisted-exchange': 'a nogql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (NOGQL1261)"',
   'NOGQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
   'NOGQL1340/turn-off': 'a nogql.config.ts change',
   'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',

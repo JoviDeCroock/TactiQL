@@ -782,6 +782,7 @@ describe('nogql CLI', () => {
         related: [],
       }],
       operations: [],
+      durationMs: expect.any(Number),
     });
     expect((await nogql('check', 'src/nope.ts')).status).toBe(2);
     expect((await nogql('frobnicate')).status).toBe(2);
@@ -849,8 +850,9 @@ describe('nogql transform', () => {
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
-      { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
-      { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [], output: 'out/src/todo.ts' },
+      // `connect(client).query()` asked the project for every member named `query`: the generated testing module writes one.
+      { file: 'src/app.ts', compiled: true, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      { file: 'src/todo.ts', compiled: false, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
@@ -878,13 +880,17 @@ describe('nogql transform', () => {
     expect(status).toBe(0);
     expect(json.files.map(({ file, dependencies, dependents }: Record<string, unknown>) => ({ file, dependencies, dependents }))).toEqual([
       // The definition holds what its readers read; the parent, its child's fragment. Every
-      // output depends on the schema, the generated module, the tsconfig and what it imports.
-      { file: 'src/queries.ts', dependencies: ['schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: [] },
-      { file: 'src/card.ts', dependencies: ['schema.graphql', 'src/badge.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
-      // A reader: when it changes, the definition is transformed again, also before it lists it.
-      { file: 'src/contact.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'src/queries.ts', 'tsconfig.json'], dependents: ['src/queries.ts'] },
-      // A child: its parent lists it already.
-      { file: 'src/badge.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: [] },
+      // output depends on the config, the schema, the generated module, the tsconfig and what it imports.
+      // Its readers' output depends on it too, and the specs that run it.
+      // The parent's `connect(client).query()` asked the project for every member named `query`:
+      // it depends on the module writing one (the generated testing module), and on any that starts to.
+      { file: 'src/queries.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/card.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/badge.ts', 'src/graphql.testing.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
+      // A reader: when it changes, the definition is transformed again, also before it lists
+      // it; and what used the definition's analysis (its other readers) depends on it too.
+      { file: 'src/contact.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      // A child: its parent.
+      { file: 'src/badge.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
     ]);
   });
 

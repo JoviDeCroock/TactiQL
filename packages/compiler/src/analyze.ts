@@ -271,7 +271,7 @@ export interface AnalysisHost {
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
-  readonly implementationsByType: Map<string, Passed | undefined>;
+  readonly implementationsByType: { has(key: string): boolean; get(key: string, name: string): Passed | undefined; set(key: string, value: Passed | undefined): void };
   readonly writesByType: Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>;
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
   testOnlyForDispatch(file: string): boolean;
@@ -1363,6 +1363,17 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
+/**
+ * Summaries of `fieldWrites` made while a function they reach was still being summarized (a
+ * cycle: closures that call each other, `request` -> `receive` -> `request`), for the rest of
+ * the outermost computation, in every module: each is what its callers may assume (the function
+ * in progress writes anything), so a cycle is walked once, not once per path into it, which
+ * grows exponentially with the functions in it. Dropped once the outermost summary is done,
+ * after which they are computed again with the cycle's own summaries.
+ */
+const provisionalWrites = new Map<FnNode, FieldWrites>();
+let fieldWritesDepth = 0;
+
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
@@ -9075,6 +9086,8 @@ export class ModuleAnalysis {
     if ((fn as Ast.Node).kind === k.ClassDeclaration || (fn as Ast.Node).kind === k.ClassExpression) {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
+    const provisional = provisionalWrites.get(fn);
+    if (provisional) return provisional;
     if (this.fieldComputing.has(key)) {
       // Recursion: until its summary is done, assume it writes any name under each object
       // it is passed and `this`; its other writes are found by the summary being computed.
@@ -9091,6 +9104,7 @@ export class ModuleAnalysis {
       return { writes, callsNow: [], pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
+    fieldWritesDepth++;
     try {
       const { sites, pending: used } = this.fieldSitesIn(fn);
       const pending = new Set(used);
@@ -9114,9 +9128,11 @@ export class ModuleAnalysis {
       }
       const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(pending.size ? { pending } : {}) };
       if (!pending.size) this.fieldSummaries.set(key, out);
+      else provisionalWrites.set(fn, out);
       return out;
     } finally {
       this.fieldComputing.delete(key);
+      if (--fieldWritesDepth === 0) provisionalWrites.clear();
     }
   }
 
@@ -21731,7 +21747,7 @@ export class ModuleAnalysis {
     if (this.isLoose(receiver)) return undefined;
     const key = `${keyOf(callee)}`;
     // A call that gets every implementation of the project depends on modules it does not reach through imports, which may add
-    // or drop one (see `Compiler.dependenciesOf`).
+    // or drop one (see `Compiler.dependencyOf`).
     const dispatched = (passed: Passed | undefined) => {
       if (passed) this.typeDispatched = true;
       return passed;
@@ -21741,7 +21757,7 @@ export class ModuleAnalysis {
     const inTest = this.host.testOnlyForDispatch(this.file);
     const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}`;
     if (this.host.implementationsByType.has(byType)) {
-      const known = this.host.implementationsByType.get(byType);
+      const known = this.host.implementationsByType.get(byType, member.name);
       this.implementations.set(key, known);
       return dispatched(known);
     }
@@ -22072,7 +22088,7 @@ export class ModuleAnalysis {
   private writtenMembers(instance: Ast.NewExpression, name: string, depth: number, binding?: Ast.Node, own = false): PropertyValues {
     const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
-    // Any module may write one, also one this module does not reach through imports (see `Compiler.dependenciesOf`).
+    // Any module may write one, also one this module does not reach through imports (see `Compiler.dependencyOf`).
     this.typeDispatched = true;
     // (The checker is asked nothing where the project writes no such member: most calls on an instance.)
     const isWrite = (entry: Member) => entry.member.kind === k.PropertyAccessExpression || entry.member.kind === k.ElementAccessExpression ||
