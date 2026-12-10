@@ -24339,13 +24339,19 @@ export class ModuleAnalysis {
       const value = valueOf(argument);
       return this.isFunctionLiteral(value) && value.parameters.some((parameter) => !!(this.typeAt(parameter).flags & TypeFlags.Any));
     };
-    for (const node of calls) {
-      if (node.kind !== k.CallExpression && node.kind !== k.NewExpression) continue;
-      const call = node as Ast.CallExpression;
+    // The callees' types in one round trip, then what the calls of those typed any are given in another.
+    const candidates = calls.filter((node) => (node.kind === k.CallExpression || node.kind === k.NewExpression) &&
+      !!(node as Ast.CallExpression).arguments?.length && this.skipOuter((node as Ast.CallExpression).expression).kind !== k.SuperKeyword &&
+      this.skipOuter((node as Ast.CallExpression).expression).kind !== k.ImportKeyword) as Ast.CallExpression[];
+    this.prefetchTypes(candidates.map((call) => this.skipOuter(call.expression)));
+    const untyped = candidates.filter((call) => !!(this.typeAt(this.skipOuter(call.expression)).flags & TypeFlags.Any));
+    this.prefetchTypes(untyped.flatMap((call) => call.arguments!.flatMap((argument) => {
+      const value = valueOf(argument);
+      return this.isFunctionLiteral(value) ? this.returnsOf(value) : [value];
+    })));
+    for (const call of untyped) {
       const callee = this.skipOuter(call.expression);
-      if (callee.kind === k.SuperKeyword || callee.kind === k.ImportKeyword) continue;
-      if (!(this.typeAt(callee).flags & TypeFlags.Any)) continue;
-      const input = (call.arguments ?? []).find(hands);
+      const input = call.arguments!.find(hands);
       if (!input) continue;
       // What it returns, kept (not a statement of its own, not `void`), or a function it may hand the data to.
       let user = call.parent;
