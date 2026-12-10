@@ -2655,7 +2655,13 @@ export function Chat({ channel }: { channel: string }) {
   `{ previous }` feed and with `first`/`after` in a forward one.
 - `definePages(page, { previous })` defines one outside components; `api.live()` of it has
   `hasPrevious` and `loadPrevious()`. A fixture of `mockClient` answers it as the server
-  would: the field function gets `last` and `before`.
+  would: the field function gets `last` and `before`. `nogql print --fixture` writes one
+  whose page one says there is a page before it and whose earlier page is empty and says
+  there is none, so `loadPrevious()` ends; `nogql print` says `a feed read from its end` on
+  its pages operation (`direction: 'previous'` with `--json`). A `previous` function that
+  returns what is not the page parameter's type is the type error `next` gives.
+- `preload` and `<Hydrate>` send page one (the newest); the browser renders it without a
+  request, and `loadPrevious()` asks for the page before it.
 - Both directions on one feed (a list opened in its middle) are not built yet:
   `{ next, previous }` together is NOGQL1295. Start two feeds from the entry's cursor, one
   each way.
