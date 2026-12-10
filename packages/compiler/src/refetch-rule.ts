@@ -365,7 +365,9 @@ export function afterMutation(
 ): AfterMutation[] {
   const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
     !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
-  const returned = Object.entries(entities ?? {}).filter(([type, entity]) => entity.keys.length && countsAsReturned(type, entity));
+  // The result's own types: the call's options add theirs to `entities` (an insert's parent
+  // object), which the result does not return, and the run time goes by the result's data.
+  const returned = Object.entries(entities ?? {}).filter(([type, entity]) => typenames.includes(type) && entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
   if (!returned.length) return [];
   // The patch writes nothing of an object without key fields: a query that can hold its type is asked again.

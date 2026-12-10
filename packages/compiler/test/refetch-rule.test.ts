@@ -266,6 +266,15 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     expect(keyOnly[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
     expect(keyOnly[0]!.feed).toBeUndefined();
   });
+
+  it("only the result's own types count as returned: an insert's parent object, which the call's options add, does not", () => {
+    // `setDone(...) { id done }` beside `insert: { into: user.todos, ... }`: User is in the call's entities as the
+    // insert's parent; the result names none (its typenames say Todo), so no link to one can move.
+    const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
+    authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { todoPages(first: 2) { __typename edges { __typename cursor node { __typename id done author { __typename id name } } } } }', keyFields);
+    const rows = afterMutation({ Todo: { keys: ['id'], fields: ['done'] }, User: { keys: ['id'], fields: [] } }, ['Todo'], [authors]);
+    expect(rows[0]!.why.map((reason) => reason.rule)).toEqual(['list of Todo']);
+  });
 });
 
 it('finds the first returned keys through selected payload fields, lists and fragments', () => {
