@@ -398,7 +398,9 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
       kind: 'read',
       ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
     }));
-    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain('# 2 fields are fetched whatever their guard says\n');
+    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain(
+      '# 2 fields are fetched whatever their guard says:\n#   fetched whatever "isTokenValid()" says (a call, src/policy.tsx:36): 2 fields\n',
+    );
   });
 
   it('print --fields: exits 1 only when the operation asked for could not be built or is not there', async () => {
@@ -1179,5 +1181,86 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
       expect(text).toEqual([`Note: AGENTS.md holds the nogql guide of ${said}; this is ${version}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`]);
       expect(json).toEqual([text[0]!.slice('Note: '.length)]);
     }
+  });
+});
+
+describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 }, () => {
+  const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
+  const guardsConfig = join(scratch, 'nogql.guards.config.json');
+  writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));
+  const run = async (...args: string[]) => {
+    const full = [...args, '--config', guardsConfig];
+    return answer(full, inProcess ? await runHere(guards, full) : runProcess(guards, full));
+  };
+
+  it('check --json: the notes, with the recipe for their cause, and exit code 0', async () => {
+    const { status, json } = await run('check', '--json');
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
+    const notes = json.diagnostics.filter((diagnostic: { severity: string }) => diagnostic.severity === 'note');
+    expect(notes.map((note: { code: string; file: string; range: { start: { line: number } }; recipe: { id: string } }) =>
+      `${note.code} ${note.file}:${note.range.start.line} ${note.recipe.id}`)).toEqual([
+      'NOGQL1342 src/guards/rows.tsx:26 compute-before',
+      'NOGQL1342 src/guards/rows.tsx:35 compute-before',
+      'NOGQL1342 src/guards/rows.tsx:47 own-query',
+      'NOGQL1342 src/guards/rows.tsx:61 own-query',
+      'NOGQL1342 src/guards/rows.tsx:80 own-query',
+      'NOGQL1342 src/guards/Details.tsx:21 own-query',
+      'NOGQL1342 src/guards/rows.tsx:99 own-query',
+      'NOGQL1342 src/guards/rows.tsx:110 compute-before',
+    ]);
+    // `detailed={todo.done}`: where it is passed, and the guard it decides.
+    expect(notes[4]).toMatchObject({
+      message: expect.stringContaining('"todo.done", passed for "detailed", is query data'),
+      related: [expect.objectContaining({ file: 'src/guards/Details.tsx', message: 'the guard "detailed" it decides' })],
+    });
+    // A call that could move before the query starts: the note writes the const to declare.
+    expect(notes[1]).toMatchObject({
+      message: expect.stringMatching(/^"isAdmin\(\)" is a call, which the query does not make where it starts, so the query cannot keep it as a condition: what <Details todo=\{todo\} \/> reads \(text, comments\) is fetched for every item of todos whatever it says\. .*\(const ok = isAdmin\(\);\)/),
+    });
+    expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'NOGQL1101')).toEqual([]);
+  });
+
+  it('check: prints the notes and counts them', async () => {
+    const { status, stderr, stdout } = await run('check');
+    expect(status).toBe(0);
+    expect(stdout + stderr).toContain('0 error(s), 6 warning(s), 8 note(s)');
+    expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note NOGQL1342: "open" is declared at line 24, after startQuery\(\)/);
+  });
+
+  it('print: lists each guard under the count; why on the read and on the guard', async () => {
+    expect((await run('print', 'rows_ArgFromDataQuery')).stdout).toContain(
+      '# 3 fields are fetched whatever their guard says:\n' +
+      '#   fetched for every item of todos whatever "detailed" says (src/guards/Details.tsx:15, given todo.done at src/guards/rows.tsx:80: query data), around <Details todo={todo} />: 3 fields\n',
+    );
+    const read = (await run('why', 'src/guards/Details.tsx:7:17')).stdout;
+    expect(read).toContain('  in query rows_StateAfterQuery via Details_todo: data.todo_58c353e4.text\n' +
+      '    fetched whatever "open" says (declared at line 24, after startQuery(), src/guards/rows.tsx:26), around <Details todo={todo} /> ' +
+      'Declared before startQuery(), it would be @include: fetched only while it holds, and the query asked again when it changes.\n');
+    expect(read).toContain('    fetched for every item of todos whatever "todo.done" says (query data, src/guards/rows.tsx:47), around <Details todo={todo} />\n');
+    const guard = await run('why', 'src/guards/rows.tsx:47:13', '--json');
+    expect(guard.json.guarded).toEqual([expect.objectContaining({
+      operation: 'rows_OfDataQuery',
+      guard: expect.objectContaining({ text: 'todo.done', file: 'src/guards/rows.tsx', why: 'query data', list: 'todos' }),
+      fields: [expect.objectContaining({ path: 'todos_eae30699.comments_253c1bf9' }), expect.objectContaining({ path: 'todos_eae30699.comments_253c1bf9.body' })],
+    })]);
+    expect((await run('why', 'src/guards/rows.tsx:26:25')).stdout).toBe(
+      'src/guards/rows.tsx:26:24: "open" is a guard the query cannot compute where it starts (declared at line 24, after startQuery()). ' +
+      'Declared before startQuery(), it would be @include: fetched only while it holds, and the query asked again when it changes.\n' +
+      '  query rows_StateAfterQuery fetches, whatever it says: todo_58c353e4.text, todo_58c353e4.comments_253c1bf9, todo_58c353e4.comments_253c1bf9.body\n',
+    );
+  });
+
+  it('print --json --fields: the guard of a spread on every field it brings, with the site and the list', async () => {
+    const fields = (await run('print', 'rows_CalledQuery', '--json', '--fields')).json.operations[0].fields;
+    expect(fields.find((row: { path: string }) => row.path === 'todos_eae30699.comments_253c1bf9').because).toContainEqual(expect.objectContaining({
+      kind: 'read',
+      file: 'src/guards/Details.tsx',
+      ignoredGuard: {
+        text: 'isAdmin()', file: 'src/guards/rows.tsx', line: 35, column: 28, why: 'a call',
+        site: { text: '<Details todo={todo} />', file: 'src/guards/rows.tsx', line: 35, column: 41, fragment: 'Details_todo' },
+        list: 'todos',
+      },
+    }));
   });
 });

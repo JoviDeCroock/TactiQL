@@ -169,6 +169,8 @@ ${snippet.split('\n').map((line) => `    ${line};`).join('\n')}
  * the same mistake, from another point of view.
  */
 const alsoReported: Record<string, string[]> = {
+  // A key that can name the author: String() of the author reads none of its fields (NOGQL1096).
+  'NOGQL1343/narrow-key': ['NOGQL1096'],
   // A function without a body is given the data (NOGQL1007) and returns data (NOGQL1001).
   'NOGQL1001/use-followed-code': ['NOGQL1007'],
   // Props spread from a function whose code is out of sight: the prop (NOGQL1007) and the call's result (NOGQL1001).
@@ -207,6 +209,8 @@ const alternativeTo: Record<string, string> = {
   'NOGQL1011/literal-default': 'pass-prop',
   'NOGQL1137/pass-as-prop': 'provide-above',
   'NOGQL2005/own-query': 'read-in-parent',
+  // Whether showing a part at once is worth its fetch is the author's call: the note names its own query first.
+  'NOGQL1342/fetch-anyway': 'own-query',
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */
@@ -299,7 +303,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     const compiler = await compilerFor(key);
     exported ??= exportsOf(readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'));
     const source = programOf(recipe, text, exported);
-    return { source, result: compiler.transform(path, source, { verify: true })! };
+    const result = compiler.transform(path, source, { verify: true })!;
+    // With the notes of its operations (NOGQL1342), made only when asked: `nogql check` and a dev server ask.
+    return { source, result: { ...result, diagnostics: [...result.diagnostics, ...compiler.notes(result.operations)] } };
   };
 
   it.each(compiled)('$key', async ({ code, recipe, key }) => {

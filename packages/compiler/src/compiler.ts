@@ -27,6 +27,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { guardNotes } from './guard-notes.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -2424,6 +2425,8 @@ export class Compiler implements AnalysisHost {
     if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
+    // What a guard the query cannot keep covers (NOGQL1342) is made when asked (`notes`), from the linked document.
+    if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
   }
 
@@ -2448,7 +2451,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]));
     const dependencies = this.dependenciesOf(file, operations);
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     // What compiled code needs of the generated module's runtime comes from the core where it
@@ -2765,7 +2768,47 @@ export class Compiler implements AnalysisHost {
 
     const manifest: Record<string, string> = {};
     for (const operation of operations) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest };
+  }
+
+  /** The operation each linked query was linked from, for its notes. */
+  private noted = new WeakMap<LinkedOperation, OperationIR>();
+  private notesOf = new WeakMap<LinkedOperation, Diagnostic[]>();
+
+  /**
+   * The notes of operations (NOGQL1342: what a guard the query cannot keep covers is fetched
+   * whatever it says), as the project shows them. Not in `transform` or `check`'s diagnostics:
+   * the code is right as it is, and they cost a walk of every spread, so they are made only for
+   * who asks (`nogql check`, a dev server's save).
+   */
+  notes(operations: readonly LinkedOperation[]): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const operation of operations) {
+      const ir = this.noted.get(operation);
+      if (!ir) continue;
+      let notes = this.notesOf.get(operation);
+      if (!notes) this.notesOf.set(operation, notes = guardNotes(this, ir, operation));
+      out.push(...notes);
+    }
+    return this.shown(unique(out));
+  }
+
+  /**
+   * The diagnostics the project shows: without the notes and warnings its config turns off
+   * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
+   * the line before (or at the end of their line). Errors are always shown.
+   */
+  shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+    const off = this.config.off ?? new Set<string>();
+    return diagnostics.filter((diagnostic) => {
+      if (diagnostic.severity === 'error') return true;
+      if (off.has(diagnostic.code)) return false;
+      const text = this.analysisOf(diagnostic.file)?.sourceText;
+      if (!text || !text.includes('nogql-ignore')) return true;
+      const lines = text.split('\n');
+      const ignores = (line: string | undefined) => !!line && new RegExp(`nogql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
+      return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
+    });
   }
 
   /**
