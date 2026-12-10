@@ -222,6 +222,43 @@ export function completeResult(source: ResultSource, asked?: RequestPolicy): Pro
 }
 
 /**
+ * The first answer of a query with parts (`artifact.parts`, see parts.ts): its first payload
+ * from the network (`hasNext: true`, every field outside the parts), or a final answer. A
+ * cache's copy of a first payload is not one (urql's document cache keeps the first payload
+ * of a stream torn down midway: nothing more comes to it). The request stays read here until
+ * its response is complete, or until `stop()` (a reader of the call site took over): letting
+ * go after the first payload would tear the stream down.
+ */
+export function firstPart(source: ResultSource, asked?: RequestPolicy): { promise: Promise<OperationResult | undefined>; stop(): void } {
+  const own = operationOf(source);
+  const answers = (result: OperationResult) =>
+    !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) &&
+    (finalAnswer(result) || (!!result.hasNext && !result.stale && result.data != null && result.operation.context.meta?.cacheOutcome !== 'hit'));
+  let subscription: { unsubscribe(): void } | undefined;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    subscription?.unsubscribe();
+  };
+  const promise = new Promise<OperationResult | undefined>((resolve) => {
+    let answered = false;
+    subscription = pipe(
+      source as unknown as Source<OperationResult>,
+      onEnd(() => !answered && resolve(undefined)),
+      wonkaSubscribe((result) => {
+        if (!answered && answers(result)) {
+          answered = true;
+          resolve(answerOf(result));
+        }
+        if (answered && !result.hasNext && !result.stale) stop();
+      }),
+    );
+    if (stopped) subscription.unsubscribe();
+  });
+  return { promise, stop };
+}
+
+/**
  * The first final answer of a query (see `completeResult`). With a signal that aborts first it
  * rejects with the signal's reason and lets go of the request: urql tears it down when nothing
  * else reads it, which aborts the fetch. A result after that reaches nothing of this call.

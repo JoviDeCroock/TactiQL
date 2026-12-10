@@ -140,6 +140,8 @@ interface Tagging {
   restored: Set<number>;
   /** Readers subscribed now, by key: when none is left, urql lets go of the key's requests. */
   reading: Map<number, number>;
+  /** What waits for another reader of a key to start (see `whenRead`). */
+  readWaiters: Map<number, Set<() => void>>;
   /** The refresh of restored data on its way, by key, until its answer (see `Tagging.restored`). */
   refreshing: Set<number>;
   /**
@@ -197,7 +199,7 @@ export function tagRequests(client: Client): void {
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
     next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
-    reading: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
+    reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     onItsWay: new Map(), sent: new WeakSet(), sending: new Set(), fetches: false, resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(),
   };
@@ -409,6 +411,15 @@ function settleOnItsWay(state: Tagging, key: number, result: OperationResult | u
  * already shows one). `undefined` (now, or as the promise's value) when none is, or when
  * urql let go of it before its answer: then the caller asks itself.
  */
+/**
+ * Whether a request of the key is on its way: the fetch exchange took it, and neither its
+ * complete answer nor its teardown came since (a response in parts stays on its way until
+ * its last part).
+ */
+export function sendingNow(client: Client, key: number): boolean {
+  return !!tagging.get(client)?.sending.has(key);
+}
+
 /** Whether a `network-only` request of the key is on its way (see `answerOnItsWay`). */
 export function requestOnItsWay(client: Client, key: number): boolean {
   return !!tagging.get(client)?.onItsWay.has(key);
@@ -482,6 +493,12 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
 function reads(state: Tagging, operation: Operation): void {
   const { key } = operation;
   state.reading.set(key, (state.reading.get(key) ?? 0) + 1);
+  const waiters = operation.context.requestPolicy === 'cache-only' ? undefined : state.readWaiters.get(key);
+  if (waiters) {
+    state.readWaiters.delete(key);
+    // A microtask later: urql counts the reader as it starts reading, which is after this.
+    queueMicrotask(() => waiters.forEach((waiter) => waiter()));
+  }
   if (!state.owed.has(key) || operation.context.requestPolicy === 'cache-only') return;
   queueMicrotask(() => {
     if (!state.owed.has(key) || !state.reading.get(key)) return;
@@ -491,6 +508,20 @@ function reads(state: Tagging, operation: Operation): void {
     state.refreshing.add(key);
     state.reexecute(tag(state, refresh, { reason: 'stale', cause: { name: 'restored' }, detail: 'restored', ...(reader ? { after: reader.id } : {}) }));
   });
+}
+
+/**
+ * Runs `callback` once a reader of the key other than the caller's own is reading it (now, or
+ * when one starts that is not a `cache-only` read): a reader that lets go then leaves the
+ * request on its way (urql shares one per key, and tears it down when no one reads it).
+ */
+export function whenRead(client: Client, key: number, callback: () => void): void {
+  const state = tagging.get(client);
+  if (!state || (state.reading.get(key) ?? 0) > 1) return callback();
+  let waiters = state.readWaiters.get(key);
+  if (!waiters) state.readWaiters.set(key, (waiters = new Set()));
+  const waiter = () => ((state.reading.get(key) ?? 0) > 1 ? callback() : whenRead(client, key, callback));
+  waiters.add(waiter);
 }
 
 /** A reader left: with none left, a refresh of restored data on its way is let go of by urql, and owed to the next reader. */
