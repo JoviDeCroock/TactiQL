@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, executeSync, parse } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { again, isTemporaryKey } from '../../runtime/src/again.ts';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
@@ -555,14 +556,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         // (A module imported for what it does, `import './patch'`, too.)
         .replace(/import\s*'\.\/(\w+)';?/g, (_, helper: string) => inlineHelper(helper, inlined))
         .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        // `startQuery(todo)`: the runtime's own again (the object read again by its key, over startQuery below).
+        .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
         .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
     );
-    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
-    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, later, ...Object.values(hooks))[fn](...args);
+    const module = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, 'signal', 'createContext', 'useContext', 'use', 'useAction', '$later', '$again', '$isTemporaryKey', ...Object.keys(hooks), `${source}\nreturn { ${fn} };`);
+    const value = await module(startQuery, startMutation, startSubscription, startPages, verifyArguments, signal, createContext, useContext, useContext, useAction, later, again, isTemporaryKey, ...Object.values(hooks))[fn](...args);
     return { value, sent };
   };
 
@@ -1002,6 +1005,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     } finally {
       later = 'all';
     }
+  });
+
+  it('startQuery(todo): the component asks its object again by its key when it mounts, and reads what that selects', async () => {
+    const documents = Object.fromEntries(compile('againByKey.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
+    expect(documents.againByKey_AuthorQuery).toBe(
+      'query againByKey_AuthorQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename ... on Todo { __typename author { __typename name } done id } } } ');
+    // The oracle: a read of a field the second operation does not select throws; each mounted Author sends it.
+    const list = await runProgram('againByKey.tsx', 'againByKey.tsx', 'List');
+    expect(list.value).toBe('todo 1: user 1todo 2: user 2 done');
+    expect(list.sent).toEqual([
+      { operation: 'againByKey_ListQuery', variables: {} },
+      { operation: 'againByKey_AuthorQuery', variables: { id: '1', keyed: true } },
+      { operation: 'againByKey_AuthorQuery', variables: { id: '2', keyed: true } },
+    ]);
+    // Behind a guard: asked only where it shows.
+    expect((await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '1' })).sent.map((each) => each.operation)).toEqual(['againByKey_ShownQuery']);
+    const shown = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Shown', { id: '2' });
+    expect([shown.value, shown.sent.map((each) => each.operation)]).toEqual(['todo 2todo 2: user 2 done', ['againByKey_ShownQuery', 'againByKey_AuthorQuery']]);
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {

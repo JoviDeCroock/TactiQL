@@ -424,8 +424,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Starts a query. Read fields off the returned object like plain data: the nogql\n';
       out += ' * compiler follows what you read and builds the GraphQL operation from it. Given a\n';
       out += ' * definition and its argument, runs the definition and returns what its callback returns.\n';
+      out += ' * Given an object of the schema (`startQuery(todo)`), reads it again by its key in a request\n';
+      out += ' * of its own, sent when the component mounts: what is read from the result is asked there.\n';
       out += ' */\n';
-      out += `export const ${START_QUERY}: {\n  (options?: $QueryOptions): ${query};\n  <R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $QueryOptions>): R;\n} = $startQuery as never;\n`;
+      out += `export const ${START_QUERY}: {\n  (options?: $QueryOptions): ${query};\n  <R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $QueryOptions>): R;\n` +
+        `  <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;\n} = $startQuery as never;\n`;
       // A schema type called `Pages` keeps its name; the runtime's type is then only `$Pages`.
       const pages = free('Pages') ? 'Pages' : '$Pages';
       if (pages === 'Pages') {

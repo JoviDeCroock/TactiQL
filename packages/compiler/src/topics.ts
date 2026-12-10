@@ -40,7 +40,7 @@ export const TOPICS = {
   },
   'later-parts': {
     aliases: ['defer', '@defer', 'stream', 'streaming', 'suspense', 'later', 'slow', 'incremental'],
-    task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one',
+    task: 'A part of a page that may come later: `<Later>` (one request, `@defer`) when the server answers it; else a component with its own query, both preloaded together, or the slow part waits for the fast one; `startQuery(todo)` reads an object again by its key, a request when its component mounts',
   },
   costs: {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],

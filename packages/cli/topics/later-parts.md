@@ -4,6 +4,7 @@ One request, its answer in parts: what the components inside `<Later>` read come
 (`@defer`), when the server answers `@defer` (its schema declares the directive, or the config says
 `later: 'defer'`). Without that, the part that may come later is a component with its own query, both
 preloaded together; a list that arrives in pieces is a feed (`startPages()`, `nogql agents pagination`).
+`startQuery(todo)` in a component reads its object again by its key: a request of its own, when it mounts.
 
 ## One request, the slow part later: `<Later>`
 

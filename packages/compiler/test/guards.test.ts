@@ -152,8 +152,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     expect(note.message).toBe(
       '"open" is declared at line 24, after startQuery(), so the query cannot keep it as a condition: what <Details todo={todo} /> reads ' +
       '(text, comments) is fetched whatever it says. Declared before startQuery(), it would be @include: fetched only while it holds, and the ' +
-      'whole query asked again each time it changes. Or give the part its own query by id (a second request, only where it is shown), or keep ' +
-      'it with // nogql-ignore NOGQL1342 on the line before.',
+      'whole query asked again each time it changes. Or have Details read todo again by its key, const more = startQuery(todo) in it, and read ' +
+      'from more: a request of its own, sent only where it is shown, or keep it with // nogql-ignore NOGQL1342 on the line before.',
     );
   });
 

@@ -148,6 +148,8 @@ export const codes = {
   laterDefersNothing: 'NOGQL1345',
   laterNotBuilt: 'NOGQL1346',
   laterNoDefer: 'NOGQL1347',
+  keyedNotHere: 'NOGQL1348',
+  keyedPerItem: 'NOGQL1349',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -3148,7 +3150,10 @@ const entries = {
       'item of a list it is in (a call that could move before startQuery() says how: const ok = isAdmin();). A guard on whether ' +
       'an object is there, a type check, a module constant and one around a single field are not noted. Notes are made by ' +
       'nogql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
-      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard).',
+      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard). ' +
+      'For a component, the part can read its object again by its key, startQuery(todo) in it: a request of its own, sent ' +
+      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }). A ' +
+      'component given only its object\'s key fields is not noted: it fetches nothing the guard would save.',
     recipes: [
       {
         id: 'compute-before',
@@ -3176,6 +3181,17 @@ const entries = {
       {
         id: 'own-query',
         when: 'The guard is query data, or the part\'s own state: only some items show it',
+        title: 'Have the part read its object again by its key, startQuery(todo): a request of its own, sent only where it is shown',
+        before: 'return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;',
+        after: 'const more = startQuery(todo);\n  return <ul>{more.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;',
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  {{recipe}}\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {todo.done && <Details todo={todo} />}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body', 'Todo.done'],
+      },
+      {
+        id: 'query-by-id',
+        when: 'The type cannot be asked again by its key (no node(id:), no field the config can name)',
         title: 'Give the part its own query by id: a second request, only where it is shown',
         before: '{todo.done && <Details todo={todo} />}',
         after: '{todo.done && <DetailsById id={todo.id} />}',
@@ -3299,6 +3315,88 @@ const entries = {
         title: "The server answers @defer: say so in the config",
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\nlater: 'defer',",
+      },
+    ],
+  },
+  NOGQL1348: {
+    topic: 'later-parts',
+    title: 'startQuery(object) cannot ask this object again by its key',
+    rule: 'Give the type a way to be asked by its key, or read the object where it is given',
+    explanation:
+      'startQuery(todo), given an object of the schema, reads it again in a request of its own, sent when the component ' +
+      'mounts: the component that renders it selects only its key, and what is read from the result is asked by that ' +
+      'key, with node(id:) when the type implements Node or the Query field the config names for the type (refetch: ' +
+      "{ Board: 'board' }), the way later pages of startPages(board, ...) are. It cannot be compiled when the type has " +
+      'neither (the error names the config line), when the type has no key at all, when the call is in a callback of a ' +
+      'list (a hook runs the same number of times on every render: render each item with a component of its own), or ' +
+      'when the object is not known where the call is.',
+    recipes: [
+      {
+        id: 'config-refetch',
+        when: 'The type has a Query field that takes its key fields as arguments',
+        title: 'Name the Query field that reads the type by its key in the config',
+        before: "export default defineConfig({ schema: 'schema.graphql' });",
+        after: "export default defineConfig({ schema: 'schema.graphql', refetch: { Board: 'board' } });",
+      },
+      {
+        id: 'read-with-parent',
+        when: 'The type has no key: nothing says which one to ask for',
+        title: 'Read it from the object itself: it comes with the query that renders the component',
+        before: 'const more = startQuery(stats);\n  return <p>{more.count}</p>;',
+        after: 'return <p>{stats.count}</p>;',
+      },
+      {
+        id: 'row-component',
+        when: 'The call is in a callback of a list',
+        title: 'Render each item with a component of its own, and read the item again in it',
+        before: '{todos.map((todo) => {\n      const more = startQuery(todo);\n      return <li key={todo.id}>{more.text}</li>;\n    })}',
+        after: '{todos.map((todo) => <Row key={todo.id} todo={todo} />)}',
+        setup:
+          'function Row({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <li>{more.text}</li>;\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>\n    {{recipe}}\n  </ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'given-object',
+        when: 'The object is computed where the call is, or comes from somewhere the compiler cannot follow',
+        title: 'Pass the object the component is given: a prop typed with a schema type',
+        before: 'const more = startQuery(pick(todos));',
+        after: 'const more = startQuery(todo);',
+      },
+    ],
+  },
+  NOGQL1349: {
+    topic: 'later-parts',
+    title: 'startQuery(object) in every row of a list is a request per row (note)',
+    rule: 'Show it on demand, read it with the list, or keep it and say so',
+    explanation:
+      'startQuery(todo) reads the todo again in a request of its own, sent when the component mounts: rendered in every ' +
+      'row of a list without a guard, it is one request per row, each sent as the rows mount. The code works; this note ' +
+      'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
+      'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
+      'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +
+      'diff say it on the operation: "asked once per item of todos that renders Details".',
+    recipes: [
+      {
+        id: 'on-demand',
+        when: 'The part is shown for some rows, or when asked',
+        title: 'Render it behind a guard: a row asks only when it shows the part',
+        before: '<Details todo={todo} />',
+        after: '{open && <Details todo={todo} />}',
+      },
+      {
+        id: 'with-the-list',
+        when: 'Every row shows it',
+        title: 'Read todo itself in the component: it comes with the list, in one request',
+        before: 'const more = startQuery(todo);\n  return <p>{more.author.name}</p>;',
+        after: 'return <p>{todo.author.name}</p>;',
+      },
+      {
+        id: 'fetch-anyway',
+        when: 'A request per row is what you want (each row loads on its own)',
+        title: "Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config's diagnostics)",
+        before: '<Details todo={todo} />',
+        after: '{/* nogql-ignore NOGQL1349: each row loads on its own */}\n<Details todo={todo} />',
       },
     ],
   },
