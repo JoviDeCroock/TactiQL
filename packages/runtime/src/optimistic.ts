@@ -59,7 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { decidable, decide, decideChanged, hasPlaces, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -456,6 +456,8 @@ interface Sent {
 interface Claim {
   readonly types: ReadonlySet<string>;
   readonly allow: boolean;
+  /** A call's `refetch` that decides in place of the rule, and the mutation's reason: the request log lists what it leaves alone. */
+  readonly option?: { readonly refetch: false | readonly string[]; readonly why: Omit<RequestTag, 'id'> | undefined } | undefined;
   /** What the rule decided for the mounted queries (see refetch-rule.ts): for the refetches the cache asked for while this result passed. */
   readonly rule?: Rule | undefined;
 }
@@ -470,6 +472,12 @@ interface Rule {
   readonly verdicts: ReadonlyMap<number, Verdict>;
   readonly ops: ReadonlySet<Operation>;
   readonly why: Omit<RequestTag, 'id'> | undefined;
+  /**
+   * Mounted queries of a type the mutation can return that this result's data has none of
+   * (`assignee: null`): the cache asks them not, and the request log says why (`the result
+   * names no Member`), as `nogql print` says when they are asked.
+   */
+  readonly absent?: ReadonlyMap<number, string> | undefined;
 }
 
 /**
@@ -489,6 +497,12 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, verdict.rule);
     }
   }
+  // Only where the cache asked by the result's types (urql's document cache): Graphcache asks by none.
+  for (const [key, why] of buffered.size ? rule.absent ?? [] : []) {
+    const asked = store.variables.get(key);
+    const name = asked?.document ? nameOfDocument(asked.document) : undefined;
+    if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, why);
+  }
   if (!allow) return;
   for (const key of [...store.dropped]) {
     if (buffered.has(key) || rule.verdicts.get(key)?.ask === false) continue;
@@ -501,7 +515,10 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     if (!views.some((view) => view.typenames?.some((typename) => types.has(typename)))) continue;
     store.dropped.delete(key);
     const verdict = rule.verdicts.get(key);
-    const why = rule.why?.cause && verdict ? { ...rule.why, cause: { ...rule.why.cause, rule: verdict.rule } } : rule.why;
+    // No verdict of the rule (an insert, a remove, no lists): the cache's words, by type.
+    const held = views.flatMap((view) => view.typenames?.filter((typename) => types.has(typename)) ?? []);
+    const words = verdict?.rule ?? `it can hold ${[...new Set(held)].join(', ')}`;
+    const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
     for (const view of views) if (why ? because(why, () => view.reexecute(key)) : view.reexecute(key)) break;
   }
 }
@@ -674,6 +691,10 @@ function flush(store: Store): void {
     if (relevant.length && relevant.every((claim) => !claim.allow)) {
       // `refetch: false`, or other types named: the cache let go of its result all the same.
       store.dropped.add(operation.key);
+      // The request log lists it under the mutation's `skipped`, in `nogql print`'s words.
+      const option = relevant.length === 1 ? relevant[0]!.option : undefined;
+      const name = option ? nameOfDocument(operation.query) : undefined;
+      if (option && name) skippedBy(store.client, option.why?.after, name, operation.variables ?? {}, leftAlone(option.refetch));
       continue;
     }
     // A result that patched the query in full does not ask it again (see refetch-rule.ts).
@@ -700,9 +721,9 @@ function flush(store: Store): void {
 }
 
 /** A mutation settled: whether the refetches the cache asks for because of the types in its result go out. */
-function claim(store: Store, types: ReadonlySet<string>, allow: boolean, rule?: Rule): void {
+function claim(store: Store, types: ReadonlySet<string>, allow: boolean, rule?: Rule, option?: Claim['option']): void {
   if (!store.filtering) return;
-  store.claims.push({ types, allow, rule });
+  store.claims.push({ types, allow, rule, option });
   if (rule) queueMicrotask(() => ruled(store, rule, types, allow));
   // Claims count for the refetches asked for while the result passed, which wait a microtask.
   queueMicrotask(() => {
@@ -1838,18 +1859,31 @@ export function reasking(result: Received): boolean {
 }
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
-function refetchTypes(store: Store, types: readonly string[]): void {
+function refetchTypes(store: Store, types: readonly string[], why = currentReason()): void {
   if (!types.length) return;
   patched(store, types);
   for (const view of [...store.views]) {
-    if (!view.typenames?.some((typename) => types.includes(typename))) continue;
+    const named = view.typenames?.filter((typename) => types.includes(typename));
+    if (!named?.length) continue;
+    // The request log's `cause.rule`: what `nogql print` says of the query.
+    const tagged = why?.cause ? { ...why, cause: { ...why.cause, types: named, rule: refetchNames(types, named) } } : undefined;
     for (const [key] of view.shown()) {
       // Asked again: the cache holds its result once more.
       store.dropped.delete(key);
-      view.reexecute(key);
+      if (tagged) because(tagged, () => view.reexecute(key));
+      else view.reexecute(key);
     }
   }
 }
+
+const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
+
+/** Why a call's `refetch` asks a query (`refetch: ['Ticket'] names Ticket`), in `nogql print`'s words. */
+const refetchNames = (types: readonly string[], named: readonly string[]) => `refetch: ${typesText(types)} names ${named.join(', ')}`;
+
+/** Why a call's `refetch` leaves alone a query the cache would have asked, in `nogql print`'s words. */
+const leftAlone = (refetch: false | readonly string[]) =>
+  refetch === false ? 'refetch: false' : refetch.length ? `it holds none of the types refetch: ${typesText(refetch)} names` : 'refetch: [] names no type';
 
 const keyState = (store: Store, key: number): KeyState => {
   let state = store.keys.get(key);
@@ -2178,16 +2212,35 @@ function reexecute(store: Store, key: number): void {
   // Asked again for one mutation: that is why; for several, the cache's rule asks. A key that
   // shows a field of its `patch` the result does not carry says which (`cause.rule`).
   const only = overlays.length === 1 ? overlays[0]! : undefined;
-  const rule = only?.rules?.get(key);
-  const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
-  const ask = (view: View) => (why ? because(why, () => view.reexecute(key)) : view.reexecute(key));
+  const ask = (view: View, data: unknown) => {
+    const rule = only && (only.rules?.get(key) ?? overlayRule(store, only, data));
+    const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
+    return why ? because(why, () => view.reexecute(key)) : view.reexecute(key);
+  };
   for (const view of store.views) {
-    for (const [shown] of view.shown()) {
-      if (shown === key && ask(view)) return;
+    for (const [shown, data] of view.shown()) {
+      if (shown === key && ask(view, data)) return;
     }
   }
   // No view could ask: the next review asks again.
   store.reexecuting.delete(key);
+}
+
+/**
+ * Why a key an overlay holds is asked for the server's answer, in the rule's words: what it
+ * removes (`Ticket removed`), the list it inserts into (`inserts into Ticket.comments`), or the field it
+ * writes that the key shows (`writes Todo.done`).
+ */
+function overlayRule(store: Store, overlay: Overlay, data: unknown): string | undefined {
+  if (overlay.removed.size || overlay.scoped.length) {
+    return `${[...new Set([...[...overlay.removed.values()].map((entity) => entity.typename), ...overlay.scoped.map((each) => each.typename)])].join(', ')} removed`;
+  }
+  if (overlay.inserts.length) {
+    const lists = overlay.inserts.map((inserted) => listOf({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at }));
+    return `inserts into ${[...new Set(lists)].join(', ')}`;
+  }
+  const field = writesShown(data, overlay.entities, store.typenames);
+  return field && `writes ${field}`;
 }
 
 /**
@@ -2535,7 +2588,13 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
       verdicts.set(key, patched && !verdict.ask ? { ask: true, rule: patched } : verdict);
     }
   }
-  return { verdicts, ops: new Set(store.buffer), why: currentReason() };
+  const absent = new Map<number, string>();
+  for (const view of store.views) {
+    if (!hasPlaces(view.places) || view.typenames?.some((typename) => types.has(typename))) continue;
+    const missing = artifact.typenames?.filter((typename) => artifact.entities?.[typename]?.keys.length && view.typenames?.includes(typename)) ?? [];
+    if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
+  }
+  return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
 }
 
 /** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
@@ -2625,7 +2684,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       // only where the cache asked it (urql's document cache), not with Graphcache.
       const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
       if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (overlay.inserts.length && !asked.has(key)) ? [] : [key])));
-      claim(store, typenamesIn(data), request.refetch === undefined, rule);
+      claim(store, typenamesIn(data), request.refetch === undefined, rule,
+        request.refetch === undefined ? undefined : { refetch: request.refetch, why: currentReason() });
       settle();
       confirm(store, overlay, artifact, value, data, pending, carried);
       if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);

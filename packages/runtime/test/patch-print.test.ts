@@ -74,7 +74,7 @@ async function compile() {
       return mutationAsks({ ...operation, entities: undefined, typenames: [], directResultTypes: undefined }, queries, reaches).map((verdict) => {
         const lists = (LISTS[verdict.query] ?? []).filter((type) => operation.typenames.includes(type));
         return lists.length && verdict.asked === 'no'
-          ? { ...verdict, asked: 'may' as const, why: [`Graphcache's own: a list of ${lists.join(', ')}, asked when the result is one it has not seen`] }
+          ? { ...verdict, asked: 'may' as const, why: [`it can hold ${lists.join(', ')} (Graphcache's own: a list of it, asked when the result is one it has not seen)`] }
           : verdict;
       });
     };
@@ -204,6 +204,8 @@ describe('nogql print <mutation> against the request log, for each patch scenari
           }
           // No request print does not know of: every query the mutation asked is one of the project's.
           expect([...sent.keys()].filter((name) => !verdicts.some((verdict) => verdict.query === name))).toEqual([]);
+          // And each says why, in words a person can read (`cause.rule`, or `stale: patch`).
+          expect([...sent].filter(([, rule]) => rule === '-').map(([name]) => name)).toEqual([]);
         } finally {
           root.unmount();
         }

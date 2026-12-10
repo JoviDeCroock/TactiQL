@@ -1822,35 +1822,38 @@ updates them.
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
-  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User` |
+  | has a list of a type in the result, or a link to it from an object not reached by key | always, even a list that came back empty | `list of Todo`, `link to User from Todo` |
   | has a root field that takes the key and another argument | always: it can stop matching | `todo(status:) may stop matching` |
-  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments` |
+  | holds an object of the result | when it reads a field the result does not carry, or one with arguments | `reads Todo.comments(first:)` |
   | follows a link the result moves (or sets to null) | unless the result carries every field it reads there, at every level, of the same type (until the answer the screen keeps the former object) | `Todo.author changed` |
   | is a feed (`startPages`) | unless its `stableUnder` names every field the result changes of items it holds, none of which it is paged by | `list of Todo (Todo.text is not in stableUnder)` |
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
-  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User (User only named by the result)` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
+  | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
-  so is a query not mounted. `nogql print <mutation>` says the same per query; in the todos
+  so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
+  words (a type the result holds only through a link it may not have is `when the result
+  names a User`); in the todos
   example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
   pages):
 
   ```text
   # after toggleTodo, with urql's document cache (mounted queries):
-  #   AllTodosQuery: asked again: link to User from Query
-  #   AllTodos_feedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   useViewerQuery: asked again: link to User from Query
-  #   SearchQuery: asked again: list of Todo, list of User
+  #   AllTodosQuery: asked again when the result names a User: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   useViewerQuery: asked again when the result names a User: link to User from Query
+  #   SearchQuery: asked again: list of Todo; when the result names a User: list of User
+  #   TeamQuery: asked again: list of Todo; when the result names a User: link to User from Todo
   #   details_todoDetailsQuery: asked again: list of Todo
   #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
-  #   pageQueries_todoHeaderQuery: patched
+  #   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Comment, Query, Todo
   #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
   #   report_allTexts_pageQuery: asked again: list of Todo
-  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo, link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
   # note, about a possible future rule where links in a result do not count as returned:
   #   AllTodosQuery: User only named by the result
   #   useViewerQuery: User only named by the result
@@ -3884,7 +3887,7 @@ expect(log.sent).toEqual([
 | `client` | The client of a `connect(signal)` changed (sign-in, another account): a live query or `api.watch` asks the new one (the operation) | Nothing: a new session has none of the last one's data; `api.preload` on sign-in starts it sooner |
 | `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
-| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why the patch was not enough: `list of Ticket`, `link to Ticket`, `reads Ticket.timeline`). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |

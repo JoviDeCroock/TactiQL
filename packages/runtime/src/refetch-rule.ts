@@ -169,7 +169,8 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
   if (!reads) return `holds ${type}`;
   for (const entry of reads) {
     const name = fieldOf(entry);
-    if (unpatched(entry) || !object.fields.has(name)) return `reads ${type}.${name}`;
+    // The entry as the compiler wrote it (`timeline(first:)`, `address{}`): `nogql print`'s words.
+    if (unpatched(entry) || !object.fields.has(name)) return `reads ${type}.${entry}`;
     const written = object.fields.get(name);
     const now = shown[name];
     const ref = result.refOf(written);
@@ -200,7 +201,7 @@ function openPlaces(places: Places): Map<string, string> {
     const space = entry.indexOf(' ');
     const [type, rule] = entry.startsWith('[') ? [entry.slice(1, entry.indexOf(']')), `list of ${entry.slice(1, entry.indexOf(']'))}`]
       : space < 0 ? [entry, `link to ${entry}`]
-        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)}`]
+        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)} from ${entry.slice(space + 6).split(',').join(', ')}`]
         : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
     if (!out.has(type)) out.set(type, rule);
   }
@@ -228,7 +229,7 @@ export interface Changed {
 }
 
 /** `Ticket.comments`, `todos` (the root's), `the feed`: the list an insertion adds to. */
-const listOf = (insertion: Insertion): string =>
+export const listOf = (insertion: Insertion): string =>
   insertion.parent === undefined ? 'the feed' : insertion.parent === null ? `${insertion.key}` : `${insertion.parentType}.${insertion.key}`;
 
 /**

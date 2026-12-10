@@ -351,6 +351,9 @@ export const countsAsReturned = (_type: string, _entity: ResultEntities[string])
 /** `Ticket` → `the ticket`, for the line `asked again when it holds the ticket`. */
 const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.slice(1)}`;
 
+/** The condition on a type the result holds only where its data has one; the request log's `skipped` says `the result names no Member` otherwise. */
+const resultNames = (type: string) => `when the result names ${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
+
 /**
  * The rule by type, for each query that can hold a type of the mutation's result (urql's
  * document cache asks no other query again): what the run time decides when the query holds
@@ -381,14 +384,17 @@ export function afterMutation(
     for (const [type, entity] of returned) {
       if (!query.typenames.includes(type)) continue;
       const open = places?.open.get(type);
+      // A type the mutation does not return itself (`assignee`'s Member) is in the result only
+      // when its data has one: urql's document cache asks by the types it finds there.
+      const named = directResultTypes.length && !directResultTypes.includes(type) ? { when: resultNames(type) } : {};
       if (!places) {
-        why.push({ rule: `returns ${type}`, type });
+        why.push({ rule: `returns ${type}`, type, ...named });
         continue;
       }
-      if (open?.list) why.push({ rule: `list of ${type}`, type });
+      if (open?.list) why.push({ rule: `list of ${type}`, type, ...named });
       else if (open) {
-        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type });
-        for (const field of sorted(open.filtered)) why.push({ rule: `${field} may stop matching`, type });
+        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type, ...named });
+        for (const field of sorted(open.filtered)) why.push({ rule: `${field} may stop matching`, type, ...named });
       }
       if (open) continue;
       const read = places.reads.get(type);
@@ -410,8 +416,11 @@ export function afterMutation(
       out.push({ query: query.name, outcome: 'patched', why, ...(moved.length ? { unlessMoved: sorted(new Set(moved)) } : {}) });
       continue;
     }
-    const linked = [...new Set(why.map((each) => each.type))];
-    const onlyLinks = linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
+    // The reasons that hold whatever object the query holds: a read of an object it may not hold is no request a
+    // stricter rule would save where it does not hold it (`places_WatchersQuery` after setStatus(t2): `list of Member` alone).
+    const always = why.filter((each) => !each.when?.startsWith('when it holds'));
+    const linked = [...new Set(always.map((each) => each.type))];
+    const onlyLinks = linked.length > 0 && linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
     out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities, onlyLinked) });
   }
   return out;
@@ -477,7 +486,8 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
     for (const row of notes) {
       const types = row.onlyLinked!;
       // The words of the run time's `cause.rule` for such a request.
-      lines.push(`#   ${row.query}: ${types.join(', ')} only named by the result`);
+      const holds = row.why.some((each) => each.when?.startsWith('when it holds'));
+      lines.push(`#   ${row.query}: ${types.join(', ')} only named by the result${holds ? ' (where it holds none of the objects it reads)' : ''}`);
     }
   }
   return lines;
@@ -558,7 +568,7 @@ export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (quer
     else if (refetch.kind === 'types') {
       const held = typenamesOf(query).filter((type) => refetch.types.includes(type));
       ask = held.length
-        ? { query, asked: 'yes', why: `refetch: ${typesText(refetch.types)} names ${held.join(', ')}, which it can hold` }
+        ? { query, asked: 'yes', why: `refetch: ${typesText(refetch.types)} names ${held.join(', ')}` }
         : { query, asked: 'no', why: `it holds none of the types refetch: ${typesText(refetch.types)} names` };
     } else if (refetch.kind === 'unknown') {
       ask = { query, asked: 'may', why: `refetch is \`${refetch.text}\`, decided when the call runs: asked unless it is false or a list of types the query cannot hold` };
@@ -624,6 +634,8 @@ export interface LaterMount {
  * what it does not carry, as the rule says of a query on screen. `patch` counts per field.
  */
 export function laterMount(entities: ResultEntities | undefined, call: PatchCall, reaches: readonly PatchReach[]): LaterMount | undefined {
+  // A call that says nothing beyond its result: urql's document cache lets go of what it would ask, as without nogql.
+  if (!reaches.length && !call.refetch && !call.removes?.length && !call.inserts) return undefined;
   const types = new Set(Object.entries(entities ?? {}).filter(([type, entity]) => countsAsReturned(type, entity)).map(([type]) => type));
   for (const type of call.removes ?? []) types.add(type);
   if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
@@ -639,7 +651,8 @@ export function laterMountLine(later: LaterMount | undefined): string[] {
     ...(later.fields.length ? [`reads ${later.fields.join(' or ')}`] : []),
     ...(later.inserts ? ['can hold what it inserts'] : []),
   ].join(', or ');
-  return [`# a query not mounted when it succeeds that ${what} asks once when it next mounts with a cached result from before it (request log: 'stale: patch')`];
+  // urql's document cache lets go of what it would ask; what a cache keeps is asked as older (request log: `stale: patch`).
+  return [`# a query not mounted when it succeeds that ${what} asks once when it next mounts with a cached result from before it`];
 }
 
 /** Whether a query is asked again once a mutation call succeeds, and each reason. */
@@ -673,10 +686,16 @@ export function mutationAsks(
     const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
     const row = rows.find((each) => each.query === query.name);
     // What the cache's rule asks: every query of the result's types where the rule does not apply.
+    // A feed asked for its list alone is left alone where its stableUnder names what the mutation changes: the data decides.
+    const feed = row?.feed ? ('pagedBy' in row.feed ? `a feed paged by ${row.feed.pagedBy.join(', ')}` : `a feed: left alone where its stableUnder names what of ${row.feed.stableUnder.join(', ')} the mutation changes`) : undefined;
     const ruled: { asked: 'yes' | 'may'; why: string }[] = row
       ? row.outcome === 'asked'
-        ? row.why.map((why) => ({ asked: why.when ? 'may' as const : 'yes' as const, why: why.when ? `${why.rule} (${why.when})` : why.rule }))
-        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `when the result moves ${link} to an object it has only the key of` }))
+        ? row.why.map((why) => ({
+            asked: why.when || (feed && !('pagedBy' in row.feed!)) ? 'may' as const : 'yes' as const,
+            why: why.when ? `${why.rule} (${why.when})` : feed && !('pagedBy' in row.feed!) ? `${why.rule} (${feed})` : why.rule,
+          }))
+        // In the request log's words (`Ticket.assignee changed`).
+        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result moves it to an object it has only the key of)` }))
       : !rows.length && query.typenames.some((type) => call.typenames.includes(type))
         ? [{ asked: 'yes' as const, why: `it can hold ${query.typenames.filter((type) => call.typenames.includes(type)).join(', ')}` }]
         : [];
@@ -725,9 +744,10 @@ export function refetchLines(
     return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${call.inserts ? ' but the list the call inserts into' : ''}`];
   }
   if (refetch.kind === 'types') {
-    const asked = queries.filter((query) => query.typenames.some((type) => refetch.types.includes(type))).map((query) => query.name);
+    const asked = queries.filter((query) => query.typenames.some((type) => refetch.types.includes(type)));
     const lines = [`# after ${field}: refetch: ${typesText(refetch.types)}, so the queries that can hold one of them are asked again${call.inserts ? ', and the list the call inserts into' : ''}:`];
-    for (const name of asked) lines.push(`#   ${name}`);
+    // In the request log's words (`cause.rule`).
+    for (const query of asked) lines.push(`#   ${query.name}: refetch: ${typesText(refetch.types)} names ${query.typenames.filter((type) => refetch.types.includes(type)).join(', ')}`);
     const others = queries.length - asked.length;
     if (others) lines.push(`#   (${others} other ${others === 1 ? 'query holds' : 'queries hold'} none of them: not asked again)`);
     return lines;

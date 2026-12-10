@@ -346,7 +346,8 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await nogql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
@@ -357,7 +358,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(mutation.afterMutation.queries).toContainEqual({
       query: 'TodoListQuery',
       outcome: 'asked',
-      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User', when: 'when the result names a User' }],
     });
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
@@ -379,7 +380,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     // A query mounted later: older per type for the result's objects, per field for what patch writes beside it.
     expect(stdout).toContain(
       '# a query not mounted when it succeeds that can hold Team or Todo or User, or reads Query.openCount asks once when it next mounts ' +
-        "with a cached result from before it (request log: 'stale: patch')\n",
+        'with a cached result from before it\n',
     );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
@@ -429,7 +430,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(stdout).toContain('# after clearCompleted: refetch: [], so no query is asked again\n');
     // A type: the queries that can hold one, each reader by what it holds.
     expect(stdout).toContain(
-      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo, which it can hold), " +
+      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo), " +
         "PatchRefetchQuery (not asked again: it holds none of the types refetch: ['Todo'] names), ",
     );
     // A variable: may be, and on what it depends.

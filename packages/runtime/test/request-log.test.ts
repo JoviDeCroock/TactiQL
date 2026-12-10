@@ -76,7 +76,7 @@ describe('requestLog()', () => {
     release();
     await renaming;
     await until(() => expect(names.at(-1)).toBe('Grace'));
-    expect(log).toEqual([expect.objectContaining({ reason: 'mutation', cause: { name: 'rename', types: ['User'] }, outcome: 'network' })]);
+    expect(log).toEqual([expect.objectContaining({ reason: 'mutation', cause: { name: 'rename', types: ['User'], rule: 'it can hold User' }, outcome: 'network' })]);
     expect(log[0]!.after).toBeUndefined();
     unsubscribe();
     log.stop();
