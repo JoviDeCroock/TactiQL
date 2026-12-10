@@ -30,7 +30,8 @@ interface WebpackLike {
   context: string;
   options: { mode?: string };
   watchMode?: boolean;
-  hooks: Record<'afterEmit' | 'done' | 'watchClose', { tap(name: string, fn: (...args: never[]) => void): void }>;
+  hooks: Record<'afterEmit' | 'done' | 'watchClose', { tap(name: string, fn: (...args: never[]) => void): void }> &
+    Partial<Record<'watchRun', { tap(name: string, fn: (...args: never[]) => void): void }>>;
 }
 
 /** esbuild watches directory entries one level deep. Include existing subdirectories so
@@ -128,6 +129,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
     compiler.hooks.done.tap('nogql', () => {
       if (!compiler.watchMode) close();
     });
+    // Watch mode: notes, as a dev server has them (a one-off build has none).
+    compiler.hooks.watchRun?.tap('nogql', () => session.watching());
     compiler.hooks.watchClose.tap('nogql', close);
   }
 
@@ -136,6 +139,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
     enforce: 'pre',
 
     async buildStart(this: UnpluginBuildContext) {
+      // Rollup's and Rolldown's watch mode: notes, as a dev server has them (a one-off build has none).
+      if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) session.watching();
       if (session.compiler) {
         // A rebuild in watch mode (or of an esbuild context): catch up with what changed on
         // disk, files created in the project and deleted from it included.
@@ -177,8 +182,9 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
           (this.getNativeBuildContext?.() as { loaderContext?: LoaderLike } | undefined)?.loaderContext?.cacheable(false);
         }
         if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);
-        // A note once, on the compile that introduces it (see `SessionResult.notes`).
-        for (const diagnostic of result.diagnostics) if (diagnostic.severity !== 'note' || result.notes.includes(diagnostic)) report(this, diagnostic, id, code);
+        for (const diagnostic of result.diagnostics) if (diagnostic.severity !== 'note') report(this, diagnostic, id, code);
+        // A note once, on the compile that introduces it, in a watched build only (see `SessionResult.notes`).
+        for (const note of result.notes) report(this, note, id, code);
         if (result.code === undefined) return;
         return { code: result.code, map: result.map as never };
       },
@@ -221,6 +227,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
         build.onEnd((result) => {
           if (!result.errors.length && !session.failed && session.config?.persisted) session.writeManifest();
           if (++builds > 1 && !result.errors.length && !session.failed) session.writeSnapshot();
+          // A build after this one is a rebuild of a context (watch, serve, rebuild()): notes from then on.
+          session.watching();
         });
         // After `build()`, or when a context (watch, serve) is disposed.
         build.onDispose(close);

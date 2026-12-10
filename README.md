@@ -1132,7 +1132,9 @@ Add_addTodoMutation (mutation)   src/Add.tsx:5
 The kinds of change, most expensive first (the names `--fail-on` and `--json` use):
 `new-operation` (a new request), `list-field` (a field fetched per item of a list, with the
 lists and their page size; a `why every item` line when one item was picked out of the list),
-`unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
+`asked` (how often a `startQuery(todo)` is asked changed: `~ asked once per item of todos that
+renders Details now (was asked once per Details mounted)`; a new one says it on its `new request`
+line), `unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
 in a part of the response, now with the first part), `refetch` (a query a mutation now has
 asked again, where its result patched it or its call's `refetch` left it alone: what `nogql
 print <mutation>` computes), `patch` (a call that now writes a field beside its result,
@@ -1356,11 +1358,15 @@ Every guard that is left out, noted or not, is said where its fields are asked a
 it is around, the value passed for a fragment's prop and the list it is in), the summary of `nogql
 print` lists each one with its field count, and `nogql why` says it on a read it covers ("fetched for
 every item of todos whatever "todo.done" says (query data, src/List.tsx:14)") and on the guard itself
-(`nogql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next, unplugin)
-prints a note once, on the save that brings it. The note names three ways to write it: compute the
-guard before `startQuery()`, give the part its own query by id (a second request, only where it is
-shown), or keep it with `// nogql-ignore NOGQL1342` on the line before (or `diagnostics: { NOGQL1342:
-'off' }` in the config for the whole project).
+(`nogql why src/List.tsx:14:13`: the fields it does not decide). A dev server (Vite, Next) and the
+unplugin's watch modes (webpack `--watch`, Rollup and Rolldown `watch`, an esbuild context) print a
+note once, on the save that brings it; a one-off build prints none. The note names three ways to write it: compute the
+guard before `startQuery()`; have the part read its object again by its key, `const more =
+startQuery(todo)` in the component (a request of its own, sent only where it is shown: [The same
+object again, by its key](#the-same-object-again-by-its-key)), or the config line its type needs
+for that (`refetch: { Board: 'board' }`); or keep it with `// nogql-ignore NOGQL1342` on the line
+before (or `diagnostics: { NOGQL1342: 'off' }` in the config for the whole project). A component
+given only its object's key fields is not noted: it fetches nothing the guard would save.
 
 A computed key is the same kind of cost: `todo[k]` with `k: keyof Todo` selects every field the key
 can name, a list or an object whole (NOGQL1343, a warning). Type the key as the fields it reads.
@@ -2993,6 +2999,64 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   settle (a fixture's field may be a promise), after the rest; a field that throws fails its
   part. `mockClient(fixture, { defer: false })` never splits.
 
+## The same object again, by its key
+
+A component given an object can read it again in a request of its own: `startQuery(todo)`. The
+parent's query selects only the key; what is read from the result is asked by that key when the
+component mounts, cached, refetched and suspending like any query. Reads of `todo` itself stay in
+the parent's query.
+
+```tsx
+// src/Details.tsx
+import { startQuery, type Todo } from './graphql';
+
+export function Details({ todo }: { todo: Todo }) {
+  const more = startQuery(todo); // this todo again, by its key: a request of its own, sent when Details mounts
+  return <p>{todo.text} by {more.author.name}</p>;
+}
+
+// src/Selected.tsx
+import { Details } from './Details';
+import { startQuery } from './graphql';
+
+export function Selected({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo && <Details todo={todo} />;
+}
+```
+
+```graphql
+query DetailsQuery($id: ID!, $keyed: Boolean!) {
+  node_ddac779b: node(id: $id) @include(if: $keyed) { id ... on Todo { author { id name } id } }
+}
+query SelectedQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id ...Details_todo } }
+fragment Details_todo on Todo { id text }
+```
+
+- The object is asked the way later pages of `startPages(board, ...)` are: `node(id:)` when the
+  type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
+  Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
+  fits; a type with no key at all is NOGQL1348 too: read it from the object itself.
+- One request per mounted component. Behind a guard (`{todo.done && <Details todo={todo} />}`,
+  even on query data) a row asks only when it shows the part: this is the way to fetch a part only
+  where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
+  notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
+  read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
+  item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
+  a row hands it two different objects). Reading `todo` itself asks it with the list, in one
+  request.
+- `startQuery(todo)` is a hook: in a callback of a list it is NOGQL1348; render each item with a
+  component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
+  takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
+  those of the component's own query. The object may come from either side of `??` or `?:`,
+  in parentheses or with `!` (`startQuery(primary ?? secondary)`).
+- While `todo` is an optimistic object not yet on the server (its key from `temporaryId()`),
+  nothing is sent and the component suspends until the mutation's answer gives it its key; it
+  waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away
+  and the component with it; a component unmounted before then asks nothing. A mutation whose
+  result is this todo updates both queries, as it does any query holding it.
+- More, for coding agents: `nogql agents again`.
+
 ## A part that may come later
 
 For a server without `@defer`, or a part another request should fetch:
@@ -4564,6 +4628,8 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
 | NOGQL1346 | A part step 1 does not build: inside a mutation's or subscription's result, a feed's rows, `api.live()` data, or a value computed inside `<Later>` | Render the component outside `<Later>` (it comes with the rest), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
+| NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
+| NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

@@ -68,6 +68,7 @@ import {
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
+import { askedAgain } from './again.ts';
 import { refetchProblem, type SchemaModel } from './schema.ts';
 
 export type FnNode =
@@ -110,6 +111,9 @@ export interface Edit {
 const VERIFY_BINDING = '$nogqlVerify';
 /** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
 const KEYS_BINDING = '$nogqlKeys';
+/** The runtime's `again` and `isTemporaryKey`, which `startQuery(todo)` compiles to (see `buildKeyedPath`). */
+const AGAIN_BINDING = '$nogqlAgain';
+const IS_TEMPORARY_BINDING = '$nogqlIsTemporaryKey';
 
 /** The keys a site passes for a component's reads (see `KeyPlan` in link.ts): constants of JSX elements, and the functions that take them. */
 export interface KeySites {
@@ -793,6 +797,24 @@ interface OperationMeta {
   pages?: PagesMeta | undefined;
   /** The window is a fragment's function as it renders (see `ambientWritten`): handlers and effects run after it. */
   render?: true | undefined;
+  /** `startQuery(todo)`: the object read again by its key (see `keyedPath`). */
+  keyed?: KeyedMeta | undefined;
+}
+
+/** `startQuery(todo, options?)`: the object passed, and how it is read again (built once; null when it cannot be). */
+interface KeyedMeta {
+  source: Ast.Node;
+  path?: NestedPath | null;
+  /** The fragments the object is data of (a component's parameter): where it is spread is where it is asked from. */
+  fragments?: string[];
+}
+
+/** A `startQuery(todo)` of a module: the operation it starts, the function it is in, the fragments of the object. */
+export interface KeyedQuery {
+  readonly operation: OperationIR;
+  readonly component: string;
+  readonly text: string;
+  readonly fragments: readonly string[];
 }
 
 /**
@@ -1459,6 +1481,8 @@ export class ModuleAnalysis {
   private untracedOrigins = new Map<Diagnostic, string>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
   private guardNames = new Map<string, string>();
+  /** A `startQuery(todo)` compiles to the runtime's `again` (see `againDeclarations`). */
+  private usesAgain = false;
   /** Where each guard is written (see `guardPart`), by its text. */
   private guardSites = new Map<string, { start: number; end: number }[]>();
   /** See `binaryOperators`. */
@@ -3680,6 +3704,15 @@ export class ModuleAnalysis {
       this.checkHookPlace(call, entry);
       return undefined;
     }
+    // `startQuery(todo)`: the object a component was given, read again by its key in a request of its own.
+    if (entry === START_QUERY && call.arguments[0] && call.arguments.length <= 2 && this.isKeyedSource(call.arguments[0])) {
+      this.checkHookPlace(call, entry);
+      const operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!);
+      const meta = this.operationMeta.get(operation)!;
+      meta.options = call.arguments[1];
+      meta.keyed = { source: call.arguments[0] };
+      return operation;
+    }
     if (entry === START_QUERY && call.arguments.length <= 1 && call.arguments[0]?.kind !== this.kind.SpreadElement) {
       operation = this.createOperation(call, 'query', 'Query', this.schema.queryType!);
       this.operationMeta.get(operation)!.options = call.arguments[0];
@@ -3915,6 +3948,160 @@ export class ModuleAnalysis {
     return built;
   }
 
+  /** An expression's text as the object of a member access (`${text}.id`): in parentheses unless a name or a member. */
+  private memberBase(node: Ast.Node, text: string): string {
+    const k = this.kind;
+    const kind = node.kind;
+    return kind === k.Identifier || kind === k.PropertyAccessExpression || kind === k.ElementAccessExpression || kind === k.ParenthesizedExpression || kind === k.ThisKeyword
+      ? text
+      : `(${text})`;
+  }
+
+  /** `startQuery(x)` where `x` is typed as an object of the schema (not options, not a definition). */
+  private isKeyedSource(arg: Ast.Node): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(arg);
+    if (node.kind === k.SpreadElement || node.kind === k.ObjectLiteralExpression) return false;
+    const carried = this.carriedAt(arg);
+    return carried.length > 0 && !carried.includes(this.schema.queryType!);
+  }
+
+  /**
+   * How `startQuery(todo)` reads `todo` again: its key fields become the variables of a root
+   * field that takes them, the config's `refetch` field for the type or `node(id:)`, as later
+   * pages of `startPages(author, ...)` are read (see `buildNestedPath`). Reported at the call
+   * when there is no way. The root field is under `@include` of a variable that says every key is
+   * one the server gave (not `temporaryId()`'s): with one that is not, nothing is sent.
+   */
+  private keyedPath(operation: OperationIR): NestedPath | undefined {
+    const meta = this.operationMeta.get(operation)!;
+    const keyed = meta.keyed!;
+    if (keyed.path !== undefined) return keyed.path ?? undefined;
+    keyed.path = null;
+    const built = this.buildKeyedPath(operation, meta.call, keyed);
+    keyed.path = built ?? null;
+    return built;
+  }
+
+  /** The `startQuery(todo)` calls of this module that compile (see `keyedPath`). */
+  keyedQueries(): KeyedQuery[] {
+    const out: KeyedQuery[] = [];
+    for (const operation of this.operations) {
+      const meta = this.operationMeta.get(operation);
+      if (!meta?.keyed || !this.keyedPath(operation)) continue;
+      const fn = this.functionOf(meta.call);
+      out.push({
+        operation,
+        component: (fn && this.functionName(fn as FnNode)) ?? operation.name,
+        text: this.text(meta.keyed.source),
+        fragments: meta.keyed.fragments ?? [],
+      });
+    }
+    return out;
+  }
+
+  private buildKeyedPath(operation: OperationIR, call: Ast.CallExpression, keyed: KeyedMeta): NestedPath | undefined {
+    const { source } = keyed;
+    const queryType = this.schema.queryType!;
+    const text = this.text(source);
+    const fn = this.functionOf(call);
+    const own = (fn && this.functionName(fn as FnNode)) ?? 'this component';
+    // In a list's callback, one call per item: a hook in a loop.
+    if (fn && this.isArrayCallback(fn)) {
+      this.report('error', codes.keyedNotHere, call,
+        `${START_QUERY}(${text}) runs once per item here, in a callback of the list, and ${START_QUERY}() is a hook, which runs the same ` +
+        `number of times on every render. Render each item with a component of its own and call ${START_QUERY}(${text.split('.').pop()}) in it: ` +
+        `{items.map((item) => <Row key={item.id} item={item} />)}.`, { recipe: 'row-component' });
+      return undefined;
+    }
+    const value = this.resolve(source);
+    const typenames = this.carriedAt(source);
+    keyed.fragments = [...new Set(value.targets.flatMap((target) => (target.root.kind === 'fragment' ? [target.root.name] : [])))];
+    if (!value.targets.length) {
+      if (value.why === REPORTED) return undefined;
+      this.report('error', codes.keyedNotHere, source,
+        `${START_QUERY}(${text}) reads "${text}" again by its key, and the compiler cannot tell where "${text}" comes from, so not which key ` +
+        `to send. Pass schema data ${own} was given: a prop or parameter typed with a schema type (todo: Todo).` + (value.why ? ` (${value.why})` : ''), { recipe: 'given-object' });
+      return undefined;
+    }
+    if (!this.canHoist(source, operation)) {
+      this.report('error', codes.keyedNotHere, source,
+        `"${text}" must be known where ${START_QUERY}() is called, because its key is what the query sends: pass a prop or parameter of ` +
+        `${own}, or a const read from data before the call, without calling functions.`, { recipe: 'given-object' });
+      return undefined;
+    }
+    const type = typenames.length === 1 ? typenames[0]! : this.schema.typeConditionFor(typenames);
+    if (!type) {
+      this.report('error', codes.keyedNotHere, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be: ` +
+        `pass one object of one type.`, { recipe: 'given-object' });
+      return undefined;
+    }
+    // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
+    const sourceText = this.memberBase(source, this.hoistText(source));
+    const byKey = (name: string, via: string): NestedPath | undefined => {
+      const field = this.schema.field(queryType, name)!;
+      const keys = field.args.map((arg) => arg.name);
+      const identity = this.host.identityOf(type);
+      const missing = keys.filter((key) => !this.schema.field(type, key) && !(key === 'id' && identity.includes('id')));
+      if (!keys.length || missing.length) {
+        this.report('error', codes.keyedNotHere, call,
+          `${START_QUERY}(${text}) reads ${type} again by its key, and ${name}(...) takes ${keys.length ? keys.join(', ') : 'no argument'}, ` +
+          `${missing.length ? `which ${type} has no field for (${missing.join(', ')})` : 'so nothing says which one'}. ` +
+          `Name a Query field that takes ${type}'s key fields in the config: refetch: { ${type}: '<field>' }.`, { recipe: 'config-refetch' });
+        return undefined;
+      }
+      const args: Argument[] = field.args.map((arg) => ({
+        name: arg.name,
+        value: { kind: 'variable', name: this.addVariable(operation, arg.name, String(arg.type), `${sourceText}.${arg.name}`, source) },
+      }));
+      const key = `${name}_${shortHash(printArguments(args))}`;
+      const real = keys.map((key) => `!${this.binding(IS_TEMPORARY_BINDING)}(${sourceText}.${key})`).join(' && ');
+      this.guardNames.set(real, 'keyed');
+      this.usesAgain = true;
+      const node = { key, name, args, set: createSelectionSet(this.schema.compositeFieldType(field)!), cond: new Set([real]), note: `how ${operation.name} finds its entity` };
+      operation.set.fields.set(key, node);
+      let entity = node.set!;
+      if (entity.type !== type) {
+        let inline = entity.inline.get(type);
+        if (!inline) entity.inline.set(type, (inline = createSelectionSet(type)));
+        entity = inline;
+      }
+      for (const name of keys) {
+        this.selectField(value.targets, typenames, name, source);
+        if (!entity.fields.has(name)) entity.fields.set(name, { key: name, name, args: [], set: undefined, cond: null, note: `how ${operation.name} finds its entity` });
+      }
+      return { entity, path: [key], keys, type, via };
+    };
+    const configured = this.host.refetchFieldOf(type);
+    if (configured !== undefined) {
+      const problem = refetchProblem(this.schema, type, configured);
+      if (problem) {
+        this.report('error', codes.refetchConfig, call, `The config's refetch: { ${type}: '${configured}' } does not fit the schema: ${problem}`);
+        return undefined;
+      }
+      return byKey(configured, `config:${configured}`);
+    }
+    const node = this.schema.field(queryType, 'node');
+    if (node && !refetchProblem(this.schema, type, 'node') && this.schema.possibleTypes(getNamedType(node.type).name).includes(typenames[0]!)) {
+      return byKey('node', 'node');
+    }
+    // What the config could name (a Query field that returns the type and takes only fields of it), or nothing at all.
+    const way = askedAgain(this.schema, type, undefined);
+    if ('none' in way && !this.host.identityOf(type).length) {
+      this.report('error', codes.keyedNotHere, call,
+        `${START_QUERY}(${text}) reads ${type} again by its key, and ${type} has none: no id, and no Query field takes fields of it as ` +
+        `arguments, so nothing says which ${type} to ask for. Read what ${own} shows from "${text}" itself: it comes with the query ` +
+        `of the component that renders ${own}, in the same request.`, { recipe: 'read-with-parent' });
+      return undefined;
+    }
+    const line = 'config' in way ? way.config : `refetch: { ${type}: '${graphqlName(type[0]!.toLowerCase() + type.slice(1))}' }`;
+    this.report('error', codes.keyedNotHere, call,
+      `${START_QUERY}(${text}) reads ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node with a ` +
+      `node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, ${line} ` +
+      `(a Query field that returns ${type} and takes its key fields as arguments).`, { recipe: 'config-refetch' });
+    return undefined;
+  }
+
   private buildNestedPath(operation: OperationIR, meta: PagesMeta, nested: NestedMeta): NestedPath | undefined {
     const { source } = nested;
     const { call } = this.operationMeta.get(operation)!;
@@ -3947,7 +4134,8 @@ export class ModuleAnalysis {
       this.report('error', codes.pagesSource, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be.`);
       return undefined;
     }
-    const sourceText = this.hoistText(source);
+    // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
+    const sourceText = this.memberBase(source, this.hoistText(source));
     const entityIn = (set: SelectionSet): SelectionSet => {
       if (set.type === type) return set;
       let inline = set.inline.get(type);
@@ -15252,6 +15440,10 @@ export class ModuleAnalysis {
           'functions for what it does with the feed: onMore={() => feed.loadMore()}',
       };
     }
+    if (operation && this.operationMeta.get(operation)?.keyed) {
+      const path = this.keyedPath(operation);
+      return path ? { targets: [{ set: path.entity, root: operation }] } : { targets: EMPTY.targets, why: REPORTED };
+    }
     if (operation?.operation === 'query') return { targets: [{ set: operation.set, root: operation }] };
     if (operation) return this.executorResult(call, operation);
 
@@ -19864,7 +20056,9 @@ export class ModuleAnalysis {
     const value = this.resolve(target);
     const root = (t: Target) =>
       (t.root.kind === 'operation' && t.root.operation === 'query') || (t.root.kind === 'fragment' && this.consumers.has(t.root));
-    if (value.feed || (value.targets.length && value.targets.every((t) => root(t) && t.set === t.root.set && t.set.type === this.schema.queryType))) {
+    // What `startQuery(todo)` returned: the object, in its own operation's data (the runtime knows that operation by it).
+    const keyed = (t: Target) => t.root.kind === 'operation' && !!this.operationMeta.get(t.root)?.keyed && this.keyedPath(t.root)?.entity === t.set;
+    if (value.feed || (value.targets.length && value.targets.every((t) => (root(t) && t.set === t.root.set && t.set.type === this.schema.queryType) || keyed(t)))) {
       if (entry === ERRORS_OF) this.checkPartial(target, value.feed ? [value.feed] : value.targets.map((t) => t.root));
       return;
     }
@@ -24170,6 +24364,7 @@ export class ModuleAnalysis {
     this.checkContextUses();
     for (const operation of this.operations) if (operation.operation === 'subscription') this.spreadReducer(operation);
     for (const operation of this.operations) this.checkPages(operation);
+    for (const operation of this.operations) if (this.operationMeta.get(operation)?.keyed) this.keyedPath(operation);
     this.checkDefinitionUses(calls);
     this.checkSignalSites();
     this.checkLater(calls);
@@ -24456,6 +24651,12 @@ export class ModuleAnalysis {
     return [...this.checkedReads.values()].filter((read) => this.aliasEdits.has(keyOf(read.access)));
   }
 
+  /** The imports of the runtime's `again` and `isTemporaryKey` when a `startQuery(todo)` compiles to them. */
+  againDeclarations(runtime: string): string {
+    if (!this.usesAgain) return '';
+    return `import { again as ${this.binding(AGAIN_BINDING)}, isTemporaryKey as ${this.binding(IS_TEMPORARY_BINDING)} } from ${JSON.stringify(runtime)};`;
+  }
+
   /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`). */
   get verifies(): boolean {
     return this.checked().length > 0;
@@ -24569,6 +24770,19 @@ export class ModuleAnalysis {
   private queryEdit(operation: OperationIR, variables: readonly VariableDef[]): Edit[] {
     const meta = this.operationMeta.get(operation)!;
     const binding = this.artifactBinding(operation);
+    // `startQuery(todo, options)`: `$again(startQuery, artifact, variables, path, keys, todo, options)`, the
+    // object and the options left where they are written (see the runtime's again.ts).
+    if (meta.keyed) {
+      const path = this.keyedPath(operation);
+      if (!path) return [];
+      const object = `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`;
+      const callee = this.sourceFile.text.slice(meta.call.expression.getStart(this.sourceFile), meta.call.expression.end);
+      return [{
+        start: meta.call.getStart(this.sourceFile),
+        end: meta.keyed.source.getStart(this.sourceFile),
+        text: `${this.binding(AGAIN_BINDING)}(${callee}, ${binding}, ${object}, ${JSON.stringify(path.path)}, ${JSON.stringify(path.keys)}, `,
+      }];
+    }
     const paramName = this.binding(PAGE_PARAM);
     // A page is requested later (loadMore): ambient values (a context, a signal) are read as
     // the component renders, and each page gets what the first one was requested with.

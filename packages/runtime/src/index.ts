@@ -129,6 +129,7 @@ export interface OperationArtifact {
 
 export type { NullableShape, OptimisticShape };
 
+import { TEMPORARY_KEY } from './again.ts';
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
 export { connect, defineQuery, isDefinition } from './client.ts';
 export { afterCacheExchange } from './reasons.ts';
@@ -138,6 +139,8 @@ export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
 export type { RequestCause, RequestReason, RequestTag } from './reasons.ts';
 export { guardSnapshot } from './snapshot.ts';
+// `startQuery(todo)`: the same object again, by its key (see again.ts; `again` is each view library's, bound to its client).
+export { isTemporaryKey } from './again.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -220,7 +223,7 @@ let temporaryIds = 0;
  * given it one: unique in this page, and never one the server gives (it starts with `nogql:`).
  */
 export function temporaryId(): string {
-  return `nogql:temporary:${++temporaryIds}`;
+  return `${TEMPORARY_KEY}${++temporaryIds}`;
 }
 
 /** An object of the schema, as `remove` takes it: query data, or its typename and key fields. */
