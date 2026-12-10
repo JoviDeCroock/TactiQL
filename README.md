@@ -1499,7 +1499,9 @@ $ nogql print DoneButton_done_toggleTodoMutation
   development the call warns that the patch matched nothing on screen.
 - With `refetch: false` nothing is asked: the patch is what the server holds, as far as the
   screen knows, until a request sent after the mutation answers for that query (a
-  `refetch(query)`, a poll, new variables, the next mutation's refetch). Use it when the
+  `refetch(query)`, a poll, new variables, the next mutation's refetch). Graphcache (9.0.3)
+  asks one kind of query itself all the same: one with a list of the result's type, when the
+  result is an object it has not seen (an added comment asks the comments again). Use it when the
   value written is the server's for sure; otherwise the refetch is one request per query.
 - Mutations that overlap stack as optimistic values do: a later patch of the same field wins
   while both run, and each is taken back or kept on its own.
@@ -1706,7 +1708,8 @@ updates them.
 - **With the document cache, `refetch: false` is not always free.** urql's
   `cacheExchange` drops its cached results of the types in a mutation's result whatever
   the option says; a query that subscribes again (Preact's bindings do after a re-render)
-  then requests once. Graphcache keeps its data and requests nothing.
+  then requests once. Graphcache keeps its data and requests nothing, but for a query with a
+  list of the result's type when the result is an object new to it, which it asks itself.
 
 **Graphcache's options from the schema.** In a package that depends on
 `@urql/exchange-graphcache` (or with `graphcache: true` in the config), `nogql codegen`
