@@ -86,6 +86,7 @@ export class BuildSession {
   private handed = new Map<string, Handed>();
   /** The modules handed out, by each file their output depends on (see `Compiler.dependenciesOf`). */
   private dependents = new Map<string, Set<string>>();
+  private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
@@ -114,6 +115,7 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
     for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
@@ -237,6 +239,9 @@ export class BuildSession {
     }
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
+    // A changed import can bring an existing file outside tsconfig.include into
+    // the program. Its next edit also has to be visible to rebuild().
+    if (this.watchingSharedReads) this.watchProjectFiles();
     return this.affected(changes.map((change) => change.file));
   }
 
@@ -254,6 +259,11 @@ export class BuildSession {
     const candidates = new Set<string>();
     for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
     for (const id of compiler.affectedBy(files)) candidates.add(id);
+    // A query in an unrelated module can change the fields returned by a mutation
+    // or subscription even when there is no import between them.
+    for (const [id, operations] of this.operations) {
+      if (!candidates.has(id) && operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
+    }
     const affected: string[] = [];
     for (const id of candidates) {
       if (changed.has(id)) continue;
@@ -368,6 +378,12 @@ export class BuildSession {
       modules.add(id);
     }
     this.operations.set(id, result.operations);
+    if (!this.watchingSharedReads && result.operations.some((operation) => this.compiler!.readsSharedFields(operation))) {
+      // rebuild() receives no watcher event. A reader outside the loaded bundle can
+      // still change this document; remember its timestamp before the first edit.
+      this.watchProjectFiles();
+      this.watchingSharedReads = true;
+    }
   }
 
   private forget(id: string): void {
