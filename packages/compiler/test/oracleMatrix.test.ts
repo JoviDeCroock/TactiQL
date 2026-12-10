@@ -4,15 +4,16 @@
  * refuses the program with an error. A document with one candidate's reads only is the silent failure this rules out:
  * the checker's declaration taken for the one function a value runs, or "following found nothing" taken for "nothing
  * to select" (QA9). And schema data handed to a function typed any (`throughCells`): what comes back cannot be followed,
- * so it is refused, naming why the function is typed any. Compiled in one project per backend under test/.scratch, about
- * ten seconds each.
+ * so it is refused, naming why the function is typed any. And the candidates as components the cell renders, made and
+ * reached the ways the QA rounds found one at a time (`componentCells`). Compiled in one project per backend under
+ * test/.scratch, about fifteen seconds each.
  */
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
-import { cells, throughCells, untypedModules } from './oracleCells.ts';
+import { cells, componentCells, componentModules, throughCells, untypedModules } from './oracleCells.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'soundness');
@@ -27,8 +28,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));
     for (const name of readdirSync(join(fixture, 'src'))) if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(untypedModules)) writeFileSync(join(root, 'src', name), text);
-    const all = [...cells(), ...throughCells()];
-    for (const cell of all) writeFileSync(join(root, 'src', 'cells', `${cell.name}.ts`), cell.source);
+    for (const [name, text] of Object.entries(componentModules)) writeFileSync(join(root, 'src', 'cells', name), text);
+    const all = [...cells(), ...throughCells(), ...componentCells()];
+    const fileOf = (cell: (typeof all)[number]) => join(root, 'src', 'cells', `${cell.name}.${cell.extension ?? 'ts'}`);
+    for (const cell of all) writeFileSync(fileOf(cell), cell.source);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
     const silent: string[] = [];
     const unnamed: string[] = [];
@@ -36,7 +39,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     let followed = 0;
     try {
       for (const cell of all) {
-        const result = compiler.transform(join(root, 'src', 'cells', `${cell.name}.ts`))!;
+        const result = compiler.transform(fileOf(cell))!;
         const errors = result.diagnostics.filter((diagnostic: Diagnostic) => diagnostic.severity === 'error');
         // Data through a function typed any: refused, saying why it is typed any (a callback typed with the data's type is
         // NOGQL1001's, a named one is followed).
@@ -59,9 +62,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     expect(silent).toEqual([]);
     expect(unnamed).toEqual([]);
     expect(named).toBe(65);
-    // 668 cells of containers × ways and 75 of data through a function typed any: 302 followed, the rest refused (QA9).
+    // 668 cells of containers × ways, 75 of data through a function typed any, 497 of components (seven readers: a
+    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)): 612 followed, the rest refused.
     // Fewer followed is a new false error somewhere.
-    expect(all.length).toBe(743);
-    expect(followed).toBeGreaterThanOrEqual(302);
+    expect(all.length).toBe(1240);
+    expect(followed).toBeGreaterThanOrEqual(612);
   }, 120_000);
 });

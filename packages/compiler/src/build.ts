@@ -621,9 +621,12 @@ export class BuildSession {
       dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
-      // Made for a dev server or a watched build only: a one-off build prints no notes. The
-      // cache-life notes (NOGQL1271) for a dev server only.
-      notes: this.mode.serve || this.watchBuild ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])] : [],
+      // Made for a dev server or a watched build only: a one-off build prints no notes. A cache
+      // life's note is a dev server's alone.
+      notes:
+        this.mode.serve || this.watchBuild
+          ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])]
+          : [],
     };
   }
 

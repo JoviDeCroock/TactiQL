@@ -311,6 +311,8 @@ export interface Binders {
   readonly overflow: boolean;
   /** Something passed for it that may be a function the compiler does not find (see `Passed`). */
   readonly unknown?: Ast.Node | undefined;
+  /** A value typed any passed for it (see `Passed.untyped`). */
+  readonly untyped?: Ast.Node | undefined;
 }
 
 /**
@@ -322,6 +324,11 @@ export interface Passed {
   fns: FnNode[];
   params: { fn: FnNode; index: number; path: readonly string[] }[];
   unknown?: Ast.Node | undefined;
+  /**
+   * A value typed any passed there (`<Show Read={passAny(A)} />`), which `callbacksPassed` does not count as unknown: a
+   * call of it is refused where it is passed (`bindCallbacks`), a component rendered by it is not (see `spreadTagged`).
+   */
+  untyped?: Ast.Node | undefined;
 }
 
 /** What a property of an object may hold (see `ModuleAnalysis.propertyValues`). */
@@ -747,6 +754,18 @@ const ITEM_RESULTS = new Set(['find', 'findLast', 'filter', 'values', 'entries',
  * after the code around the call has run, or never call it: handing them one changes
  * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
  */
+/**
+ * NOGQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
+ * `<Later>` would wait for all of it: there is nothing to show earlier.
+ */
+export function laterRefusal(operation: 'mutation' | 'subscription', name: string, by?: string): string {
+  const whole = operation === 'mutation'
+    ? "a mutation's result is awaited whole (await mutation.addTodo(...) resolves once, with all of it)"
+    : 'each event of a subscription comes whole';
+  return `<${LATER}> cannot defer <${name}> in a ${operation}'s result${by ? ` (${by} renders it there)` : ''}: ${whole}, so nothing could show a part of it earlier. ` +
+    `Render <${name}> outside <${LATER}> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).`;
+}
+
 const LATER_BUILTINS = new Set([
   'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',
   'removeEventListener', 'then', 'catch', 'finally', 'defineProperty', 'defineProperties', 'bind', 'MutationObserver',
@@ -852,6 +871,11 @@ interface PagesMeta {
   name?: string | undefined;
   /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
   nested?: NestedMeta | undefined;
+  /**
+   * `startPages()`'s `stableUnder` as the call writes it: the fields (an array of strings),
+   * `none` (no options, or options without it), `unknown` (anything the compiler cannot read).
+   */
+  stableUnder?: readonly string[] | 'none' | 'unknown' | undefined;
 }
 
 /**
@@ -1339,6 +1363,17 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
+/**
+ * Summaries of `fieldWrites` made while a function they reach was still being summarized (a
+ * cycle: closures that call each other, `request` -> `receive` -> `request`), for the rest of
+ * the outermost computation, in every module: each is what its callers may assume (the function
+ * in progress writes anything), so a cycle is walked once, not once per path into it, which
+ * grows exponentially with the functions in it. Dropped once the outermost summary is done,
+ * after which they are computed again with the cycle's own summaries.
+ */
+const provisionalWrites = new Map<FnNode, FieldWrites>();
+let fieldWritesDepth = 0;
+
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
@@ -1525,6 +1560,8 @@ export class ModuleAnalysis {
   private laterElements = new Map<number, Ast.JsxElement>();
   /** What sites inside `<Later>` that are refused (NOGQL1346) are given: no read of a part either. */
   private laterWays: { start: number; end: number; later: number }[] = [];
+  /** JSX tags given schema data whose component the compiler could not tell (NOGQL1055), by start: said by NOGQL1345 inside `<Later>`. */
+  private unknownTags = new Map<number, string>();
   /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
   private laterLabels = new Map<string, string>();
   /** Argument expressions of the module and what each becomes, for `nogql why`. */
@@ -3769,6 +3806,39 @@ export class ModuleAnalysis {
     return operation;
   }
 
+  /**
+   * NOGQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
+   * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select.
+   */
+  private checkPromiseMember(call: Ast.CallExpression): void {
+    const k = this.kind;
+    let node: Ast.Node = call;
+    while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression ||
+      node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+    const parent = node.parent;
+    let members: { name: string; at: Ast.Node }[] = [];
+    if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === node) {
+      const name = (parent as Ast.PropertyAccessExpression).name;
+      members = [{ name: this.nameOfProperty(name) ?? this.text(name), at: parent }];
+    } else if (parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === node) {
+      members = [{ name: this.text((parent as Ast.ElementAccessExpression).argumentExpression), at: parent }];
+    } else if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node &&
+      (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern) {
+      members = ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements.map((element) => ({
+        name: this.text((element.propertyName ?? element.name) as Ast.Node),
+        at: element,
+      }));
+    }
+    for (const member of members) {
+      if (member.name === 'then' || member.name === 'catch' || member.name === 'finally') continue;
+      const callText = `${this.text(call.expression)}(...)`;
+      this.report('error', codes.mutationPromiseMember, member.at,
+        `"${member.name}" is read off the promise ${callText} returns (a mutation's call is sent and resolves later), not off its result: it is undefined, ` +
+        `whatever the mutation selects. Await the call first, (await ${callText}).${member.name}, or take it in .then((result) => result.${member.name}).`,
+        { recipe: 'await-first' });
+    }
+  }
+
   /** The name a function has of its own (a declaration's, or the variable it initializes); undefined for a callback. */
   private ownName(fn: Ast.Node): string | undefined {
     const k = this.kind;
@@ -3905,8 +3975,34 @@ export class ModuleAnalysis {
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
     const nested = source ? { source, refetchFrom: this.refetchFromIn(options) } : undefined;
-    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested };
+    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested, stableUnder: this.stableUnderIn(options) };
     return operation;
+  }
+
+  /** A `startPages()` options' `stableUnder`, as `PagesMeta` has it. */
+  private stableUnderIn(options: Ast.Node | undefined): readonly string[] | 'none' | 'unknown' {
+    const k = this.kind;
+    if (!options) return 'none';
+    if (options.kind !== k.ObjectLiteralExpression) return 'unknown';
+    let found: readonly string[] | 'none' | 'unknown' = 'none';
+    for (const property of (options as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) return 'unknown';
+      if (property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'stableUnder') return 'unknown';
+      if (property.kind !== k.PropertyAssignment) continue;
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) return 'unknown';
+      if (name !== 'stableUnder') continue;
+      const value = this.skipOuter((property as Ast.PropertyAssignment).initializer);
+      if (value.kind !== k.ArrayLiteralExpression) return 'unknown';
+      const fields: string[] = [];
+      for (const element of (value as Ast.ArrayLiteralExpression).elements) {
+        const item = this.skipOuter(element);
+        if (item.kind !== k.StringLiteral && item.kind !== k.NoSubstitutionTemplateLiteral) return 'unknown';
+        fields.push((item as Ast.StringLiteral).text);
+      }
+      found = fields;
+    }
+    return found;
   }
 
   /** The `refetchFrom` function literal of a nested feed's options object. */
@@ -4558,6 +4654,7 @@ export class ModuleAnalysis {
     };
     const operation = this.createOperation(call, kind, suffix, rootType, executor);
     operation.outsideRender = `a ${kind} is sent where it is called, which may be outside rendering (an event handler)`;
+    if (kind === 'mutation') this.checkPromiseMember(call);
     const spread = call.arguments.find((arg) => arg.kind === this.kind.SpreadElement);
     if (spread) {
       // The compiled call puts the artifact first and the variables in their own
@@ -4623,8 +4720,10 @@ export class ModuleAnalysis {
       if (refetch.kind !== 'none') operation.refetch = refetch;
       if (read.insert) operation.insertCall = true;
       const entities: NonNullable<OperationIR['entities']> = {};
-      const { removed } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (removed.length) operation.removeCall = removed;
+      if (fromFeed.length) operation.removeFromFeed = fromFeed;
+      if (feeds.length) operation.removeFeeds = feeds;
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
@@ -4785,8 +4884,40 @@ export class ModuleAnalysis {
       text: (node) => this.text(node),
       carriedAt: (node) => this.facts.carried(this.typeAt(node)),
       knownObject: (node) => this.knownObject(node),
+      knownLiteral: (node) => this.knownLiteral(node),
       report: (code, node, message, recipe) => this.report('error', code, node, message, ...([{ recipe }] as unknown as ExtraArgs<typeof code>)),
     };
+  }
+
+  /**
+   * The literal a name holds (see `OptimisticHost.knownLiteral`): a `const` of this module
+   * initialized with `false`, `undefined` or an array of string literals, whose every use is a
+   * property's value, so nothing changes the array.
+   */
+  private knownLiteral(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== node.getSourceFile().fileName) return undefined;
+    const list = declaration.parent;
+    if (!list || list.kind !== k.VariableDeclarationList || !((list as Ast.VariableDeclarationList).flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    if (name.kind !== k.Identifier || !initializer) return undefined;
+    const literal = this.skipOuter(initializer);
+    if (literal.kind === k.FalseKeyword || (literal.kind === k.Identifier && (literal as Ast.Identifier).text === 'undefined')) return literal;
+    if (literal.kind !== k.ArrayLiteralExpression) return undefined;
+    const strings = (literal as Ast.ArrayLiteralExpression).elements.every((element) => {
+      const item = this.skipOuter(element);
+      return item.kind === k.StringLiteral || item.kind === k.NoSubstitutionTemplateLiteral;
+    });
+    // A property's value only (`refetch: TODOS`): nothing pushes to it or hands it on.
+    const read = (use: Ast.Node) => {
+      let at: Ast.Node = use;
+      while (at.parent && same(this.skipOuter(at.parent), at)) at = at.parent;
+      return at.parent?.kind === k.PropertyAssignment && (at.parent as Ast.PropertyAssignment).initializer === at;
+    };
+    return strings && this.usesOf(name as Ast.Identifier).every(read) ? literal : undefined;
   }
 
   /**
@@ -8955,6 +9086,8 @@ export class ModuleAnalysis {
     if ((fn as Ast.Node).kind === k.ClassDeclaration || (fn as Ast.Node).kind === k.ClassExpression) {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
+    const provisional = provisionalWrites.get(fn);
+    if (provisional) return provisional;
     if (this.fieldComputing.has(key)) {
       // Recursion: until its summary is done, assume it writes any name under each object
       // it is passed and `this`; its other writes are found by the summary being computed.
@@ -8971,6 +9104,7 @@ export class ModuleAnalysis {
       return { writes, callsNow: [], pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
+    fieldWritesDepth++;
     try {
       const { sites, pending: used } = this.fieldSitesIn(fn);
       const pending = new Set(used);
@@ -8994,9 +9128,11 @@ export class ModuleAnalysis {
       }
       const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(pending.size ? { pending } : {}) };
       if (!pending.size) this.fieldSummaries.set(key, out);
+      else provisionalWrites.set(fn, out);
       return out;
     } finally {
       this.fieldComputing.delete(key);
+      if (--fieldWritesDepth === 0) provisionalWrites.clear();
     }
   }
 
@@ -17454,6 +17590,22 @@ export class ModuleAnalysis {
         // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
         const callee = this.skipOuter((parent as Ast.CallExpression).expression);
         const indirect = callee.kind === k.PropertyAccessExpression && ['call', 'apply'].includes((callee as Ast.PropertyAccessExpression).name.text);
+        // `const add = flag ? addTodo : addOther; add(list, todo)`: what each function it may be puts in, not the one the
+        // checker names; one the compiler cannot follow, or code that does not show what it puts in, hands it on.
+        const values = !indirect && parent.kind === k.CallExpression ? this.valueCallees(parent as Ast.CallExpression) : undefined;
+        if (values) {
+          const fns = values.unknown || member ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
+          const puts = fns.map((fn) => (fn.body ? this.helperFills(parent as Ast.CallExpression, fn, node, label) : undefined));
+          if (fns.length && puts.every((put) => put !== undefined)) {
+            for (const put of puts) {
+              if (typeof put === 'string') heldWhy ??= put;
+              else filled.push(...put!);
+            }
+            return;
+          }
+          escape ??= node;
+          return;
+        }
         const declaration = this.signatureOf(parent as Ast.CallExpression).declaration;
         const fn = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
         if (!indirect && (!fn || (this.isFnNode(fn) && !fn.body))) return;
@@ -18686,6 +18838,8 @@ export class ModuleAnalysis {
    * a value read through one is unknown.
    */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
+    // A generator's items are what it yields (`yield A`, and the items of `yield* list`), not what it returns.
+    if ((fn as Ast.FunctionDeclaration).asteriskToken) return this.yieldedValues(fn, name, depth);
     const returned = this.returnedExpressions(fn);
     if (!returned) return undefined;
     let state: PropertyValues | undefined;
@@ -18695,6 +18849,29 @@ export class ModuleAnalysis {
       state = state ? { values: [...state.values, ...found.values], params: [], unknown: state.unknown ?? found.unknown, definite: state.definite && found.definite } : found;
     }
     return state ?? { values: [], params: [], unknown: undefined, definite: false };
+  }
+
+  /** For `returnedValues`: the items a generator yields (`ELEMENT`); anything else it hands out is unknown. */
+  private yieldedValues(fn: FnNode, name: string, depth: number): PropertyValues {
+    const k = this.kind;
+    const state: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
+    if (name !== ELEMENT || !fn.body) return { ...state, unknown: fn };
+    const visit = (node: Ast.Node) => {
+      if (this.isFunctionBoundary(node)) return;
+      if (node.kind === k.YieldExpression) {
+        const yielded = node as Ast.YieldExpression;
+        if (!yielded.expression) return;
+        if (yielded.asteriskToken) {
+          const inner = this.propertyValues(yielded.expression, ELEMENT, depth + 1);
+          state.values.push(...inner.values);
+          // Its own parameters mean nothing where it is called (see `returnedValues`).
+          state.unknown ??= inner.params.length ? yielded.expression : inner.unknown;
+        } else state.values.push(yielded.expression);
+      }
+      node.forEachChild(visit);
+    };
+    fn.body.forEachChild(visit);
+    return state;
   }
 
   private elementValues(node: Ast.Node, depth: number): PropertyValues {
@@ -19744,7 +19921,7 @@ export class ModuleAnalysis {
    * so, whose other arguments bind the fragment's arguments; without it (a function
    * handed over by reference) nothing is known about them.
    */
-  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false): void {
+  private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false, component?: string): void {
     const possible = this.schema.possibleTypes(slot.on);
     // (A component loaded lazily: the call it is loaded through, for `nogql why`.)
     const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
@@ -19761,10 +19938,13 @@ export class ModuleAnalysis {
       // A JSX element can be handed a hidden prop after its attributes (see `KeyPlan` in link.ts).
       const element = call && !merge && !this.isCallLike(call) ? call.attributes.end : undefined;
       // Inside `<Later>`: a part of the response, a spread of its own for each site.
-      const later = element !== undefined && this.schema.canDefer ? this.laterAround(call!) : undefined;
+      // (Also a tag bound by a value, `<Read todo={todo} />`: a part for each component it may be, named after it.)
+      const later = (element !== undefined || component !== undefined) && this.schema.canDefer ? this.laterAround(call!) : undefined;
+      // (A parameter, `.map((Read) => <Read todo={todo} />)`, of the one component it is.)
+      component ??= later && this.parameterTag(call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement) ? entry.name : undefined;
       const refused = later && this.laterRefused(target.root, call!);
       if (refused) this.laterWays.push({ start: site.getStart(this.sourceFile), end: site.end, later: later.getStart(this.sourceFile) });
-      const defer = later && !refused ? this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file) : undefined;
+      const defer = later && !refused ? this.laterSite(later, call as Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site, slot.fragment, entry.file, component) : undefined;
       const key = (passedId ? `${id}(${passedId})` : id) + (defer ? ` @defer ${defer}` : '');
       const existing = target.set.spreads.get(key);
       const { providers, writes } = this.renderedAround(site, target.root);
@@ -19789,6 +19969,16 @@ export class ModuleAnalysis {
         });
       }
     }
+  }
+
+  /** Whether a JSX tag is a parameter (`(Read) => <Read />`, `({ Read }) => <Read />`), named after the component it is rather than itself. */
+  private parameterTag(element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement): boolean {
+    const k = this.kind;
+    const tag = this.skipOuter(element.tagName);
+    if (tag.kind !== k.Identifier) return false;
+    let declaration: Ast.Node | undefined = this.declarationOf(tag);
+    while (declaration && (declaration.kind === k.BindingElement || declaration.kind === k.ObjectBindingPattern || declaration.kind === k.ArrayBindingPattern)) declaration = declaration.parent;
+    return declaration?.kind === k.Parameter;
   }
 
   /** Whether a JSX opening tag names the generated module's `Later` (also through an alias or a re-export). */
@@ -19823,30 +20013,14 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1346: a part where step 1 does not build one, said at the element: in a mutation's or a
-   * subscription's result, in a feed's rows, in `api.live` data. The spread is fetched with the rest.
+   * NOGQL1346: a part in a mutation's or a subscription's result, said at the element. Its result
+   * comes whole (a mutation's is awaited once, each event of a subscription is one), so nothing could
+   * show a part of it earlier. The spread is fetched with the rest.
    */
   private laterRefused(root: RootIR, element: Ast.Node): boolean {
+    if (root.kind !== 'operation' || root.operation === 'query') return false;
     const name = this.text((element as Ast.JsxOpeningElement).tagName);
-    let where: string | undefined;
-    let today: string | undefined;
-    if (root.kind === 'operation' && root.operation !== 'query') {
-      where = `in a ${root.operation}'s result`;
-      today = `render <${name}> outside <${LATER}> (it comes with the result), or start a query for it where it is shown (startQuery().todo({ id }))`;
-    } else if (root.kind === 'operation' && this.operationMeta.get(root)?.pages?.kind === 'pages') {
-      where = "in a feed's rows (startPages)";
-      today = `render <${name}> outside <${LATER}> (it comes with each page), or give the row's slow part a query of its own by id`;
-    } else if (root.kind === 'fragment' && this.liveReaders.has(root)) {
-      where = 'in api.live() data';
-      // A signals component's own words: the two-definition form (README "A part that may come later"), with live().
-      today = 'with signals, give the slow part a definition of its own and a live query of its own beside the fast one ' +
-        '(export const comments = defineQuery((query, id: string) => query.todo({ id })?.comments({ first: 20 }) ?? null); ' +
-        `export const currentComments = connect(client).live(comments, selectedId)), read in <${name}> rendered without <${LATER}>: ` +
-        'each is sent when first read, and the slow one no longer holds up the fast one. Or render it outside <Later>: it comes with the live query';
-    }
-    if (!where) return false;
-    this.report('error', codes.laterNotBuilt, element,
-      `A part that comes later ${where} is not built yet, so <${LATER}> cannot defer <${name}>. Today, ${today}.`, { recipe: 'outside-later' });
+    this.report('error', codes.laterNotBuilt, element, laterRefusal(root.operation, name), { recipe: 'outside-later' });
     return true;
   }
 
@@ -19893,6 +20067,16 @@ export class ModuleAnalysis {
           `(<CommentCount todo={todo} /> reading ${text.replace(/^[\w$]+/, 'todo')}), or read it outside <${LATER}>.`, { recipe: 'component-inside' });
       }
       if (!sites.length && !reads.length && !this.laterWays.some((way) => way.later === start)) {
+        // A tag given data whose component the compiler could not tell (NOGQL1007, NOGQL1055 at it): said so, not "no component".
+        const unknown = [...this.unknownTags].find(([at]) => at >= element.end && at < later.closingElement.pos)?.[1];
+        if (unknown) {
+          this.report('warning', codes.laterDefersNothing, element.tagName,
+            `<${LATER}> defers nothing: the compiler could not tell which component <${unknown}> inside it is (the error at <${unknown}> says why), ` +
+            `so nothing inside it is a part, and it renders with the rest of the response. Render each component by its name inside <${LATER}> ` +
+            `(<${LATER} pending={...}><Comments todo={todo} /></${LATER}>), or pick it from a list or object of the project written out (const readers = [Comments, Done]).`,
+            { recipe: 'component-inside' });
+          continue;
+        }
         this.report('warning', codes.laterDefersNothing, element.tagName,
           `<${LATER}> defers nothing: no component inside it is given data of a query, so it renders what is inside it with the rest of the response, a QueryBoundary. ` +
           `Put the component that reads the slow fields inside it (<${LATER} pending={...}><Comments todo={todo} /></${LATER}>), or use QueryBoundary.`, { recipe: 'component-inside' });
@@ -19959,7 +20143,7 @@ export class ModuleAnalysis {
    * `_2`, `_3` for further sites of the same pair in one function, in source order. A second fragment
    * the same element spreads (a component with two data props) takes the next number.
    */
-  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string): string {
+  private laterSite(later: Ast.JsxElement, element: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, site: Ast.Node, fragment: string, file: string, resolved?: string): string {
     const k = this.kind;
     const start = element.getStart(this.sourceFile);
     const id = `${start}#${file}#${fragment}`;
@@ -19972,7 +20156,8 @@ export class ModuleAnalysis {
     // depend on which other modules an operation spreads beside it.
     const owner = this.qualifiedName((fn && this.functionName(fn)) ?? undefined);
     const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
-    const name = component(element.tagName);
+    // (A tag bound by a value, `<Read>`: the component it is this time, so each one it may be has a label of its own.)
+    const name = resolved !== undefined ? graphqlName(resolved) : component(element.tagName);
     // Every element of that component inside a `<Later>` of the function, in source order.
     const elements: number[] = [];
     const visit = (node: Ast.Node, inside: boolean): void => {
@@ -21265,7 +21450,8 @@ export class ModuleAnalysis {
     if (tag.kind === k.PropertyAccessExpression && ['Provider', 'Consumer'].includes((tag as Ast.PropertyAccessExpression).name.text)) return undefined;
     if (tag.kind === k.Identifier) {
       const declaration = this.declarationOf(tag);
-      if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement)) return undefined;
+      // A parameter too (`list.map((Read) => <Read todo={todo} />)`): any component its callers pass, not the one its type names.
+      if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return undefined;
     } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
     if (this.checker.getPropertyOfType(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
@@ -21279,7 +21465,8 @@ export class ModuleAnalysis {
     for (const param of found.params) {
       const binders = this.host.bindersOf(param.fn, param.index, param.path);
       fns.push(...binders.fns);
-      unknown ??= binders.unknown;
+      // A value typed any passed for it (`<Show Read={passAny(A)} />`): any component, not the one the parameter's type names.
+      unknown ??= binders.unknown ?? binders.untyped;
     }
     // A component written for `memo()` or a wrapper the compiler sees through, or one of the project's: as before.
     if (!unknown && fns.length <= 1) {
@@ -21300,6 +21487,7 @@ export class ModuleAnalysis {
     }
     if (unknown) {
       const text = this.text(node.tagName);
+      this.unknownTags.set(node.getStart(this.sourceFile), text);
       const local = unknown.getSourceFile().fileName === this.file;
       const made = this.skipOuter(unknown);
       if (made.kind === k.CallExpression && this.unreadLoader(made as Ast.CallExpression)) {
@@ -21312,6 +21500,16 @@ export class ModuleAnalysis {
           'and selects what the component reads in this query, as for a static import; the code still loads later. Write the loader ' +
           'that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id and start its own query there (`startQuery().todo({ id })`).',
           { recipe: 'write-loader-in-place' });
+        return { fixed: [0], tagged: true };
+      }
+      const maker = made.kind === k.CallExpression ? this.skipOuter((made as Ast.CallExpression).expression) : undefined;
+      if (maker && this.typeAt(maker).flags & this.host.backend.sync.TypeFlags.Any) {
+        // What a function typed any returns (`passAny(flag ? A : B)`): any component.
+        this.report('error', codes.callbackUnbound, node.tagName,
+          `Cannot see which component "<${text}>" renders: it is given schema data, and what the component reads has to be added to the ` +
+          `query, but it is what "${this.shortText(maker)}" returns in "${local ? this.codeLine(unknown) : this.foreignText(unknown)}", and "${this.shortText(maker)}" ` +
+          `is typed any here (${this.whyAny(maker)}): it may return any component. Give "${this.shortText(maker)}" a type, or render each component by its name ` +
+          "where it is picked (`flag ? <TextWidget todo={todo} /> : <DoneWidget todo={todo} />`).", { recipe: 'render-typed-component' });
         return { fixed: [0], tagged: true };
       }
       if (made.kind === k.CallExpression && this.isExternalCall(made as Ast.CallExpression)) {
@@ -21333,6 +21531,24 @@ export class ModuleAnalysis {
     }
     this.spreadEach(node, fns, [0]);
     return { fixed: [0], tagged: true };
+  }
+
+  /** The expression a JSX element passes a prop in: its last attribute of that name, else the last spread (`{...props}`). */
+  private jsxAttributeAt(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement, name: string | undefined): Ast.Node | undefined {
+    const k = this.kind;
+    if (name === undefined) return undefined;
+    let at: Ast.Node | undefined;
+    let spread: Ast.Node | undefined;
+    for (const attribute of node.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        spread = (attribute as Ast.JsxSpreadAttribute).expression;
+        continue;
+      }
+      const { name: attributeName, initializer } = attribute as Ast.JsxAttribute;
+      if (attributeName.kind !== k.Identifier || (attributeName as Ast.Identifier).text !== name) continue;
+      if (initializer?.kind === k.JsxExpression && (initializer as Ast.JsxExpression).expression) at = (initializer as Ast.JsxExpression).expression;
+    }
+    return at ?? spread;
   }
 
   /** What a JSX element passes for a path of its props (`['todo']`, `['todo', 'author']`): the last attribute of that name, or what a spread before it holds there. */
@@ -21388,7 +21604,11 @@ export class ModuleAnalysis {
       for (const slot of entry?.slots ?? []) {
         if (!fixed.includes(slot.index)) continue;
         const value = call ? this.passedAt(call, slot.index, slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
-        if (value.targets.length) this.addSpread(value.targets, slot, entry!, site, site, true);
+        if (!value.targets.length) continue;
+        // Inside `<Later>`: a part of its own for each component the tag may be (`<Read todo={todo} />` of `[Comments, Done].map((Read) => ...)`).
+        const passed = !call && this.schema.canDefer && this.laterAround(site) ? this.jsxAttributeAt(site as Ast.JsxSelfClosingElement, slot.path[0]) : undefined;
+        if (passed) this.addSpread(value.targets, slot, entry!, passed, site, true, this.functionName(fn) ?? entry!.name);
+        else this.addSpread(value.targets, slot, entry!, site, site, true);
       }
       if (!call) {
         // A prop of a structural type (`{ todo: { done: boolean } }`) selects what its type names, for each component.
@@ -21404,6 +21624,13 @@ export class ModuleAnalysis {
         if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
         let declared = this.constraintOf(this.typeAt(parameter));
         if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared : declared;
+        // A parameter typed `any` of one of them (`flag ? show : showAny`): NOGQL1160, as where it is called by name (see `sinkInput`).
+        if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
+          for (const arg of this.argumentsAt(call, index)) {
+            if (arg.kind !== k.SpreadElement && this.carriedAt(arg).length) this.anyParameter({ node: call, fn, entry }, index, arg);
+          }
+          continue;
+        }
         // A parameter of a schema type gets a fragment (above); one typed by what it reads selects that.
         if (this.facts.direct(this.withoutNullish(declared)).length || this.isLoose(declared)) continue;
         for (const arg of this.argumentsAt(call, index)) {
@@ -23211,10 +23438,12 @@ export class ModuleAnalysis {
     const k = this.kind;
     const out: Passed = { fns: [], params: [] };
     const descend = (expression: Ast.Node, rest: readonly string[]): void => {
-      // (Something passed that may be any function is reported where it is passed: see `bindCallbacks`.)
       const found = this.functionsAlong(expression, rest);
       out.fns.push(...found.fns);
       out.params.push(...found.params);
+      // (Something passed that may be any function is reported where it is passed: see `bindCallbacks`. A value typed
+      // any is kept apart, `untyped`: a component it may be is not reported there, see `spreadTagged`.)
+      if (found.unknown && this.typedAnyValue(found.unknown)) out.untyped ??= found.unknown;
     };
     if (this.isCallLike(node)) {
       const arg = node.arguments?.[index];
@@ -23235,6 +23464,14 @@ export class ModuleAnalysis {
     }
     if (name === 'children') for (const child of this.jsxChildren(node)) descend(child, rest);
     return out;
+  }
+
+  /** For `callbacksPassed`: a value typed any, or what a callee typed any returns. */
+  private typedAnyValue(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const value = this.skipOuter(node);
+    const callee = value.kind === this.kind.CallExpression ? this.skipOuter((value as Ast.CallExpression).expression) : undefined;
+    return !!(this.typeAt(callee ?? value).flags & TypeFlags.Any);
   }
 
   /** Spreads a slot's fragment on the data an expression passes for it. */
@@ -23459,6 +23696,7 @@ export class ModuleAnalysis {
     const { node, fn } = context;
     const k = this.kind;
     const callee = this.text(this.isCallLike(node) ? node.expression : node.tagName);
+    if (!this.isCallLike(node)) this.unknownTags.set(node.getStart(this.sourceFile), callee);
     const hoc = this.wrapperOf(this.isCallLike(node) ? node.expression : node.tagName);
     if (hoc) {
       return `"${callee}" is what the higher-order component ${hoc.call} returns, and the compiler cannot see through it to "${hoc.wrapped}" ` +
@@ -25041,6 +25279,12 @@ export class ModuleAnalysis {
   /** Whether the operation is the pages operation of a `startPages()` call. */
   isPages(operation: OperationIR): boolean {
     return this.operationMeta.get(operation)?.pages?.kind === 'pages';
+  }
+
+  /** The `stableUnder` of a `startPages()` call's options, as written (see `PagesMeta`). */
+  stableUnderOf(operation: OperationIR): readonly string[] | 'none' | 'unknown' | undefined {
+    const pages = this.operationMeta.get(operation)?.pages;
+    return pages?.kind === 'pages' ? pages.stableUnder : undefined;
   }
 
   /**

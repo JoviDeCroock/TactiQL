@@ -1,0 +1,133 @@
+# Where the compiler takes a function from the checker
+
+The checker resolves every call to one signature, and that signature to one declaration. Two
+assumptions on top of that make the compiler silently wrong, so it fetches less than the code reads
+and says nothing:
+
+- **The declaration is the function that runs.** For `const show = flag ? showTyped : showAny;
+  show(todo)`, the checker names `showTyped`. `showAny` runs too.
+- **Finding nothing means there is nothing to select.** A call whose function cannot be found was
+  taken to read nothing of what it is given.
+
+This file lists each place in `src/` that asks the checker for a call's function or its
+declaration. For each one it says what the place takes from the answer, what happens when the
+callee is a value (a callee that does not name its function), and which fixture reaches the place.
+[`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) holds the table to the code (see
+[The test](#the-test)).
+
+A **site** is a line of `src/analyze.ts` that does one of these:
+
+- calls `this.signatureOf(`, `this.calleeFunction(` or `checker.getResolvedSignature`;
+- reads `signature.declaration`.
+
+`signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
+so they are not rows. No other file of `src/` has a site.
+
+## What a place takes
+
+The **Takes** column says which of three things a place uses:
+
+- **outside**: only whether the declaration is outside the project (a library, a `.d.ts`, the
+  generated module) or missing. A value of the project's functions has the declaration of one of
+  them, so it counts as inside, and the value is then followed where it is called (`spreadCallees`,
+  `spreadTagged`, `resolveCall`).
+- **type**: the declared parameter types, a type predicate or `asserts`. The answer can differ
+  between the functions a value may be. A row says so where that matters.
+- **code**: the function's body: what it returns, puts in, throws or reads. This is where taking
+  one function for several is wrong. The value column says what happens first:
+  - `valueCallees`: every function a callee that does not name its function may be, or `unknown`.
+  - `functionsRun` and `valueBodies`: what a name or member holds.
+  - When neither is consulted, the row says what covers it, or that it is open.
+
+## The table
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
+| `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
+| `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for NOGQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
+| `unbound` | 1 | outside | Whether `.bind` is `Function.prototype`'s (outside) or a `bind` the project declares. | `soundness/src/soundness/actionsBoundMethod.ts` |
+| `mayBeProjectFunction` | 1 | outside | Every call signature of the value's type, not one: any declared in the project, or none, says it may be the project's. | `soundness/src/soundness/qa8ProtoLooseReader.ts` |
+| `registryHandedOut` | 3 | outside, type | Whether a list of functions is handed to code out of sight, and whether the callee is declared to take functions there. A value of project functions is inside: not handed out. Not probed. | `soundness/src/soundness/registryErrors.ts` |
+| `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: NOGQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
+| `guardContext` | 2 | type | Only `nogql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (nogql why) |
+| `checkSerialized` | 1 | type | A type predicate or `asserts` looks at the data and does not copy it, so it is no serialization warning (a warning, not a selection). | `soundness/src/soundness/erased.ts` |
+| `nestedExpected` | 2 | type | The parameter type the checker's one declares for a value nested in an argument, before inference. Not probed for a value. | `soundness/src/soundness/nestedCallbacks.ts` |
+| `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
+| `bindListedCallbacks` | 1 | type | The instantiated parameter type of a generic callee (`table<Row>(rows, columns)`). The function it binds to comes from `bindCallbacks`. | `app/src/soundness/columns.ts` |
+| `spreadFunctions` | 1 | type | Structural selection by the checker's parameter types. Each function's own parameter types are selected by `spreadEach`, and one typed `any` is NOGQL1160 (ef52e601). | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadBinders` | 1 | type | As `spreadFunctions`, for the functions bound to a callback parameter (`bindersOf`), each one's fragments spread. | `soundness/src/soundness/callbackObjects.ts` |
+| `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
+| `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
+| `impossibleCause` | 2 | code | Wording of NOGQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
+| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. | `soundness/src/soundness/qa10Library.ts` |
+| `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is NOGQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadTagged` | 2 | code | A tag of several components: each one's reads are spread, or NOGQL1055. The checker's one is skipped only when it is the one found. A tag a function typed `any` returns is refused where it is passed (`untyped`). | `app/src/soundness/pickedComponentErrors.tsx` |
+| `spreadsFor` | 1 | code | The fragment slots of the checker's one only where no slot was decided by value (`slot && !slot.param`). `spreadCallees` has spread each before. | `soundness/src/soundness/heldCallbacks.ts` |
+| `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
+| `calleesOf` | 2 | code | A conditional, an action's `run`, then `valueCallees`, then the checker's one. | `soundness/src/soundness/returnedFns.ts` |
+| `hooksCalled` | 2 | code | `valueCallees` first; a value it cannot follow runs no hook it knows of. | `soundness/src/soundness/hookBranches.ts` |
+| `calleeBodies` | 2 | code | A const of a member (`functionsRun`), a name holding a value (`valueBodies`), the symbol's declarations and reassignments, a class method's overrides, then a non-name callee (`callbacksIn`). The checker's one only for a property or parameter holding a function. | `app/src/soundness/pickedComponents.tsx` |
+| `dispatchedMethods` | 1 | code | Identity only: `functionsRun`'s one function is the declared one, so there is nothing to merge. | `soundness/src/soundness/classForms.ts` |
+| `fillsOf` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
+| `transparentlyWrapped` | 1 | code | A higher-order component of the project that renders what it wraps. A callee that is a value (`valueBodies`, `typeOnlyCallee`) is none. | `app/src/soundness/pickedComponents.tsx` |
+| `passCallbacks` | 1 | code | The callee a callback parameter is handed to, for the declared type it is called with: the checker's one. Not probed for a value. | `soundness/src/soundness/registries.ts` |
+| `bindCallbacks` | 4 | code | The project function callbacks are handed to, so its side finds them (`callbacksPassed`). A value of several that calls them with schema data is refused (see `callbackAt`). | `app/src/soundness/callbacks.ts` |
+| `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
+| `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
+| `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
+| `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
+| `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
+| `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
+| `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
+| `unreadUse` | 1 | code | The props of the component a tag names. A tag that is a value of several takes the checker's one. Not probed: open. | `app/src/flows/columns.tsx` |
+
+Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
+that pins how a value is handled is named in the value column when it is another one.
+
+## Open
+
+These places take the checker's one function and have no fixture for a value of several:
+
+- `guardContext`: tooling only.
+- `feedCalls`: probed, followed elsewhere.
+- `isMockValue`
+- `liveHandoff`
+- `valueBodies`
+- `unreadUse`
+- `registryHandedOut`, `nestedExpected`, `passCallbacks`: these read the checker's one declared type.
+
+None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
+
+## The test
+
+[`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
+
+1. **The sites match the table.** It scans `src/*.ts` for the patterns above and counts sites per
+   method. That count must equal the table's `Sites`, row for row. A new site in a method without
+   a row fails, and so does a site added to or removed from a row's method. A site outside
+   `analyze.ts` fails until the test learns that file.
+2. **Each fixture is in a test.** The file named under `Pinned by` must exist, and its name must
+   appear in a test file other than this one.
+3. **Each fixture reaches its site.** It copies `src/` to `test/.scratch`, puts a call before each
+   site, and compiles each row's fixture with that copy (typescript backend only). It also runs
+   `nogql why` where the row says so. Each row's method must have run while its fixture was
+   analyzed.
+
+**What it costs to keep:**
+
+- **A new site** in `analyze.ts`: a row (method, count, what it takes, what a value does) and a
+  fixture that reaches it. Without a fixture, the row cannot pass check 3.
+- **A site moved to another method**: the two counts change, and so does the row's fixture if it
+  no longer reaches the site.
+- **A renamed method**: its row's name.
+- **A site added to a file other than `analyze.ts`**: the scan has no `this.file` to report there,
+  so that file needs its own hook first.
+- **Run time**: one copy of `src/` and the compilation of the pinned fixtures, in four projects
+  (app, soundness, live, optimistic), on one backend. About fifteen seconds alone on a quiet
+  machine.
+- **What it does not check**: that the value column is true. That is what each row's fixture
+  and the soundness tests it names are for. The test only keeps the list complete and each row
+  reachable.

@@ -19,7 +19,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never);
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
@@ -31,8 +31,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
  * (they were about two thirds of the time of a check of the app). A new fixture goes here.
  */
 const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
-/** The project a fixture module is in: its own, or the app. */
-const projectOf = (name: string) => (existsSync(join(own, 'src', 'soundness', name)) ? own : root);
+/**
+ * A prototype set to one the compiler cannot tell (`Object.setPrototypeOf(x, loadPrototype())`)
+ * makes a call of every method of that name in its project NOGQL1055: that fixture is a
+ * project of its own, so that the others need not avoid it.
+ */
+const unknownPrototype = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'unknown-prototype');
+/** The project a fixture module is in: the unknown prototype's, its own, or the app. */
+const projectOf = (name: string) =>
+  [unknownPrototype, own].find((project) => existsSync(join(project, 'src', 'soundness', name))) ?? root;
 const file = (name: string) => join(projectOf(name), 'src', 'soundness', name);
 const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
 
@@ -252,18 +259,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   let compiler: Compiler;
   /** The compiler of the soundness tests' own project (see `own`). */
   let ownCompiler: Compiler;
+  /** The compiler of the unknown prototype's project (see `unknownPrototype`). */
+  let unknownCompiler: Compiler;
 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
     ownCompiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
+    unknownCompiler = await Compiler.create(resolveConfig({ root: unknownPrototype, schema: 'schema.graphql', backend, keyFields: false }));
   });
   afterAll(() => {
     compiler.close();
     ownCompiler.close();
+    unknownCompiler.close();
   });
 
   /** The compiler of the project a fixture module is in. */
-  const compilerOf = (name: string) => (projectOf(name) === own ? ownCompiler : compiler);
+  const compilerOf = (name: string) => {
+    const project = projectOf(name);
+    return project === own ? ownCompiler : project === unknownPrototype ? unknownCompiler : compiler;
+  };
   const compile = (name: string, verify = false) => compilerOf(name).transform(file(name), undefined, { verify })!;
   /** Errors only: a warning (a request sent when it need not be) says nothing about soundness. */
   const failures = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
@@ -882,10 +896,86 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([(await run('qa9Actions.ts', 'EitherHook', true)).value, (await run('qa9Actions.ts', 'EitherHook', false)).value]).toEqual(['a', 'b']);
   });
 
+  it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
+    // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
+    // selected, refused as NOGQL1350 (below). Written with await or .then, each way the member leaves
+    // the action is followed: the caller's reads are selected under it.
+    const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
+    const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
+    for (const name of ['Then_addTodoMutation', 'Destructured_addTodoMutation', 'InObject_addTodoMutation']) expect([name, docs[name]]).toEqual([name, expect.stringMatching(author)]);
+    expect(docs.useAddDone_addTodoMutation).toContain('addTodo(done: true, text: $text) { __typename author { __typename name } }');
+    expect(docs.useAdd_addTodoMutation).toContain('addTodo(text: $text) { __typename text }');
+    expect(docs.ListItem_addTodosMutation).toContain('addTodos(texts: $texts) { __typename text }');
+    expect(docs.Optional_updateTodoMutation).toContain('{ __typename author { __typename name } }');
+    expect(docs.Deeper_addTodoMutation).toContain('author { __typename todoPages_cfae54d3: todoPages(first: 1) { __typename edges { __typename } } }');
+    const runs: unknown[] = [];
+    for (const [fn, ...args] of [['Member'], ['Narrowed', true], ['Narrowed', false], ['Then'], ['Destructured'], ['InObject'], ['Deeper']] as [string, ...unknown[]][]) {
+      runs.push([fn, ...args, (await run('actionMembers.ts', fn, ...args)).value]);
+    }
+    expect(runs).toEqual([
+      ['Member', 'user 9'], ['Narrowed', true, 'x'], ['Narrowed', false, 'user 9'], ['Then', 'user 9'], ['Destructured', 'user 9'], ['InObject', ['user 9', 'o']], ['Deeper', 1],
+    ]);
+  });
+
+  it("refuses a member read off a mutation call's promise, naming it (NOGQL1350, AN's audit)", () => {
+    const result = compile('actionMembersRefused.ts');
+    const found = result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.match(/^"([^"]+)"/)?.[1]}`);
+    expect(found).toEqual([
+      '7:38 NOGQL1350 author',
+      '18:50 NOGQL1350 0',
+      '19:48 NOGQL1350 author',
+      '21:13 NOGQL1350 author',
+      '21:21 NOGQL1350 text',
+      '24:55 NOGQL1350 author',
+      '29:10 NOGQL1350 done',
+    ]);
+    expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
+      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
-    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '36:35 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
+    // what it yields, followed now, both functions' reads in its query.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    const generated = compile('qa9Refused.ts').operations.find((operation) => operation.name === 'qa9Refused_GeneratedQuery')?.document ?? '';
+    expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
+  });
+
+  it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
+    // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
+    // only addFirst, the function the checker names), and AnyEither compiled without NOGQL1160, fetching no done: both silent.
+    const result = compile('valueCalleeSites.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 NOGQL1160']);
+    const fill = result.operations.find((operation) => operation.name === 'valueCalleeSites_FillEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(fill).toMatch(/viewer \{ __typename todos \{ __typename (id )?text/);
+    // A hook a value names, reading a context: each hook's context, the reads in each provider's query (as before: pinned).
+    const context = result.operations.find((operation) => operation.name === 'valueCalleeSites_ContextEitherQuery')!.document.replace(/\s+/g, ' ');
+    expect(context).toMatch(/todos\(limit: 1\) \{ __typename (id )?text/);
+    expect(context).toMatch(/viewer \{ __typename (id )?todos \{ __typename (id )?text/);
+  });
+
+  it("takes a type predicate's check around a read as the document's own condition: nogql why lists no guard dropped there", () => {
+    // With isDone declared to return boolean, why lists `isDone(todo)` as a guard the query drops (checked: 1 dropped).
+    expect(errors('guardPredicate.ts')).toEqual([]);
+    const text = whyFile(compilerOf('guardPredicate.ts'), file('guardPredicate.ts'))!.find((result) => result.read?.text === 'todo.text')!;
+    expect(text.operations.length).toBeGreaterThan(0);
+    expect(text.operations.map((inclusion) => inclusion.dropped?.length ?? 0)).toEqual(text.operations.map(() => 0));
+  });
+
+  // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name
+  // (was, on AN's tree alone: both reads fetched with the first part and NOGQL1345).
+  it('defers a component a parameter names inside <Later> as one rendered by name', () => {
+    const result = compile('laterParameterTag.tsx');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
+    const each = result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.document ?? '';
+    expect((each.match(/@defer/g) ?? []).length).toBe(2);
+    // A part per component the parameter may be, labelled after it (AP-b afbd0d4f with AN's following).
+    expect(result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.parts?.map((part) => part.label)).toEqual([
+      'laterParameterTag_EachLater_ReadDone', 'laterParameterTag_EachLater_ReadText',
+    ]);
   });
 
   it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
@@ -962,6 +1052,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       laterParts_PendingReadsQuery: expect.stringContaining('...laterParts_Comments_todo @defer(label: "laterParts_PendingReads_Comments") ...laterParts_Title_todo }'),
       laterParts_EitherBranchQuery: expect.stringContaining('...laterParts_Details_todo @include(if: $not_open) ...laterParts_Details_todo @include(if: $open) @defer(label: "laterParts_EitherBranch_Details")'),
       laterParts_UnionPartQuery: expect.stringContaining('...laterParts_Found_item @defer(label: "laterParts_UnionPart_Found")'),
+      // A feed's rows (step 2): the pages operation has the part; a nested feed's page one is the parent's, later pages the pages operation's.
+      laterParts_FeedRows_feedPagesQuery: expect.stringContaining('node { __typename text ...laterParts_Comments_todo @defer(label: "laterParts_FeedRows_Comments") }'),
+      laterParts_NestedFeedQuery: expect.stringContaining('...laterParts_Row_todo'),
+      laterParts_NestedFeed_feedPagesQuery: expect.stringContaining('...laterParts_Row_todo'),
     });
     // A part that brings a field under @include: nothing tells it is in but the response being complete.
     expect(compile('laterParts.tsx').code).toContain('$parts={[{ label: "laterParts_GuardedInside_Done", of: todo, has: [] }]}');
@@ -978,6 +1072,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       PendingReads: [[{ id: '1' }], 'todo 1', 'comment 0comment 1'],
       EitherBranch: [[{ id: '2', open: true }], '…', 'todo 2done'],
       UnionPart: [[], '…', 'todo 1user 2'],
+      FeedRows: [[], 'todo 1…todo 2…todo 3…', 'todo 1comment 0comment 1todo 2comment 0comment 1todo 3comment 0comment 1'],
+      NestedFeed: [[], 'user 0todo 01…todo 02…todo 03…', 'user 0todo 01comment 0comment 1todo 02comment 0comment 1todo 03comment 0comment 1'],
     };
     try {
       for (const [fn, [args, first, all]] of Object.entries(expected)) {
@@ -1658,6 +1754,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const plain = file('dispatchPlain.ts');
     const original = readFileSync(plain, 'utf8');
     const before = compile('dispatchCaller.ts');
+    const compiler = compilerOf('dispatchCaller.ts');
     // What it looked up by name, rather than every module of the project: an edit elsewhere leaves it alone.
     expect(before.depends.names).toContain('render');
     expect(compiler.writesMember(plain, before.depends.names)).toBe(false);
@@ -2475,6 +2572,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const { value: got, sent } = await run('fieldWrites.ts', name, arg);
       expect([name, got, Object.values(sent[0]!.variables!)]).toEqual([name, value, [1]]);
     }
+  });
+
+  it('summarizes a ring of functions that call each other and hand on a callback once per function, not per path through it', async () => {
+    // 16 functions, each calling two others of the ring with the callback: 2^16 paths, of which
+    // each summary used to walk every one (a feed's request -> answer -> retry closures did the same).
+    const { value, sent } = await run('fieldWritesRing.ts', 'Ringed', { n: 1 });
+    expect([value, Object.values(sent[0]!.variables!)]).toEqual([[1, 8], [1]]);
   });
 
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {

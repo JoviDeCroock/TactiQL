@@ -1135,16 +1135,15 @@ lists and their page size; a `why every item` line when one item was picked out 
 `asked` (how often a `startQuery(todo)` is asked changed: `~ asked once per item of todos that
 renders Details now (was asked once per Details mounted)`; a new one says it on its `new request`
 line), `unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
-in a part of the response, now with the first part), `refetch` (a query a mutation now has
-asked again, where its result patched it or its call's `refetch` left it alone: what `nogql
-print <mutation>` computes), `patch` (a call that now writes a field beside its result,
-`this mutation now writes Ticket.commentCount itself; CommentCountQuery is asked again after
-it`), `field`, `arguments`, `shared` (a field a read elsewhere puts in a mutation's
-response), `conditional`, `later` (a field now in a part of the response, `<Later>`:
-`~ comments(first: 20) now arrives later, in part TodoPage_Comments`), `patched`,
-`left-alone` (a query a call's `refetch: false` or `refetch: ['Type']` no longer asks),
-`unpatch` (a call that no longer writes a field), `removed-field`, `removed-operation`. A
-changed persisted id is said once per operation.
+in a part of the response, now with the first part), `refetch` (a query a mutation now has asked
+again, where its result patched it or its call's `refetch` left it alone: what `nogql print
+<mutation>` computes), `patch` (a call that now writes a field beside its result, `this mutation
+now writes Ticket.commentCount itself; CommentCountQuery is asked again after it`), `field`,
+`arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
+`later` (a field now in a part of the response, `<Later>`: `~ comments(first: 20) now arrives
+later, in part TodoPage_Comments`), `patched`, `left-alone` (a query a call's `refetch: false` or
+`refetch: ['Type']` no longer asks), `unpatch` (a call that no longer writes a field),
+`removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
@@ -1534,7 +1533,9 @@ it threw (cleared by the next call): an `Error`, or one made of anything else th
 value as its `cause`. `pending` is `true` while a call runs. `run` is the
 same function on every render, and calls the `fn` of the last render. The compiler follows
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
-is selected, as when the mutation is called directly. `fn` may take schema data
+is selected, as when the mutation is called directly; so is a member of the result `fn` returns
+(`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
+read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
@@ -2927,7 +2928,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   with `@defer(label: "<Function>_<Component>")` (`_2`, `_3` for more of the pair in one function),
   the function after its module as fragment names have it (`TodoPage_Comments` in `TodoPage.tsx`,
   `list_Row_Comments` for `Row` in `list.tsx`), so two modules' parts never share one. The label
-  is in the document, so in the persisted id. In a list row, `<Later>` in the row's
+  is in the document, so in the persisted id. A tag picked at run time (`const Read = open ?
+  Comments : Done`, `byKind[kind]`) is a part for each component it may be, labelled after each
+  (`TodoPage_Comments`, `TodoPage_Done`). In a list row, `<Later>` in the row's
   component is one part per row; so is a component with `<Later>` rendered for two objects
   (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
 - What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
@@ -2948,13 +2951,18 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
+- In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
+  every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
+  with its parent's query, has the part there under the same label. In a signals component,
+  `<Later>` around a component given `api.live()` data defers it in the live query; what a
+  `computed` or an `effect` reads comes with the first part like any read outside `<Later>`. The
+  runtime shows these parts as below.
 - A part inside a mutation's or a subscription's result is an error (NOGQL1346). A mutation's
   result is awaited whole: `await mutate()` resolves with it, its optimistic value gives way to it
   and the cache writes it once, so nothing shows its first payload early. Each event of a
-  subscription is already whole. `lazy()` never makes a part; `<Later>` around a lazy component
-  asks for its code and its data together.
-- In a feed's rows and in `api.live()` data the runtime shows parts as below. Until the compiler
-  emits them there, those are NOGQL1346 too, with what to write today.
+  subscription is already whole. `lazy()` never makes a part; around a lazy component, `<Later>`
+  defers its fields as for one imported, and its code loads when it renders, once the part came
+  (`pending` shows until both are in).
 
 ### What `<Later>` does while the page runs
 
@@ -2964,7 +2972,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   answers in one piece never shows `pending`.
 - **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
   `keepPrevious` with new variables and a server's render show what they bring once the
-  response is complete; a `<Later>` never goes back to `pending` for data on screen.
+  response is complete; a `<Later>` never goes back to `pending` for data on screen. With
+  `keepPrevious`, the previous object and its parts stay until the new one's response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
   under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
   and shows its answer once complete. With `partial: true`, a nullable field that failed is
@@ -2976,14 +2985,13 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
 - **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
-  as it comes; a refresh of a page shows it once complete. A row's part that fails is that row's
-  `<Later>`'s: the page and the other rows stay, and `retry` asks that page again
+  as it comes; a refresh of the feed shows what it brings once complete. A row's part that fails is
+  that row's `<Later>`'s: the page stays, and `retry` asks that page again
   (`page ... (refetch: retry)` in the request log).
 - **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
-  it brings once complete. Its `error` signal is the query's own: errors only a part brought are
-  that part's `<Later>`'s (with `partial`, `errorsOf(data)` lists them). A `<Later>` waiting for a
-  part listens to the response itself, so a part that fails shows its fallback also when the live
-  query's data stays the same object.
+  it brings once complete. Its `error` signal is the query's own: a part that fails shows its
+  `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
+  request (`query ... (refetch: retry)`).
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
@@ -3301,12 +3309,16 @@ import { computed, signal } from '@preact/signals-core';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
+/** The session's opaque id, set with the token at sign-in: the same one the server's api names. */
+export const sessionId = signal<string | undefined>(undefined);
 /**
  * A client per token: a new account starts with an empty cache. Made by connect(options),
- * so that <Hydrate> can restore what the server sent into it.
+ * so that <Hydrate> can restore what the server sent into it, for this session only.
  */
 export const session = computed(() =>
-  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
+  token.value
+    ? connect({ url: '/graphql', session: sessionId.value, fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client
+    : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -3585,12 +3597,16 @@ import { connect } from './graphql';
 
 /** The visitor's: their session becomes the token of every request the server makes for them. */
 export const getApi = cache(async () => {
-  const token = (await cookies()).get('session')?.value;
+  const jar = await cookies();
+  const token = jar.get('session')?.value;
   return connect({
     url: process.env.API_URL!,
     preferGetMethod: false,
     fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },
     clientComponentsAsVisitor: true,
+    // The session's opaque id (random, kept with the session, never the token): the browser's
+    // client of this session is made with the same one (`connect({ url, session })`).
+    session: jar.get('session-id')?.value,
   });
 });
 
@@ -3600,6 +3616,12 @@ export const getServiceApi = cache(() =>
 );
 ```
 
+- **Name the session.** What `<Hydrate>` sends names the `session` it was rendered for, and the
+  browser restores it only into a client of that session (the browser's session client:
+  `connect({ url, session })`, see [Sign-in and sign-out](#sign-in-and-sign-out-connectsignal)). Without it, a payload
+  that first reaches the browser after a sign-in, a sign-out or another account cannot say
+  whose it is: it is not restored, and its readers ask again (in development a note says so,
+  with the line to write).
 - **Credentials stay on the server.** `connect(options)` hands every urql client option to
   the server's client (`url`, `fetch`, `fetchOptions`, an object or a function called per
   request, `preferGetMethod`, `requestPolicy`, `exchanges`, ...). The browser's client is
@@ -4268,7 +4290,7 @@ GraphQL.
 | `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
 | Store updaters (`updater`, `commitLocalUpdate`) | Per call, by what changes: the result updates the objects it returns; `patch` writes objects it does not return and the root's own values ([`patch`](#objects-the-result-does-not-return-patch)); `insert` / `remove` change lists; `api.accept(result)` takes a result that came from elsewhere (a server action); data without a key is refetched. With Graphcache, its `updates` config keeps working beside these |
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](#client-state)) |
-| `@defer` / `@stream` | None: the part that may come later is a component with its own query, both preloaded together; a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
+| `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](#testing)) |
 
@@ -4642,10 +4664,11 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
-| NOGQL1346 | A part step 1 does not build: inside a mutation's or subscription's result, a feed's rows, `api.live()` data, or a value computed inside `<Later>` | Render the component outside `<Later>` (it comes with the rest), or give the slow part a query of its own |
+| NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
 | NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
+| NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`): undefined whatever is selected | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
@@ -4654,9 +4677,10 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 
 ## Not built yet
 
-- **`@defer` and `@stream`**: one request whose answer comes in parts. The part that may come
-  later is a component with its own query, both preloaded together; a list that arrives in pieces
-  is a feed ([A part that may come later](#a-part-that-may-come-later)).
+- **`@stream`**: a list whose items arrive one by one in one response; a list that arrives in
+  pieces is a feed ([A part that may come later](#a-part-that-may-come-later)). `@defer` is
+  `<Later>` ([A slow part of a page](#a-slow-part-of-a-page)), in a query's data, a feed's rows
+  and `api.live()` data; a mutation's or a subscription's result comes whole (NOGQL1346).
 - **Loading earlier pages** (`loadPrevious`), and polling a feed.
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
@@ -4758,7 +4782,7 @@ pnpm --filter nogql-example-todos dev   # example app
 | Command | Runs |
 | --- | --- |
 | `pnpm test` | the type check, then every test: before a merge |
-| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide, skill or doc by path, and the CLI and config contract tests every time. `--list` prints what it would run, and why |
+| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test |
 | `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
 | `pnpm test:runtime` | the runtime's tests |
 | `pnpm test:cli` | a build, then the CLI's tests |
@@ -4766,7 +4790,7 @@ pnpm --filter nogql-example-todos dev   # example app
 | `pnpm test:examples` | a build, then the examples' tests |
 | `pnpm exec vitest run <file> -t '<name>'` | one file, or one test, from the repository root |
 
-`pnpm test:changed` misses a test that reaches a file through a path it builds at run time (a loop over a directory), and a change to how tests run (a vitest config, `package.json`, the lockfile), which it names: run `pnpm test` for those, and before a merge. The Next end-to-end test (`pnpm --filter nogql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
+A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter nogql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
 
 **Next to other test runs.** A run takes half the cores (`NOGQL_TEST_WORKERS`: a count, or a share such as `100%` on a machine of one's own), so two or three full runs on one machine each finish. A test's limit is a hang detector, ten times what it takes alone on a quiet machine (`vitest.shared.ts`), and a test whose speed is what it checks counts round trips or its own CPU time, never the time on the clock: a run beside others is slower, not red. On a laptop, keep it awake for a long run (`caffeinate -i -s pnpm test` on macOS): a sleep in the middle of one fails tests that were working.
 

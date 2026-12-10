@@ -10,7 +10,8 @@
  * - every function a fragment belongs to: the modules that can name it;
  * - every read of the modules whose lines the `why` tests of the CLI and the compiler ask about.
  */
-import { readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -223,8 +224,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
   });
 });
 
-describe('a module that may name a function by a key its text need not spell', () => {
-  it.each([
+// Each case is a module of a project of its own, as the program parses it: what is decided is
+// whether its syntax tree has a computed key a module of the project may name a function by.
+const COUNTED = [
     '{ [key]: fn }',
     'class A { [KEY]() {} }',
     'class A { static async [names.run]() {} }',
@@ -246,9 +248,8 @@ describe('a module that may name a function by a key its text need not spell', (
     '{ // c\n  [key]: fn }',
     'class A { @bound [key]() {} }',
     'class A { @log("x") static [key]() {} }',
-  ])('counts %s', (text) => expect(computesNames(text)).toBe(true));
-
-  it.each([
+];
+const NOT_COUNTED = [
     "{ ['cb']: fn }",
     '{ ["cb"]() {} }',
     '{ 0x1: fn, [2]: fn }',
@@ -256,5 +257,36 @@ describe('a module that may name a function by a key its text need not spell', (
     'type A = { readonly [id: number]: Todo };',
     'const a = { list: [first], other: second };',
     'call(first, [second], third);',
-  ])('does not count %s', (text) => expect(computesNames(text)).toBe(false));
+  // What the text could not tell from a computed key: an array type, a list destructured, a key read out of an object.
+  'const rows: { todo: Todo }[] = [];',
+  'let first: unknown;\n[first] = list;',
+  'const f = (query: unknown, [offset, limit] = [0, 2]) => offset;',
+  'const { [key]: value } = object;',
+];
+
+describe.each<BackendName>(['typescript', 'tsrs'])('a module that may name a function by a key its text need not spell, on %s', (backend) => {
+  // What the cases name, declared, so that each is a module a program holds.
+  const DECLARED = 'declare const key: string, KEY: string, names: { run: string }, keys: string[], route: unknown, prefix: string, suffix: string, routeName: string;\n' +
+    'declare const fn: () => void, first: unknown, second: unknown, third: unknown, list: unknown[], object: Record<string, unknown>;\n' +
+    'declare function nameOf(value: unknown): string;\ndeclare function call(...values: unknown[]): void;\ndeclare function bound(...values: unknown[]): any;\ndeclare function log(text: string): any;\ntype Todo = { id: string };\n';
+  /** A case written as an object (`{ [key]: fn }`) is the value of a const. */
+  const moduleOf = (text: string) => DECLARED + (text.startsWith('{') ? `export const value = ${text};\n` : `${text}\n`);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-computed-')));
+  const cases = [...COUNTED, ...NOT_COUNTED];
+  let compiler: Compiler;
+  beforeAll(async () => {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'schema.graphql'), 'type Query { hello: String }\n');
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, experimentalDecorators: true, types: [] }, include: ['src'] }));
+    cases.forEach((text, index) => writeFileSync(join(root, 'src', `case${index}.ts`), moduleOf(text)));
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  });
+  afterAll(() => {
+    compiler?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const counts = (text: string) => computesNames(compiler, compiler.sourceFileOf(join(root, 'src', `case${cases.indexOf(text)}.ts`))!);
+
+  it.each(COUNTED)('counts %s', (text) => expect(counts(text)).toBe(true));
+  it.each(NOT_COUNTED)('does not count %s', (text) => expect(counts(text)).toBe(false));
 });

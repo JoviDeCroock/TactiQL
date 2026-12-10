@@ -39,6 +39,7 @@
  * whole project instead, and says so (`questionScope`).
  */
 import { moduleNameOf, type ModuleAnalysis } from './analyze.ts';
+import type { Ast } from './backend.ts';
 import { isIdentifierName, tokenize } from './callers.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
@@ -140,25 +141,44 @@ export function inProjectOrder(compiler: Compiler, operations: readonly LinkedOp
 /**
  * Whether a module may name a function by a computed key its text need not spell, a
  * constant of another module (`{ [key]: fn }`, `[KEY]() {}`, `get [key]()`,
- * `[(key)]() {}`, `[keys[0]]: fn`, `` [`${prefix}Name`]: fn ``): by syntax, a bracketed
- * expression where a member starts, over-approximated (a destructuring `{ [key]: x } =`,
- * or `[a] = [b]` starting a statement, counts too). A key written as one literal (`['cb']`)
- * is in the text; a number (`{ 0x1: fn }` is "1") is made of digits; an index signature
- * (`[key: string]: T`) names nothing.
+ * `[(key)]() {}`, `[keys[0]]: fn`, `` [`${prefix}Name`]: fn ``, after a comment or a
+ * decorator): a computed property name of its syntax tree whose expression is not one
+ * literal. A key written as one literal (`['cb']`, `[2]`) is in the text, or made of digits
+ * (`{ 0x1: fn }` is "1"); an index signature (`[key: string]: T`), an array type
+ * (`{ todo: Todo }[]`), a list destructured (`[first] = list`) and a computed key read out
+ * of an object (`const { [key]: value } = object`) name nothing. Asked of the tree the
+ * program already holds (the caller index keeps every module's), once per source file:
+ * its text could not tell an array type or a destructuring from a computed key.
  */
-export function computesNames(text: string): boolean {
-  return COMPUTED_NAME.test(text);
+export function computesNames(compiler: Compiler, source: Ast.SourceFile): boolean {
+  let known = computedNames.get(source);
+  if (known === undefined) {
+    known = hasComputedName(source, compiler.backend.ast);
+    computedNames.set(source, known);
+  }
+  return known;
 }
 
-const COMPUTED_NAME = new RegExp(
-  // What may come before the key: modifiers, a generator's `*`, comments (`{ /* c */ [key]: fn }`) and decorators (`@bound [key]() {}`).
-  String.raw`(?:^|[{,;}])\s*(?:(?:static|readonly|private|public|protected|override|declare|accessor|async|get|set)\s+|\*\s*|\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*|@[\p{ID_Start}$_][\p{ID_Continue}$.]*(?:\([^()]*\))?\s*)*` +
-    // Not one literal, not an index signature's parameter.
-    String.raw`\[(?!\s*(?:'[^'\n]*'|"[^"\n]*"|\d[\w.]*)\s*\])(?!\s*[\p{ID_Start}$_][\p{ID_Continue}$]*\s*:)` +
-    // The expression: anything of one statement, a template's substitutions and one level of brackets inside it.
-    String.raw`(?:[^;{}\[\]]|\$\{[^}]*\}|\[[^\[\]]*\])*\]\s*(?:\??\s*[:=(]|<)`,
-  'mu',
-);
+/** Per source file of a program (an edit makes a new one). */
+const computedNames = new WeakMap<object, boolean>();
+
+function hasComputedName(source: Ast.SourceFile, ast: typeof Ast): boolean {
+  const k = ast.SyntaxKind;
+  const literal = new Set<number>([k.StringLiteral, k.NumericLiteral, k.NoSubstitutionTemplateLiteral]);
+  let found = false;
+  const visit = (node: Ast.Node): void => {
+    if (found) return;
+    if (node.kind === k.ComputedPropertyName) {
+      const { expression } = node as Ast.ComputedPropertyName;
+      // Read out of an object (a binding pattern's key), not a name given to a value.
+      if (!literal.has(expression.kind) && node.parent?.kind !== k.BindingElement) found = true;
+      return;
+    }
+    node.forEachChild(visit);
+  };
+  source.forEachChild(visit);
+  return found;
+}
 
 const graphqlName = (text: string): string => {
   const name = text.replace(/[^A-Za-z0-9_]/g, '_');
@@ -284,9 +304,10 @@ export function mayNameOperation(compiler: Compiler, file: string, names: readon
     executorFields.set(compiler, fields);
   }
   const indexed = compiler.callerIndexOfProgram().textOf(file);
-  const text = indexed?.text ?? compiler.sourceFileOf(file)?.text;
-  if (text === undefined) return true;
-  if (computesNames(text)) return true;
+  const source = indexed?.source ?? compiler.sourceFileOf(file);
+  if (source === undefined) return true;
+  const text = source.text;
+  if (computesNames(compiler, source)) return true;
   const module = moduleNameOf(file);
   // Names are made of the module's names, each character GraphQL does not allow written `_`.
   const own = indexed?.tokens ?? tokenize(text);
@@ -357,8 +378,8 @@ export function modulesNamingFunction(compiler: Compiler, name: string): string[
   const numeric = /^\d+$/.test(name);
   return sources.filter((file) => {
     if (numeric || found.has(file) || moduleNameOf(file) === name) return true;
-    const text = index.textOf(file)?.text ?? compiler.sourceFileOf(file)?.text;
-    return text === undefined || computesNames(text);
+    const source = index.textOf(file)?.source ?? compiler.sourceFileOf(file);
+    return source === undefined || computesNames(compiler, source);
   });
 }
 

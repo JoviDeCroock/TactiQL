@@ -1274,6 +1274,29 @@ describe('nogql check: the topics of the agents guide', () => {
     expect((await check(dir, '--json')).json.topics).toEqual(['server-components', 'auth', 'pagination', 'mutations', 'testing', 'later-parts']);
   });
 
+  it('names again for a module with startQuery(object), later-parts for one whose operation has a part another module defers', async () => {
+    // What only the compiled operations tell: the object's type makes startQuery(todo) a read by key, the <Later> is in another module.
+    const dir = mkdtempSync(join(scratch, 'compiled-topics-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
+    write('nogql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    write('src/Details.tsx', "import { startQuery, type Todo } from './graphql';\n\nexport function Details({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <p>{more.done ? 'done' : 'open'}</p>;\n}\n");
+    write('src/Selected.tsx', "import { Details } from './Details';\nimport { startQuery } from './graphql';\n\nexport function Selected({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n");
+    write('src/Row.tsx', "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
+      "export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending=\"…\"><Comments todo={todo} /></Later></li>;\n}\n");
+    write('src/List.tsx', "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n");
+    expect(nogqlIn(dir, 'codegen').status).toBe(0);
+    const expected: Record<string, string[]> = { 'src/Details.tsx': ['again'], 'src/Selected.tsx': [], 'src/Row.tsx': ['later-parts'], 'src/List.tsx': ['later-parts'] };
+    for (const [file, topics] of Object.entries(expected)) {
+      const { json } = await check(dir, file, '--json');
+      expect([file, json.diagnostics, json.topics]).toEqual([file, [], topics]);
+    }
+  });
+
   it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {
     const dir = topicsProject();
     const text = await check(dir, 'src/Feed.tsx', 'src/Add.tsx');
