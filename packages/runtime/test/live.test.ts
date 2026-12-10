@@ -7,7 +7,7 @@ import { cacheExchange, Client, fetchExchange, mapExchange, subscriptionExchange
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { describe, expect, it } from 'vitest';
 import { connect as connectCore, type CompiledDefinition } from '../src/client.ts';
-import { unguarded, type OperationArtifact } from '../src/index.ts';
+import { toDocument, unguarded, type OperationArtifact } from '../src/index.ts';
 import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
 import { mock, mockLive, restoreLive } from '../src/testing.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -832,6 +832,58 @@ describe('api.live(): the request of refetch() is let go of with the live query'
     stop();
     live.dispose();
   });
+});
+
+describe('api.live(): refetch() shares a request of the key on its way', () => {
+  /** A client whose second and later requests wait for `release`. */
+  function held(cache: () => Exchange) {
+    let requests = 0;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const answer = (text: string) => Response.json({ data: { todos_1: [{ __typename: 'Todo', id: 't1', text }] } });
+    const client = new Client({
+      url: 'http://localhost/graphql',
+      exchanges: [cache(), fetchExchange],
+      fetch: async () => {
+        if (++requests === 1) return answer('before');
+        await released;
+        return answer('after');
+      },
+    });
+    return { client, release, requests: () => requests };
+  }
+  const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  // Forced: another reader's network-only request of the key is held; refetch(live) takes its
+  // answer and sends nothing, subscribed or not, as refetch(query) and refetch(feed) do. (With
+  // nothing subscribed urql shares it itself; subscribed, it handed the live query's result out
+  // again as stale, and would send one more.)
+  it.each(caches.flatMap(([name, cache]) => [[name, 'subscribed', cache] as const, [name, 'with nothing subscribed', cache] as const]))(
+    'refetch(live) while a request of its key is on its way takes its answer (%s, %s)',
+    async (_name, how, cache) => {
+      const { client, release, requests } = held(cache);
+      const api = connect(client);
+      const live = api.live(todos, 1);
+      const stop = how === 'subscribed' ? effect(() => void live.data.value) : undefined;
+      if (stop) await until(() => expect(texts(live.data.peek())).toBe('before'));
+      else await api.fetch(todos, 1);
+      const other = client.query(toDocument(artifact), { limit: 1 }, { requestPolicy: 'network-only' }).subscribe(() => {});
+      try {
+        await until(() => expect(requests()).toBe(2));
+        const pending = refetch(live);
+        await tick();
+        release();
+        await pending;
+        expect(texts(live.data.peek())).toBe('after');
+        expect(requests()).toBe(2);
+      } finally {
+        release();
+        other.unsubscribe();
+        stop?.();
+        live.dispose();
+      }
+    },
+  );
 });
 
 describe('mockLive() of @nogql/runtime/testing', () => {

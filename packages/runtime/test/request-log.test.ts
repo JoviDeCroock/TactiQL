@@ -8,7 +8,10 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { describe, expect, it } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
-import { mockClientOf, requestLog } from '../src/testing.ts';
+import { lineOf, mockClientOf, requestLog } from '../src/testing.ts';
+import { tagOf } from '../src/reasons.ts';
+import { connect as connectSignals } from '../src/signals.ts';
+import { effect } from '@preact/signals-core';
 import { until } from './scenarios.ts';
 
 const table = {
@@ -167,26 +170,80 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     log.stop();
   });
 
-  // GAP: with nothing of K on its way, Graphcache reads K, misses, and sends nothing (the
-  // keys it asks again while a query's answer passes are inside its loop guard). urql has
-  // handed K's last result out again as stale to its readers when the re-ask passed: a
-  // watch shows `loading` for good, and the log's entry has no outcome. Telling this from a
-  // miss Graphcache forwards needs its internal state; asking ourselves adds a request it
-  // chose not to send. When fixed, this passes.
-  it.fails('with nothing of K on its way: Graphcache sends nothing; the watch settles and the entry has an outcome', async () => {
+  // With nothing of K on its way, Graphcache reads K, misses, and sends nothing (the keys it
+  // asks again while a query's answer passes are inside its loop guard); urql has handed K's
+  // last result out again as stale to its readers when that ask passed. nogql sees the ask
+  // leave the exchanges with no answer and no request, and asks K once itself.
+  it('with nothing of K on its way: Graphcache sends nothing, nogql asks K once, and says why', async () => {
     const { client, sent } = setup();
     const log = requestLog(client);
-    const states: { loading: boolean }[] = [];
-    const stop = connect(client).watch(viewerOfK, (state: { loading: boolean }) => states.push(state));
-    await until(() => expect(states.at(-1)?.loading).toBe(false));
-    await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
-    await until(() => expect(log.some((entry) => entry.detail === 'asks #1 again')).toBe(true));
-    expect(sent).toEqual(['K', 'Q']);
+    const states: { data: unknown; loading: boolean }[] = [];
+    const stop = connect(client).watch(viewerOfK, (state: { data: unknown; loading: boolean }) => states.push(state));
     try {
-      await until(() => expect({ loading: states.at(-1)?.loading, outcomes: log.every((entry) => entry.outcome) }).toEqual({ loading: false, outcomes: true }), 200);
+      await until(() => expect(states.at(-1)?.loading).toBe(false));
+      await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+      await until(() => expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
+      expect(sent).toEqual(['K', 'Q', 'K']);
+      expect(log.map((entry) => [lineOf(entry), entry.outcome, entry.detail])).toEqual([
+        ['query K', 'network', undefined],
+        ['query Q (mount)', 'network', undefined],
+        ['query K (cache)', 'cancelled', 'asks #1 again, the cache sent nothing: asked as #4'],
+        ['query K (stale: dropped) after 3', 'network', 'the cache dropped #3'],
+      ]);
     } finally {
       stop();
       log.stop();
     }
+  });
+
+  it('api.live: what the dropped ask left loading settles', async () => {
+    const { client, sent } = setup();
+    const live = connectSignals(client).live(viewerOfK);
+    const stops = [effect(() => void live.data.value), effect(() => void live.loading.value)];
+    try {
+      await until(() => expect(live.loading.peek()).toBe(false));
+      await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+      await until(() => expect({ loading: live.loading.peek(), data: live.data.peek() }).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
+      expect(sent).toEqual(['K', 'Q', 'K']);
+    } finally {
+      for (const stop of stops) stop();
+    }
+  });
+
+  it('while our ask for the dropped one is on its way, the cache drops another: nothing more is sent', async () => {
+    let release!: () => void;
+    const { client, sent } = setup(new Promise<void>((resolve) => (release = resolve)));
+    const states: { data: unknown; loading: boolean }[] = [];
+    const stop = connect(client).watch(viewerOfK, (state: { data: unknown; loading: boolean }) => states.push(state));
+    try {
+      await until(() => expect(states.at(-1)?.loading).toBe(false));
+      await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+      // Our ask is held; Q's answer passes again and the cache asks K again, and drops it.
+      await until(() => expect(sent).toEqual(['K', 'Q', 'K']));
+      await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sent).toEqual(['K', 'Q', 'K', 'Q']);
+      release();
+      await until(() => expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
+      expect(sent).toEqual(['K', 'Q', 'K', 'Q']);
+    } finally {
+      release();
+      stop();
+    }
+  });
+
+  it('a reader that leaves as the cache drops its ask: nothing is sent', async () => {
+    const { client, sent } = setup();
+    const states: { loading: boolean }[] = [];
+    const stop = connect(client).watch(viewerOfK, (state: { loading: boolean }) => states.push(state));
+    await until(() => expect(states.at(-1)?.loading).toBe(false));
+    // Seen after nogql's own look at the ask (it subscribed first): the reader leaves at once.
+    const leaving = pipe(client.operations$, subscribe((operation) => {
+      if (operation.kind === 'query' && tagOf(operation)?.reasked) stop();
+    }));
+    await client.query(Q, {}, { requestPolicy: 'network-only' }).toPromise();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    leaving.unsubscribe();
+    expect(sent).toEqual(['K', 'Q']);
   });
 });
