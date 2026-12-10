@@ -117,8 +117,8 @@ function createServer() {
     failAdd: false,
     /** Todos whose `note` fails (a field's error, with the rest of the data). */
     notesFail: new Set<string>(),
-    client(cache: 'document cache' | 'Graphcache'): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [cache === 'Graphcache' ? graphcache() : documentCache, afterCacheExchange(), fetchExchange], fetch: fetch as never, preferGetMethod: false });
+    client(cache: 'document cache' | 'Graphcache', options?: Parameters<typeof graphcache>[0]): Client {
+      return new Client({ url: 'http://localhost/graphql', exchanges: [cache === 'Graphcache' ? graphcache(options) : documentCache, afterCacheExchange(), fetchExchange], fetch: fetch as never, preferGetMethod: false });
     },
   };
   let added = 0;
@@ -380,5 +380,62 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         view.unmount();
       }
     }, 300_000);
+
+    /**
+     * Two optimistic inserts, the second settles first: each new row is asked once, by the key
+     * the server gave it, and nothing waits. The test lets the second insert's answer go, waits
+     * until the list's refetch shows both new rows (the server ran both mutations) while the
+     * first insert's row still waits, and only then lets the first answer go.
+     */
+    const twoInserts = async (client: Client) => {
+      const { exports } = await project();
+      const { waitingForKeys } = await import('../src/again.ts');
+      const holds = [gate(), gate()];
+      let adds = 0;
+      server.hold = (request) => (/addTodo/i.test(request.operation) ? holds[adds++]!.promise : undefined);
+      const log = requestLog(client);
+      const view = await mount(client, 'List');
+      try {
+        await until(() => expect(view.text()).toBe('one by Ada;two by Grace;'));
+        await settle();
+        log.clear();
+        const asked = details(server).length;
+        const first = exports.handles.add('three').then(() => 'ok', () => 'failed');
+        const second = exports.handles.add('four').then(() => 'ok', () => 'failed');
+        await until(() => expect(view.text()).toBe('one by Ada;two by Grace;waiting;waiting;'));
+        holds[1]!.release();
+        expect(await second).toBe('ok');
+        await until(() => expect(view.text()).toBe('one by Ada;two by Grace;three by Linus;four by Linus;waiting;'));
+        await tasks(20);
+        holds[0]!.release();
+        expect(await first).toBe('ok');
+        await until(() => expect(view.text()).toBe('one by Ada;two by Grace;three by Linus;four by Linus;'));
+        await tasks(20);
+        expect(waitingForKeys()).toBe(0);
+        expect(details(server).some((line) => /temporary/.test(line))).toBe(false);
+        // Each new row asked once, by the key the server gave it; the rows already shown, never.
+        expect(details(server).slice(asked).sort(), log.lines.join(' | ')).toEqual(['App_DetailsQuery(n1)', 'App_DetailsQuery(n2)']);
+      } finally {
+        holds.forEach((hold) => hold.release());
+        view.unmount();
+      }
+    };
+    let server: ReturnType<typeof createServer>;
+    if (cache === 'Graphcache') {
+      // graphcache-pending-mutation-reask.test.ts pins the cause, urql and Graphcache alone.
+      it.fails('A7 two optimistic inserts, the second settles first: Graphcache takes the first insert\'s todo for one it has not seen (the list showed it from a layer behind that pending insert, which its count of links skips) and asks the other rows again, the second new row too', async () => {
+        server = createServer();
+        await twoInserts(server.client(cache));
+      }, 300_000);
+      it('A7 two optimistic inserts, the second settles first, with an empty Graphcache updater for addTodo: each new row is asked once, by the key the server gave it, and nothing waits (README: "an updater for the mutation, even an empty one")', async () => {
+        server = createServer();
+        await twoInserts(server.client(cache, { updates: { Mutation: { addTodo: () => {} } } }));
+      }, 300_000);
+    } else {
+      it('A7 two optimistic inserts, the second settles first: each new row is asked once, by the key the server gave it, and nothing waits', async () => {
+        server = createServer();
+        await twoInserts(server.client(cache));
+      }, 300_000);
+    }
   });
 });

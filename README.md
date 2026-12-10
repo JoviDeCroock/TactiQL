@@ -1755,8 +1755,9 @@ $ nogql print DoneButton_done_toggleTodoMutation
 - With `refetch: false` nothing is asked: the patch is what the server holds, as far as the
   screen knows, until a request sent after the mutation answers for that query (a
   `refetch(query)`, a poll, new variables, the next mutation's refetch). Graphcache (9.0.3)
-  asks one kind of query itself all the same: one with a list of the result's type, when the
-  result is an object it has not seen (an added comment asks the comments again). Use it when the
+  asks one kind of query itself all the same, without an updater for the mutation: every query
+  that reads an object of the result's type, a list or not, when the result is an object it has
+  not seen (an added comment asks the comments again, and each comment shown). Use it when the
   value written is the server's for sure; otherwise the refetch is one request per query.
 - Mutations that overlap stack as optimistic values do: a later patch of the same field wins
   while both run, and each is taken back or kept on its own.
@@ -3084,7 +3085,13 @@ fragment Details_todo on Todo { id text }
   nothing is sent and the component suspends until the mutation's answer gives it its key; it
   waits on the mutation, not on a timer. When the mutation fails, the optimistic object goes away
   and the component with it; a component unmounted before then asks nothing. A mutation whose
-  result is this todo updates both queries, as it does any query holding it.
+  result is this todo updates both queries, as it does any query holding it. Once the insert
+  settles, Graphcache (9.0.3) asks every row's query again, one request per row shown: the
+  result is a todo it has not seen, and it drops every other todo it holds. A todo the list
+  showed only while the insert was on its way counts as not seen too (an upstream hole), so the
+  new row asks once more as well. An updater for the mutation, even an empty one
+  (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; nogql's own refetch rule still
+  asks the list. urql's document cache asks nothing more.
 - More, for coding agents: `nogql agents again`.
 
 ## A part that may come later
