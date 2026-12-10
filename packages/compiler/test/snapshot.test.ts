@@ -222,10 +222,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     await run(each, true);
   });
 
-  it("a field fetched for every item because one was picked out of the list says so, with the README's way out", () => {
+  it("a field fetched for every item because one was picked out of the list says so, with the README's way out", async () => {
     project({});
     const before = project({});
     const after = project(CASES[1]!.edit);
+    await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
+    // The README shows this change as the snapshot's diff: its lines are the two files'.
+    const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8');
+    const block = /```diff\n([\s\S]*?)```/.exec(readme.slice(readme.indexOf('## What a change costs')))![1]!.trimEnd().split('\n');
+    const base = renderSnapshot(before).split('\n');
+    const head = renderSnapshot(after).split('\n');
+    // Each side, read without the other's lines, is a run of lines of its file.
+    const side = (file: string[], drop: string) => {
+      const lines = block.filter((line) => !line.startsWith(drop)).map((line) => line.slice(1));
+      const at = file.indexOf(lines[0]!);
+      expect(file.slice(at, at + lines.length)).toEqual(lines);
+    };
+    side(base, '+');
+    side(head, '-');
     const [list] = diffSnapshots(before, after).operations;
     expect(list!.changes[0]).toMatchObject({
       kind: 'list-field',
@@ -238,8 +252,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find((operation) => operation.kind === 'query')!;
     expect(rows.changes[0]!.everyItem).toBeUndefined();
     // The README's bullet says the same, in the same words.
-    const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8').replace(/\s+/g, ' ');
-    expect(readme).toContain(LIST_ITEM_COST.slice(LIST_ITEM_COST.indexOf('When the schema')));
+    expect(readme.replace(/\s+/g, ' ')).toContain(LIST_ITEM_COST);
   });
 
   it("nogql agents costs shows the diff of the README's list cost and of a mutation's response as they are printed", () => {

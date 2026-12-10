@@ -122,6 +122,7 @@ Requires `typescript` 7.1 or newer, or `tsrs`; set `backend` in the config to pi
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](#the-cache)) |
 | `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](#what-a-test-reads); `[]` turns that off |
+| `snapshot` | kept when `nogql.operations.graphql` is there; `true` in a config `nogql init` writes | The operations snapshot ([What a change costs](#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
@@ -903,10 +904,171 @@ into the query of every provider. See [Data through context](#data-through-conte
 ### Costs to know
 
 - A fragment spread on a list item is fetched for every item: a details panel given
-  `todos.find(...)` adds its fields to every todo of the list. When the schema fetches one
-  item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+  `todos.find(...)` adds its fields to every todo of the list: the object comes out of the
+  list, so each item may be the one. When the schema fetches one item by id, pass the id
+  instead (`<TodoDetails id={id} />`) and start a query there. `nogql diff` says so when a
+  change does it ([What a change costs](#what-a-change-costs)).
 - `todo.comments().length` fetches every comment (its id) to count them. Use a count
   field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
+
+## What a change costs
+
+A small edit can be a large network change, and the code does not show it: the queries are
+written from what the code reads. Two things show it. The **operations snapshot**,
+`nogql.operations.graphql` next to the config, lists every request the app sends, field by
+field, with where each field is read and how many times it is fetched; it is committed, so a
+pull request's own diff shows the cost of the change. **`nogql diff`** says the same in words,
+the most expensive change first.
+
+A details panel given `todos.find(...)` that starts reading the todo's comments is one line
+in the component and this in the snapshot's diff:
+
+```diff
+-# ListQuery · query · src/List.tsx:9 · id 7a918b8689e8
++# ListQuery · query · src/List.tsx:9 · id cf6411874d27
+ query ListQuery {
+   todos(limit: 50) {  # list
+     #@ read at src/List.tsx:10
++    comments(first: 5) {  # list · per item of todos(limit: 50)
++      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
++      body  # per item of todos(limit: 50) › comments(first: 5)
++      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
++      id  # per item of todos(limit: 50) › comments(first: 5) · key
++      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
++    }
+     id  # per item of todos(limit: 50) · key
+```
+
+and this in `nogql diff`:
+
+```
+$ nogql diff
+nogql diff against origin/main (merge base 012345678): 1 operation changed.
+
+ListQuery   src/List.tsx:9
+  + comments(first: 5) { body id }   per item of todos(limit: 50)
+      read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+      why every item: the object comes out of the list, so each item may be the one. When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
+  persisted id  7a918b8689e8 → cf6411874d27
+```
+
+The way out: the panel takes the id and starts a query of its own, for the one todo it shows.
+
+```tsx
+// src/TodoPanel.tsx
+import { startQuery } from './graphql';
+export function TodoPanel({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo && <p>{todo.text}: {todo.comments({ first: 5 }).map((comment) => comment.body).join(', ')}</p>;
+}
+
+// src/TodoChooser.tsx
+import { useState } from 'react';
+import { startQuery } from './graphql';
+import { TodoPanel } from './TodoPanel';
+export function TodoChooser() {
+  const [selectedId, setSelectedId] = useState<string>();
+  const todos = startQuery().todos({ limit: 50 });
+  const pick = todos.map((todo) => <button key={todo.id} onClick={() => setSelectedId(todo.id)}>{todo.text}</button>);
+  return <div>{pick}{selectedId && <TodoPanel id={selectedId} />}</div>;
+}
+```
+
+```graphql
+query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7f: comments(first: 5) { body id } id text } }
+query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
+```
+
+With `mutationResults: 'shared'` (the default) a read on one screen changes a mutation's
+response and its persisted id; `nogql diff` names the read:
+
+```
+Add_addTodoMutation (mutation)   src/Add.tsx:5
+  + done   in the response: src/List.tsx:5 reads Todo.done (mutationResults: 'shared')
+  persisted id  54dfb0e75906 → abb70a4d1f63
+```
+
+The kinds of change, most expensive first (the names `--fail-on` and `--json` use):
+`new-operation` (a new request), `list-field` (a field fetched per item of a list, with the
+lists and their page size; a `why every item` line when one item was picked out of the list),
+`unconditional` (a field no longer under `@include`), `refetch` (a query a mutation now has
+asked again, where its result patched it: what `nogql print <mutation>` computes), `field`,
+`arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
+`patched`, `removed-field`, `removed-operation`. A changed persisted id is said once per
+operation.
+
+- **The file.** One per config, a `.graphql` file with comments: every operation as it is
+  sent, fragments merged in, sorted by name and fields by name, so one field read is one line
+  added, with the `#@` line under it. After a field: `list`, `per item of` the lists it is
+  under, why no read selects it (`key`, `for the cache`, `for other queries`, `first page of
+  ...`). Under it: where it is read, and for a field under a list where the item came from. A
+  mutation ends with what each query does after it. `__typename` and aliases are left out.
+  Operations only tests start are left out, as in the manifest; the id shown is the first 12
+  characters of the persisted id (the manifest stays the one list of ids). Never edit it.
+- **Keeping it current.** `nogql codegen` writes it (it compiles the project, and writes
+  nothing while there are errors); the Vite plugin while the dev server or a watch build runs,
+  `@nogql/unplugin` in watch mode (Rollup, Rolldown, webpack, Rspack, and an esbuild context's
+  rebuilds), and `withNogql()` in `next dev` with webpack. None writes a file that would be the
+  same. `nogql check` of the whole project fails when it is stale (NOGQL1340) and names the
+  command. After a merge conflict in it, run `nogql codegen`: it never reads the old file.
+- **Which projects.** `nogql init` writes `snapshot: true` in a new config. A project without
+  the setting keeps a snapshot when the file is there: `nogql codegen --snapshot` writes it the
+  first time, and until then `nogql check` notes that command (it does not fail).
+  `snapshot: false` turns it off, `snapshot: 'path/ops.graphql'` puts it elsewhere.
+- **`nogql diff [--base <ref>]`** compiles the working tree and reads the base's snapshot with
+  `git show` (no checkout, no install): where the branch left `origin/HEAD` (its merge base,
+  named in the first line), or `--base`. A base without a snapshot: it says so and how to get
+  one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
+  `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before,
+  after }, changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?,
+  before?, after?, query? }] }], counts }`. Exit code 0, unless `--fail-on <kinds>` names a kind
+  the diff has (1).
+
+### In every pull request
+
+A GitHub Actions job that puts `nogql diff --markdown` in the job's summary and in one
+comment on the pull request, updated on each push. It uses only `gh` and
+`$GITHUB_STEP_SUMMARY`, and needs `contents: read` and `pull-requests: write` (a pull request
+from a fork gets a read-only token: the summary is written, the comment is not).
+
+```yaml
+# .github/workflows/nogql-diff.yml
+name: nogql diff
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the base branch's history, for the merge base
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: nogql diff
+        run: |
+          npx nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
+          cat nogql-diff.md >> "$GITHUB_STEP_SUMMARY"
+          { echo '<!-- nogql-diff -->'; cat nogql-diff.md; } > comment.md
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- nogql-diff -->")) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh pr comment "$PR" --body-file comment.md
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+```
+
+`actions/checkout` and `actions/setup-node` are GitHub's own. In a monorepo, run it in the
+package that has the config (`working-directory:`). Add `--fail-on new-operation,list-field`
+to make those changes fail the check until someone looks.
 
 ## Data flows the compiler follows
 
@@ -3398,8 +3560,11 @@ inline document under it.
 
 ```
 nogql init [--agents]            config + codegen; --agents writes the agent guide into AGENTS.md
-nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache); --check: exit 1
-                                 when a generated file is out of date, writing nothing
+nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
+                                 operations snapshot when the project keeps one (--snapshot: the first time);
+                                 --check: exit 1 when a generated file is out of date, writing nothing
+nogql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
+                                 first; --markdown, --json, --fail-on <kinds>
 nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
                                  every diagnostic's fix, say what changed, and exit as the check after it
@@ -3568,10 +3733,10 @@ nogql is built to be driven by an agent that edits code, runs a command and fixe
 
 - `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
 - `nogql agents` prints the guide (mental model, argument rules, the [patterns](#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
-- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `testing`, `later-parts`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
 - `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`.
+- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`; then `nogql codegen` and `nogql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ## What is an error, and how to fix it
 

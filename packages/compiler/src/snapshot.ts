@@ -48,7 +48,7 @@ import type { SelectionSet, SpreadNode } from './ir.ts';
  * was picked out of it, and the way out. The README's "Costs to know" says the same.
  */
 export const LIST_ITEM_COST =
-  'the object comes out of the list, so each item may be the one: its fields are fetched for every item. ' +
+  'the object comes out of the list, so each item may be the one. ' +
   'When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.';
 
 /** A spread site that picks one item out of a list: `todos.find(...)`, `todos.at(0)`, `todos[index]`. */
@@ -391,15 +391,18 @@ function fieldsOf(
       if (sites.length) parts.push(`read at ${sites.length > 4 ? `${sites.slice(0, 4).join(', ')} and ${sites.length - 4} more` : sites.join(', ')}`);
       // Under a list: where the data was first handed on inside the list's items, which says
       // whether every item is read or one picked out of them (`todos.find(...)`).
+      // The innermost list that has one, so a field of a nested list says where its outer item came from.
       if (lists.length && row) {
-        const list = lists.at(-1)!.path;
         let best: { site: string; path: string } | undefined;
-        for (const entry of row.because) {
-          if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
-          for (const name of entry.via) {
-            const spread = context.spreads.get(name);
-            if (spread && (spread.path === list || spread.path.startsWith(`${list}.`)) && (!best || spread.path.length < best.path.length)) best = spread;
+        for (const { path: list } of [...lists].reverse()) {
+          for (const entry of row.because) {
+            if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
+            for (const name of entry.via) {
+              const spread = context.spreads.get(name);
+              if (spread && (spread.path === list || spread.path.startsWith(`${list}.`)) && (!best || spread.path.length < best.path.length)) best = spread;
+            }
           }
+          if (best) break;
         }
         if (best) parts.push(`from ${best.site}`);
       }

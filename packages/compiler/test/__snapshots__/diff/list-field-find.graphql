@@ -1,0 +1,55 @@
+# nogql operations: every request this app sends, field by field. Generated: do not edit.
+# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
+# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Under it, `#@`: where it is read. `__typename` is left out.
+
+# Add_addTodoMutation · mutation · src/Add.tsx:5 · id 54dfb0e75906
+mutation Add_addTodoMutation {
+  addTodo(text: "x") {
+    id  # key
+    #@ read at src/Add.tsx:5
+    text  # for other queries
+    #@ for other queries (Todo.text): src/Details.tsx:5, src/List.tsx:5, src/Page.tsx:5
+  }
+}
+# after this mutation: ListQuery: asked again: list of Todo
+# after this mutation: PageQuery: patched
+
+# ListQuery · query · src/List.tsx:9 · id cf6411874d27
+query ListQuery {
+  todos(limit: 50) {  # list
+    #@ read at src/List.tsx:10
+    comments(first: 5) {  # list · per item of todos(limit: 50)
+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+      body  # per item of todos(limit: 50) › comments(first: 5)
+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+      id  # per item of todos(limit: 50) › comments(first: 5) · key
+      #@ read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+    }
+    id  # per item of todos(limit: 50) · key
+    #@ read at src/List.tsx:13, src/List.tsx:14
+    text  # per item of todos(limit: 50)
+    #@ read at src/Details.tsx:5, src/List.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
+  }
+}
+
+# PageQuery · query · src/Page.tsx:4 · id 6c18d37f5a1c
+query PageQuery($id: ID!) {
+  todo(id: $id) {
+    #@ read at src/Page.tsx:4
+    id  # key
+    text
+    #@ read at src/Page.tsx:5
+  }
+}
+
+# SidebarQuery · query · src/Sidebar.tsx:4 · id 034872de70bf
+query SidebarQuery($showName: Boolean!) {
+  viewer {
+    #@ read at src/Sidebar.tsx:4
+    id  # key
+    name @include(if: $showName)
+    #@ read at src/Sidebar.tsx:5
+  }
+}
