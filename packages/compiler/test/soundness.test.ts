@@ -885,7 +885,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
-    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '36:35 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
+    // what it yields, followed now, both functions' reads in its query.
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    const generated = compile('qa9Refused.ts').operations.find((operation) => operation.name === 'qa9Refused_GeneratedQuery')?.document ?? '';
+    expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
+  });
+
+  // For AP-b (failing, so skipped): a component a parameter names inside <Later> is followed (both reads fetched) but its
+  // <Later> is said to defer nothing (NOGQL1345) and nothing is deferred; by name, both are deferred.
+  it.skip('defers a component a parameter names inside <Later> as one rendered by name', () => {
+    const result = compile('laterParameterTag.tsx');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
+    const each = result.operations.find((operation) => operation.name === 'laterParameterTag_EachLaterQuery')?.document ?? '';
+    expect((each.match(/@defer/g) ?? []).length).toBe(2);
   });
 
   it('follows a feed, a hook\'s own query and a context of either of two hooks (QA9, followed on main too)', () => {
