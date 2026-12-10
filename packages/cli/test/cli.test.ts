@@ -1008,6 +1008,22 @@ describe('graphql.cache.ts', () => {
     const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
     expect(client).toContain("import { graphcache } from './graphql.cache';");
     expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
+    // Right after the cache: nogql sees what it forwards (a query Graphcache drops its own ask of is asked once).
+    expect(client).toContain('exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange]');
+    expect(client).toContain("import { afterCacheExchange } from '@nogql/runtime';");
+    expect(json.decisions.join('\n')).not.toContain('add afterCacheExchange()');
+  });
+
+  it("init says which line to add to the app's own Graphcache client, and edits nothing", async () => {
+    const dir = graphcacheProject('9.0.3');
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    const own = "import { Client, fetchExchange } from '@urql/core';\nimport { cacheExchange } from '@urql/exchange-graphcache';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange({}), fetchExchange] });\n";
+    writeFileSync(join(dir, 'src', 'client.ts'), own);
+    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@nogql/runtime' right after the cacheExchange in src/client.ts"));
+    expect(readFileSync(join(dir, 'src', 'client.ts'), 'utf8')).toBe(own);
   });
 
   it('check warns about a Graphcache older than 8.1, at its dependency', async () => {

@@ -435,6 +435,16 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         if (print) settle(entry);
       }
     },
+    // Seen as the ask passes, before the log heard of it (nogql looks first): its entry is there a microtask later.
+    loop(tag) {
+      queueMicrotask(() => {
+        const entry = byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined;
+        if (!entry || entry.outcome) return;
+        entry.outcome = 'cancelled';
+        entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
+        if (print) settle(entry as RequestEntry);
+      });
+    },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
     attributed(tag) {
       const entry = byId.get(tag.id) as { -readonly [K in keyof RequestEntry]: RequestEntry[K] } | undefined;
