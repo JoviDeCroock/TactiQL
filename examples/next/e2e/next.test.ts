@@ -6,8 +6,8 @@
  * The browser is happy-dom running the client bundle Next serves: hydration, clicks, and the
  * requests the tab makes (the GraphQL server's log, `GET /graphql`).
  */
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,88 @@ const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
 process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
 const timings: string[] = [];
+
+/*
+ * What a run owns, and how a run puts back what an earlier one left: a run killed before its
+ * `afterAll` (a sleep, a timeout, kill -9) leaves routes, edited modules, tsconfig.json entries,
+ * Next.js's types of routes gone, and servers running, which made the next run fail. A run
+ * starts by healing: it restores what the journal holds (the files it edited, as they were),
+ * stops the servers it lists, and removes what it generates.
+ */
+/** Files and directories the run writes and removes: fixtures and routes added by tests. */
+const GENERATED = ['src/app/e2e', 'src/app/added', 'src/app/island', 'src/app/unchecked', 'src/app/layout.cc.tsx', 'src/app/graphql/route.cc.ts'];
+/** The originals of the committed files a run changes, and the servers it started (gitignored, as `.next-e2e-*`). */
+const JOURNAL = join(root, '.next-e2e-journal');
+const journalOf = (file: string) => join(JOURNAL, 'files', file.replaceAll('/', '__'));
+const pidsDir = join(JOURNAL, 'pids');
+
+/** Keeps a committed file's text before the run changes it, once. */
+function journal(file: string): void {
+  const kept = journalOf(file);
+  if (existsSync(kept)) return;
+  mkdirSync(dirname(kept), { recursive: true });
+  writeFileSync(kept, readFileSync(join(root, file), 'utf8'));
+}
+
+/** Puts a journaled file back as it was. */
+function unjournal(file: string): void {
+  const kept = journalOf(file);
+  if (!existsSync(kept)) return;
+  writeFileSync(join(root, file), readFileSync(kept, 'utf8'));
+  unlinkSync(kept);
+}
+
+/** A process and everything it started (Next.js's server runs in a child of `next`). */
+function killTree(pid: number): void {
+  const children = new Map<number, number[]>();
+  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    children.set(parent!, [...(children.get(parent!) ?? []), child!]);
+  }
+  const all = [pid];
+  for (let index = 0; index < all.length; index++) all.push(...(children.get(all[index]!) ?? []));
+  for (const each of all.reverse()) {
+    try {
+      process.kill(each, 'SIGKILL');
+    } catch {}
+  }
+}
+
+function heal(): void {
+  // The servers an earlier run started and left: only a `next` of this example, by its command.
+  if (existsSync(pidsDir)) {
+    for (const name of readdirSync(pidsDir)) {
+      const pid = Number(name);
+      let command = '';
+      try {
+        command = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+      } catch {}
+      if (command.includes(nextBin)) killTree(pid);
+      rmSync(join(pidsDir, name), { force: true });
+    }
+  }
+  const filesDir = join(JOURNAL, 'files');
+  if (existsSync(filesDir)) for (const name of readdirSync(filesDir)) unjournal(name.replaceAll('__', '/'));
+  // A run of before the journal: its entries in tsconfig.json.
+  const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
+  const kept = config.include.filter((entry) => !entry.startsWith('.next-e2e-'));
+  if (kept.length !== config.include.length) writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ ...config, include: kept }, null, 2) + '\n');
+  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+  // Next.js's types of routes the last run generated and removed: a build type-checks them.
+  for (const dir of readdirSync(root).filter((name) => name.startsWith('.next-e2e-') && name !== '.next-e2e-journal')) {
+    rmSync(join(root, dir, 'types'), { recursive: true, force: true });
+    rmSync(join(root, dir, 'dev', 'types'), { recursive: true, force: true });
+  }
+}
+heal();
+
+/** What `git status` says of the files a run touches, before it touches them: the same after it. */
+const TOUCHED = ['src', 'tsconfig.json', 'nogql.operations.graphql'];
+const status = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...TOUCHED], { cwd: root, encoding: 'utf8' });
+const statusBefore = status();
+
 // Next adds its build directory's types to tsconfig.json; the test's builds leave it as it was.
+journal('tsconfig.json');
 const tsconfig = readFileSync(join(root, 'tsconfig.json'), 'utf8');
 const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfig);
 /**
@@ -881,6 +962,8 @@ const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
   'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
 };
 
+for (const path of [FIXTURES_DIR, ...Object.keys(CACHE_COMPONENTS_ROUTES)]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
+
 function writeFixtures(): void {
   for (const [file, text] of Object.entries(FIXTURES)) {
     mkdirSync(dirname(join(root, FIXTURES_DIR, file)), { recursive: true });
@@ -974,10 +1057,14 @@ async function freePort(): Promise<number> {
 }
 
 /** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
-function env(distDir: string): NodeJS.ProcessEnv {
-  const { NODE_ENV: _, ...rest } = process.env;
+/**
+ * `NOGQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
+ * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
+ */
+function env(distDir: string, { plain = false }: { plain?: boolean } = {}): NodeJS.ProcessEnv {
+  const { NODE_ENV: _, NOGQL_E2E: __, ...rest } = process.env;
   const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
-  return { ...rest, ...cacheComponents, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  return { ...rest, ...cacheComponents, ...(plain ? {} : { NOGQL_E2E: '1' }), NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -1016,12 +1103,16 @@ const runningDev = new Set<Server>();
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, attempt = 1): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
   if (command === 'dev') includeTypesOf(distDir);
-  const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir) });
+  const child: ChildProcess = spawn(process.execPath, args, { cwd: root, env: env(distDir, options) });
+  // In the journal while it runs: a run killed before it stops this server stops it next time.
+  mkdirSync(pidsDir, { recursive: true });
+  const pidFile = join(pidsDir, String(child.pid));
+  writeFileSync(pidFile, '');
   let output = '';
   child.stdout!.on('data', (chunk) => (output += chunk));
   child.stderr!.on('data', (chunk) => (output += chunk));
@@ -1034,6 +1125,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
       runningDev.delete(server);
       if (child.exitCode === null) child.kill('SIGTERM');
       await exited;
+      rmSync(pidFile, { force: true });
       restoreTsconfig();
     },
   };
@@ -1044,7 +1136,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   if (child.exitCode !== null) {
     await server.stop();
     // Another process took the port between the check and the start: once more, on another.
-    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, attempt + 1);
+    if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, options, attempt + 1);
     throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
   }
   timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
@@ -1103,8 +1195,9 @@ function edit(file: string, from: string, to: string): { restore(): void } {
   const path = join(root, file);
   const before = readFileSync(path, 'utf8');
   if (!before.includes(from)) throw new Error(`${file} lacks ${from}`);
+  journal(file);
   writeFileSync(path, before.replace(from, to));
-  return { restore: () => writeFileSync(path, before) };
+  return { restore: () => unjournal(file) };
 }
 
 /** Author.tsx, a client component given a snapshot by a server component, reads one more field. */
@@ -1238,6 +1331,7 @@ export default function ShelledPage() {
 }
 
 const UNCHECKED = 'src/app/unchecked';
+for (const path of [ADDED, ISLAND, UNCHECKED]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
 const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
 function addUnchecked(): { remove(): void } {
   const dir = join(root, UNCHECKED);
@@ -1407,13 +1501,41 @@ afterEach(async () => {
 
 afterAll(async () => {
   for (const server of [...running]) await server.stop();
-  rmSync(join(root, ADDED), { recursive: true, force: true });
-  rmSync(join(root, FIXTURES_DIR), { recursive: true, force: true });
-  for (const file of Object.keys(CACHE_COMPONENTS_ROUTES)) rmSync(join(root, file), { force: true });
-  rmSync(join(root, UNCHECKED), { recursive: true, force: true });
-  rmSync(join(root, ISLAND), { recursive: true, force: true });
+  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
   restoreTsconfig();
+  unjournal('tsconfig.json');
   console.log(timings.join('\n'));
+  // Everything the run touched is as it found it: git says the same of those files.
+  expect(status()).toBe(statusBefore);
+});
+
+describe('the operations snapshot the example commits', () => {
+  it('is current (nogql check), and next dev of the plain example leaves it as it is, with Turbopack and with webpack', async () => {
+    const file = 'nogql.operations.graphql';
+    const committed = readFileSync(join(root, file), 'utf8');
+    journal(file);
+    // The example as a developer has it: none of the run's routes.
+    for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+    try {
+      const check = spawnSync(process.execPath, [join(root, '..', '..', 'packages', 'cli', 'bin', 'nogql.js'), 'check'], { cwd: root, encoding: 'utf8' });
+      expect(check.status, check.stdout + check.stderr).toBe(0);
+      expect(check.stdout + check.stderr).not.toMatch(/NOGQL134\d/);
+      for (const bundler of ['turbopack', 'webpack'] as const) {
+        const server = await serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true });
+        try {
+          for (const path of ['/', '/todos/t1']) expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200);
+          // Turbopack writes once its compiles settle (300 ms), webpack after each emit.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        } finally {
+          await server.stop();
+        }
+        expect(readFileSync(join(root, file), 'utf8'), bundler).toBe(committed);
+      }
+    } finally {
+      unjournal(file);
+      writeFixtures();
+    }
+  });
 });
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
