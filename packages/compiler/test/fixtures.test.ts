@@ -168,11 +168,13 @@ function typeErrors(compiler: Compiler, root: string, dir: string): { checked: n
     const owner = compiler.analyze(fragment.file)!.ownerOf(fragment);
     const source = readFileSync(fragment.file, 'utf8');
     const exported = !owner.calledBy && !!owner.function && new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
+    // A default export (`export default function LazyDetails`, a module lazy() loads) is the module's `default`.
+    const key = owner.function && new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${owner.function}\\b`).test(source) ? 'default' : owner.function;
     let check = '';
     if (exported && fixture.parameter) {
       let module = modules.get(fragment.file);
       if (!module) modules.set(fragment.file, (module = `m${modules.size}`));
-      const parameter = `Parameter<typeof ${module}[${JSON.stringify(owner.function)}], ${fixture.parameter.index}>`;
+      const parameter = `Parameter<typeof ${module}[${JSON.stringify(key)}], ${fixture.parameter.index}>`;
       check = fixture.parameter.property === undefined ? ` satisfies ${parameter}` : '';
       if (fixture.parameter.property !== undefined) {
         lines.push(`export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`);
@@ -208,6 +210,68 @@ function typeErrors(compiler: Compiler, root: string, dir: string): { checked: n
   });
   rmSync(dir, { recursive: true, force: true });
   return { checked: lines.length, errors };
+}
+
+/**
+ * The exported functions of plain TypeScript modules of a project whose every parameter
+ * receives schema data, each with the fixtures printed for it in order.
+ */
+function runnable(compiler: Compiler, root: string) {
+  const out: { module: string; fn: string; fixtures: string[] }[] = [];
+  const modules = (readdirSync(join(root, 'src'), { recursive: true }) as string[]).filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
+  for (const name of modules) {
+    const module = join(root, 'src', name);
+    const text = readFileSync(module, 'utf8');
+    // One module runs: its only imports are the generated module's types.
+    if ([...text.matchAll(/^import\s+(?!type\b)[^;]*from\s*'([^']+)'/gm)].some((match) => !/graphql$/.test(match[1]!))) continue;
+    for (const [, fn, params] of text.matchAll(/^export function (\w+)\(([^)]*)\)/gm)) {
+      const names = params!.split(',').map((param) => /^\s*(\w+)\s*:/.exec(param)?.[1]).filter((param) => param !== undefined || params!.trim());
+      if (!names.length || names.some((param) => param === undefined)) continue;
+      const printed = fixturesOf(compiler, fn!).filter((fixture) => fixture.file === module);
+      const fixtures = names.map((param) => printed.find((fixture) => fixture.fragment.endsWith(`_${fn}_${param}`))?.code);
+      if (fixtures.every((code) => code !== undefined)) out.push({ module, fn: fn!, fixtures: fixtures as string[] });
+    }
+  }
+  return out;
+}
+
+/**
+ * Functions `runnable` finds that the run cannot run, by `module.ts fn`, and why: the test named
+ * covers them instead.
+ */
+const notRun: Record<string, string> = {
+  'feedContextFeeds.ts useUserFeed': 'a hook, not plain code: it starts a feed from its parent object (startPages(user, ...)), in a module that makes contexts with the global createContext; soundness.test.ts checks its documents',
+};
+
+/** Each function `runnable` finds, compiled and run on its printed fixtures: the functions, and what failed. */
+function runFailures(compiler: Compiler, root: string): { functions: string[]; failures: string[] } {
+  const functions = runnable(compiler, root);
+  const failures: string[] = [];
+  for (const { module, fn, fixtures } of functions) {
+    if (notRun[`${basename(module)} ${fn}`]) continue;
+    const result = compiler.transform(module, undefined, { verify: true })!;
+    // A module with errors does not compile: there is nothing to run.
+    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
+    // A module that reads only what it is given compiles to itself.
+    const code = result.code ?? readFileSync(module, 'utf8');
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$nogqlVerify';
+    const source = stripTypeScriptTypes(
+      code
+        .replace(/import\s*(?:type\s*)?\{[^}]*\}\s*from\s*'[^']*graphql';?/g, '')
+        .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
+        .replace(/\bexport\s+(?=(?:async\s+)?function|class|const|let)/g, ''),
+    );
+    const refuse = () => {
+      throw new Error('starts an operation');
+    };
+    try {
+      const run = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, `${source}\nreturn ${fn};`);
+      run(refuse, refuse, refuse, refuse, verifyArguments)(...fixtures.map(evaluate));
+    } catch (error) {
+      failures.push(`${basename(module)} ${fn}(${fixtures.join(', ')}): ${(error as Error).message}`);
+    }
+  }
+  return { functions: functions.map(({ fn }) => fn), failures };
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (backend) => {
@@ -270,59 +334,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
     expect(printed('Results')[0]!.code).toBe("[mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })]");
   });
 
-  /**
-   * The exported functions of plain TypeScript modules of the fixtures app whose every
-   * parameter receives schema data, each with the fixtures printed for it in order.
-   */
-  const runnable = () => {
-    const out: { module: string; fn: string; fixtures: string[] }[] = [];
-    const modules = (readdirSync(join(app, 'src'), { recursive: true }) as string[]).filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
-    {
-      for (const name of modules) {
-        const module = join(app, 'src', name);
-        const text = readFileSync(module, 'utf8');
-        // One module runs: its only imports are the generated module's types.
-        if ([...text.matchAll(/^import\s+(?!type\b)[^;]*from\s*'([^']+)'/gm)].some((match) => !/graphql$/.test(match[1]!))) continue;
-        for (const [, fn, params] of text.matchAll(/^export function (\w+)\(([^)]*)\)/gm)) {
-          const names = params!.split(',').map((param) => /^\s*(\w+)\s*:/.exec(param)?.[1]).filter((param) => param !== undefined || params!.trim());
-          if (!names.length || names.some((param) => param === undefined)) continue;
-          const printed = fixturesOf(compiler, fn!).filter((fixture) => fixture.file === module);
-          const fixtures = names.map((param) => printed.find((fixture) => fixture.fragment.endsWith(`_${fn}_${param}`))?.code);
-          if (fixtures.every((code) => code !== undefined)) out.push({ module, fn: fn!, fixtures: fixtures as string[] });
-        }
-      }
-    }
-    return out;
-  };
+  it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
+    const { functions, failures } = runFailures(compiler, app);
+    expect(functions).toEqual(expect.arrayContaining(['Repeat', 'Union', 'Interface']));
+    expect(failures).toEqual([]);
+  });
+});
+
+// The fixtures only soundness.test.ts reads are a project of their own (fixtures/soundness), so a check of the
+// app does not pay for them: what is asked above of every function of the app, asked of them too.
+describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soundness fixtures on %s', (backend) => {
+  const own = join(here, 'fixtures', 'soundness');
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: own, schema: 'schema.graphql', backend, keyFields: false }));
+  });
+  afterAll(() => compiler.close());
+
+  it('answer everything the fragment of each function selects', () => {
+    const { checked, failures } = unanswered(compiler);
+    expect(checked).toBeGreaterThan(100);
+    expect(failures).toEqual({});
+  });
+
+  it('type-check as printed, as the parameter or prop of each function they are printed for', () => {
+    const { checked, errors } = typeErrors(compiler, own, join(own, `.printed-${backend}-${process.pid}`));
+    expect(checked).toBeGreaterThan(100);
+    expect(errors).toEqual([]);
+  });
 
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
-    const functions = runnable();
-    expect(functions.map(({ fn }) => fn)).toEqual(expect.arrayContaining(['Repeat', 'Union', 'Interface']));
-    const failures: string[] = [];
-    for (const { module, fn, fixtures } of functions) {
-      const result = compiler.transform(module, undefined, { verify: true })!;
-      // A module with errors does not compile: there is nothing to run.
-      if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
-      // A module that reads only what it is given compiles to itself.
-      const code = result.code ?? readFileSync(module, 'utf8');
-      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$nogqlVerify';
-      const source = stripTypeScriptTypes(
-        code
-          .replace(/import\s*(?:type\s*)?\{[^}]*\}\s*from\s*'[^']*graphql';?/g, '')
-          .replace(/import \{ verifyArguments as [\w$]+ \} from "[^"]*";/, '')
-          .replace(/\bexport\s+(?=(?:async\s+)?function|class|const|let)/g, ''),
-      );
-      const refuse = () => {
-        throw new Error('starts an operation');
-      };
-      try {
-        const run = new Function('startQuery', 'startMutation', 'startSubscription', 'startPages', verifyName, `${source}\nreturn ${fn};`);
-        run(refuse, refuse, refuse, refuse, verifyArguments)(...fixtures.map(evaluate));
-      } catch (error) {
-        failures.push(`${basename(module)} ${fn}(${fixtures.join(', ')}): ${(error as Error).message}`);
-      }
-    }
-    expect(failures).toEqual([]);
+    expect(runFailures(compiler, own).failures).toEqual([]);
   });
 });
 

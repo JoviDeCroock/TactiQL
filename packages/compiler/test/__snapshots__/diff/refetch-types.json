@@ -1,0 +1,45 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "Add_addTodoMutation",
+      "kind": "mutation",
+      "at": "src/Add.tsx:5",
+      "status": "changed",
+      "changes": [
+        {
+          "kind": "refetch",
+          "query": "SidebarQuery",
+          "after": "refetch: ['User'] names User",
+          "before": "not asked again"
+        },
+        {
+          "kind": "left-alone",
+          "query": "ListQuery",
+          "before": "list of Todo",
+          "after": "it holds none of the types refetch: ['User'] names"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 0,
+    "unconditional": 0,
+    "refetch": 1,
+    "patch": 0,
+    "field": 0,
+    "arguments": 0,
+    "shared": 0,
+    "conditional": 0,
+    "patched": 0,
+    "left-alone": 1,
+    "unpatch": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

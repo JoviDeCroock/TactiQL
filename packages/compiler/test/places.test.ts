@@ -84,7 +84,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
     diagnostics = compiler.check().diagnostics;
-  }, 240_000);
+  });
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });

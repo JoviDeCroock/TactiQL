@@ -210,7 +210,7 @@ it('toggles a todo in the feed: its pages are patched in place, not asked again 
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   // No page is asked. The form's viewer is a link from the root: asked, as the rule says of any such link.
   expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query useViewerQuery \(mutation: toggleTodo\)/)]);
-  expect(screen.log.find((entry) => entry.operation === 'useViewerQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User (User only named by the result)');
+  expect(screen.log.find((entry) => entry.operation === 'useViewerQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User from Query (User only named by the result)');
   expect(screen.log.find((entry) => entry.kind === 'mutation')!.skipped!.map((entry) => `${entry.operation} ${entry.variables.after} ${entry.rule}`)).toEqual([
     'feeds_allTodosPagesQuery null holds none of its objects',
     'feeds_allTodosPagesQuery t2 patched',

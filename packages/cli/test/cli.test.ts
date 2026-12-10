@@ -106,9 +106,10 @@ function nogqlProcess(...args: string[]) {
 
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
-// The first test analyses the whole fixture app (about 20 s on a busy machine); the others
-// answer from the compiler it left, in about a second each: four times the first.
-describe('nogql CLI', { timeout: 90_000 }, () => {
+// The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
+// the others answer from the compiler it left, in about a second each. The limits are the
+// shared ones (vitest.shared.ts).
+describe('nogql CLI', () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', async () => {
     const { status, json } = await nogql('check', '--json');
     expect(status).toBe(1);
@@ -374,7 +375,8 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
     const { stdout } = await nogql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
-    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo, link to User from Todo\n');
+    // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
+    expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
@@ -385,7 +387,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(mutation.afterMutation.queries).toContainEqual({
       query: 'TodoListQuery',
       outcome: 'asked',
-      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User' }],
+      why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User', when: 'when the result names a User' }],
     });
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
@@ -404,8 +406,16 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
         '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
+    // A query mounted later: older per type for the result's objects, per field for what patch writes beside it.
+    expect(stdout).toContain(
+      '# a query not mounted when it succeeds that can hold Team or Todo or User, or reads Query.openCount asks once when it next mounts ' +
+        'with a cached result from before it\n',
+    );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
+    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'] });
+    // A field no query reads makes nothing older.
+    expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
       expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
       expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
@@ -449,7 +459,7 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(stdout).toContain('# after clearCompleted: refetch: [], so no query is asked again\n');
     // A type: the queries that can hold one, each reader by what it holds.
     expect(stdout).toContain(
-      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo, which it can hold), " +
+      "#   Query.openCount: read by PatchOptionQuery (asked again: refetch: ['Todo'] names Todo), " +
         "PatchRefetchQuery (not asked again: it holds none of the types refetch: ['Todo'] names), ",
     );
     // A variable: may be, and on what it depends.
@@ -1234,7 +1244,7 @@ describe('nogql agents', () => {
   });
 });
 
-describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () => {
+describe('nogql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   function topicsProject(): string {
     const dir = mkdtempSync(join(scratch, 'topics-'));
@@ -1330,7 +1340,7 @@ describe('nogql check: the topics of the agents guide', { timeout: 90_000 }, () 
   });
 });
 
-describe('a guard the query cannot keep (fixtures/guards)', { timeout: 90_000 }, () => {
+describe('a guard the query cannot keep (fixtures/guards)', () => {
   const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
   const guardsConfig = join(scratch, 'nogql.guards.config.json');
   writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));

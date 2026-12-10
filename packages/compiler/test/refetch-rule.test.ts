@@ -29,7 +29,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     operations = compiler.check().operations;
-  }, 240_000);
+  });
   afterAll(() => compiler.close());
 
   const places = (name: string) => compactPlaces(operations.find((operation) => operation.name === name)!.places!);
@@ -106,15 +106,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   BellMenuQuery: asked again: link to Ticket from Notification",
         "#   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
         "#   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)",
-        "#   ViewerBadgeQuery: asked again: link to Member from Query",
+        "#   ViewerBadgeQuery: asked again when the result names a Member: link to Member from Query",
         "#   places_QueueQuery: asked again: list of Ticket",
-        "#   places_PinnedQuery: asked again: link to Member from Ticket, list of Ticket",
-        "#   places_WatchersQuery: asked again: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
-        "#   places_AssignedQuery: asked again: link to Member from Query, link to Ticket from Member",
+        "#   places_PinnedQuery: asked again: list of Ticket; when the result names a Member: link to Member from Ticket",
+        "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
+        "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names a Member: link to Member from Query",
         "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed: left alone where its stableUnder names what of assignee, customer, internalNote, number, priority, status, subject, updatedAt the mutation changes)",
-        "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
+        "#   places_FoundQuery: asked again: list of Ticket; when the result names a Customer: list of Customer",
         "# note, about a possible future rule where links in a result do not count as returned:",
         "#   ViewerBadgeQuery: Member only named by the result",
+        "#   places_WatchersQuery: Member only named by the result (where it holds none of the objects it reads)",
       ]
     `);
   });

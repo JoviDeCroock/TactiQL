@@ -346,8 +346,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the fixture app on %s', (backend) => {
-  it('names the recipe for its cause wherever a code with several causes is reported', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  // And the fixtures only soundness.test.ts reads, a project of their own (fixtures/soundness).
+  it.each([['the app', root], ['the soundness fixtures', join(root, '..', 'soundness')]])('names the recipe for its cause wherever a code with several causes is reported in %s', async (_, project) => {
+    const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend }));
     try {
       const unchosen = compiler.check().diagnostics.filter((diagnostic) =>
         (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && diagnostic.recipe === undefined);
