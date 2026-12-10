@@ -91,6 +91,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     expect([...kinds].sort()).toEqual([...BECAUSE_KINDS].sort());
   }, compileLimit(30));
 
+  it('gives every field of every operation of the soundness fixtures a reason, and names no null test as a guard', async () => {
+    // The fixtures only soundness.test.ts reads, in a project of their own (fixtures/soundness).
+    const own = await Compiler.create(resolveConfig({ root: join(app, '..', 'soundness'), schema: 'schema.graphql', backend }));
+    try {
+      const ownIndex = readIndex(own);
+      expect(emptyRows(own, ownIndex)).toEqual([]);
+      for (const operation of own.check().operations) {
+        for (const row of operationFields(own, operation, ownIndex).rows) {
+          for (const entry of row.because) if ('ignoredGuard' in entry && entry.ignoredGuard) expect(entry.ignoredGuard.text).not.toMatch(/__typename/);
+        }
+      }
+    } finally {
+      own.close();
+    }
+  }, compileLimit(30));
+
   it('joins why --brief rows on operation, path and when', () => {
     for (const name of ['conditions.tsx', 'TodoItem.tsx', 'variables.ts', 'policy.tsx', 'ArgEdge.tsx']) {
       const file = join(app, 'src', name);
