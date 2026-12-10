@@ -31,12 +31,27 @@ export const sdl = /* GraphQL */ `
   type User {
     id: ID!
     name: String!
+    """The todos as a connection, \`first\` of them after the cursor \`after\` (a todo's id)."""
+    todoPages(first: Int!, after: String): TodoConnection!
+  }
+  type TodoEdge {
+    node: Todo!
+    cursor: String!
+  }
+  type PageInfo {
+    endCursor: String
+    hasNextPage: Boolean!
+  }
+  type TodoConnection {
+    edges: [TodoEdge!]!
+    pageInfo: PageInfo!
   }
   type Query {
     todo(id: ID!): Todo
     todos: [Todo!]!
     """A page of the todos: \`limit\` of them from \`offset\`."""
     todoList(offset: Int!, limit: Int!): [Todo!]!
+    todoPages(first: Int!, after: String): TodoConnection!
     viewer: User!
   }
   type Mutation {
@@ -109,11 +124,20 @@ export function createDeferServer(options: { format?: Format } = {}) {
         return todo.note;
       };
       const resolved = (todo: Todo | undefined) => todo && { ...todo, comments: comments(todo), note: note(todo) };
+      const todoPages = ({ first, after }: { first: number; after?: string | null }) => {
+        const from = after ? server.todos.findIndex((todo) => todo.id === after) + 1 : 0;
+        const page = server.todos.slice(from, from + first);
+        return {
+          edges: page.map((todo) => ({ node: resolved(todo), cursor: todo.id })),
+          pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: from + first < server.todos.length },
+        };
+      };
       const rootValue = {
         todo: ({ id }: { id: string }) => resolved(server.todos.find((todo) => todo.id === id)),
         todos: () => server.todos.map(resolved),
         todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit).map(resolved),
-        viewer: () => ({ id: 'u1', name: 'me' }),
+        todoPages,
+        viewer: () => ({ id: 'u1', name: 'me', todoPages }),
         renameTodo: ({ id, text }: { id: string; text: string }) => {
           const todo = server.todos.find((candidate) => candidate.id === id);
           if (todo) todo.text = text;
