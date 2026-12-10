@@ -890,6 +890,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
   });
 
+  // QA9: the checker's declaration taken for the function a value-callee runs, place by place (see oracleMatrix.test.ts).
+  it('runs a parameter\'s default where the argument passed may be undefined, as well as what is passed (QA9)', async () => {
+    // Was (merge/an-8 at 113e9e0): done only, silently (the default has a fragment since QA8 #4, and only the argument was
+    // followed); main at 65e8e9c7: NOGQL1001 at each default's read.
+    expect(compile('qa9Defaults.ts').diagnostics).toEqual([]);
+    for (const fn of ['MaybeGiven', 'MaybeAliased', 'MaybeApplied']) {
+      expect([fn, (await run('qa9Defaults.ts', fn, true)).value, (await run('qa9Defaults.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
+    }
+  });
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
     // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
     // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).

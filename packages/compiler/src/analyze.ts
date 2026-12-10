@@ -22007,7 +22007,7 @@ export class ModuleAnalysis {
       const passed = this.passedFor(call, body, inner);
       if (passed !== undefined) {
         if (passed === 'unknown') out.unknown ??= call;
-        else if (passed) this.callbacksIn(passed, out, depth + 1);
+        else for (const each of passed) this.callbacksIn(each, out, depth + 1);
         continue;
       }
       const before = out.fns.length + out.params.length;
@@ -22082,11 +22082,12 @@ export class ModuleAnalysis {
 
   /**
    * For `returnedFunctions`: what `call` passes for the parameter of `fn` that `returned` names
-   * (`x` of `return x`), the parameter's default when it passes none, or null for neither.
-   * `unknown` for a parameter it may not hold as passed: a rest or a pattern, a spread
-   * argument, or one `fn` assigns. Undefined when `returned` names no parameter of `fn`.
+   * (`x` of `return x`), and the parameter's default when it may pass undefined there (none, or
+   * `flag ? undefined : read`): empty for neither. `unknown` for a parameter it may not hold as
+   * passed: a rest or a pattern, a spread argument, or one `fn` assigns. Undefined when
+   * `returned` names no parameter of `fn`.
    */
-  private passedFor(call: Ast.CallExpression, fn: FnNode, returned: Ast.Node): Ast.Node | null | 'unknown' | undefined {
+  private passedFor(call: Ast.CallExpression, fn: FnNode, returned: Ast.Node): readonly Ast.Node[] | 'unknown' | undefined {
     const k = this.kind;
     if (returned.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(returned);
@@ -22107,7 +22108,19 @@ export class ModuleAnalysis {
     if (assigned) return 'unknown';
     const args = call.arguments.slice(0, index + 1);
     if (args.some((arg) => arg.kind === k.SpreadElement)) return 'unknown';
-    return call.arguments[index] ?? parameter.initializer ?? null;
+    const arg = call.arguments[index];
+    const initializer = parameter.initializer;
+    if (!arg) return initializer ? [initializer] : [];
+    return initializer && this.mayBeUndefined(arg) ? [arg, initializer] : [arg];
+  }
+
+  /** Whether a value may be undefined (its type says so, or says nothing): an argument that leaves a parameter its default. */
+  private mayBeUndefined(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(node);
+    const flags = TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter;
+    if (type.flags & flags) return true;
+    return !!(type.flags & TypeFlags.Union) && (type as Sync.UnionOrIntersectionType).getTypes().some((member) => !!(member.flags & flags));
   }
 
   /**
