@@ -173,6 +173,19 @@ describe('nogql init in an app that uses urql', () => {
     expect(readFileSync(join(other, 'eslint.config.mjs'), 'utf8')).toBe('export default [{ rules: {} }];\n');
   });
 
+  // TypeScript 7 dropped baseUrl; the compiler follows paths, not baseUrl. TypeScript 5 apps still have it.
+  it('says what to do about a baseUrl in the tsconfig', () => {
+    const app = (baseUrl: string) => readFileSync(join(urqlApp('base-url-probe'), 'tsconfig.app.json'), 'utf8').replace('"compilerOptions": {', `"compilerOptions": {\n    "baseUrl": "${baseUrl}",`);
+    const src = urqlApp('base-url-src', { 'tsconfig.app.json': app('src') });
+    const said = init(src, '--dry-run').stdout;
+    expect(said).toContain('- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: nogql does not follow an import through it');
+    expect(said).toContain('"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which nogql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package');
+    const root = urqlApp('base-url-root', { 'tsconfig.app.json': app('.') });
+    const rootSaid = init(root, '--dry-run').stdout;
+    expect(rootSaid).toContain('"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which nogql follows.\n');
+    expect(init(urqlApp('base-url-none'), '--dry-run').stdout).not.toContain('baseUrl');
+  });
+
   it('--dry-run prints the decisions and writes nothing', () => {
     const dir = urqlApp('dry');
     const before = snapshot(dir);

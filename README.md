@@ -249,7 +249,8 @@ which `@nogql/compiler` brings, and what it generates type-checks under 5.x. `no
 prints every decision it takes. It finds the schema (else `nogql init --schema <url>`
 introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
 nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
-`tsconfig.app.json` is followed), adds `nogql()` to `vite.config.ts` when the edit is
+`tsconfig.app.json` is followed; a `baseUrl` in it, which TypeScript 7 dropped, the compiler does
+not follow, and init says what to write instead: `paths`), adds `nogql()` to `vite.config.ts` when the edit is
 unambiguous and prints the two lines otherwise, adds the generated files to the
 `globalIgnores([...])` of an ESLint config that has one (as create-vite's does; ESLint's default
 settings warn about their `/* eslint-disable */` otherwise) and says to elsewhere, and finds the app's urql `Provider` and

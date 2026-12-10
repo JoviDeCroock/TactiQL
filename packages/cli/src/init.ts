@@ -156,6 +156,7 @@ interface Tsconfig {
   files?: string[];
   include?: string[];
   references?: { path: string }[];
+  compilerOptions?: { baseUrl?: unknown };
 }
 
 function readTsconfig(path: string): Tsconfig | undefined {
@@ -499,6 +500,21 @@ export async function initProject(context: Context, options: InitOptions): Promi
       : await loadConfig(cwd);
   }
   context.config = config;
+
+  // TypeScript 7 dropped baseUrl, and the compiler does not follow an import through it (paths it does).
+  const baseUrl = readTsconfig(config.tsconfig)?.compilerOptions?.baseUrl;
+  if (typeof baseUrl === 'string') {
+    const dir = baseUrl.replace(/^\.\/?/, '').replace(/\/$/, '');
+    const mapped = `./${dir ? `${dir}/` : ''}*`;
+    // A module there named like a package takes its place for every import of it: urql's types import 'graphql'.
+    const shadows = resolve(dirname(config.tsconfig), baseUrl) === dirname(config.output) && /^graphql\.[cm]?tsx?$/.test(basename(config.output));
+    decisions.push(
+      `tsconfig: ${relative(cwd, config.tsconfig)} sets "baseUrl", which TypeScript 7 dropped: nogql does not follow an import through it ` +
+        `(from 'components/Row'), and what that module's components read is not fetched. Import it relatively, or write ` +
+        `"paths": { "*": ["${mapped}"] } in its place (TypeScript 6's replacement), which nogql follows.` +
+        (shadows ? ` With "baseUrl", or that "paths" entry, ${relative(cwd, config.output)} takes the place of the graphql package for every import of 'graphql' (urql's types too): set "output" in the nogql config to another name, such as ${relative(cwd, join(dirname(config.output), 'schema.ts'))}.` : ''),
+    );
+  }
 
   // The generated module and its companions, when they differ from what is there.
   // A dry run has not written the introspected SDL: read it from memory.
