@@ -2530,7 +2530,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
   Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
-  resolves only on answers to requests sent since it started (never on what a cache had),
+  resolves only on answers to requests sent since it started, or on their way when it started
+  (shared, as by `refetch(query)`), never on what a cache had,
   whenever it is called, a layout effect right after mount included. A `loadMore()` started
   meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
   when it came from before the refresh): a list on screen never mixes pages from before and
@@ -2981,7 +2982,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   loading, and a read nobody watches sees what another request (`api.fetch()`, a component)
   put in the cache since; `api.preload(definition, arg)` (finished or in flight) is used by the first live
   read as by the first render. `refetch(current)` asks the network again: it resolves when the
-  answer is in and rejects when it fails. What it learns shows in the signals whether or
+  answer is in and rejects when it fails. A request of the same data on its way is shared, as
+  by `refetch(query)` ([Refetching](#refetching)). What it learns shows in the signals whether or
   not anything subscribes: a failure sets `error` and keeps the data (data with errors shows,
   with `partial`), until an answer without errors. One request is one result: every live
   query of the same request on the client shows that failure too, watched or not, as does a
@@ -3876,7 +3878,7 @@ expect(log.sent).toEqual([
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
-| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; drop `staleWhileRevalidate` where the server's data is fresh enough |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ## Coming from urql and Graphcache
@@ -3926,6 +3928,14 @@ how the cache learns about a mutation.
   response and does not ask again. nogql shows such an answer as loading, not as a
   failure, and asks the network once more when no mutation runs (reason `stale`, cause
   `empty`); an answer to that request without data fails.
+- **A query another query's answer left without its data**: when an answer moves what a
+  query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
+  again by itself, and in the pass of a query's answer it drops that ask when the read
+  misses: nothing is sent, and urql has already handed the last result out again as stale,
+  so its readers would wait for good. nogql sees the ask leave the exchanges with no answer
+  and no request, and asks the query once, `network-only` (reason `stale`, cause
+  `dropped`; the log marks the cache's ask `cancelled`). Not while a mutation is on its
+  way, and only through urql's fetch exchange.
 
 ## Coming from Relay
 
