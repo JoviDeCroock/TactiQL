@@ -627,6 +627,25 @@ const ${fn} = $require('${module.replace(/\.ts$/, '')}').${fn};`;
     expect((await run('xprotoUnknownAdvice.ts', 'Unknown')).value).toBe(false);
   });
 
+  it('follows a const Map another module exports and nothing changes, as a bundle runs it, and names the module that changes one', async () => {
+    // Was (main at e329c37): Imported, Namespaced and Reexported NOGQL1007, Literal NOGQL1055 (a function a call returns).
+    // (Getter, Picked, FixedBox and AssignedBox were followed on main: what another module exports holds there.)
+    expect(compile('xmapReaders.ts').diagnostics).toEqual([]);
+    const expected: Record<string, [unknown[], unknown]> = {
+      Imported: [['done'], 'false'], ImportedAuthor: [['author'], 'user 1'], Literal: [[], 'false'], Namespaced: [['author'], 'user 1'],
+      Reexported: [['done'], 'false'], Getter: [[], 'false'], Picked: [['author'], 'user 1'], FixedBox: [[], 'false'], AssignedBox: [[], 'todo 1'],
+    };
+    for (const [name, [args, value]] of Object.entries(expected)) {
+      const fn = name === 'ImportedAuthor' ? 'Imported' : name;
+      expect([name, (await runProgram('xmapEntry.ts', 'xmapReaders.ts', fn, ...args)).value]).toEqual([name, value]);
+    }
+    // One another module adds to (in a module no reader imports), or hands to a function: NOGQL1055 naming that use.
+    expect(compile('xmapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^6:10 NOGQL1055\[keep-a-key\] .*"added" is changed at xmapSetter\.ts:3:1 \(`added\.set\('text', mapText\)`\), so the functions it holds/),
+      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"handed" is handed on at xmapHandOn\.ts:7:1 \(`fill\(handed\)`\), so the functions it holds/),
+    ]);
+  });
+
   it('follows a group-by written with reduce that copies the accumulator, as Object.groupBy and Map.groupBy', async () => {
     expect(errors('groupedReduce.ts')).toEqual([]);
     const expected: Record<string, unknown> = {

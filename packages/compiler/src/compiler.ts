@@ -410,6 +410,7 @@ export class Compiler implements AnalysisHost {
   private providers = new Map<string, readonly string[]>();
   private contextFunctions = new Map<string, Passed>();
   private listWriters = new Map<string, Ast.Node | undefined>();
+  private mapUses = new Map<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
   private memberIndex = new Map<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
@@ -528,6 +529,7 @@ export class Compiler implements AnalysisHost {
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
+    this.mapUses.clear();
     this.memberIndex.clear();
     this.implementationsByType.clear();
     this.writesByType.clear();
@@ -1754,6 +1756,31 @@ export class Compiler implements AnalysisHost {
     }
     this.listWriters.set(key, writer);
     return writer;
+  }
+
+  mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
+    const home = variable.getSourceFile().fileName;
+    const key = `${home}:${variable.pos}:${variable.end}`;
+    if (this.mapUses.has(key)) return this.mapUses.get(key);
+    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+    let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
+    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+      use = this.analysisOf(file)?.mapUseIn(variable);
+      if (use) break;
+    }
+    if (!use) {
+      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+        if (file === home) continue;
+        const load = this.analysisOf(file)?.dynamicLoadOf(home);
+        if (load) {
+          use = { node: load, changed: true };
+          break;
+        }
+      }
+    }
+    this.mapUses.set(key, use);
+    return use;
   }
 
   membersNamed(name: string): readonly Member[] {

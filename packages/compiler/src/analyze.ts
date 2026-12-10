@@ -255,6 +255,11 @@ export interface AnalysisHost {
   returnedUse(fn: FnNode): Ast.Node | undefined;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
+  /**
+   * The first use of an exported `const` Map that is not a read, in any module that can name it (`ModuleAnalysis.mapUseIn`),
+   * or a load of its module with `import()` / `require()`, which may change it under any name.
+   */
+  mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
@@ -17968,9 +17973,15 @@ export class ModuleAnalysis {
     const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
     const node = this.skipOuter(receiver);
-    if (node.kind !== k.Identifier) return undefined;
-    const variable = this.declarationOf(node);
-    if (variable?.kind !== k.VariableDeclaration || variable.getSourceFile().fileName !== this.file) return undefined;
+    // Its name, or `defs.handlers` of `import * as defs`.
+    const named = node.kind === k.Identifier ? node
+      : node.kind === k.PropertyAccessExpression && this.isNamespaceImport(this.skipOuter((node as Ast.PropertyAccessExpression).expression))
+        ? (node as Ast.PropertyAccessExpression).name : undefined;
+    const variable = named && this.declarationOf(named);
+    if (variable?.kind !== k.VariableDeclaration) return undefined;
+    const home = variable.getSourceFile().fileName;
+    const foreign = home !== this.file;
+    if (foreign && isExternalPath(home)) return undefined;
     const { initializer, name } = variable as Ast.VariableDeclaration;
     const made = initializer && this.skipOuter(initializer);
     if (made?.kind !== k.NewExpression || name.kind !== k.Identifier || !this.isConstName(name) ||
@@ -17979,17 +17990,13 @@ export class ModuleAnalysis {
     const entries = list && this.skipOuter(list);
     const label = (name as Ast.Identifier).text;
     if (more.length || entries?.kind !== k.ArrayLiteralExpression) return this.lostKept(made, `${this.usedAt(label, 'made', made)} of entries the compiler does not see written out`);
-    if (this.exportedAs(variable as Ast.VariableDeclaration) !== undefined) return this.lostKept(node, `"${label}" is exported, and another module may change it`);
-    // Only read here: `get`, `has`, `size`, and what lists its entries.
-    const references = this.namesOf(variable as Ast.VariableDeclaration);
-    if (!references) return { ...none, unknown: node };
-    for (const reference of references) {
-      const parent = reference.parent;
-      const method = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, reference) ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
-      if (method !== undefined && MAP_READS.has(method)) continue;
-      const use = method !== undefined && parent.parent?.kind === k.CallExpression ? parent.parent : reference;
-      return this.lostKept(use, `${this.usedAt(label, method === 'set' || method === 'delete' || method === 'clear' ? 'changed' : 'handed on', use)}, so the functions it holds are not all the ones written where it is declared`);
-    }
+    // Only read: `get`, `has`, `size`, and what lists its entries; here, or (exported) in every module that can name it.
+    const exported = foreign || this.exportedAs(variable as Ast.VariableDeclaration) !== undefined;
+    // (What another module does with it is part of what it holds, also one this module does not import.)
+    if (exported) this.typeDispatched = true;
+    const use = exported ? this.host.mapUse(variable as Ast.VariableDeclaration) : this.mapUseIn(variable as Ast.VariableDeclaration);
+    if (use === 'unseen') return { ...none, unknown: node };
+    if (use) return this.lostKept(use.node, `${this.usedAt(label, use.changed ? 'changed' : 'handed on', use.node)}, so the functions it holds are not all the ones written where it is declared`);
     const keys = this.keysOf(key, key, false);
     const out: PropertyValues = { ...none, values: [] };
     for (const element of (entries as Ast.ArrayLiteralExpression).elements) {
@@ -18003,6 +18010,26 @@ export class ModuleAnalysis {
       out.values.push(parts[1]!);
     }
     return out;
+  }
+
+  /**
+   * The first use of a `const` Map in this module that is not a read (`get`, `has`, `size`, what lists its entries, an
+   * `export { handlers }`): a call that changes it (`set`, `delete`, `clear`), or where it is handed on. `unseen` when
+   * the compiler cannot list its names here. For `mapValues`, here and (`Host.mapUse`) in the modules that can name it.
+   */
+  mapUseIn(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
+    const k = this.kind;
+    const references = this.namesOf(variable);
+    if (!references) return 'unseen';
+    for (const reference of references) {
+      const parent = reference.parent;
+      if (parent?.kind === k.ExportSpecifier) continue;
+      const method = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, reference) ? (parent as Ast.PropertyAccessExpression).name.text : undefined;
+      if (method !== undefined && MAP_READS.has(method)) continue;
+      const use = method !== undefined && parent.parent?.kind === k.CallExpression ? parent.parent : this.callAround(reference) ?? reference;
+      return { node: use, changed: method === 'set' || method === 'delete' || method === 'clear' };
+    }
+    return undefined;
   }
 
   /**
