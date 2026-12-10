@@ -59,6 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { now, passedSince } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -246,6 +247,8 @@ interface Overlay {
    * newer than this to replace the overlay.
    */
   settled: number;
+  /** The client's ledger tick (`now`) when `settled` was set: what `passedSince` compares with. */
+  wrote: number;
   /** Once confirmed: the query keys it still applies to. */
   readonly held: Set<number>;
   /** Per held key: how many results from requests sent after the mutation settled arrived. */
@@ -2151,7 +2154,7 @@ function review(store: Store, key: number, data: unknown): void {
     // whose answer reached the cache (see `answered`) is not on its way: a later answer
     // from before can have overwritten it there.
     const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || store.wire.has(key);
-    if (state.answer > overlay.settled || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
+    if ((state.answer > overlay.settled && newEnough(store, overlay, key)) || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
       // What the key shows is as new as the overlay: a remount need not ask again.
@@ -2188,6 +2191,18 @@ const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): 
  */
 const contested = (store: Store, overlay: Overlay, key: number): boolean =>
   overlay.contested && (overlay.asks(key) || running(store, overlay));
+
+/**
+ * Whether the data the cache holds for the key may be newer than the overlay, by the ledger:
+ * with `afterCacheExchange()`, only when the newest answer it passed for the key answers a
+ * request sent after the overlay settled. The store's own count (`state.answer`) guesses which
+ * request an answer is for from the operation it is handed out with, which a normalized cache
+ * sets to its latest one for the key: a mutation's re-ask on its way gets the answer of an
+ * older request under its own operation (and a reader that mounts then reads it from the
+ * cache). Without the exchange (an app's own client) the guess stands: see
+ * overlay-older-answer.test.ts for the case it gets wrong.
+ */
+const newEnough = (store: Store, overlay: Overlay, key: number): boolean => passedSince(store.client, key, overlay.wrote) !== false;
 
 /** Whether a request sent before the overlay settled may still answer for the key. */
 const before = (state: KeyState, overlay: Overlay): boolean =>
@@ -2542,6 +2557,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     own,
     confirmed: false,
     settled: 0,
+    wrote: 0,
     held: new Set(),
     later: new Map(),
     asked: new Set(),
@@ -2835,6 +2851,7 @@ function confirm(
     store.overlays.sort(bySeq);
   }
   overlay.settled = store.clock;
+  overlay.wrote = now(store.client);
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
   for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
@@ -2991,6 +3008,7 @@ const coveredBy = (store: Store, overlay: Overlay): Overlay[] =>
 function resettle(store: Store, overlay: Overlay): void {
   if (!store.overlays.includes(overlay)) return;
   overlay.settled = store.clock;
+  overlay.wrote = now(store.client);
   overlay.later.clear();
   overlay.asked.clear();
   recheck(store, overlay, new Map());
