@@ -259,9 +259,13 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           promise.then((): Settled => 'resolved', (error: Error): Settled => `rejected: ${error.message}`);
         await sleep(10);
         const outcome = await Promise.all([settled(first), settled(second!())]);
+        const cell = expected[`${timing}|${name}`]!;
+        // The last answer shows once its render commits (late under load, after React's
+        // Suspense throttle): wait for it, then for nothing more to be sent. A screen that never
+        // comes is reported below, with the rest.
+        await until(() => expect(container.textContent).toBe(cell.screen)).catch(() => undefined);
         await quiet();
         const requested = server.requests.slice(1).map(({ variables }) => `${String(variables.offset)}+${String(variables.limit)}`);
-        const cell = expected[`${timing}|${name}`]!;
         const want = Array.isArray(cell.sent) ? cell.sent : cell.sent[framework];
         // A cell whose order is the framework's own timing names the other outcome it allows.
         const sent = cell.or && JSON.stringify(requested) === JSON.stringify(cell.or) ? want : requested;

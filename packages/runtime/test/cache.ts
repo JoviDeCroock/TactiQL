@@ -7,6 +7,7 @@
 import { cacheExchange, ssrExchange, subscriptionExchange, type Client } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { painted } from './preact-frames.ts';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -1386,13 +1387,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       const task = () => new Promise((resolve) => setTimeout(resolve, 0));
       const frames = view.frames?.();
       try {
-        if (frames) {
-          // A frame asked for before the hold (a test before this one) is painted by Preact's
-          // fallback timer, 35 ms and then a task (preact/hooks): timers fire in order, late
-          // under load but never early, so past these none is left that the test did not ask.
-          await sleep(40);
-          await task();
-        }
+        // No frame of a test before this one is left: each test's frames run when it ends (preact-frames.ts).
         start(client, ...children);
         await until(() => expect(text()).toBe('feed t1:o t2:o'));
         frames?.paint();
@@ -1430,9 +1425,8 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       const server = createServer();
       const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Feed, { key: 'feed' }), h(Detail, { key: 'detail', id: 't5' }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('feed t1:o t2:odetail t5:o'));
-      // Preact runs a mount's effects after the next frame: the views register then. Without a
-      // requestAnimationFrame that is its 35 ms timer and then a task; a timer of 40 and then a task runs after both.
-      await sleep(40).then(() => sleep(0));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await painted();
       const log = requestLog(client);
       await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
       await until(() => expect(text()).toBe('feed t6:o t1:odetail t5:o'));
@@ -1457,9 +1451,8 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o'));
       void seen.feed!.loadMore();
       await until(() => expect(text()).toBe(`feed ${ALL}`));
-      // Preact runs a mount's effects after the next frame: the views register then. Without a
-      // requestAnimationFrame that is its 35 ms timer and then a task; a timer of 40 and then a task runs after both.
-      await sleep(40).then(() => sleep(0));
+      // Preact runs a mount's effects after the next frame: the views register then.
+      await painted();
       return { server, client, log: requestLog(client) };
     };
     const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');

@@ -427,13 +427,7 @@ export function matrixScenarios(view: View, bindings: any) {
       const held = gate();
       let other: { unsubscribe(): void } | undefined;
       try {
-        if (frames) {
-          // A frame asked for before the hold (the test before this one) is painted by Preact's
-          // fallback timer, 35 ms and then a task (preact/hooks), and runs the effects queued
-          // with it, this feed's too: past these none is left that the test did not ask.
-          await wait(40);
-          await wait(0);
-        }
+        // No frame of the test before this one is left: each test's frames run when it ends (preact-frames.ts).
         view.render(bounded(client, h(Feed, { id: 'A' })));
         await until(() => expect(view.text()).toBe('A:ok::false'));
         // The feed is active once its page's subscription holds the page's operation open: at
