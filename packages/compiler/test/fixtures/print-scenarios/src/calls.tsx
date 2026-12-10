@@ -1,0 +1,20 @@
+import { startMutation, startQuery, temporaryId } from './graphql';
+
+// One mutation call per scenario, without a patch: an optimistic value, an insert, a remove,
+// the rule alone, a list result, a result that moves a link, and the refetch a call can give.
+export function Calls({ out }: { out: Record<string, unknown> }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  out.optimistic = () => mutation.setDone({ id: 't1', done: true }, { optimistic: { id: 't1', done: true } });
+  out.plain = () => mutation.rename({ id: 't1', text: 'renamed' });
+  out.insert = () => mutation.addTodo({ text: 'new' }, { insert: { into: query.todos({ limit: 3 }), value: { id: temporaryId(), text: 'new', done: false } } });
+  out.added = () => mutation.addTodo({ text: 'plain' });
+  out.remove = () => mutation.deleteTodo({ id: 't2' }, { remove: { __typename: 'Todo', id: 't2' } });
+  out.removed = () => mutation.deleteTodo({ id: 't2' });
+  out.all = () => mutation.setAll({ done: true });
+  out.moved = () => mutation.assign({ id: 't1', author: 'u2' });
+  out.quiet = () => mutation.setDone({ id: 't1', done: true }, { optimistic: { id: 't1', done: true }, refetch: false });
+  out.typed = () => mutation.rename({ id: 't3', text: 'typed' }, { refetch: ['Todo'] });
+  // The list the insert goes to, as the component shows it.
+  return query.todos({ limit: 3 }).map((todo) => todo.text).join(' ');
+}

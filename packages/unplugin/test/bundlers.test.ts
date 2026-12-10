@@ -197,12 +197,15 @@ describe('webpack and Rspack', () => {
         // Every output depends on the schema, the generated module and the tsconfig, and on
         // what the checker says about the modules it imports.
         const always = ['schema.graphql', 'src/graphql.ts', 'tsconfig.json'];
-        // The definition: its readers.
-        expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.ts', 'src/settings.ts'].sort(), cacheable: [false] });
-        // The parent: its child.
-        expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts'].sort(), cacheable: [false] });
-        // A reader holds no operation: the modules it imports.
-        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/queries.ts'].sort(), cacheable: [] });
+        // The definition: its readers, and the modules importing it (a new reader is one).
+        expect(transform('queries.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [false] });
+        // The parent: its child, the modules importing it, and those writing a member named
+        // `query` (its `connect(client).query()` asked the project for each: the generated testing module).
+        expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts', 'src/graphql.testing.ts', 'src/reads.spec.ts'].sort(), cacheable: [false] });
+        // A reader holds no operation: the modules it imports, what the analysis of the
+        // definition it reads used (the definition's other readers), and the modules
+        // importing the definition, whose readers that analysis searched.
+        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
       } finally {
         taps.get('done')!();

@@ -44,10 +44,10 @@ import {
   type OperationDefinitionNode,
   type SelectionSetNode,
 } from 'graphql';
-import type { Compiler, LinkedOperation } from './compiler.ts';
+import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, patchAsks, patchReaches } from './refetch-rule.ts';
+import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
@@ -207,6 +207,8 @@ const placesOf = (compiler: Compiler) => new Places(compiler, (file: string) => 
 interface Part {
   operation: LinkedOperation;
   files: ReadonlySet<string>;
+  /** What its module's output depended on when it was made (see `Compiler.dependencyOf`): a change can alter it without touching `files`. */
+  depends?: ModuleDependencies;
   /** The reads that land in it, by response path (its entry of the `ReadIndex`): they change only with `files`. */
   reads: ReadIndex;
   rows: FieldRow[];
@@ -218,13 +220,14 @@ interface Part {
   line: string;
 }
 
-function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places): Part {
+function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex, places: Places, depends?: (file: string) => ModuleDependencies): Part {
   const own: ReadIndex = new Map([[operation.name, reads.get(operation.name) ?? new Map()]]);
   const rows = operationFields(compiler, operation, own).rows;
   const start = startOf(compiler, operation);
   return {
     operation,
     files: new Set([operation.file, ...operation.dependencies, ...fieldModules([operation])]),
+    ...(depends ? { depends: depends(operation.file) } : {}),
     reads: own,
     rows,
     sites: new Map(rows.map((row) => [row, readSites(row, places)])),
@@ -235,7 +238,7 @@ function partOf(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex
   };
 }
 
-/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's never: what other queries read is in it). */
+/** The snapshot of these parts. With `sections`, a part's section is kept there, and taken from there while the part is the same (a mutation's or a subscription's never: what other queries read is in it). */
 function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap<Part, SnapshotOperation>): Snapshot {
   // Where queries read each field of a type: what puts it in a mutation's response under `mutationResults: 'shared'`.
   const queryReads = new Map<string, Map<string, string>>();
@@ -262,7 +265,8 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
   return {
     operations: parts.map((part) => {
       const { operation } = part;
-      const kept = operation.kind === 'mutation' ? undefined : sections?.get(part);
+      // A mutation's result and a subscription's event list where queries read their shared fields (`for other queries`): those reads change with other parts.
+      const kept = operation.kind === 'query' ? sections?.get(part) : undefined;
       if (kept) return withAsked(kept);
       const byId = new Map(part.rows.map((row) => [`${row.path}|${row.on}|${row.field}`, row]));
       const fields = fieldsOf(compiler, operation, (path, on, field) => byId.get(`${path}|${on}|${field}`), {
@@ -310,6 +314,26 @@ function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Ma
 }
 
 /**
+ * The reasons that always hold first, then those under one condition (`when ...: rule`)
+ * together, where the first of them is: a condition reads as covering what follows it.
+ */
+function grouped(reasons: readonly string[]): string[] {
+  const out: string[] = reasons.filter((reason) => !reason.startsWith('when '));
+  reasons = reasons.filter((reason) => reason.startsWith('when '));
+  const at = new Map<string, number>();
+  for (const reason of reasons) {
+    const when = /^(when [^:]*): (.*)$/.exec(reason);
+    const index = when ? at.get(when[1]!) : undefined;
+    if (when && index !== undefined) out[index] = `${out[index]}, ${when[2]}`;
+    else {
+      if (when) at.set(when[1]!, out.length);
+      out.push(reason);
+    }
+  }
+  return out;
+}
+
+/**
  * A mutation's `# after this mutation:` lines: what each query that can hold its types does
  * after it (`afterMutation`, as `nogql print` has it), and the queries a call's `patch` makes
  * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
@@ -321,7 +345,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   const reasons = new Map<string, string[]>();
   const patched = new Set<string>();
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
-  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes);
+  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
   const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
   const left = new Map<string, string>();
@@ -331,12 +355,26 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
       continue;
     }
     if (row.outcome === 'patched') patched.add(row.query);
-    for (const why of row.why) add(row.query, `${why.when ? `${why.when}: ` : ''}${why.rule}`);
+    // A feed asked for its list alone: the data decides, unless its call writes no stableUnder.
+    const feed = row.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
+    for (const why of row.why) {
+      const when = why.when ?? (feed?.may ? feed.when : undefined);
+      add(row.query, `${when ? `${when}: ` : ''}${why.rule}`);
+    }
   }
   if (refetch.kind === 'none') {
     // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
     for (const type of operation.removes ?? []) {
       for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+    }
+    // `remove: { from: feed }`: that feed alone.
+    for (const type of operation.removesFromFeed ?? []) {
+      for (const query of queries) {
+        if (!query.pagedBy || !query.typenames.includes(type)) continue;
+        // A feed the compiler follows to its startPages(): that one, where it holds the object.
+        if (!operation.removesFromFeeds) add(query.name, `when it is the feed the call removes from: ${type} removed`);
+        else if (operation.removesFromFeeds.includes(query.name)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+      }
     }
   }
   if (refetch.kind === 'types') {
@@ -346,6 +384,14 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
         add(query.name, `refetch: ${typesText(refetch.types)} names ${named.join(', ')}`);
         left.delete(query.name);
       }
+    }
+  }
+  // The lists the call inserts into: asked whatever `refetch` says (`inserts into Query.todos`).
+  for (const query of queries) {
+    for (const reason of insertReasons(operation.insertsInto ?? [], query)) {
+      const conditional = /^(.*) \((when .*)\)$/.exec(reason.why);
+      add(query.name, conditional ? `${conditional[2]}: ${conditional[1]}` : reason.why);
+      left.delete(query.name);
     }
   }
   const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
@@ -362,7 +408,8 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     const why = reasons.get(query);
     if (why?.length) {
       // The rule's reasons, then the patch's: `list of Todo; patch writes Todo.done`.
-      const rule = why.filter((each) => !each.startsWith('patch writes '));
+      // One condition once: `when the result's text is not what the feed shows: list of Todo, link to User from Todo`.
+      const rule = grouped(why.filter((each) => !each.startsWith('patch writes ')));
       const patch = why.filter((each) => each.startsWith('patch writes '));
       return `${query}: asked again: ${[rule.join(', '), patch.join(', ')].filter(Boolean).join('; ')}${may}`;
     }
@@ -393,10 +440,21 @@ export class SnapshotTracker {
     this.parts = undefined;
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
     const operations = appOperations(result.operations);
+    const depends = this.dependsOf();
     const reads = readIndex(this.compiler, this.compiler.sourceFiles());
     const places = placesOf(this.compiler);
-    this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places)]));
+    this.parts = new Map(operations.map((operation) => [operation.name, partOf(this.compiler, operation, reads, places, depends)]));
     return this.snapshot();
+  }
+
+  /** What each module's output depends on now (see `Compiler.dependencyOf`), once per module. */
+  private dependsOf(): (file: string) => ModuleDependencies {
+    const known = new Map<string, ModuleDependencies>();
+    return (file) => {
+      let depends = known.get(file);
+      if (!depends) known.set(file, (depends = this.compiler.dependencyOf(file)));
+      return depends;
+    };
   }
 
   /** Whether `update` can follow a change (a whole check made the parts, and none since failed). */
@@ -410,12 +468,15 @@ export class SnapshotTracker {
    * changed operations are made of. Undefined when one of them has errors: then nothing is
    * kept, and the next snapshot is from a whole check (`reset`).
    */
-  update(files: Iterable<string>): Snapshot | undefined {
+  update(files: Iterable<string>, reached: Iterable<string> = []): Snapshot | undefined {
     const parts = this.parts;
     if (!parts) return undefined;
     const changed = new Set(files);
     if (!changed.size) return this.snapshot();
-    const touched = (part: Part) => [...part.files].some((file) => changed.has(file));
+    // The modules the change can alter by what each depended on, as a build session finds those it
+    // handed out (`reached`: the modules the changed ones reach through imports, before and after).
+    const near = new Set(reached);
+    const touched = (part: Part) => [...part.files].some((file) => changed.has(file)) || (!!part.depends && this.compiler.changes(part.depends, changed, near));
     const stale = [...parts.values()].filter(touched);
     // Under `mutationResults: 'shared'`, a mutation's result and a subscription's event select
     // what queries elsewhere do: when that changed, linked again, its reads (in modules that did
@@ -440,13 +501,14 @@ export class SnapshotTracker {
       return !part || [operation.file, ...operation.dependencies, ...fieldModules([operation])].some((file) => !part.files.has(file));
     });
     const reads = found.length ? readIndex(this.compiler, fieldModules(found), { operations: found }) : new Map();
+    const depends = this.dependsOf();
     const places = placesOf(this.compiler);
     for (const operation of fresh) {
       const part = kept.get(operation.name);
-      if (found.includes(operation) || !part) parts.set(operation.name, partOf(this.compiler, operation, reads, places));
+      if (found.includes(operation) || !part) parts.set(operation.name, partOf(this.compiler, operation, reads, places, depends));
       // Its modules and its document the same: all of it is.
       else if (part.operation.id === operation.id) parts.set(operation.name, part);
-      else parts.set(operation.name, partOf(this.compiler, operation, part.reads, places));
+      else parts.set(operation.name, partOf(this.compiler, operation, part.reads, places, depends));
     }
     return this.snapshot();
   }

@@ -367,7 +367,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics; --fix: fixed
+check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics; --fix: fixed; --watch: a line per change, + changed
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen

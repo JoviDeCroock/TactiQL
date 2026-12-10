@@ -143,6 +143,8 @@ export const codes = {
   pagesSourceNullable: 'NOGQL1235',
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
+  importCasing: 'NOGQL1260',
+  stripWithGraphcache: 'NOGQL1261',
   testReadsMore: 'NOGQL1320',
   snapshotStale: 'NOGQL1340',
   snapshotMissing: 'NOGQL1341',
@@ -154,6 +156,7 @@ export const codes = {
   laterNoDefer: 'NOGQL1347',
   keyedNotHere: 'NOGQL1348',
   keyedPerItem: 'NOGQL1349',
+  mutationPromiseMember: 'NOGQL1350',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1314,6 +1317,18 @@ const entries = {
           'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
           "const widgets = new Map([['done', DoneWidget], ['text', TextWidget]]);\ndeclare function pick<T>(from: Map<string, T>, key: string): T;\n" +
           "export function Page({ kind }: { kind: string }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
+        reads: ['Todo.done', 'Todo.text'],
+      },
+      {
+        id: 'render-typed-component',
+        when: 'A JSX tag is what a function typed any returns (an import that does not resolve, a module without types)',
+        title: 'Render each component by its name, or give the function a type',
+        before: 'const Widget = choose(flag ? TextWidget : DoneWidget);\nreturn <Widget todo={todo} />;',
+        after: 'return flag ? <TextWidget todo={todo} /> : <DoneWidget todo={todo} />;',
+        setup: 'function DoneWidget({ todo }: { todo: Todo }) {\n  return <p>{String(todo.done)}</p>;\n}\n' +
+          'function TextWidget({ todo }: { todo: Todo }) {\n  return <p>{todo.text}</p>;\n}\n' +
+          'const choose: any = (component: unknown) => component;\n' +
+          "export function Page({ flag }: { flag: boolean }) {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n}",
         reads: ['Todo.done', 'Todo.text'],
       },
       {
@@ -3178,6 +3193,44 @@ const entries = {
       },
     ],
   },
+  NOGQL1260: {
+    title: 'An import names a file in other case',
+    rule: "Write the file's name as it is on disk",
+    explanation:
+      'On a case-insensitive volume (macOS, Windows by default) `./todorow` finds `TodoRow.tsx`, and bundlers build it. The type ' +
+      'checker then knows the module by whichever spelling it saw first: the names of its fragments, and so the ids of the ' +
+      'operations, depend on it (a dev server or watcher starts the checker again when the module with the import changes). ' +
+      'On a case-sensitive volume (Linux, CI) the import does not resolve at all. The compiler does not ' +
+      'guess which spelling is meant: write the one on disk.',
+    recipes: [
+      {
+        id: 'file-name-case',
+        when: 'An import spells the file in another case than the file on disk',
+        title: "Write the file's name as it is on disk",
+        before: "import { TodoRow } from '../todos/todorow';",
+        after: "import { TodoRow } from '../todos/TodoRow';",
+      },
+    ],
+  },
+  NOGQL1261: {
+    title: 'Graphcache with persisted.stripDocuments',
+    rule: 'Keep the documents for Graphcache; send ids with @urql/exchange-persisted',
+    explanation:
+      'Graphcache writes a result into its normalized cache by walking the query document of the operation. `stripDocuments` ' +
+      'removes the document text from compiled operations (clients send ids only), so Graphcache has nothing to walk. ' +
+      "`'production'` strips in production builds only: the app works in development and breaks once deployed. To send ids " +
+      'and keep the documents, use @urql/exchange-persisted with generateHash: persistedHash: it sends the id first and the ' +
+      'text when the server does not know it.',
+    recipes: [
+      {
+        id: 'persisted-exchange',
+        when: 'The client uses Graphcache and the config strips documents',
+        title: 'Keep the documents and send ids with @urql/exchange-persisted',
+        before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
+        after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
+      },
+    ],
+  },
   NOGQL1320: {
     topic: 'testing',
     title: 'A test reads a field the app does not fetch',
@@ -3403,21 +3456,23 @@ const entries = {
   },
   NOGQL1346: {
     topic: 'later-parts',
-    title: 'A part that comes later is not built here yet',
+    title: "A mutation's or a subscription's result has no part that comes later",
     rule: 'Render it outside <Later>, or give the slow part a query of its own',
     explanation:
-      'One response delivered in parts is built for queries a component starts (startQuery(), a definition it starts): ' +
-      'a part inside a mutation\'s or a subscription\'s result, inside a feed\'s rows (startPages), or in api.live() data ' +
-      'is not built yet, nor a component given a value computed inside <Later> that <Later> cannot be handed (an item of ' +
-      'a list found there). The error says what to write today: the component outside <Later> (it comes with the rest), ' +
-      'or the slow part given a query of its own by id, a second request.',
+      'One response delivered in parts is built for queries: one a component starts (startQuery(), a definition), a ' +
+      "feed's pages (startPages: each page's request has the part of every row) and api.live() data. A mutation's " +
+      'result is awaited whole (await mutation.addTodo(...) resolves once, with all of it) and each event of a ' +
+      'subscription comes whole, so nothing could show a part of either earlier: <Later> around a component given such ' +
+      'a result is refused. So is a component given a value computed inside <Later> that <Later> cannot be handed (an ' +
+      'item of a list found there). The error says what to write: the component outside <Later> (it comes with the ' +
+      'result), or the slow part given a query of its own where it is shown (startQuery(todo) in it), a second request.',
     recipes: [
       {
         id: 'outside-later',
-        title: 'Render it outside <Later>: it comes with the rest (here, with each page of the feed)',
-        before: '<Later pending={<p>Loading…</p>}><Comments todo={edge.node} /></Later>',
-        after: '<Comments todo={edge.node} />',
-        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Feed() {\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n  );\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        title: 'Render it outside <Later>: it comes with the result',
+        before: '<Later pending={<p>Loading…</p>}><Comments todo={latest} /></Later>',
+        after: '<Comments todo={latest} />',
+        setup: 'function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\nexport function Added() {\n  const latest = startSubscription().todoAdded({});\n  return latest ? {{recipe}} : null;\n}',
         reads: ['Comment.body'],
       },
     ],
@@ -3520,6 +3575,27 @@ const entries = {
         title: "Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config's diagnostics)",
         before: '<Details todo={todo} />',
         after: '{/* nogql-ignore NOGQL1349: each row loads on its own */}\n<Details todo={todo} />',
+      },
+    ],
+  },
+  NOGQL1350: {
+    topic: 'mutations',
+    title: "A member read off a mutation's promise, not off its result",
+    rule: 'Await the call first: (await mutation.addTodo(...)).author',
+    explanation:
+      'A mutation\'s call returns a promise of its result: mutation.addTodo(...).author reads author of the promise, ' +
+      'which is undefined, whatever the mutation selects (TypeScript says it too, TS2339). Nothing of it can be selected, ' +
+      'so the compiler refuses it, naming the member, where it would otherwise compile to a mutation that selects nothing ' +
+      'under it. Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
+      'also by the caller of an action that returns it.',
+    recipes: [
+      {
+        id: 'await-first',
+        title: 'Await the call, then read the member of its result',
+        before: 'const author = mutation.addTodo({ text }).author;',
+        after: 'const author = (await mutation.addTodo({ text })).author;',
+        setup: "export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n  return author?.name;\n}",
+        reads: ['User.name'],
       },
     ],
   },

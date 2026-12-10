@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
@@ -22,6 +23,7 @@ import {
   type Passed,
   type PropertyValues,
   type Returned,
+  laterRefusal,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
@@ -32,10 +34,11 @@ import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, mutationResultTypes, pagedArguments, queryPlaces, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -55,7 +58,7 @@ import {
   type WrittenObject,
 } from './ir.ts';
 import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
-import { testReadProblems } from './test-reads.ts';
+import { testReadProblems, type TestReadsHost } from './test-reads.ts';
 import { MIN_PREFETCHABLE_STALE } from './next.ts';
 import { refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
@@ -94,14 +97,22 @@ export interface LinkedOperation {
   places?: QueryPlaces | undefined;
   /** First keyed types a mutation returns through its selected payload fields and lists. */
   directResultTypes?: readonly string[] | undefined;
+  /** Keyed types every result of a mutation names beside those (non-null links of what it returns: `author: User!`). */
+  namedResultTypes?: readonly string[] | undefined;
   /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
   patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch` (see `refetchOption`): what is asked again after it. */
   refetch?: RefetchOption | undefined;
   /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
   inserts?: boolean | undefined;
+  /** The lists a mutation call inserts into (see `InsertTarget`): for `nogql print`, the queries that hold one are asked again. */
+  insertsInto?: readonly InsertTarget[] | undefined;
   /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
   removes?: readonly string[] | undefined;
+  /** A mutation call's `remove: { from: feed }`: the types it removes from that feed only; the feed is asked again, no other list. */
+  removesFromFeed?: readonly string[] | undefined;
+  /** The pages operations of those feeds, where the compiler follows each to its `startPages()`. */
+  removesFromFeeds?: readonly string[] | undefined;
   /**
    * The fragments the document is built from (before specialization), and their modules:
    * spread ones, and those `merged` into the selection they are spread on instead (what
@@ -143,6 +154,11 @@ export interface LinkedOperation {
    * entries) and then the page before the first loaded. A feed without it reads forward.
    */
   direction?: 'previous' | undefined;
+  /**
+   * A feed's pages operation: its `startPages(..., { stableUnder })` as written, `none` without
+   * it; unset where the compiler cannot read it. `nogql print` asks a feed without it as any list.
+   */
+  stableUnder?: readonly string[] | 'none' | undefined;
   /**
    * Started in a test module that only tests import (the config's `tests`): compiled as any
    * other, and left out of the persisted manifest, since the app never sends it.
@@ -188,9 +204,11 @@ export interface TransformResult {
   operations: readonly LinkedOperation[];
   /**
    * The files this output is computed from besides the module's own text: when one
-   * changes, the module must be compiled again (see `Compiler.dependenciesOf`).
+   * changes, the module must be compiled again (`depends.files`, see `Compiler.dependencyOf`).
    */
   dependencies: readonly string[];
+  /** Everything this output depends on besides its own text (see `Compiler.dependencyOf`). */
+  depends: ModuleDependencies;
   /**
    * With `serverComponents`, a module with a hook outside a `'use client'` module: a module
    * created anywhere in the project (a route rendering it, re-exporting it) can make the
@@ -199,6 +217,47 @@ export interface TransformResult {
    */
   watchesProject?: true;
   diagnostics: readonly Diagnostic[];
+}
+
+/** What the compiled output of a module depends on besides its own text (see `Compiler.dependencyOf`). */
+export interface ModuleDependencies {
+  /** Files whose change can change it. */
+  readonly files: readonly string[];
+  /**
+   * Files whose importers it was computed from (callers, consumers, readers, providers,
+   * writers): a change of any file that reaches one of them through imports can change it.
+   */
+  readonly importersOf: readonly string[];
+  /** It was computed from what the whole project does (inserts into lists): any change can change it. */
+  readonly anything: boolean;
+  /**
+   * Member names it looked up across the project (`cell.render()` runs what each class or
+   * object of the receiver's type writes under `render`): the modules writing one are among
+   * `files`, and a module that starts writing one changes it too.
+   */
+  readonly names: readonly string[];
+  /**
+   * One of its calls runs every implementation the receiver's type admits: a tool that only
+   * knows files (a loader's dependencies) is given every file of the project, any of which
+   * may add one.
+   */
+  readonly dispatched: boolean;
+}
+
+/** What a module's analysis, or the linking of its operations, used of other modules (see `Compiler.dependencyOf`). */
+interface Uses {
+  /** Modules whose analysis it used: what their output depends on, its output depends on. */
+  readonly analyses: Set<string>;
+  /** Modules whose importers it searched. */
+  readonly importers: Set<string>;
+  /** What every module of the project does. */
+  anything: boolean;
+  /** Member names it looked up across the project (see `ModuleDependencies.names`). */
+  readonly names: Set<string>;
+}
+
+function newUses(): Uses {
+  return { analyses: new Set(), importers: new Set(), anything: false, names: new Set() };
 }
 
 export interface TransformOptions {
@@ -225,6 +284,34 @@ export interface TransformOptions {
   hot?: boolean;
 }
 
+/**
+ * The persisted manifest (`{ id: document }`) of these operations, as every tool writes
+ * it: ordered by operation name, two-space indented, with a final newline. Throws when
+ * two operations share a name: servers and tooling tell operations apart by name (the
+ * message names their files from `root`, when it is given).
+ */
+export function manifestText(operations: Iterable<LinkedOperation>, root?: string): string {
+  const named = new Map<string, LinkedOperation>();
+  const name = (file: string) => (root ? relative(root, file) : file);
+  for (const operation of operations) {
+    if (operation.test) continue;
+    const other = named.get(operation.name);
+    if (other && other.id !== operation.id) {
+      throw new Error(`nogql: two operations are named "${operation.name}" (${name(other.file)} and ${name(operation.file)}). Rename one of the functions or modules.`);
+    }
+    named.set(operation.name, operation);
+  }
+  return JSON.stringify(manifestOf(named.values()), null, 2) + '\n';
+}
+
+/** The persisted manifest of these operations as an object, its keys in `manifestText`'s order. */
+export function manifestOf(operations: Iterable<LinkedOperation>): Record<string, string> {
+  const manifest: Record<string, string> = {};
+  const all = [...operations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const operation of all) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
+  return manifest;
+}
+
 export interface CheckResult {
   diagnostics: Diagnostic[];
   operations: LinkedOperation[];
@@ -234,7 +321,7 @@ export interface CheckResult {
    * problems they have are among `diagnostics`.
    */
   fed: LinkedOperation[];
-  /** Persisted operation manifest: document text by id. */
+  /** Persisted operation manifest: document text by id, in the order every tool writes it (see `manifestText`). */
   manifest: Record<string, string>;
 }
 
@@ -464,6 +551,16 @@ export class Compiler implements AnalysisHost {
   private binders = new Map<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
   private returnedUses = new Map<string, Ast.Node | null>();
+  /** Per snapshot: the modules each module's key plan reads (see `recordKeyPlan`), walked once. */
+  private planReads = new Map<string, readonly string[]>();
+  /** Per snapshot: whether a file is a test by the config's globs (see `isTest`). */
+  private testModules = new Map<string, boolean>();
+  /**
+   * The work the dependency recording does, for the scaling tests to count rather than time:
+   * walks of a module's key plan (once per module per snapshot), and matches of a file
+   * against the `tests` globs (once per file per snapshot).
+   */
+  readonly recordingWork = { planWalks: 0, testMatches: 0 };
   private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   private readonly callers = new CallerIndex();
@@ -485,9 +582,19 @@ export class Compiler implements AnalysisHost {
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
+  /** Per snapshot: what each module's analysis used of other modules, by its file (see `hostFor`). */
+  private analysisUses = new Map<string, Uses>();
+  /** Per snapshot: what linking each module's operations used of other modules, by its file. */
+  private linkUses = new Map<string, Uses>();
+  /** The files each module's imports have named in other case (see `miscasedImports`); kept across snapshots. */
+  private miscased = new Map<string, string[]>();
+  /** The module whose operation is being linked: what the linker uses is recorded for it. */
+  private linking: string | undefined;
+  /** Per snapshot: the tsconfig and the files that make it what it is (see `tsconfigFiles`). */
+  private tsconfigs: string[] | undefined;
   /** The `ServerGraph.signatures` of the last graph used before the last change. */
   private serverSignatures: Map<string, string> | undefined;
-  /** Per snapshot: the project files each file reaches through imports (see `dependenciesOf`). */
+  /** Per snapshot: the project files each file reaches through imports (see `dependencyOf`). */
   private closures = new Map<string, ReadonlySet<string>>();
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
   private reverseImports: Map<string, Set<string>> | undefined;
@@ -563,6 +670,24 @@ export class Compiler implements AnalysisHost {
     return new Compiler(config, backend, SchemaModel.fromFiles(config.schema, config.later));
   }
 
+  /**
+   * A compiler for another config of the same project, with this one's backend (a config
+   * that changed while a dev server runs). Throws when the backend is another one, or the
+   * config does not fit the schema: this compiler is left as it was.
+   */
+  restart(config: ResolvedConfig): Compiler {
+    if (config.backend !== undefined && config.backend !== this.backend.name) {
+      throw new Error(`nogql: the config's backend changed to "${config.backend}": restart to use it.`);
+    }
+    try {
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later));
+    } catch (error) {
+      // It may have written its schema module: this compiler's is the one in use.
+      this.writeSchemaModule();
+      throw error;
+    }
+  }
+
   /** Writes the generated schema module; returns whether its contents changed. */
   writeSchemaModule(): boolean {
     return writeSchemaModule(this.config, this.schema);
@@ -573,6 +698,8 @@ export class Compiler implements AnalysisHost {
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
     if (!project) throw new Error(`nogql: could not load the TypeScript project at ${config.tsconfig}.`);
     this.program = project.program;
+    // What a walk up from a fragment found (scope.ts) is of the program before.
+    forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
@@ -584,11 +711,14 @@ export class Compiler implements AnalysisHost {
     this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
+    this.tsconfigs = undefined;
     this.listReads = undefined;
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
     this.returnedUses.clear();
+    this.planReads.clear();
+    this.testModules.clear();
     this.consumers.clear();
     this.providers.clear();
     this.listWriters.clear();
@@ -603,39 +733,65 @@ export class Compiler implements AnalysisHost {
     this.serverGraph = undefined;
     this.closures.clear();
     this.reverseImports = undefined;
+    this.analysisUses.clear();
+    this.linkUses.clear();
     this.indexFresh = false;
     this.keyFields.clear();
     this.canTake.clear();
     const host: LinkHost = {
       schema: this.schema.schema,
-      fragmentOf: (spread) => this.analyze(spread.file)?.fragments.get(spread.name),
-      inProject: (file) => !!this.analyze(file),
-      failed: (file) => !!this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
+      fragmentOf: (spread) => {
+        this.linkUsesOf()?.analyses.add(spread.file);
+        return this.analyze(spread.file)?.fragments.get(spread.name);
+      },
+      inProject: (file) => {
+        this.linkUsesOf()?.analyses.add(file);
+        return !!this.analyze(file);
+      },
+      failed: (file) => {
+        this.linkUsesOf()?.analyses.add(file);
+        return !!this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+      },
+      relative: (file) => relative(this.config.root, file),
       position: (file, offset) => {
         const at = this.analysisOf(file)?.diagnostic('error', '', offset, offset, '');
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
       keyFields: (type) => this.keyFieldsOf(type),
+      // What a module's key plan reads (see `Linker.plan`): its roots, and the fragments it spreads.
       rootsOf: (file) => {
+        this.linkUsesOf()?.analyses.add(file);
         const analysis = this.analyze(file);
         return analysis ? [...analysis.operations, ...analysis.fragments.values()] : [];
       },
-      textOf: (file, start, end) => this.analysisOf(file)?.sourceText.slice(start, end) ?? '',
-      functionOf: (fragment) => this.analyze(fragment.file)?.ownerOf(fragment).function,
+      textOf: (file, start, end) => {
+        this.linkUsesOf()?.analyses.add(file);
+        return this.analysisOf(file)?.sourceText.slice(start, end) ?? '';
+      },
+      functionOf: (fragment) => {
+        this.linkUsesOf()?.analyses.add(fragment.file);
+        return this.analyze(fragment.file)?.ownerOf(fragment).function;
+      },
       keyParameter: (fragment, keys) => {
+        this.linkUsesOf()?.analyses.add(fragment.file);
         const analysis = this.analyze(fragment.file);
         const parameter = analysis?.keyParameter(fragment);
         if (!analysis || !parameter) return { cause: 'whole', why: `${fragment.name} is not part of the project` };
         return 'reason' in parameter ? { cause: parameter.cause, why: parameter.reason } : analysis.keyReadsProblem(fragment, keys);
       },
-      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? { sharedFields: (type: string) => this.sharedFields(type) } : {}),
+      ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
+        sharedFields: (type: string) => this.sharedFields(type),
+      } : {}),
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
       ...host,
       fragmentOf: (spread) => {
         const fragment = host.fragmentOf(spread);
-        if (!fragment || !this.testOnly(fragment.file)) return fragment;
+        if (!fragment) return fragment;
+        // Whether a test module is only imported by tests: its importers say.
+        if (this.isTest(fragment.file)) this.linkUsesOf()?.importers.add(fragment.file);
+        if (!this.testOnly(fragment.file)) return fragment;
         let empty = this.emptied.get(fragment);
         if (!empty) {
           empty = { ...fragment, set: createSelectionSet(fragment.on), arguments: [], ambient: [] };
@@ -1099,6 +1255,23 @@ export class Compiler implements AnalysisHost {
    * providers of the contexts it is read from (`useContext(FeedContext)!`), with the modules
    * that says so and the first place it cannot be followed past, as written.
    */
+  /**
+   * The pages operations a feed comes from, where the compiler follows it to its every
+   * `startPages()` (nothing it cannot follow past): `nogql print` asks those feeds alone.
+   * `files`: the modules followed, which the answer depends on.
+   */
+  private feedNames(origin: () => FeedOrigin): { names: string[] | undefined; files: readonly string[] } {
+    const feeds = this.feedsOf(origin());
+    if (feeds.lost !== undefined || !feeds.pages.length) return { names: undefined, files: feeds.files };
+    const names: string[] = [];
+    for (const at of feeds.pages) {
+      const pages = this.analyze(at.file)?.operations.find((candidate) => candidate.start === at.start);
+      if (!pages) return { names: undefined, files: feeds.files };
+      names.push(pages.name);
+    }
+    return { names, files: feeds.files };
+  }
+
   private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined; unprovided?: string | undefined } {
     const pages = new Map<string, FeedOrigin['pages'][number]>();
     const files = new Set<string>();
@@ -1302,11 +1475,202 @@ export class Compiler implements AnalysisHost {
     let analysis = this.analyses.get(file);
     if (analysis === undefined) {
       const sourceFile = this.program.getSourceFile(file);
-      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this, sourceFile) : null;
+      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile) : null;
       this.analyses.set(file, analysis);
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
     return analysis ?? undefined;
+  }
+
+  /**
+   * The compiler as one module's analysis sees it: everything it learns of other modules
+   * comes through here, and is recorded as what the module's output depends on (see
+   * `dependencyOf`). A new way for an analysis to look at other modules is a new method
+   * of `AnalysisHost`, which this object must then say the dependency of.
+   */
+  private hostFor(file: string): AnalysisHost {
+    const compiler = this;
+    let uses = this.analysisUses.get(file);
+    if (!uses) this.analysisUses.set(file, (uses = newUses()));
+    const { analyses, importers } = uses;
+    const fileOf = (node: Ast.Node) => node.getSourceFile().fileName;
+    const host: AnalysisHost = {
+      // The schema, the checker of the program and the config: every module depends on them.
+      get backend() { return compiler.backend; },
+      get checker() { return compiler.checker; },
+      get schema() { return compiler.schema; },
+      get facts() { return compiler.facts; },
+      get generatedPath() { return compiler.generatedPath; },
+      get signals() { return compiler.signals; },
+      batch: (requests) => compiler.batch(requests),
+      locate: (at, start, end, message) => compiler.locate(at, start, end, message),
+      position: (node) => compiler.position(node),
+      identityOf: (type) => compiler.identityOf(type),
+      keyFieldsOf: (type) => compiler.keyFieldsOf(type),
+      refetchFieldOf: (type) => compiler.refetchFieldOf(type),
+      // What another module's analysis says of its own functions and values.
+      entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
+      summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),
+      fieldWritesFor: (fn) => (analyses.add(fileOf(fn)), compiler.fieldWritesFor(fn)),
+      renderWritesFor: (fn) => (analyses.add(fileOf(fn)), compiler.renderWritesFor(fn)),
+      opaqueFor: (fn, depth) => (analyses.add(fileOf(fn)), compiler.opaqueFor(fn, depth)),
+      liveOf: (declaration) => (analyses.add(fileOf(declaration)), compiler.liveOf(declaration)),
+      computedOf: (declaration) => {
+        analyses.add(fileOf(declaration));
+        const fn = compiler.computedOf(declaration);
+        if (fn) analyses.add(fileOf(fn));
+        return fn;
+      },
+      // Searches of the modules that can name something: they change with any module that
+      // imports its module, and what each one found says, with that module's dependencies.
+      consumersOf: (fn) => {
+        importers.add(fileOf(fn));
+        const found = compiler.consumersOf(fn);
+        for (const consumer of found) analyses.add(consumer.file);
+        return found;
+      },
+      contextReadersOf: (declaration) => {
+        importers.add(fileOf(declaration));
+        const found = compiler.contextReadersOf(declaration);
+        for (const reader of found) analyses.add(reader.file);
+        return found;
+      },
+      contextProvidersOf: (declaration) => {
+        importers.add(fileOf(declaration));
+        const found = compiler.contextProvidersOf(declaration);
+        for (const provider of found) analyses.add(provider);
+        return found;
+      },
+      bindersOf: (fn, index, path) => {
+        importers.add(fileOf(fn));
+        const found = compiler.bindersOf(fn, index, path);
+        for (const bound of found.fns) analyses.add(fileOf(bound));
+        return found;
+      },
+      listWriter: (variable) => {
+        importers.add(fileOf(variable));
+        const found = compiler.listWriter(variable);
+        if (found) analyses.add(fileOf(found));
+        return found;
+      },
+      // A use of an exported const Map that is not a read: in any module that can name it, or
+      // that loads its module with import() or require() (importers of its module).
+      mapUse: (variable) => {
+        importers.add(fileOf(variable));
+        return compiler.mapUse(variable);
+      },
+      // What an imported const holds, asked of its module (whose own lookups are recorded for it).
+      heldValues: (variable, name, depth) => compiler.heldValues(variable, name, depth),
+      contextFunctionsOf: (declaration, path) => {
+        importers.add(fileOf(declaration));
+        for (const provider of compiler.contextProvidersOf(declaration)) analyses.add(provider);
+        return passed(compiler.contextFunctionsOf(declaration, path));
+      },
+      // The modules writing a member of the name, and any that starts to (see `writesMember`).
+      membersNamed: (name) => {
+        uses.names.add(name);
+        return compiler.membersNamed(name);
+      },
+      memberFunctions: (member) => {
+        analyses.add(fileOf(member.member));
+        return passed(compiler.memberFunctions(member));
+      },
+      // Another module's answer for the same member and type: what computing it used
+      // (`membersNamed`, `memberFunctions`, `testOnly`), which a module taking it from here did not ask.
+      implementationsByType: {
+        has: (key) => compiler.implementationsByType.has(key),
+        get: (key, name) => {
+          uses.names.add(name);
+          if (compiler.isTest(file)) importers.add(file);
+          for (const member of compiler.membersNamed(name)) {
+            analyses.add(fileOf(member.member));
+            if (compiler.isTest(fileOf(member.holder))) importers.add(fileOf(member.holder));
+          }
+          const found = compiler.implementationsByType.get(key);
+          return found && passed(found);
+        },
+        set: (key, value) => void compiler.implementationsByType.set(key, value),
+      },
+      // Whether only test files import it (never, for a file not named as a test): a module
+      // that starts importing it is one of its importers.
+      testOnlyForDispatch: (file) => {
+        if (compiler.isTest(file)) importers.add(file);
+        return compiler.testOnlyForDispatch(file);
+      },
+      // The fix that turns signals on edits the config file, which every module depends on.
+      signalsFix: () => compiler.signalsFix(),
+      // Searches of every call of a function: they change with any module that can name it
+      // (one that starts calling it, or passes another key), and what each call says.
+      keysPassed: (fn, index) => {
+        importers.add(fileOf(fn));
+        const callers = new Set<string>();
+        const keys = compiler.keysPassed(fn, index, callers);
+        for (const caller of callers) analyses.add(caller);
+        return keys;
+      },
+      returnedUse: (fn) => {
+        importers.add(fileOf(fn));
+        return compiler.returnedUse(fn);
+      },
+      returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
+      // Asked after `membersNamed` for the same name, which records the modules writing one.
+      writesByType: compiler.writesByType,
+      // A module a loader names (`lazy(() => import('./X'))`): what it exports is read from it.
+      exportsNamed: (target, name) => (analyses.add(target), compiler.exportsNamed(target, name)),
+    };
+    /** Functions handed on: what their modules' analyses say of them. */
+    const passed = (found: Passed): Passed => {
+      for (const fn of found.fns) analyses.add(fileOf(fn));
+      for (const param of found.params) analyses.add(fileOf(param.fn));
+      return found;
+    };
+    return host;
+  }
+
+  /** What linking the operation being linked uses, recorded for its module. */
+  private linkUsesOf(): Uses | undefined {
+    return this.linking === undefined ? undefined : this.usesOf(this.linking);
+  }
+
+  /** What linking this module's operations read of other modules (see `linkUses`). */
+  private usesOf(file: string): Uses {
+    let uses = this.linkUses.get(file);
+    if (!uses) this.linkUses.set(file, (uses = newUses()));
+    return uses;
+  }
+
+  /**
+   * The compiler as the test-reads check sees it, recording what it reads for the module
+   * being linked: the analyses it walks (test fragments' sets, which the app's document left
+   * out, and the app components they render), whether a module is a test only tests import
+   * (its importers), and the key plans of the roots it asks about.
+   */
+  private testReadsHost(): TestReadsHost {
+    const uses = () => this.linkUsesOf();
+    const plan = (root: RootIR) => {
+      const recording = uses();
+      const analysis = this.analyze(root.file);
+      if (recording && analysis) this.recordKeyPlan(analysis, recording);
+    };
+    return {
+      testOnly: (file) => {
+        if (this.isTest(file)) uses()?.importers.add(file);
+        return this.testOnly(file);
+      },
+      analyze: (file) => {
+        uses()?.analyses.add(file);
+        return this.analyze(file);
+      },
+      siteKeys: (root, spread) => {
+        plan(root);
+        return this.siteKeys(root, spread);
+      },
+      passesOn: (spread, child, root) => {
+        uses()?.analyses.add(child.file);
+        plan(root);
+        return this.passesOn(spread, child, root);
+      },
+    };
   }
 
   /**
@@ -1834,7 +2198,7 @@ export class Compiler implements AnalysisHost {
    * and every reference to it besides imports, exports and `typeof` is a call passing a key the
    * compiler can tell (`ModuleAnalysis.keysAt`).
    */
-  keysPassed(fn: FnNode, index: number): string[] | undefined {
+  keysPassed(fn: FnNode, index: number, callers?: Set<string>): string[] | undefined {
     const k = this.backend.ast.SyntaxKind;
     const declaration = this.namingDeclaration(fn);
     if (!declaration) return undefined;
@@ -1843,6 +2207,7 @@ export class Compiler implements AnalysisHost {
     for (const usage of this.languageService.getSignatureUsage(declaration)) {
       const call = usage.call?.resolve();
       if (call?.kind === k.CallExpression) {
+        callers?.add(call.getSourceFile().fileName);
         const found = this.analysisOf(call.getSourceFile().fileName)?.keysAt(call as Ast.CallExpression, index, fn.parameters[index]?.initializer);
         if (!found) return undefined;
         for (const key of found) keys.add(key);
@@ -1967,8 +2332,7 @@ export class Compiler implements AnalysisHost {
     const members: Member[] = [];
     // Every module that mentions the name, in a stable order. (A prototype set and a write of a name
     // the compiler cannot tell are indexed under names no code spells: the built-ins that make them.)
-    const words = name === '__proto__' ? ['__proto__', 'setPrototypeOf'] : name === '\0any' ? ['defineProperty', 'defineProperties', 'assign'] : [name];
-    const files = new Set(words.flatMap((word) => [...this.callerIndex().filesWith(word)]));
+    const files = this.filesSpelling(name);
     for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
     this.memberIndex.set(name, members);
     return members;
@@ -1994,6 +2358,7 @@ export class Compiler implements AnalysisHost {
     const seen = new Set<string>();
     let overflow = false;
     let unknown: Ast.Node | undefined;
+    let untyped: Ast.Node | undefined;
     const k = this.backend.ast.SyntaxKind;
     // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
     const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
@@ -2016,6 +2381,7 @@ export class Compiler implements AnalysisHost {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
         unknown ??= passed?.unknown;
+        untyped ??= passed?.untyped;
       }
     };
     visit(fn, index, path, 0);
@@ -2024,7 +2390,7 @@ export class Compiler implements AnalysisHost {
       const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
       return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
     });
-    const binders: Binders = { fns, overflow, unknown };
+    const binders: Binders = { fns, overflow, unknown, untyped };
     this.binders.set(key, binders);
     return binders;
   }
@@ -2052,62 +2418,195 @@ export class Compiler implements AnalysisHost {
   /**
    * What the compiled output of a module depends on, besides its own text. This is the
    * rule every build tool integration follows (watch files, cache keys, hot updates,
-   * `nogql transform --json`), so it lives here alone:
+   * `nogql transform --json`, `nogql check --watch`), so it lives here alone.
    *
-   * The output is computed from what the type checker says about the module and about
-   * every module whose reads its operations contain (the components whose fragments it
-   * spreads, the readers of its definitions and data contexts, the callers of its hooks:
-   * `fragments` of its linked operations). What the checker says about a file can depend
-   * on every file that file reaches through imports of values or types (a constant's
-   * literal type, a type alias, the interface props extend, a re-export, an overload) and
-   * on every file that declares something without being imported (a script, `declare
-   * global`, `declare module`). Then there is the schema, the generated module and the
-   * tsconfig, which says what the project's files are.
+   * It is recorded, not listed: everything a module's analysis learns of other modules
+   * comes through its `AnalysisHost` (`hostFor`), and everything the linking of its
+   * operations takes from them through the linker's host. What was used is one of three:
    *
-   * So a module depends on the import closure of itself and of those modules, the global
-   * files, the schema, the generated module and the tsconfig. This bounds what can
-   * change its output; `BuildSession.affected` compiles the modules within the bound
-   * again and reports those whose output did change.
+   * - another module's analysis (the fragments its documents spread, a function it calls,
+   *   a value it reads): the output depends on what that module's output would depend on;
+   * - the modules that can name something (the callers of a hook, the readers of a
+   *   definition or a context, its providers, the writers of a list): a change of any file
+   *   that reaches that module through imports can change the output (`importersOf`);
+   * - what the whole project does: every member the project writes under a name a call
+   *   reaches through an object it cannot see, so any change can change it (`anything`).
    *
-   * One more way a change reaches another module's output: a module whose own text does
-   * not change can start (or stop) reading a definition, calling a hook, reading a
-   * context, because a file it imports changed. It is not among the dependencies of the
-   * module it starts feeding yet: `affectedBy` finds those.
+   * With `mutationResults: 'shared'`, what any query selects on a type a mutation returns
+   * is not recorded here: the linked operation keeps the lists it read (`sharedReads`), and
+   * a build session compares them after each change (`sharedReadsChanged`).
+   *
+   * What the type checker says about a module can depend on every file it reaches through
+   * imports of values or types (a constant's literal type, a type alias, an overload) and on
+   * every file that declares something without being imported (a script, `declare global`,
+   * `declare module`). So the files are the import closures of the module and of every
+   * module whose analysis it used, the global files, the schema, the generated module, the
+   * config and the tsconfig with what it extends. With `serverComponents`, a module that
+   * calls a hook also depends on the modules importing it: whether one of them is a server
+   * module decides whether the call is an error (NOGQL1185).
    *
    * With `serverComponents`, a module that calls a hook also depends on the modules that
    * reach it through imports: whether one of them is a server module with no `'use
    * client'` module on the way decides whether the call is an error (NOGQL1185), and so
    * do the modules such a server module imports, which it can hand the module's functions
    * to (a component as a prop, a function to call). A module that starts importing it is
-   * not among them yet: `affectedBy` finds those too, and the modules whose part of what
-   * the server runs changed (see `ServerGraph.signatures`).
+   * not among them yet (`importersOf`), nor one the server starts running through a value:
+   * those whose part of what the server runs changed are found after a change (see
+   * `serverChanges`).
+   *
+   * Files that appear or disappear can change what any import resolves to: a build session
+   * compiles everything again then (see `BuildSession.affected`). Within these bounds, a
+   * session compiles a module again and reports it only when its output did change.
    */
-  dependenciesOf(file: string, operations: readonly LinkedOperation[]): string[] {
+  dependencyOf(file: string): ModuleDependencies {
+    return this.dependsOf(file, true);
+  }
+
+  /**
+   * Whether a change of these files can change an output that depended on `depends` (see
+   * `dependencyOf`), taken before the change: a file it lists changed, a module whose
+   * importers it searched is `reached` from a changed one (see `reachedFrom`, before and
+   * after the change), it was computed from the whole project, or a changed module writes a
+   * member under a name it looked up now. What the server runs aside (see `serverChanges`).
+   */
+  changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
+    return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
+      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names)));
+  }
+
+  /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */
+  private dependsOf(file: string, linked: boolean): ModuleDependencies {
     const self = this.analysisOf(file)?.file ?? file;
-    // An insert's readers too: what they read is what its value has to have (see `insertDiagnostics`).
-    const contributors = new Set([self, ...operations.flatMap((operation) => [...operation.fragments.map((fragment) => fragment.file), ...operation.dependencies])]);
-    const out = new Set<string>();
-    for (const contributor of contributors) for (const reached of this.importClosure(contributor)) out.add(reached);
-    // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
-    // another module, a class implementing an interface by its shape), whether or not this module reaches it.
-    if ([...contributors].some((contributor) => this.analysisOf(contributor)?.typeDispatched)) {
-      for (const project of this.callerIndex().projectFiles()) out.add(project);
+    const own = linked ? this.linkUses.get(self) : undefined;
+    const reached = new Set<string>([self]);
+    const queue = [self, ...(own?.analyses ?? [])];
+    const importersOf = new Set<string>(own?.importers ?? []);
+    let anything = own?.anything ?? false;
+    const names = new Set<string>(own?.names ?? []);
+    while (queue.length) {
+      const next = queue.pop()!;
+      const module = this.analysisOf(next)?.file ?? next;
+      if (module !== self && reached.has(module)) continue;
+      reached.add(module);
+      const uses = this.analysisUses.get(module);
+      if (!uses) continue;
+      if (uses.anything) anything = true;
+      for (const name of uses.names) names.add(name);
+      for (const importer of uses.importers) importersOf.add(this.analysisOf(importer)?.file ?? importer);
+      for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
     }
-    if (this.dependsOnImporters(self)) {
+    const files = new Set<string>();
+    if (linked && this.dependsOnImporters(self)) {
+      importersOf.add(self);
+      // A server module importing it can hand what it imports on as a value (a component as a
+      // prop, a function to call): the modules it imports decide whether the server runs it.
       for (const importer of this.importersOf([self])) {
-        out.add(importer);
-        // A server module importing it can hand what it imports on as a value (a component as a
-        // prop, a function to call): the modules it imports decide whether the server runs it.
-        if (importer !== self && this.server().isServerModule(importer)) for (const reached of this.importClosure(importer)) out.add(reached);
+        if (importer !== self && this.server().isServerModule(importer)) for (const imported of this.importClosure(importer)) files.add(imported);
       }
     }
-    for (const global of this.callerIndex().globalFiles()) out.add(global);
-    out.add(this.config.output);
-    out.add(this.config.tsconfig);
-    for (const schema of this.config.schema) out.add(schema);
-    out.delete(self);
-    out.delete(file);
-    return [...out].sort();
+    for (const module of reached) for (const imported of this.importClosure(module)) files.add(imported);
+    // A file created where an import of one of them that resolves nowhere looks makes it resolve (see `unresolvedImports`).
+    for (const module of [...files, self]) for (const { candidates } of this.unresolvedImports(module)) for (const candidate of candidates) files.add(candidate);
+    // A call that runs every implementation a type admits: any module of the project may add or drop one (a subclass of
+    // another module, a class implementing an interface by its shape), whether or not this module reaches it. Those
+    // writing a member of the name are among the modules reached; one that starts to is found by `names`.
+    const dispatched = [...reached].some((module) => this.analysisOf(module)?.typeDispatched);
+    for (const global of this.callerIndex().globalFiles()) files.add(global);
+    for (const config of this.configFiles()) files.add(config);
+    files.delete(self);
+    files.delete(file);
+    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, names: [...names].sort(), dispatched };
+  }
+
+  /**
+   * Whether a module writes a member under one of these names now (see `membersNamed`): one
+   * that starts to changes what a lookup of the name finds. Its text names it first.
+   */
+  writesMember(file: string, names: readonly string[]): boolean {
+    const analysis = this.analysisOf(file);
+    if (!analysis) return false;
+    return names.some((name) => this.filesSpelling(name).has(analysis.file) && analysis.membersNamed(name).length > 0);
+  }
+
+  /**
+   * The modules whose text can write a member of the name: those spelling it, and for a
+   * prototype set or a write of a name the compiler cannot tell (indexed under names no code
+   * spells), those spelling the built-ins that make them.
+   */
+  private filesSpelling(name: string): Set<string> {
+    const words = name === '__proto__' ? ['__proto__', 'setPrototypeOf'] : name === '\0any' ? ['defineProperty', 'defineProperties', 'assign'] : [name];
+    return new Set(words.flatMap((word) => [...this.callerIndex().filesWith(word)]));
+  }
+
+  /**
+   * The files besides the sources that every module's output depends on: the schema, the
+   * generated module, the tsconfig and the files it extends, and the config file.
+   */
+  configFiles(): string[] {
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles])];
+  }
+
+  /**
+   * Where the packages the project imports but that are not installed would appear (its
+   * root's `node_modules`): when one does, what its imports resolve to changes.
+   */
+  missingPackages(): string[] {
+    const names = this.callerIndex().unresolvedPackages().map((specifier) => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/'));
+    return [...new Set(names)].map((name) => join(this.config.root, 'node_modules', name)).filter((directory) => !existsSync(directory));
+  }
+
+  /**
+   * The tsconfig and the files that make it what it is: those it `extends` (a path, or a
+   * package in `node_modules`), and those of the projects it `references`, followed through
+   * theirs. A change of any is a change of the project's options and files.
+   */
+  tsconfigFiles(): string[] {
+    // Per snapshot: parsing a tsconfig is a request the checker spends milliseconds on, and
+    // every module's dependencies name these files.
+    if (this.tsconfigs) return [...this.tsconfigs];
+    const out: string[] = [];
+    const queue = [this.config.tsconfig];
+    while (queue.length) {
+      const file = queue.shift()!;
+      if (out.includes(file)) continue;
+      out.push(file);
+      let raw: { extends?: unknown; references?: unknown } | undefined;
+      try {
+        raw = this.api.parseConfigFile(file).raw as typeof raw;
+      } catch {
+        continue;
+      }
+      const bases = typeof raw?.extends === 'string' ? [raw.extends] : Array.isArray(raw?.extends) ? raw.extends.filter((base): base is string => typeof base === 'string') : [];
+      for (const base of bases) {
+        const found = resolveTsconfig(file, base);
+        if (found) queue.push(found);
+      }
+      for (const reference of Array.isArray(raw?.references) ? raw.references : []) {
+        const path = (reference as { path?: unknown } | null)?.path;
+        if (typeof path !== 'string') continue;
+        const target = resolve(dirname(file), path);
+        queue.push(/\.json$/.test(target) ? target : join(target, 'tsconfig.json'));
+      }
+    }
+    this.tsconfigs = out;
+    return [...out];
+  }
+
+  /** The files these files reach through imports, themselves included. */
+  reachedFrom(files: readonly string[]): Set<string> {
+    const out = new Set<string>();
+    for (const file of files) for (const reached of this.importClosure(this.analysisOf(file)?.file ?? file)) out.add(reached);
+    for (const file of files) out.add(file);
+    return out;
+  }
+
+  /**
+   * The relative imports of a project file that resolve to no file, with the paths a file created at would
+   * make each resolve (see `CallerIndex.unresolvedImportsOf`): `dependencyOf` lists them, since what does
+   * not exist yet is no import to follow, and a module created there changes what the file compiles to.
+   */
+  unresolvedImports(file: string): readonly { specifier: string; candidates: readonly string[] }[] {
+    return this.isProjectSource(file) ? this.callerIndex().unresolvedImportsOf(file) : [];
   }
 
   /** The project files a file reaches through imports, itself included (every project file when imports could not be resolved). */
@@ -2137,7 +2636,12 @@ export class Compiler implements AnalysisHost {
 
   /** Whether a module is a test, by the config's `tests` globs (see `isTestModule`). */
   isTest(file: string): boolean {
-    return isTestModule(this.config, file);
+    let known = this.testModules.get(file);
+    if (known === undefined) {
+      this.recordingWork.testMatches++;
+      this.testModules.set(file, (known = isTestModule(this.config, file)));
+    }
+    return known;
   }
 
   /** Whether a module is a test that only tests import, directly or not. */
@@ -2188,39 +2692,38 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The modules a change of these files can make another module's reads land in, besides
-   * the modules whose dependencies list them (see `dependenciesOf`): the operations fed
-   * by these files and by every module importing them, whose analysis can change with
-   * them. Not these files themselves.
+   * The modules of the project whose output a change of these files can change (see
+   * `dependencyOf`), these files aside. Every module is compiled to know: for tools that
+   * ask once (`nogql transform --json`); a build session keeps what it handed out instead.
    */
   affectedBy(files: readonly string[]): string[] {
-    const out = new Set<string>();
-    const project = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes('/node_modules/'));
-    for (const module of this.importersOf(project)) {
-      if (!this.isProjectSource(module) || /\.d\.[cm]?ts$/.test(module)) continue;
-      for (const dependent of this.dependentsOf(module)) out.add(dependent);
+    const changed = new Set(files.map((file) => this.analysisOf(file)?.file ?? file));
+    const reached = this.reachedFrom(files);
+    const out: string[] = [];
+    for (const module of this.sourceFiles()) {
+      const compiled = changed.has(module) ? undefined : this.transform(module);
+      if (!compiled) continue;
+      // (Operations that read the shared fields of a type: nothing is kept to compare with here, any change may change those lists.)
+      if (compiled.operations.some((operation) => this.readsSharedFields(operation)) || this.changes(this.dependencyOf(module), changed, reached)) out.push(module);
     }
-    // What these files import now, directly or not, may have become a server module or a client one.
-    if (this.config.serverComponents) {
-      for (const file of project) {
-        for (const reached of this.importClosure(file)) if (this.dependsOnImporters(reached)) out.add(reached);
-      }
-      // And what the server runs can reach a module through values (a component handed on as a
-      // prop, a function returned): those whose part of the graph changed.
-      const before = this.serverSignatures;
-      if (before && project.length) {
-        const now = this.server().signatures();
-        for (const file of new Set([...before.keys(), ...now.keys()])) {
-          if (before.get(file) !== now.get(file) && this.dependsOnImporters(file)) out.add(file);
-        }
-      }
-    }
-    // Their own text is what changes: whoever compiles them knows.
-    for (const file of files) out.delete(this.analysisOf(file)?.file ?? file);
-    return [...out].sort();
+    for (const file of this.serverChanges()) if (!changed.has(file) && !out.includes(file)) out.push(file);
+    return out.sort();
   }
 
-  /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependenciesOf`). */
+  /**
+   * With `serverComponents`: the modules whose part of what the server runs changed with the
+   * last update (see `ServerGraph.signatures`) and whose output depends on it. What the server
+   * runs can reach a module through values (a component handed on as a prop, a function
+   * returned), which no import records.
+   */
+  serverChanges(): string[] {
+    const before = this.serverSignatures;
+    if (!this.config.serverComponents || !before) return [];
+    const now = this.server().signatures();
+    return [...new Set([...before.keys(), ...now.keys()])].filter((file) => before.get(file) !== now.get(file) && this.dependsOnImporters(file)).sort();
+  }
+
+  /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependencyOf`). */
   private dependsOnImporters(file: string): boolean {
     if (!this.config.serverComponents || !this.isProjectSource(file) || /\.d\.[cm]?ts$/.test(file)) return false;
     const sourceFile = this.sourceFileOf(file);
@@ -2446,6 +2949,38 @@ export class Compiler implements AnalysisHost {
     return !!value && same(value, fn);
   }
 
+  /**
+   * What a module's key plan reads (see `Linker.plan`), as the module's dependencies: the
+   * fragments under its roots, any depth, as their analyses say. The linker keeps one plan per
+   * module for the snapshot, which may first be made while another module's operation is
+   * linked, so its reads are recorded here rather than where it happened to be made.
+   */
+  private recordKeyPlan(analysis: ModuleAnalysis, uses = this.usesOf(analysis.file)): void {
+    uses.analyses.add(analysis.file);
+    // The same for every operation linked in the snapshot that asks of the plan (a test-reads
+    // check asks at each spread): walked once.
+    let reads = this.planReads.get(analysis.file);
+    if (!reads) {
+      this.recordingWork.planWalks++;
+      const files = new Set<string>();
+      const seen = new Set<FragmentIR>();
+      const visit = (root: RootIR) =>
+        walkSelectionSets(root.set, (set) => {
+          for (const spread of set.spreads.values()) {
+            files.add(spread.file);
+            const child = this.analyze(spread.file)?.fragments.get(spread.name);
+            if (child && !seen.has(child)) {
+              seen.add(child);
+              visit(child);
+            }
+          }
+        });
+      for (const root of [...analysis.operations, ...analysis.fragments.values()]) visit(root);
+      this.planReads.set(analysis.file, (reads = [...files]));
+    }
+    for (const file of reads) uses.analyses.add(file);
+  }
+
   /** What a module's compiled code does with sites' own response keys (see `ModuleAnalysis.keyRewrites`). */
   private keySites(analysis: ModuleAnalysis): KeySites {
     const constants = this.linker.plan(analysis.file).elements;
@@ -2473,8 +3008,22 @@ export class Compiler implements AnalysisHost {
     }
 
     const owner = this.analysisOf(operation.file)!;
+    const linking = this.linking;
+    this.linking = owner.file;
+    let result: LinkResult;
+    // An operation only tests start is linked with every fragment; one of the app without
+    // those of modules only tests import. Its module's importers say which.
+    if (this.isTest(operation.file)) this.usesOf(owner.file).importers.add(operation.file);
     const test = this.testOnly(operation.file);
-    const result = (test ? this.linker : this.appLinker).link(operation, this.config.fragmentArguments);
+    try {
+      result = (test ? this.linker : this.appLinker).link(operation, this.config.fragmentArguments);
+      // What the document holds of other modules: their fragments, as their analyses say.
+      for (const fragment of result.fragments) this.linkUsesOf()!.analyses.add(fragment.file);
+      // And those whose fragment was left out for an error: fixing it puts the fragment back.
+      for (const file of result.failedModules) this.linkUsesOf()!.analyses.add(file);
+    } finally {
+      this.linking = linking;
+    }
     // A read the analysis rejected (an argument it could not move to the query start, a
     // field called without its arguments) leaves the document incomplete: validating it
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
@@ -2510,16 +3059,14 @@ export class Compiler implements AnalysisHost {
         }
         return undefined;
       };
-      const where = operation.operation !== 'query' ? `in a ${operation.operation}'s result`
-        : owner.isFeed(operation) || operation.feed ? "in a feed's rows (startPages, definePages)" : undefined;
-      if (where) {
+      // A mutation's or a subscription's result comes whole: no part of it can show earlier.
+      if (operation.operation !== 'query') {
         for (const part of parts) {
           const found = siteOf(part.label);
           if (!found) continue;
           const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
           diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
-            `A part that comes later ${where} is not built yet, so <Later> cannot defer <${name}>: ${operation.name} renders it there. ` +
-            `Today, render <${name}> outside <Later> (it comes with the rest), or give the slow part a query of its own by id.`, { recipe: 'outside-later' }));
+            laterRefusal(operation.operation, name, operation.name), { recipe: 'outside-later' }));
         }
         parts = [];
       } else {
@@ -2551,10 +3098,27 @@ export class Compiler implements AnalysisHost {
       }
     }
     // What tests read of an app operation's data: only what its document has (see test-reads.ts).
-    if (!test && this.config.tests.length && !result.problems.length) diagnostics.push(...testReadProblems(this, operation, result.document));
+    if (!test && this.config.tests.length && !result.problems.length) {
+      this.linking = owner.file;
+      try {
+        diagnostics.push(...testReadProblems(this.testReadsHost(), operation, result.document));
+      } finally {
+        this.linking = linking;
+      }
+    }
     // What the inserts of a mutation write, against what their lists' items read.
     const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
+    // The lists' readers it compared with were found among every query of the project: any
+    // change can change them (see `dependencyOf`).
+    if (operation.inserts?.length) {
+      let uses = this.linkUses.get(owner.file);
+      if (!uses) this.linkUses.set(owner.file, (uses = newUses()));
+      uses.anything = true;
+      for (const reader of inserted?.readers ?? []) uses.analyses.add(reader);
+    }
+    // The feeds of `remove: { from: feed }`: where the compiler follows each.
+    const removedFrom = operation.removeFeeds?.map((origin) => this.feedNames(origin));
 
     // The manifest's text and the id's hash are of the bytes urql sends, so a server that checks
     // a text against its id (automatic persisted queries) accepts what arrives.
@@ -2576,7 +3140,7 @@ export class Compiler implements AnalysisHost {
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
       // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
-      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
+      dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
         result.merged.includes(fragment.name)
           ? { name: fragment.name, file: fragment.file, merged: true as const, into: result.mergedInto.get(fragment.name) ?? [] }
@@ -2592,16 +3156,27 @@ export class Compiler implements AnalysisHost {
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
         : undefined,
+      namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? namedResultTypes(this.schema, result.document, entities)
+        : undefined,
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
+      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names) } : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
+      ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
+      // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.
+      ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
       annotated: result.annotated,
       feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent, path: operation.route?.path },
       pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)
         ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
         : undefined,
       ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
+      ...(() => {
+        const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
+        return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
+      })(),
       ...(test ? { test: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
@@ -2672,6 +3247,17 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * The operations of a module, linked, without compiling it (the manifest of a project):
+   * none for a module with an error, whose operations no build could ship.
+   */
+  operationsOf(file: string): LinkedOperation[] {
+    const analysis = this.analyze(file);
+    if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return [];
+    const operations = analysis.operations.map((operation) => this.link(operation));
+    return operations.some((operation) => operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) ? [] : operations;
+  }
+
+  /**
    * Compiles one module: `startQuery()` calls receive their operation and variables,
    * executor calls (`mutation.addTodo(args)`) become `mutation(operation, "addTodo",
    * variables)`, and calls of fields with arguments become reads of the aliased
@@ -2692,26 +3278,33 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]));
-    const dependencies = this.dependenciesOf(file, operations);
+    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
+    // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
+    const done = <T extends object>(result: T) => {
+      const depends = this.dependencyOf(file);
+      // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
+      const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
+      return { ...result, dependencies, depends, ...watching };
+    };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(connectRuntimeOf(this.config));
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
     const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
+    this.recordKeyPlan(analysis);
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
     // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
     const lives = options.hot ? analysis.moduleLives() : [];
     if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length) {
-      return { code: undefined, map: undefined, operations: sentOperations(operations), dependencies, diagnostics, ...watching };
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     // Code with errors is not rewritten: its edits may not even be well-formed (a field
     // call nested in another field call's arguments), and the diagnostics are what matter.
     if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      return { code: undefined, map: undefined, operations: sentOperations(operations), dependencies, diagnostics, ...watching };
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
@@ -2756,7 +3349,7 @@ export class Compiler implements AnalysisHost {
       diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
         'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
         'variable (const result = ...;) and use the variable instead.'));
-      return { code: undefined, map: undefined, operations: sentOperations(operations), dependencies, diagnostics, ...watching };
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     if (declarations) {
@@ -2773,14 +3366,12 @@ export class Compiler implements AnalysisHost {
         `import.meta.hot.prune((data) => data.nogqlLive${stop}); }\n`);
     }
 
-    return {
+    return done({
       code: output.toString(),
       map: output.generateMap({ hires: true, source: analysis.file, includeContent: true }),
       operations: sentOperations(operations),
-      dependencies,
       diagnostics,
-      ...watching,
-    };
+    });
   }
 
   /** The paths to what a part brings on an object, which tell it is in (see `partKeys`). */
@@ -2994,6 +3585,69 @@ export class Compiler implements AnalysisHost {
    * fragment, or one it spreads, reads a field with arguments: the compiled read is of
    * a response key (`comments_253c1bf9`) a plain object does not have; `mock()` answers it.
    */
+  /**
+   * Graphcache normalizes a result by the query document of the operation: with
+   * `stripDocuments` the compiled operations carry none, and it cannot write them. Said at
+   * the import of `@urql/exchange-graphcache` in the builds that strip (`strip`: those of
+   * this transform, or for a check of the project the config's setting).
+   */
+  private graphcacheDiagnostics(analysis: ModuleAnalysis, strip: boolean | 'production'): Diagnostic[] {
+    if (!strip) return [];
+    const source = this.sourceFileOf(analysis.file);
+    const node = source?.imports.find((specifier) => /^@urql\/exchange-graphcache(\/|$)/.test((specifier as Ast.StringLiteral).text));
+    if (!node) return [];
+    const setting = this.config.persisted?.stripDocuments === 'production' ? "stripDocuments: 'production'" : 'stripDocuments: true';
+    return [analysis.diagnostic('error', codes.stripWithGraphcache, node.end - (node as Ast.StringLiteral).text.length - 2, node.end,
+      `Graphcache needs the query documents to normalize results, and ${setting} leaves them out of the compiled operations${strip === 'production' ? ' of production builds' : ''}. ` +
+      "Set persisted.stripDocuments to false and send ids with @urql/exchange-persisted (generateHash: persistedHash), which keeps the documents for the cache.")];
+  }
+
+  /**
+   * Relative imports whose spelling differs from the file's name on disk only in case
+   * (`./todorow` for `TodoRow.tsx`): on a case-insensitive volume the import works, but the
+   * checker then knows the module by the spelling it saw first, which names its fragments
+   * (a build session starts it again when the module with the import changes, see
+   * `miscasedImports`). Reported rather than corrected: on a case-sensitive volume the
+   * import does not resolve.
+   */
+  private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
+    const source = this.sourceFileOf(analysis.file);
+    if (!source) return [];
+    const out: Diagnostic[] = [];
+    const named: string[] = [];
+    for (const node of source.imports) {
+      const specifier = (node as Ast.StringLiteral).text;
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
+      const written = importedFile(dirname(analysis.file), specifier);
+      if (!written) continue;
+      let real: string;
+      try {
+        real = realpathSync.native(written);
+        if (real === realpathSync(written)) continue;
+      } catch {
+        continue;
+      }
+      // Only the case differs (not a symlink): the spelling on disk, as the import would say it.
+      if (real.toLowerCase() !== realpathSync(written).toLowerCase()) continue;
+      named.push(written);
+      const fixed = casedSpecifier(specifier, written, real);
+      const end = node.end;
+      out.push(analysis.diagnostic('error', codes.importCasing, end - specifier.length - 2, end,
+        `The import "${specifier}" names ${relative(dirname(analysis.file), real)} in other case. Write "${fixed}": the module is otherwise known by two names, and its fragments are named after the one the checker met first.`));
+    }
+    // Kept when the import is fixed: the checker knows the file by that name still.
+    if (named.length) this.miscased.set(analysis.file, [...new Set([...(this.miscased.get(analysis.file) ?? []), ...named])]);
+    return out;
+  }
+
+  /**
+   * The files a module's imports have named in other case since this compiler started
+   * (NOGQL1260), spelled as the imports spell them: the checker may know them by that name.
+   */
+  miscasedImports(file: string): readonly string[] {
+    return this.miscased.get(this.analysisOf(file)?.file ?? file) ?? [];
+  }
+
   private fixtureDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     const out: Diagnostic[] = [];
     for (const site of analysis.fixtures) {
@@ -3043,7 +3697,22 @@ export class Compiler implements AnalysisHost {
       kind: this.backend.ast.SyntaxKind,
       serverComponents: this.config.serverComponents,
       sourceFileOf: (file) => this.sourceFileOf(file),
+      compiled: (file) => this.compiledTopics(file),
     }, files ?? this.sourceFiles());
+  }
+
+  /**
+   * The topics a module's compiled operations say: one that reads an object again by its key
+   * (`startQuery(todo)`, again), one whose document has parts (later-parts), which its syntax
+   * alone cannot tell (the object's type, a <Later> in another module).
+   */
+  private compiledTopics(file: string): Topic[] {
+    const analysis = this.analyze(file);
+    if (!analysis) return [];
+    const found: Topic[] = [];
+    if (analysis.keyedQueries().length) found.push('again');
+    if (analysis.laterSites.length || analysis.operations.some((operation) => this.link(operation).parts?.length)) found.push('later-parts');
+    return found;
   }
 
   check(files?: readonly string[]): CheckResult {
@@ -3060,7 +3729,8 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis));
+      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
+        ...this.graphcacheDiagnostics(analysis, this.config.persisted?.stripDocuments ?? false));
       for (const fragment of analysis.fragments.values()) {
         // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
         // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
@@ -3068,7 +3738,7 @@ export class Compiler implements AnalysisHost {
         const other = seenFragments.get(named);
         if (other && other.file !== fragment.file) {
           diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
-            `Fragment "${fragment.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
+            `Fragment "${fragment.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
         }
         seenFragments.set(named, fragment);
       }
@@ -3076,7 +3746,7 @@ export class Compiler implements AnalysisHost {
         const other = seenOperations.get(operation.name);
         if (other) {
           diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Operation "${operation.name}" is also produced by ${other.file}. Rename one of the functions or modules.`), elsewhere(other)));
+            `Operation "${operation.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
         }
         seenOperations.set(operation.name, operation);
         const linked = this.link(operation);
@@ -3095,9 +3765,7 @@ export class Compiler implements AnalysisHost {
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
-    const manifest: Record<string, string> = {};
-    for (const operation of sentOperations(operations)) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest };
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(sentOperations(operations)) };
   }
 
   /** The operation each linked query was linked from, for its notes. */
@@ -3244,4 +3912,59 @@ export class Compiler implements AnalysisHost {
     }
     return [...out];
   }
+}
+
+/**
+ * The file a tsconfig's `extends` names, as TypeScript finds it: a path (`.json` may be left
+ * out), or a package's file or its `tsconfig.json`, looked up from the tsconfig's directory.
+ * Undefined when there is none (yet): the tsconfig itself is a dependency, and so is
+ * `node_modules` through it.
+ */
+function resolveTsconfig(from: string, base: string): string | undefined {
+  if (base.startsWith('.') || base.startsWith('/') || /^[A-Za-z]:[\\/]/.test(base)) {
+    const path = resolve(dirname(from), base);
+    return [path, `${path}.json`].find((candidate) => existsSync(candidate) && !isDirectory(candidate));
+  }
+  const require = createRequire(from);
+  for (const candidate of [base, `${base}.json`, `${base}/tsconfig.json`]) {
+    try {
+      return require.resolve(candidate);
+    } catch {}
+  }
+  return undefined;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+const IMPORTED = ['', '.ts', '.tsx', '.d.ts', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'];
+
+/** The file a relative import names, spelled as the import spells it (TypeScript's `./a.js` for `a.ts` included). */
+function importedFile(directory: string, specifier: string): string | undefined {
+  const base = resolve(directory, specifier);
+  const stem = base.replace(/\.[cm]?jsx?$/, '');
+  const candidates = [...IMPORTED.map((extension) => base + extension), ...IMPORTED.slice(1).map((extension) => stem + extension), ...IMPORTED.slice(1).map((extension) => join(base, `index${extension}`))];
+  return candidates.find((candidate) => existsSync(candidate) && !isDirectory(candidate));
+}
+
+/** An import's specifier with the case of the file it names on disk. */
+function casedSpecifier(specifier: string, written: string, real: string): string {
+  const segments = specifier.split('/');
+  const writtenParts = written.split(sep);
+  const realParts = real.split(sep);
+  // The specifier's segments are the path's last ones, but for an extension or index left out.
+  let index = realParts.length - 1;
+  if (writtenParts[index]?.toLowerCase().startsWith('index.') && !segments[segments.length - 1]!.toLowerCase().startsWith('index')) index--;
+  for (let segment = segments.length - 1; segment >= 0 && index >= 0; segment--, index--) {
+    const part = segments[segment]!;
+    if (part === '.' || part === '..') break;
+    const on = realParts[index]!;
+    segments[segment] = on.toLowerCase().startsWith(part.toLowerCase()) ? on.slice(0, part.length) : part;
+  }
+  return segments.join('/');
 }

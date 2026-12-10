@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
 import nogqlWebpack from '@nogql/unplugin/webpack';
@@ -112,8 +113,19 @@ function inputs(root: string, config: NogqlNextOptions['config']): string {
 /** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
+/**
+ * Where the builds of a Next.js config write the manifest of the build that is running,
+ * relative to the root: in its build directory, so that `next dev` never writes the file a
+ * production build wrote. `process.env.NOGQL_MANIFEST` names it in the app's code.
+ */
+export function buildManifestOf(nextConfig: NextConfigLike): string {
+  const distDir = typeof nextConfig.distDir === 'string' && nextConfig.distDir ? nextConfig.distDir : '.next';
+  return join(distDir, 'nogql', 'persisted-operations.json');
+}
+
 export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, options: NogqlNextOptions = {}): C {
   const root = options.root ?? process.cwd();
+  const buildManifest = options.buildManifest ?? buildManifestOf(nextConfig);
   // With serverComponents, the route files are where the server starts running the project's
   // code; `nogql check` reads the same options of next.config.* with the same function.
   const next = nextOptionsOf(nextConfig);
@@ -123,13 +135,13 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     if (!session) {
       // The session compiles, so it decides about the development checks: on in `next dev`
       // (webpack's compilers start it as a build, which would leave them out).
-      session = new BuildSession({ ...options, next, verify: options.verify ?? dev });
+      session = new BuildSession({ ...options, buildManifest, next, verify: options.verify ?? dev });
       const opened = session;
       process.once('exit', () => opened.close());
     }
     return session;
   };
-  const loader: LoaderOptions = { root, next };
+  const loader: LoaderOptions = { root, buildManifest, next };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
   if (options.snapshot !== undefined) loader.snapshot = options.snapshot;
@@ -139,6 +151,8 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   process.env[optionsVariable(root, next.distDir)] = JSON.stringify(loader);
   return {
     ...nextConfig,
+    // Inlined into the app's code: a route handler reads the manifest of its own build.
+    env: { ...(nextConfig.env as Record<string, string> | undefined), NOGQL_MANIFEST: buildManifest },
     turbopack: {
       ...nextConfig.turbopack,
       resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html', [REQUEST]: '@nogql/next/request' },
@@ -166,7 +180,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
         else config.resolve.alias = { ...config.resolve.alias, [`${name}$`]: alias };
       }
       const current = shared(context.dev);
-      config.plugins.push(nogqlWebpack({ ...options, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
+      config.plugins.push(nogqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
   };

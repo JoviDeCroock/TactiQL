@@ -230,7 +230,10 @@ export interface Changed {
 
 /** `Ticket.comments`, `todos` (the root's), `the feed`: the list an insertion adds to. */
 export const listOf = (insertion: Insertion): string =>
-  insertion.parent === undefined ? 'the feed' : insertion.parent === null ? `${insertion.key}` : `${insertion.parentType}.${insertion.key}`;
+  insertion.parent === undefined ? 'the feed' : insertion.parent === null ? `Query.${fieldOfKey(insertion.key)}` : `${insertion.parentType}.${fieldOfKey(insertion.key)}`;
+
+/** The field a response key reads: the compiler aliases a field read with arguments `todos_63f06fd0`. */
+const fieldOfKey = (key: string | undefined): string => (key ?? '').replace(/_[0-9a-f]{8}$/, '');
 
 /**
  * The rule for a mutation that inserts or removes (see `decide`), after its result: a query

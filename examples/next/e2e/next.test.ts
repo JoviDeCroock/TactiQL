@@ -24,6 +24,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
 process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
+const nogqlBin = join(root, 'node_modules', '@nogql', 'cli', 'bin', 'nogql.js');
 const timings: string[] = [];
 
 /*
@@ -1820,7 +1821,13 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('builds, with the operations of server and client components in the manifest', async () => {
     await build(bundler, distDir);
-    const manifest: Record<string, string> = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8'));
+    const written = readFileSync(join(root, 'persisted-operations.json'), 'utf8');
+    // The same file as nogql persist writes, byte for byte, and the build's own copy (process.env.NOGQL_MANIFEST).
+    const persist = spawnSync(process.execPath, [nogqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });
+    expect(persist.status, persist.stderr).toBe(0);
+    expect(written).toBe(readFileSync(join(root, distDir, 'persist.json'), 'utf8'));
+    expect(readFileSync(join(root, distDir, 'nogql', 'persisted-operations.json'), 'utf8')).toBe(written);
+    const manifest: Record<string, string> = JSON.parse(written);
     const operations = Object.values(manifest).map((document) => /^(?:query|mutation) (\w+)/.exec(document)?.[1]);
     expect(operations.sort()).toEqual([
       'Compose_onSubmit_addTodoMutation',
@@ -2454,8 +2461,18 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     }
   });
 
-  it('compiles the server query again when a client component it renders reads more', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+  it('compiles the server query again when a client component it renders reads more, into its own manifest: a production build\'s stays as it was', async () => {
+    const production = join(root, 'persisted-operations.json');
+    const read = (file: string) => {
+      try {
+        return readFileSync(file, 'utf8');
+      } catch {
+        return undefined;
+      }
+    };
+    const before = read(production);
+    const distDir = `.next-e2e-dev-${bundler}`;
+    const server = await serve('dev', bundler, distDir);
     const page = () => fetch(`${server.url}/todos/t1`).then((response) => response.text());
     try {
       expect(await page()).toContain('by <!-- -->Ada');
@@ -2463,6 +2480,9 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       const change = edit(AUTHOR, ...BIGGER);
       try {
         await until(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), 30_000, () => server.output());
+        // The dev server's manifest, which the route handler reads (process.env.NOGQL_MANIFEST), has the new document.
+        await until(() => !!read(join(root, distDir, 'nogql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), 30_000, () => server.output());
+        expect(read(production)).toBe(before);
       } finally {
         change.restore();
       }

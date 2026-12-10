@@ -7,12 +7,14 @@
  * time of this process (the compiler's own work: a round trip waits without using any).
  * Neither grows when other test runs share the machine, as the time on the clock does.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
+import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
+import { ModuleAnalysis } from '../src/analyze.ts';
+import { BuildSession, Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
@@ -114,6 +116,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     });
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
+  });
+
+  it('records what a module with thousands of calls of a hook depends on with work per module, not per call', async () => {
+    // Counted, not timed, so that load cannot hide it: the test-reads check asks the key plan
+    // at each of the operation's spreads (one per call), and each lookup asks whether a file
+    // is a test. A module's key plan is walked once per snapshot, and a file is matched
+    // against the `tests` globs once: the same at 200 calls as at 4000.
+    const files = (count: number) => ({
+      'Owner.ts': HOOK,
+      'Bulk.ts': `import { useData } from './Owner';\n${Array.from({ length: count }, (_, n) =>
+        `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`).join('\n')}\n`,
+    });
+    const work = async (count: number) => {
+      const { root, compiler } = await compilerFor(files(count));
+      try {
+        compiler.transform(join(root, 'src', 'Owner.ts'));
+        compiler.transform(join(root, 'src', 'Bulk.ts'));
+        return { ...compiler.recordingWork, files: compiler.projectFiles().length };
+      } finally {
+        compiler.close();
+      }
+    };
+    const [small, large] = [await work(30), await work(600)];
+    expect(large.planWalks, JSON.stringify({ small, large })).toBe(small.planWalks);
+    expect(large.testMatches, JSON.stringify({ small, large })).toBe(small.testMatches);
+    expect(large.planWalks).toBeLessThanOrEqual(large.files);
+    expect(large.testMatches).toBeLessThanOrEqual(large.files);
   });
 
   it('compiles calls of a method many classes of the project declare in time that does not grow with their number', async () => {
@@ -256,6 +285,121 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       expect(result.diagnostics).toEqual([]);
       expect(result.operations).toHaveLength(aliases.length);
       expect(individual.requests).toBeLessThan(4);
+    } finally {
+      compiler.close();
+    }
+  });
+
+  /** Counts the calls of methods of `ModuleAnalysis` while `run` runs: work done, which no other run on the machine changes. */
+  const countCalls = async (names: readonly string[], run: () => Promise<void> | void): Promise<Record<string, number>> => {
+    const proto = ModuleAnalysis.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const counts: Record<string, number> = Object.fromEntries(names.map((name) => [name, 0]));
+    const originals = names.map((name) => [name, proto[name]!] as const);
+    for (const [name, original] of originals) {
+      proto[name] = function (this: unknown, ...args: unknown[]) {
+        counts[name]!++;
+        return original.apply(this, args);
+      };
+    }
+    try {
+      await run();
+    } finally {
+      for (const [name, original] of originals) proto[name] = original;
+    }
+    return counts;
+  };
+
+  /** A ring of `n` functions, each calling the next two (`body(i, a, b)`), and what starts a query and walks it. */
+  const RINGS: Record<string, { counted: string; module: (n: number) => string }> = {
+    // What each writes (`fieldWrites`), entered once, as the runtime's pages.ts request -> receive -> retry.
+    writes: {
+      counted: 'fieldSitesIn',
+      module: (n) => `import { startQuery } from './graphql';\ntype Box = { n: number };\n` + ring(n, (i, a, b) =>
+        `function step${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  if (depth > 0) { step${a}(box, depth - 1, done); step${b}(box, depth - 1, done); } else done(box);\n}`) +
+        `export function Ringed(p: Box) {\n  const q = startQuery();\n  let seen = 0;\n  const count = q.todos({ limit: p.n }).length;\n  step0(p, 3, (box) => { seen += box.n; });\n  return [count, seen];\n}\n`,
+    },
+    // The same, entered from each of its functions: a summary made in the ring is kept once the ring is done.
+    writesEach: {
+      counted: 'fieldSitesIn',
+      module: (n) => `import { startQuery } from './graphql';\ntype Box = { n: number };\n` + ring(n, (i, a, b) =>
+        `function step${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  if (depth > 0) { step${a}(box, depth - 1, done); step${b}(box, depth - 1, done); } else done(box);\n}`) +
+        Array.from({ length: n }, (_, i) => `export function Ringed${i}(p: Box) {\n  const q = startQuery();\n  let seen = 0;\n  const count = q.todos({ limit: p.n }).length;\n  step${i}(p, 3, (box) => { seen += box.n; });\n  return [count, seen];\n}\n`).join(''),
+    },
+    // Whether a call between the query start and a hoisted value may throw (`callMayThrow`).
+    throws: {
+      counted: 'bodyMayThrow',
+      module: (n) => `import { startQuery } from './graphql';\n` + ring(n, (i, a, b) => `function r${i}(k: number): number { return k > 0 ? r${a}(k - 1) + r${b}(k - 2) : 0; }`) +
+        `export function Q(k: number, d: bigint) { const q = startQuery(); const got = r0(k); return [got, q.todos({ limit: 1n / d > 0n ? 1 : 2 }).length]; }\n`,
+    },
+    // What a call returns when it returns what other calls return (`returnedFunctions`): crashed at 7 (2^n paths).
+    returned: {
+      counted: 'returnedFunctions',
+      module: (n) => `import { startQuery, type Todo } from './graphql';\nconst readText = (todo: Todo) => todo.text;\n` + ring(n, (i, a, b) =>
+        `function p${i}(k: number): (todo: Todo) => string { return k > 1 ? p${a}(k - 1) : k > 0 ? p${b}(k - 1) : readText; }`) +
+        `export function Q() { const todo = startQuery().todos({ limit: 1 })[0]!; return p0(3)(todo); }\n`,
+    },
+    // A callback parameter handed on around the ring and called with schema data (`calleeBodies`, `valueBodies`).
+    callbacks: {
+      counted: 'calleeBodies',
+      module: (n) => `import { startQuery, type Todo } from './graphql';\n` + ring(n, (i, a, b) =>
+        `function c${i}(todo: Todo, k: number, f: (todo: Todo) => string): string { return k > 0 ? c${a}(todo, k - 1, f) + c${b}(todo, k - 2, f) : f(todo); }`) +
+        `export function Q() { const todo = startQuery().todos({ limit: 1 })[0]!; return c0(todo, 3, (t) => t.text); }\n`,
+    },
+  };
+  function ring(n: number, body: (i: number, a: number, b: number) => string): string {
+    return Array.from({ length: n }, (_, i) => body(i, (i + 1) % n, (i + 2) % n)).join('\n') + '\n';
+  }
+
+  it.each(Object.keys(RINGS))('summarizes a ring of functions that call each other once per function, not per path: %s', async (kind) => {
+    // A ring of 12 against a ring of 4: work per function is three times as much; walking every path through the ring
+    // (each function calls two others) is 2^8 times. Counted: the summaries computed, not the time.
+    const { counted, module } = RINGS[kind]!;
+    const work = async (n: number) => {
+      const { root, compiler } = await compilerFor({ 'ring.ts': module(n) });
+      try {
+        return (await countCalls([counted], () => {
+          compiler.transform(join(root, 'src', 'ring.ts'));
+        }))[counted]!;
+      } finally {
+        compiler.close();
+      }
+    };
+    const [small, large] = [await work(4), await work(12)];
+    expect(small).toBeGreaterThan(0);
+    expect(large / small, `${counted}: ${small} for a ring of 4, ${large} for a ring of 12`).toBeLessThan(4.5);
+  });
+
+  it('compiles refetch(query) next to a child given query data with the runtime mapped to its sources (QA11 #15)', async () => {
+    // Was (before 80792dc6): spun at 100% CPU (summarizing pages.ts's request -> receive -> retry once per path).
+    // Counted: the summaries of what functions write, 242 here; before, past 585,000 for a ring of 8.
+    const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
+    const root = project({
+      'App.tsx': `import { refetch, startQuery, type Todo } from './graphql';\n` +
+        `function Comments({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n` +
+        `export function TodoPage({ id }: { id: string }) {\n  const query = startQuery();\n  const todo = query.todo({ id });\n` +
+        `  return <button onClick={() => refetch(query)}>{todo && <Comments todo={todo} />}</button>;\n}\n`,
+    });
+    roots.push(root);
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: {
+        target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: 'react',
+        strict: true, noEmit: true, skipLibCheck: true, types: [],
+        paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+      },
+      include: ['src'],
+    }));
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
+    const compiler = await Compiler.create(config);
+    try {
+      compiler.writeSchemaModule();
+      compiler.update({ created: [config.output] });
+      let result: ReturnType<Compiler['transform']>;
+      const counts = await countCalls(['fieldSitesIn'], () => {
+        result = compiler.transform(join(root, 'src', 'App.tsx'));
+      });
+      expect(result!.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      expect(result!.operations[0]!.document).toMatch(/comments\(first: 20\)/);
+      expect(counts.fieldSitesIn, JSON.stringify(counts)).toBeLessThan(2_000);
     } finally {
       compiler.close();
     }
@@ -425,5 +569,105 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       operationsNamed(compiler, ['Page0Query'], true);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Edits in a build session (AH-3)
+// ---------------------------------------------------------------------------
+
+/**
+ * What an edit costs a build session that handed out every module (a dev server that
+ * loaded the whole app), in checker requests, which do not depend on how busy the machine
+ * is: on the bench's generated app (`bench/app.ts`) at 40 and at 160 features (200 and 800
+ * modules). An edit costs what it changes:
+ *
+ * - a utility module or a module of hooks whose documents do not change: the same at both
+ *   sizes (the modules that list the file are compiled again, and nothing else is);
+ * - a leaf component: its page and the hook whose query spreads its fragment, the same at
+ *   both sizes;
+ * - a component every feature renders, or a field no query selected before (which every
+ *   mutation result of the type selects with `mutationResults: 'shared'`): proportional to
+ *   the modules whose documents change;
+ * - a global declaration file: a cold compile of every module (each may read it).
+ */
+const sessionRoots: string[] = [];
+afterAll(() => {
+  for (const root of sessionRoots) rmSync(root, { recursive: true, force: true });
+});
+
+interface Measured {
+  /** Requests to compile every module once. */
+  handOut: number;
+  edits: Partial<Record<keyof typeof EDITS, EditCost>>;
+}
+
+async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[]): Promise<Measured> {
+  const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
+  sessionRoots.push(root);
+  generate(root, features);
+  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+  await session.start(root, { serve: true, production: false });
+  try {
+    const counts = countEditRequests(session.compiler!);
+    for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
+    const handOut = [...counts.values()].reduce((sum, count) => sum + count, 0);
+    const out: Measured = { handOut, edits: {} };
+    for (const name of edits) out.edits[name] = measureEdit(session, root, EDITS[name], counts);
+    return out;
+  } finally {
+    session.close();
+  }
+}
+
+const pages = (features: number) => Array.from({ length: features }, (_, i) => `f${i}/Page${i}.tsx`);
+const hooks = (features: number) => Array.from({ length: features }, (_, i) => `f${i}/use${i}.ts`);
+const sorted = (files: readonly string[]) => [...files].sort();
+
+describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session, on %s', (backend) => {
+  const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
+  let small: Measured;
+  let large: Measured;
+
+  it('measures the app at 40 and at 160 features', { timeout: 900_000 }, async () => {
+    small = await measure(backend, 40, [...edits, 'global']);
+    large = await measure(backend, 160, edits);
+    const rows = [...edits, 'global' as const].map((name) => {
+      const at = (measured: Measured) => measured.edits[name];
+      return `${name.padEnd(12)} ${String(at(small)?.requests ?? '-').padStart(6)} ${String(at(large)?.requests ?? '-').padStart(6)}   ${EDITS[name].what}`;
+    });
+    console.log(`checker requests on ${backend}, 40 and 160 features (handing out every module: ${small.handOut}, ${large.handOut})\n${rows.join('\n')}`);
+  });
+
+  it('an edit that changes no document costs the same whatever the size of the app', () => {
+    for (const name of ['utility', 'hook'] as const) {
+      expect([small.edits[name]!.affected, large.edits[name]!.affected], name).toEqual([[], []]);
+      expect(Math.abs(large.edits[name]!.requests - small.edits[name]!.requests), name).toBeLessThanOrEqual(20);
+      expect(small.edits[name]!.requests, name).toBeLessThan(small.handOut / 10);
+    }
+  });
+
+  it('a leaf component: its page and the hook that spreads its fragment, the same whatever the size of the app', () => {
+    for (const measured of [small, large]) expect(measured.edits.leaf!.affected).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
+    expect(Math.abs(large.edits.leaf!.requests - small.edits.leaf!.requests)).toBeLessThanOrEqual(20);
+  });
+
+  it('a component every feature renders, or a field every mutation result then selects: proportional to the modules that change', () => {
+    // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
+    expect(small.edits.widely!.affected).toEqual(sorted([...hooks(40), ...pages(40)]));
+    expect(large.edits.widely!.affected).toEqual(sorted([...hooks(160), ...pages(160)]));
+    expect(small.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
+    expect(large.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
+    for (const name of ['widely', 'sharedField'] as const) {
+      const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
+      // Four times the modules: within a quarter of four times the requests.
+      expect(perModule(large) / perModule(small), name).toBeGreaterThan(0.75);
+      expect(perModule(large) / perModule(small), name).toBeLessThan(1.25);
+    }
+  });
+
+  it('a global declaration file compiles every module again: a cold compile', () => {
+    expect(small.edits.global!.affected).toEqual([]);
+    expect(small.edits.global!.requests).toBeGreaterThan(small.handOut * 0.8);
   });
 });

@@ -1,5 +1,6 @@
 /**
- * `<Later>`: one response delivered in parts (`@defer`).
+ * `<Later>`: one response delivered in parts (`@defer`). The rules, one per line with the test
+ * that holds each, are in `packages/runtime/later-rules.md`: change them together.
  *
  * An operation with parts (`artifact.parts`, one per deferred fragment spread) is answered
  * by a first payload with `hasNext: true` and the fields outside the parts, then a payload
@@ -13,7 +14,8 @@
  * ended without them, or with errors under that object).
  */
 import { CombinedError, type Client, type Operation, type OperationResult } from '@urql/core';
-import { Kind, type DocumentNode, type GraphQLError, type SelectionSetNode } from 'graphql';
+// Types only: the runtime never loads the graphql package (an app need not have it installed).
+import type { DocumentNode, GraphQLError, SelectionSetNode } from 'graphql';
 import { pipe, subscribe } from 'wonka';
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
@@ -365,17 +367,17 @@ function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Se
     const document = artifact.document ? (toDocument(artifact) as DocumentNode) : undefined;
     const fragments = new Map<string, SelectionSetNode>();
     for (const definition of document?.definitions ?? []) {
-      if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition.selectionSet);
+      if (definition.kind === 'FragmentDefinition') fragments.set(definition.name.value, definition.selectionSet);
     }
     const seen = new Set<string>();
     const collect = (selections: SelectionSetNode | undefined, optional: boolean) => {
       for (const selection of selections?.selections ?? []) {
         const maybe = optional || conditional(selection);
-        if (selection.kind === Kind.FIELD) {
+        if (selection.kind === 'Field') {
           const key = selection.alias?.value ?? selection.name.value;
           found.all.add(key);
           if (!maybe) found.certain.add(key);
-        } else if (selection.kind === Kind.INLINE_FRAGMENT) collect(selection.selectionSet, maybe);
+        } else if (selection.kind === 'InlineFragment') collect(selection.selectionSet, maybe);
         else if (!seen.has(selection.name.value)) {
           // A fragment the deferred one spreads on the same object comes with it.
           seen.add(selection.name.value);

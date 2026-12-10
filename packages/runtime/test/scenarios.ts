@@ -1837,8 +1837,8 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
             await quiet();
             expect(view.text()).toBe('t1,t2 +'.repeat(count));
             expect(server.requests).toHaveLength(mounted);
-            // The request the feeds suspend on. Without a cache, page one that request brought
-            // is not subscribed to (a subscription would send it again): it hears of its answers.
+            // The request the feeds suspend on, with a cache or without: without one, page one
+            // is held as the first render received it (see `open` in pages.ts), not asked again.
             expect(mounted).toBe(1);
           });
         }

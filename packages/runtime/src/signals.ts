@@ -32,6 +32,7 @@ import {
   isDefinition,
   chainOfDefinition,
   isFeedDefinition,
+  onAnswer,
   onNetworkAnswer,
   onPreload,
   preloaded,
@@ -847,6 +848,8 @@ function outsidePages(): ReturnType<typeof createPages> {
     useLayoutEffect: rendering,
     awaitResult: rendering,
     release: () => {},
+    // Nothing rendered it: what is held of page one (a preload's, without a cache) is what its later answers bring.
+    held: (client, key, listener) => ({ latest: undefined, stop: onAnswer(client, key, listener) }),
     handOut: (data, artifact, variables) => guardData(data, artifact, variables, true),
     queryContext: (client, artifact) => {
       let byArtifact = feedContexts.get(client);

@@ -23,6 +23,7 @@ import {
   Compiler,
   SchemaModel,
   generateSchemaModule,
+  manifestText,
   resolveConfig,
   why,
   type BackendName,
@@ -1931,6 +1932,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(key).toContain('the key "props.key as any" is not a string literal');
     expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
     expect(name).toContain('Two different fragments are named "Row_t"');
+    // Its files, named from the project's root like the rest of the messages.
+    expect(name).toMatch(/\((src\/)?[\w/]+\.tsx? and (src\/)?[\w/]+\.tsx?\)/);
+    expect(name).not.toContain(root);
+  });
+
+  it('names the two files of operations that share a name from the root, when the manifest is asked with one', () => {
+    const operation = (file: string, id: string) => ({ name: 'Same', file, id, persistedDocument: 'query Same { a }' }) as unknown as LinkedOperation;
+    expect(() => manifestText([operation('/app/src/a.ts', '1'), operation('/app/src/b.ts', '2')], '/app'))
+      .toThrow('two operations are named "Same" (src/a.ts and src/b.ts)');
   });
 
   it('explains a destructured read of a structurally typed value by where it is selected', () => {

@@ -93,6 +93,8 @@ export interface LinkHost {
   leftOut?(fragment: FragmentIR): boolean;
   /** `file:line:column` of an offset, for messages that point at a second place. */
   position(file: string, offset: number): string;
+  /** A file as messages name it: from the project's root (its absolute path when absent). */
+  relative?(file: string): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
   keyFields?(type: string): readonly string[];
   /**
@@ -1733,6 +1735,11 @@ class OperationLink {
     }
   }
 
+  /** A file as messages name it (see `LinkHost.relative`). */
+  private named(file: string): string {
+    return this.host.relative?.(file) ?? file;
+  }
+
   /** A code with several causes names the recipe for this one (`extra.recipe`). */
   private problem<C extends Code>(code: C, message: string, at?: LinkProblem['at'], ...[extra]: ExtraArgs<C, Pick<LinkProblem, 'related' | 'help' | 'fix'>>): LinkProblem {
     const id = `${code}:${at?.file}:${at?.start}:${at?.end}:${message}`;
@@ -1807,7 +1814,7 @@ class OperationLink {
     const existing = this.fragments.get(spread.name);
     if (existing && existing !== fragment) {
       this.problem(codes.duplicateName,
-        `Two different fragments are named "${spread.name}" (${existing.file} and ${fragment.file}), and this query uses both. ` +
+        `Two different fragments are named "${spread.name}" (${this.named(existing.file)} and ${this.named(fragment.file)}), and this query uses both. ` +
         'Rename one of the functions or modules.',
         { file: root.file, start: spread.start, end: spread.end });
       return undefined;

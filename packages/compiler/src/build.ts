@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative } from 'node:path';
-import { Compiler, type LinkedOperation, type TransformResult } from './compiler.ts';
-import { loadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
+import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
@@ -22,6 +22,14 @@ export interface BuildOptions {
    * ids are the same either way.
    */
   verify?: boolean;
+  /**
+   * Where every build of this tool, development builds included, writes the manifest of the
+   * build that is running, for a server of that build to read (`@nogql/next`:
+   * `<distDir>/nogql/persisted-operations.json`). With it, `persisted.manifest` is
+   * written by production builds only: a dev server never overwrites what a production
+   * build wrote.
+   */
+  buildManifest?: string;
   /**
    * What of the Next.js config decides where its routes are, from `withNogql()`: with
    * `serverComponents`, route files are where the server starts running the project's code.
@@ -84,7 +92,8 @@ interface Handed {
   code: string;
   /** A digest of the output and its diagnostics (see `digestOf`). */
   output: string;
-  dependencies: readonly string[];
+  /** What that output depends on (see `Compiler.dependencyOf`). */
+  depends: ModuleDependencies;
 }
 
 export class BuildSession {
@@ -95,11 +104,20 @@ export class BuildSession {
   /** Whether a module reported an error since the build started: no manifest then. */
   failed = false;
   /**
+   * How the session says what is not a module's diagnostic (a config that does not load
+   * while a dev server runs): plugins set their tool's logger.
+   */
+  log: (message: string) => void = (message) => console.warn(message);
+  /** Why the config file did not load at its last change, while the last one that did is used; undefined when it did. */
+  configError: string | undefined;
+  /** The files the last `changed` (or `rebuild`) found changed, for a tool that says what it checks again. */
+  lastChanged: string[] = [];
+  /**
    * What each module was last compiled to, as handed out: after a change, the modules
    * whose output is now different are the ones the build tool must transform again.
    */
   private handed = new Map<string, Handed>();
-  /** The modules handed out, by each file their output depends on (see `Compiler.dependenciesOf`). */
+  /** The modules handed out, by each file their output depends on (see `Compiler.dependencyOf`). */
   private dependents = new Map<string, Set<string>>();
   private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
@@ -112,12 +130,18 @@ export class BuildSession {
    * compiled once per change. Dropped on any change.
    */
   private prepared = new Map<string, { code: string; result: SessionResult | undefined }>();
+  /** The manifest when the compiler closed (see `close`). */
+  private closedManifest: string | undefined;
+  /** Where packages the project imports would appear (see `Compiler.missingPackages`). */
+  private missing: string[] = [];
   /** A pending `writeSnapshot` (see `scheduleSnapshot`). */
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
   /** The operations snapshot as last written, kept up to date from what changes (see `writeSnapshot`). */
   private snapshotTracker: SnapshotTracker | undefined;
   /** The files changed, and the modules compiled again because of them, since the snapshot was last made. */
   private snapshotChanges = new Set<string>();
+  /** The modules those changes reached through imports, before and after (see `Compiler.changes`). */
+  private snapshotReached = new Set<string>();
 
   /** A watch build (webpack's and Rollup's watch mode, an esbuild context's rebuilds): see `watching`. */
   private watchBuild = false;
@@ -139,6 +163,7 @@ export class BuildSession {
   async start(root: string, mode: BuildMode): Promise<void> {
     this.mode = mode;
     this.failed = false;
+    this.closedManifest = undefined;
     const { config } = this.options;
     // Bundlers name modules by their real path; the project's files must have the same names.
     const real = realpath(root);
@@ -151,10 +176,12 @@ export class BuildSession {
     this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
+    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
+    this.missing = this.compiler.missingPackages();
     this.snapshotTracker = undefined;
     this.snapshotChanges.clear();
+    this.snapshotReached.clear();
     this.notesOf.clear();
-    for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
   }
 
   /**
@@ -164,13 +191,15 @@ export class BuildSession {
    */
   rebuild(): string[] {
     this.failed = false;
+    this.lastChanged = [];
     if (!this.compiler) return [];
-    const changes: { file: string; event: 'update' | 'delete' }[] = [];
+    const changes: { file: string; event: 'create' | 'update' | 'delete' }[] = [];
     for (const [file, time] of this.seen) {
       const now = mtime(file);
       if (now === time) continue;
       changes.push({ file, event: now === undefined ? 'delete' : 'update' });
     }
+    for (const directory of this.missing) if (mtime(directory) !== undefined) changes.push({ file: directory, event: 'create' });
     return this.changed(changes);
   }
 
@@ -195,6 +224,11 @@ export class BuildSession {
     return files;
   }
 
+  /** Where packages the project imports but that are not installed would appear: for watchers to watch. */
+  missingPackages(): readonly string[] {
+    return this.missing;
+  }
+
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
     return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output &&
@@ -203,8 +237,8 @@ export class BuildSession {
 
   /**
    * Compiles a module; undefined when it is not one of the project's. `dependencies` are
-   * the files its output depends on (see `Compiler.dependenciesOf`): the build tool's
-   * watch files.
+   * the files its output depends on (see `Compiler.dependencyOf`), and the modules
+   * importing those whose importers it searched: the build tool's watch files.
    */
   transform(id: string, code: string): SessionResult | undefined {
     if (!this.compiler || !this.accepts(id)) return undefined;
@@ -268,7 +302,23 @@ export class BuildSession {
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
     for (const file of membership.deleted) if (!known.has(file)) changes.push({ file, event: 'delete' });
     if (!changes.length) return [];
+    this.lastChanged = changes.map((change) => change.file);
     this.prepared.clear();
+    const config = this.config.configFiles;
+    if (config.length && changes.some((change) => config.includes(change.file))) {
+      const restarted = this.restart(config[0]!);
+      if (restarted) return restarted;
+    }
+    // A module whose import named a file in other case (NOGQL1260): the checker may know that
+    // file by the import's spelling, which names its fragments, until it starts again.
+    if (changes.some((change) => SOURCE.test(change.file) && compiler.miscasedImports(change.file).length)) {
+      const restarted = this.restart();
+      if (restarted) return restarted;
+    }
+    // The tsconfig, what it extends and the projects it references: a change of any is one
+    // of the project's options or files, which the checker reads from the tsconfig.
+    const tsconfigs = new Set(compiler.tsconfigFiles());
+    const options = changes.some((change) => tsconfigs.has(change.file));
     const created: string[] = [];
     const updated: string[] = [];
     const deleted: string[] = [];
@@ -283,39 +333,113 @@ export class BuildSession {
       if (this.config.schema.includes(file)) schema = true;
       // The checker only looks at files it was told about: a new file is otherwise
       // served uncompiled until the next restart.
-      else if (SOURCE.test(file) || file === this.config.tsconfig) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
+      else if (SOURCE.test(file) || tsconfigs.has(file)) (event === 'create' ? created : event === 'delete' ? deleted : updated).push(file);
     }
+    if (options && !updated.includes(this.config.tsconfig)) updated.push(this.config.tsconfig);
+    // A package that appears: the checker is told of its files, as created.
+    const packages = changes.filter((change) => change.event !== 'delete' && this.missing.includes(change.file)).map((change) => change.file);
+    for (const directory of packages) created.push(...packageFiles(directory));
+    // What the changed modules import, before and after: a module that searched the
+    // importers of one of them can find another caller, reader or writer, or lose one.
+    const modules = [...updated, ...deleted].filter((file) => SOURCE.test(file));
+    const reached = compiler.reachedFrom(modules);
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
+    for (const file of compiler.reachedFrom([...updated, ...created].filter((file) => SOURCE.test(file)))) reached.add(file);
+    // A file that appears or disappears can change what any import resolves to (the
+    // module an import named before it existed, an index file, a declaration file next to
+    // a script); a tsconfig what every module is compiled with.
+    const everything = created.length > 0 || deleted.length > 0 || options;
+    this.missing = compiler.missingPackages();
+    // What it extends now.
+    if (options) for (const file of compiler.tsconfigFiles()) if (!this.seen.has(file)) this.remember(file);
     // A changed import can bring an existing file outside tsconfig.include into
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
-    const affected = this.affected(changes.map((change) => change.file));
-    // The snapshot follows the modules: another schema or tsconfig is a new one.
-    if (schema || changes.some((change) => change.file === this.config.tsconfig)) this.snapshotTracker = undefined;
-    for (const file of [...changes.map((change) => change.file), ...affected]) this.snapshotChanges.add(file);
+    const affected = this.affected(changes.map((change) => change.file), { reached, everything });
+    // The snapshot follows the modules: another schema or tsconfig is a new one, and so is a file
+    // that appears or goes away (any import may resolve elsewhere: every module may change).
+    if (schema || everything) this.snapshotTracker = undefined;
+    for (const file of [...changes.map((change) => change.file), ...affected, ...compiler.serverChanges()]) this.snapshotChanges.add(file);
+    for (const file of reached) this.snapshotReached.add(file);
     return affected;
   }
 
   /**
+   * Starts a compiler again, for the config loaded again from `file` when it is given (which
+   * writes the generated schema module): every module handed out is compiled again
+   * (returned). A config that does not load, or does not fit the schema, is reported (`log`)
+   * and the last one stays: undefined.
+   */
+  private restart(file?: string): string[] | undefined {
+    const previous = this.compiler!;
+    let compiler: Compiler;
+    let config: ResolvedConfig;
+    try {
+      config = file === undefined ? this.config : reloadConfig(file, { next: this.options.next, previous: this.config });
+      compiler = previous.restart(config);
+    } catch (error) {
+      this.configError = (error as Error).message;
+      this.log(`${(error as Error).message}\nnogql: keeping the last config that loaded.`);
+      for (const known of this.config.configFiles) this.remember(known);
+      return undefined;
+    }
+    previous.close();
+    if (file !== undefined) this.configError = undefined;
+    this.config = config;
+    this.compiler = compiler;
+    const handed = [...this.handed.keys()];
+    this.handed.clear();
+    this.dependents.clear();
+    this.operations.clear();
+    this.watchingSharedReads = false;
+    this.seen.clear();
+    // Another config is a new snapshot (key fields, mutation results).
+    this.snapshotTracker = undefined;
+    this.snapshotChanges.clear();
+    this.snapshotReached.clear();
+    this.notesOf.clear();
+    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
+    this.missing = compiler.missingPackages();
+    if (file !== undefined) this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
+    return handed.sort();
+  }
+
+  /**
    * The modules handed out whose compiled output changes with these files (their own
-   * text aside, which the build tool sees change): within those that list one of them
-   * as a dependency, and those whose operations a module importing one of them can start
-   * feeding (see `Compiler.affectedBy`), the ones that compile to something else now.
+   * text aside, which the build tool sees change): within those whose output depends on
+   * them (see `Compiler.dependencyOf`: one that lists one of them, one that searched the
+   * importers of a module they `reached` through imports, one computed from the whole
+   * project, one that read fields the project's queries select which they select no
+   * longer or now, one whose part of what the server runs changed; all of them for
+   * `everything`), the ones that compile to something else now.
    * A module that changes is compiled once: the result waits for its `transform`.
    */
-  affected(files: readonly string[]): string[] {
+  affected(files: readonly string[], options: { reached?: ReadonlySet<string>; everything?: boolean } = {}): string[] {
     const compiler = this.compiler;
     if (!compiler) return [];
     const changed = new Set(files);
     const candidates = new Set<string>();
     for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
-    for (const id of compiler.affectedBy(files)) candidates.add(id);
+    const reached = options.reached ?? compiler.reachedFrom(files.filter((file) => SOURCE.test(file)));
+    const writing = new Map<string, boolean>();
+    const writers = (names: readonly string[]) => names.some((name) => {
+      let known = writing.get(name);
+      if (known === undefined) writing.set(name, (known = files.some((file) => SOURCE.test(file) && compiler.writesMember(file, [name]))));
+      return known;
+    });
+    for (const [id, last] of this.handed) {
+      if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
+      // A module that starts writing a member under a name it looked up across the project.
+      else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
+    }
     // A query in an unrelated module can change the fields returned by a mutation
     // or subscription even when there is no import between them.
     for (const [id, operations] of this.operations) {
       if (!candidates.has(id) && operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
     }
+    // What the server runs can reach a module through values, which no import records.
+    for (const id of compiler.serverChanges()) if (this.handed.has(id)) candidates.add(id);
     const affected: string[] = [];
     for (const id of candidates) {
       if (changed.has(id)) continue;
@@ -329,29 +453,24 @@ export class BuildSession {
       const result = this.compile(id, last.code);
       this.prepared.set(id, { code: last.code, result });
       if (digestOf(result) !== last.output) affected.push(id);
+      // The same output, from what it depends on now: a module it did not depend on before
+      // the change (one a module it reads from imports now) can change it next.
+      else if (result) this.hand(id, last.code, result);
     }
     return affected.sort();
   }
 
   /**
-   * The persisted manifest (`{ id: document }`) of what was compiled, without the operations
-   * only tests start. Throws when two operations share a name: servers and tooling tell
-   * operations apart by name.
+   * The persisted manifest (see `manifestText`): every operation of the project, those of
+   * modules this build did not bundle too, so every tool and `nogql persist` write the
+   * same file for the same sources; without the operations only tests start.
    */
   manifest(): string {
-    const manifest: Record<string, string> = {};
-    const named = new Map<string, LinkedOperation>();
-    const all = [...this.operations.values()].flat().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
-    for (const operation of all) {
-      if (operation.test) continue;
-      const other = named.get(operation.name);
-      if (other && other.id !== operation.id) {
-        throw new Error(`nogql: two operations are named "${operation.name}" (${other.file} and ${operation.file}). Rename one of the functions or modules.`);
-      }
-      named.set(operation.name, operation);
-      manifest[operation.id] = operation.persistedDocument;
-    }
-    return JSON.stringify(manifest, null, 2) + '\n';
+    const compiler = this.compiler;
+    if (!compiler && this.closedManifest !== undefined) return this.closedManifest;
+    const operations = [...this.operations.values()].flat();
+    if (compiler) for (const file of compiler.sourceFiles()) if (!this.operations.has(file)) operations.push(...compiler.operationsOf(file));
+    return manifestText(operations, this.config.root);
   }
 
   /**
@@ -370,13 +489,30 @@ export class BuildSession {
     return undefined;
   }
 
-  /** Writes the manifest to the configured path, when persisted operations are on. */
+  /**
+   * Writes the manifest, when persisted operations are on: to `buildManifest`, and to the
+   * configured path unless this is a development build with a `buildManifest` (see
+   * `BuildOptions`). A file that already holds it is left alone.
+   */
   writeManifest(): void {
-    const file = this.config.persisted?.manifest;
-    if (!file) return;
+    const configured = this.config.persisted?.manifest;
+    if (!configured) return;
+    const own = this.options.buildManifest && resolve(this.config.root, this.options.buildManifest);
+    const files = [own, (!own || (this.mode.production && !this.mode.serve)) && configured].filter((file): file is string => !!file);
+    if (!files.length) return;
     const text = this.manifest();
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    for (const file of files) {
+      let current: string | undefined;
+      try {
+        current = readFileSync(file, 'utf8');
+      } catch {}
+      if (current === text) continue;
+      mkdirSync(dirname(file), { recursive: true });
+      // Whole or not at all, for a server reading it while it is written.
+      const temporary = `${file}.${process.pid}.tmp`;
+      writeFileSync(temporary, text);
+      renameSync(temporary, file);
+    }
   }
 
   /** A diagnostic as a build error or warning; `code` is the text of module `id`, for the frame. */
@@ -408,12 +544,13 @@ export class BuildSession {
     if (!compiler || !file) return false;
     let snapshot;
     if (this.snapshotTracker?.ready) {
-      snapshot = this.snapshotTracker.update(this.snapshotChanges);
+      snapshot = this.snapshotTracker.update(this.snapshotChanges, this.snapshotReached);
     } else {
       this.snapshotTracker = new SnapshotTracker(compiler);
       snapshot = this.snapshotTracker.reset(compiler.check());
     }
     this.snapshotChanges.clear();
+    this.snapshotReached.clear();
     if (!snapshot) return false;
     return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
   }
@@ -436,6 +573,15 @@ export class BuildSession {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;
     this.prepared.clear();
+    // The operations of modules the build did not bundle are the checker's to tell: a
+    // manifest asked for after the build ended (Rollup's generateBundle) has them still.
+    if (this.compiler && this.config?.persisted && !this.failed) {
+      try {
+        this.closedManifest = this.manifest();
+      } catch {
+        // Two operations share a name: asking for the manifest again says so.
+      }
+    }
     this.compiler?.close();
     this.compiler = undefined;
   }
@@ -454,23 +600,36 @@ export class BuildSession {
     });
     if (!result) return undefined;
     this.remember(id);
-    // A file first seen now: one whose time is known is brought up to date by `changed`.
-    for (const dependency of result.dependencies) if (!this.seen.has(dependency)) this.remember(dependency);
+    // The files whose change can change it, for `rebuild` to look at: those it lists, the
+    // modules importing those whose importers it searched, every one for a module computed
+    // from the whole project (one whose operations read the shared fields of a type: see
+    // `hand`). A file first seen now: one whose time is known is brought up to date by `changed`.
+    const compiler = this.compiler!;
+    const importers = result.depends.importersOf.length ? compiler.importersOf(result.depends.importersOf).filter((file) => file !== id) : [];
+    const watched = result.depends.anything ? compiler.projectFiles() : [...result.dependencies, ...importers];
+    for (const file of watched) if (!this.seen.has(file)) this.remember(file);
     return {
       ...result,
+      // A bundler that compiles a module again only when one of its files changes (webpack,
+      // Rspack) is given the modules importing those whose importers it searched too: one
+      // of them becoming a server module, say, changes it (NOGQL1185).
+      dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
-      // Made for a dev server or a watched build only: a one-off build prints no notes. The
-      // cacheLife notes are a dev server's (NOGQL1271).
-      notes: this.mode.serve ? [...this.compiler!.notes(result.operations), ...this.compiler!.cacheLifeNotes(id)] : this.watchBuild ? this.compiler!.notes(result.operations) : [],
+      // Made for a dev server or a watched build only: a one-off build prints no notes. A cache
+      // life's note is a dev server's alone.
+      notes:
+        this.mode.serve || this.watchBuild
+          ? [...this.compiler!.notes(result.operations), ...(this.mode.serve ? this.compiler!.cacheLifeNotes(id) : [])]
+          : [],
     };
   }
 
   /** Records what the build tool got for a module: what a later change is compared with. */
   private hand(id: string, code: string, result: SessionResult): void {
     this.forget(id);
-    this.handed.set(id, { code, output: digestOf(result), dependencies: result.dependencies });
-    for (const dependency of result.dependencies) {
+    this.handed.set(id, { code, output: digestOf(result), depends: result.depends });
+    for (const dependency of result.depends.files) {
       let modules = this.dependents.get(dependency);
       if (!modules) this.dependents.set(dependency, (modules = new Set()));
       modules.add(id);
@@ -487,7 +646,7 @@ export class BuildSession {
   private forget(id: string): void {
     const last = this.handed.get(id);
     if (!last) return;
-    for (const dependency of last.dependencies) this.dependents.get(dependency)?.delete(id);
+    for (const dependency of last.depends.files) this.dependents.get(dependency)?.delete(id);
     this.handed.delete(id);
     this.operations.delete(id);
   }
@@ -506,6 +665,23 @@ function digestOf(result: SessionResult | undefined): string {
     hash.update(`\0${diagnostic.severity}:${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`);
   }
   return hash.digest('hex');
+}
+
+/** A package's manifest and declaration and script files, for the checker to hear of. */
+function packageFiles(directory: string, depth = 0): string[] {
+  const out: string[] = [];
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory() && entry.name !== 'node_modules' && depth < 3) out.push(...packageFiles(path, depth + 1));
+    else if (entry.name === 'package.json' || SOURCE.test(entry.name)) out.push(path);
+  }
+  return out;
 }
 
 function readText(file: string): string | undefined {
