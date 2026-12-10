@@ -123,3 +123,9 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
     return h(Suspense, { key: attempt, fallback: pending ?? null }, children);
   }
 }
+
+/**
+ * `<Later>`: a `QueryBoundary` whose children's data may arrive after the rest of the
+ * response (`@defer`). Its props are the boundary's.
+ */
+export const Later = QueryBoundary;
