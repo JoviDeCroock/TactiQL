@@ -14,7 +14,7 @@ beside optimistic | TicketQuery: no
 beside optimistic | TicketsQuery: may (it can hold Ticket (Graphcache's own: a list of it, asked when the result is one it has not seen))
 beside optimistic | calls_CallsQuery: no
 beside insert | CommentCountQuery: yes (patch writes Ticket.commentCount)
-beside insert | CommentsQuery: may (it can hold Comment (Graphcache's own: a list of it, asked when the result is one it has not seen))
+beside insert | CommentsQuery: may (inserts into Ticket.comments (when it holds the Ticket the call inserts into))
 beside insert | OpenCountQuery: no
 beside insert | TicketQuery: no
 beside insert | TicketsQuery: no

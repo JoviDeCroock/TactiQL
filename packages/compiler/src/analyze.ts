@@ -864,6 +864,11 @@ interface PagesMeta {
   name?: string | undefined;
   /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
   nested?: NestedMeta | undefined;
+  /**
+   * `startPages()`'s `stableUnder` as the call writes it: the fields (an array of strings),
+   * `none` (no options, or options without it), `unknown` (anything the compiler cannot read).
+   */
+  stableUnder?: readonly string[] | 'none' | 'unknown' | undefined;
 }
 
 /**
@@ -3950,8 +3955,34 @@ export class ModuleAnalysis {
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
     const nested = source ? { source, refetchFrom: this.refetchFromIn(options) } : undefined;
-    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested };
+    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested, stableUnder: this.stableUnderIn(options) };
     return operation;
+  }
+
+  /** A `startPages()` options' `stableUnder`, as `PagesMeta` has it. */
+  private stableUnderIn(options: Ast.Node | undefined): readonly string[] | 'none' | 'unknown' {
+    const k = this.kind;
+    if (!options) return 'none';
+    if (options.kind !== k.ObjectLiteralExpression) return 'unknown';
+    let found: readonly string[] | 'none' | 'unknown' = 'none';
+    for (const property of (options as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) return 'unknown';
+      if (property.kind === k.ShorthandPropertyAssignment && this.nameOfProperty((property as Ast.ShorthandPropertyAssignment).name) === 'stableUnder') return 'unknown';
+      if (property.kind !== k.PropertyAssignment) continue;
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) return 'unknown';
+      if (name !== 'stableUnder') continue;
+      const value = this.skipOuter((property as Ast.PropertyAssignment).initializer);
+      if (value.kind !== k.ArrayLiteralExpression) return 'unknown';
+      const fields: string[] = [];
+      for (const element of (value as Ast.ArrayLiteralExpression).elements) {
+        const item = this.skipOuter(element);
+        if (item.kind !== k.StringLiteral && item.kind !== k.NoSubstitutionTemplateLiteral) return 'unknown';
+        fields.push((item as Ast.StringLiteral).text);
+      }
+      found = fields;
+    }
+    return found;
   }
 
   /** The `refetchFrom` function literal of a nested feed's options object. */
@@ -4669,8 +4700,10 @@ export class ModuleAnalysis {
       if (refetch.kind !== 'none') operation.refetch = refetch;
       if (read.insert) operation.insertCall = true;
       const entities: NonNullable<OperationIR['entities']> = {};
-      const { removed } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
+      const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, read, entities);
       if (removed.length) operation.removeCall = removed;
+      if (fromFeed.length) operation.removeFromFeed = fromFeed;
+      if (feeds.length) operation.removeFeeds = feeds;
       if (Object.keys(entities).length) operation.entities = entities;
     }
     return operation;
@@ -4831,8 +4864,40 @@ export class ModuleAnalysis {
       text: (node) => this.text(node),
       carriedAt: (node) => this.facts.carried(this.typeAt(node)),
       knownObject: (node) => this.knownObject(node),
+      knownLiteral: (node) => this.knownLiteral(node),
       report: (code, node, message, recipe) => this.report('error', code, node, message, ...([{ recipe }] as unknown as ExtraArgs<typeof code>)),
     };
+  }
+
+  /**
+   * The literal a name holds (see `OptimisticHost.knownLiteral`): a `const` of this module
+   * initialized with `false`, `undefined` or an array of string literals, whose every use is a
+   * property's value, so nothing changes the array.
+   */
+  private knownLiteral(node: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== node.getSourceFile().fileName) return undefined;
+    const list = declaration.parent;
+    if (!list || list.kind !== k.VariableDeclarationList || !((list as Ast.VariableDeclarationList).flags & this.host.backend.ast.NodeFlags.Const)) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const initializer = (declaration as Ast.VariableDeclaration).initializer;
+    if (name.kind !== k.Identifier || !initializer) return undefined;
+    const literal = this.skipOuter(initializer);
+    if (literal.kind === k.FalseKeyword || (literal.kind === k.Identifier && (literal as Ast.Identifier).text === 'undefined')) return literal;
+    if (literal.kind !== k.ArrayLiteralExpression) return undefined;
+    const strings = (literal as Ast.ArrayLiteralExpression).elements.every((element) => {
+      const item = this.skipOuter(element);
+      return item.kind === k.StringLiteral || item.kind === k.NoSubstitutionTemplateLiteral;
+    });
+    // A property's value only (`refetch: TODOS`): nothing pushes to it or hands it on.
+    const read = (use: Ast.Node) => {
+      let at: Ast.Node = use;
+      while (at.parent && same(this.skipOuter(at.parent), at)) at = at.parent;
+      return at.parent?.kind === k.PropertyAssignment && (at.parent as Ast.PropertyAssignment).initializer === at;
+    };
+    return strings && this.usesOf(name as Ast.Identifier).every(read) ? literal : undefined;
   }
 
   /**
@@ -24999,6 +25064,12 @@ export class ModuleAnalysis {
   /** Whether the operation is the pages operation of a `startPages()` call. */
   isPages(operation: OperationIR): boolean {
     return this.operationMeta.get(operation)?.pages?.kind === 'pages';
+  }
+
+  /** The `stableUnder` of a `startPages()` call's options, as written (see `PagesMeta`). */
+  stableUnderOf(operation: OperationIR): readonly string[] | 'none' | 'unknown' | undefined {
+    const pages = this.operationMeta.get(operation)?.pages;
+    return pages?.kind === 'pages' ? pages.stableUnder : undefined;
   }
 
   /**

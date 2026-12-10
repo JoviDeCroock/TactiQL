@@ -66,6 +66,12 @@ export interface OptimisticHost {
    * spreads it (nothing changes it or hands it on): its properties are known where it is spread.
    */
   knownObject?(node: Ast.Node): Ast.ObjectLiteralExpression | undefined;
+  /**
+   * The literal a name holds when the module declares it as a `const` of `false`, `undefined`
+   * or an array of strings that nothing changes (every use of it is a property's value):
+   * `refetch: TODOS` reads as `refetch: ['Todo']`.
+   */
+  knownLiteral?(node: Ast.Node): Ast.Node | undefined;
   /** Reports `message` with the recipe for its cause, which says what the fix is for this case. */
   report<C extends Code>(code: C, node: Ast.Node, message: string, recipe: RecipeId<C>): void;
 }
@@ -284,7 +290,9 @@ export function refetchOption(host: OptimisticHost, options: Ast.Node | undefine
       found = { kind: 'unknown', text: 'refetch' };
       continue;
     }
-    const value = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    const written = host.skipOuter((entry.property as Ast.PropertyAssignment).initializer);
+    // A `const` the module declares with a literal: as if written here.
+    const value = (written.kind === k.Identifier && host.knownLiteral?.(written)) || written;
     if (value.kind === k.FalseKeyword) found = { kind: 'false' };
     else if (value.kind === k.Identifier && host.text(value) === 'undefined') found = { kind: 'none' };
     else if (value.kind === k.ArrayLiteralExpression && (value as Ast.ArrayLiteralExpression).elements.every((element) =>
@@ -514,6 +522,9 @@ function literalTypename(host: OptimisticHost, literal: Ast.ObjectLiteralExpress
   return undefined;
 }
 
+/** Whether a \`where\` of \`objectShape\` is in a \`patch\` (\`the Ticket in the patch of addComment()\`, and the fields under it). */
+const inPatch = (where: string): boolean => /\bpatch of\b/.test(where);
+
 /**
  * A patch of the root (`{ __typename: 'Query', openCount: n }`): fields of the query type
  * without arguments whose values are not objects. An object a root field returns is patched
@@ -670,14 +681,14 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}", so an optimistic value cannot show one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}", so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
       ok = false;
       host.report(codes.optimisticArguments, entry.property,
-        `"${name}" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: ` +
-        'it shows the new value when the mutation returns.', 'arguments');
+        `"${name}" takes arguments, so its value depends on them and cannot be ${inPatch(where) ? 'patched' : 'set optimistically'}. Leave it out: ` +
+        (inPatch(where) ? 'the queries that read it are asked again when the mutation returns.' : 'it shows the new value when the mutation returns.'), 'arguments');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -761,14 +772,14 @@ function pathShape(
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}", so an optimistic value cannot show one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}", so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
       ok = false;
       host.report(codes.optimisticArguments, entry.property,
-        `"${name}" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: ` +
-        'it shows the new value when the mutation returns.', 'arguments');
+        `"${name}" takes arguments, so its value depends on them and cannot be ${inPatch(where) ? 'patched' : 'set optimistically'}. Leave it out: ` +
+        (inPatch(where) ? 'the queries that read it are asked again when the mutation returns.' : 'it shows the new value when the mutation returns.'), 'arguments');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -1082,12 +1093,14 @@ export function listOptions(
   field: GraphQLField<unknown, unknown>,
   options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
-): { removed: string[] } {
+): { removed: string[]; fromFeed: string[]; feeds: (() => FeedOrigin)[] } {
   const where = `${field.name}()`;
   const removed: string[] = [];
-  if (options.remove) removeTypes(host, options.remove, where, entities, removed);
+  const fromFeed: string[] = [];
+  const feeds: (() => FeedOrigin)[] = [];
+  if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
   if (options.insert) insertTarget(host, options.insert, where, entities);
-  return { removed };
+  return { removed, fromFeed, feeds };
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -1097,8 +1110,11 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
   return true;
 }
 
-/** `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields. */
-function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[]): void {
+/**
+ * `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields;
+ * `remove: { from: feed, value }`: the types removed from that feed only, in `fromFeed`.
+ */
+function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: (() => FeedOrigin)[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
@@ -1107,7 +1123,9 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
     const objects = propertyOf(host, node, 'value');
     host.place(from);
     if (!feedTarget(host, from, where, 'remove')) return;
-    if (objects) removeTypes(host, objects, where, entities, removed);
+    // Which feed: its startPages() calls, once the project is linked (`nogql print` asks that feed alone).
+    feeds.push(host.feedOrigin(from));
+    if (objects) removeTypes(host, objects, where, entities, fromFeed, fromFeed, feeds);
     return;
   }
   const items = node.kind === k.ArrayLiteralExpression ? [...(node as Ast.ArrayLiteralExpression).elements] : [value];

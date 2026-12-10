@@ -1364,6 +1364,9 @@ export function createPages(host: PagesHost) {
         ...(keptFor(feed)?.shown.sources.flatMap((source) => (source.page.given ? [] : [[source.page.key, source.good.data] as const])) ?? []),
       ],
       loading: (key) => feed.pages.some((page) => page.key === key && (!page.good || page.running !== undefined)),
+      // A later page on its way (`loadMore()`): its answer may predate a mutation that settles
+      // meanwhile, whose patch then holds it too (it shows nothing of the feed yet).
+      replacing: () => feed.pages.flatMap((page) => (!page.good && !page.given ? [page.key] : [])),
       // A page's new result waits until the chain is consistent: the list on screen shows the one before.
       holds: (key) => !!feed.shown?.sources.some((source) => source.page.key === key && !source.page.given && source.good !== source.page.good),
       changed: () => {
