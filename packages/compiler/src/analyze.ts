@@ -1373,6 +1373,25 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
  */
 const provisionalWrites = new Map<FnNode, FieldWrites>();
 let fieldWritesDepth = 0;
+/**
+ * The functions whose `fieldWrites` is being computed, in every module. A provisional summary is used only while each
+ * function it took to be in progress still is: what it assumed of one that is done since (that it writes anything, which
+ * the write rule does not count as a write) would hide what that one writes (fieldWritesRingLeak.ts).
+ */
+const fieldsInProgress = new Set<string>();
+
+/**
+ * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
+ * throw (a cycle), Infinity when the answer is final.
+ */
+interface Throwing {
+  readonly throws: boolean;
+  readonly low: number;
+}
+/** A call whose returned functions are being found (see `returnedFunctions`). */
+const FOLLOWING = Symbol('following');
+const THROWS: Throwing = { throws: true, low: Infinity };
+const QUIET: Throwing = { throws: false, low: Infinity };
 
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
@@ -1510,6 +1529,12 @@ export class ModuleAnalysis {
   private indexedInputs = new Set<string>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
   private throwingCalls = new Map<string, boolean>();
+  /** Whether a function's code may throw (see `bodyMayThrow`), by body. */
+  private throwingBodies = new Map<string, boolean>();
+  /** The bodies being walked, outermost first. */
+  private throwingWalk: string[] = [];
+  /** Bodies walked whose answer waits on the walk at this index of `throwingWalk` (a cycle), in the order they ended. */
+  private throwingWaiting = new Map<string, number>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
   private conjuncts = new Map<string, readonly string[]>();
   /** NOGQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
@@ -5817,8 +5842,8 @@ export class ModuleAnalysis {
         if (node.kind === k.ThrowStatement) return;
         const conditional = node as Ast.IfStatement;
         if (node.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) return visit(conditional.expression);
-        if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, 0)) found = true;
-        else if (node.kind === k.PropertyAccessExpression && this.accessorMayThrow(node as Ast.PropertyAccessExpression, 0)) found = true;
+        if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression).throws) found = true;
+        else if (node.kind === k.PropertyAccessExpression && this.accessorMayThrow(node as Ast.PropertyAccessExpression).throws) found = true;
         else if (this.readOfMissing(node)) found = true;
         else node.forEachChild(visit);
       };
@@ -5846,38 +5871,81 @@ export class ModuleAnalysis {
   }
 
   /** Whether a property read or assignment runs a getter or setter of the project that may throw, like a call. */
-  private accessorMayThrow(access: Ast.PropertyAccessExpression, depth: number): boolean {
+  private accessorMayThrow(access: Ast.PropertyAccessExpression): Throwing {
     const k = this.kind;
     const symbol = this.symbolAt(access.name);
-    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Accessor)) return false;
+    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Accessor)) return QUIET;
     let parent: Ast.Node = access;
     while (parent.parent && this.isWrapper(parent.parent)) parent = parent.parent;
     const assigned = !!parent.parent && this.isAssignment(parent.parent) && same(parent.parent.left, parent);
     const read = !assigned || (parent.parent as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken;
+    let low = Infinity;
     for (const handle of symbol.declarations) {
       if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
       // A library's, or one declared without code (`declare class`): it may run anything.
-      if (isExternalPath(handle.path)) return true;
+      if (isExternalPath(handle.path)) return THROWS;
       const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
-      if (!accessor?.body || this.bodyMayThrow(accessor.body, depth)) return true;
+      if (!accessor?.body) return THROWS;
+      const body = this.bodyMayThrow(accessor.body);
+      if (body.throws) return THROWS;
+      low = Math.min(low, body.low);
     }
-    return false;
+    return { throws: false, low };
   }
 
   /** Whether code may throw: a `throw`, or a call, getter or setter that may. */
-  private bodyMayThrow(body: Ast.Node, depth: number): boolean {
+  /**
+   * Whether a function's code may throw: a `throw`, or a call that may (see `callMayThrow`). Each body is walked once
+   * (`throwingBodies`), however many ways lead to it and however deep. A body still being walked (a cycle: `request` ->
+   * `receive` -> `request`) is taken not to throw where it is reached again, as what it throws is found where its walk
+   * began; what was found with that assumption waits (`throwingWaiting`) until the walk that began the cycle ends, and
+   * gets its answer: the functions of a cycle each reach all the others, so they throw alike.
+   */
+  private bodyMayThrow(body: Ast.Node): Throwing {
     const k = this.kind;
-    if (depth >= 4) return false;
+    const key = keyOf(body);
+    const known = this.throwingBodies.get(key);
+    if (known !== undefined) return known ? THROWS : QUIET;
+    const waiting = this.throwingWaiting.get(key);
+    if (waiting !== undefined) return { throws: false, low: waiting };
+    const walking = this.throwingWalk.indexOf(key);
+    if (walking >= 0) return { throws: false, low: walking };
+    const index = this.throwingWalk.push(key) - 1;
+    const mark = [...this.throwingWaiting.keys()].length;
     let throws = false;
+    let low = Infinity;
     const visit = (node: Ast.Node) => {
       if (throws || this.isFunctionBoundary(node)) return;
       if (node.kind === k.ThrowStatement) throws = true;
-      else if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, depth + 1)) throws = true;
-      else node.forEachChild(visit);
+      else if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
+        const call = this.callMayThrow(node as Ast.CallExpression);
+        if (call.throws) throws = true;
+        else low = Math.min(low, call.low);
+        if (!throws) node.forEachChild(visit);
+      } else node.forEachChild(visit);
     };
-    body.forEachChild(visit);
-    return throws;
+    try {
+      body.forEachChild(visit);
+    } finally {
+      this.throwingWalk.pop();
+    }
+    const since = [...this.throwingWaiting.keys()].slice(mark);
+    // The walk that began a cycle, or one that throws: what waited in it has its answer. (What it walked that waits on
+    // a walk below it is in one cycle with it: it reaches what is below, which reaches it.)
+    if (throws || low >= index) {
+      this.throwingBodies.set(key, throws);
+      for (const other of since) {
+        this.throwingBodies.set(other, throws);
+        this.throwingWaiting.delete(other);
+      }
+      return throws ? THROWS : QUIET;
+    }
+    // Waits on a walk below it, as does what waited on this one.
+    for (const other of since) this.throwingWaiting.set(other, Math.min(this.throwingWaiting.get(other)!, low));
+    this.throwingWaiting.set(key, low);
+    return { throws: false, low };
   }
+
 
   /**
    * For `callMayThrow`: the functions, with their code, a call whose callee is a value may run (see `valueCallees`; a
@@ -5905,38 +5973,48 @@ export class ModuleAnalysis {
    * cannot (see `quietLibraryCall`); a callee whose signature the checker does not know (typed any). The generated
    * schema module's functions are taken as declared.
    */
-  private callMayThrow(call: Ast.CallExpression, depth: number): boolean {
+  private callMayThrow(call: Ast.CallExpression): Throwing {
     const k = this.kind;
     const key = keyOf(call);
     const known = this.throwingCalls.get(key);
-    if (known !== undefined) return known;
-    this.throwingCalls.set(key, false); // recursion: what the cycle adds is found by its first call
-    let throws = false;
+    if (known !== undefined) return known ? THROWS : QUIET;
     const signature = this.signatureOf(call);
     const handle = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     const declaration = handle?.resolve() as Ast.SignatureDeclaration | undefined;
+    let out: Throwing = QUIET;
     // `asserts x`, `asserts x is T`: it throws where `x` does not hold.
     const predicate = declaration?.type;
-    if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) throws = true;
-    else if (!declaration || !handle) throws = this.skipOuter(call.expression).kind !== k.SuperKeyword;
-    else if (handle.path === this.host.generatedPath) throws = false;
-    else if (isExternalPath(handle.path)) throws = !this.quietLibraryCall(call, declaration);
-    else if (depth < 4) {
+    if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) out = THROWS;
+    else if (!declaration || !handle) out = this.skipOuter(call.expression).kind !== k.SuperKeyword ? THROWS : QUIET;
+    else if (handle.path === this.host.generatedPath) out = QUIET;
+    else if (isExternalPath(handle.path)) out = this.quietLibraryCall(call, declaration) ? QUIET : THROWS;
+    else {
       // A value that may be any of several functions (`run(n)` of `run = flag ? quiet : check`, a parameter, a `let`
       // written elsewhere): each of them, not the one the checker names; one the compiler cannot follow may throw.
-      // (The generated schema module's functions are what the runtime has: as declared.)
-      const values = call.kind === k.CallExpression && handle.path !== this.host.generatedPath ? this.valueCandidates(call) : undefined;
-      if (values === 'unknown') throws = true;
-      else if (values) throws = values.some((fn) => !!fn.body && this.bodyMayThrow(fn.body, depth));
+      const values = call.kind === k.CallExpression ? this.valueCandidates(call) : undefined;
+      // Declared without code (`declare function`, `declare class`, a method of an interface, a function type): anything.
+      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
+      const bodies = values === 'unknown' ? undefined : values ? values.map((value) => value.body) : [fn?.body];
+      if (!bodies || bodies.some((body) => !body)) out = THROWS;
       else {
-        const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
-        // Declared without code (`declare function`, `declare class`, a method of an interface, a function type): anything.
-        throws = fn?.body ? this.bodyMayThrow(fn.body, depth) : true;
+        let low = Infinity;
+        for (const body of bodies) {
+          const found = this.bodyMayThrow(body!);
+          if (found.throws) {
+            low = Infinity;
+            out = THROWS;
+            break;
+          }
+          low = Math.min(low, found.low);
+        }
+        if (!out.throws) out = low === Infinity ? QUIET : { throws: false, low };
       }
     }
-    this.throwingCalls.set(key, throws);
-    return throws;
+    // (Not kept while it waits on a walk that has not ended.)
+    if (out.low === Infinity) this.throwingCalls.set(key, out.throws);
+    return out;
   }
+
 
   /**
    * For `callMayThrow`: a function of the language that cannot throw on what it is given: `Math`'s of numbers,
@@ -9087,7 +9165,7 @@ export class ModuleAnalysis {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
     const provisional = provisionalWrites.get(fn);
-    if (provisional) return provisional;
+    if (provisional && [...provisional.pending!].every((pending) => fieldsInProgress.has(pending))) return provisional;
     if (this.fieldComputing.has(key)) {
       // Recursion: until its summary is done, assume it writes any name under each object
       // it is passed and `this`; its other writes are found by the summary being computed.
@@ -9104,6 +9182,7 @@ export class ModuleAnalysis {
       return { writes, callsNow: [], pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
+    fieldsInProgress.add(key);
     fieldWritesDepth++;
     try {
       const { sites, pending: used } = this.fieldSitesIn(fn);
@@ -9132,6 +9211,7 @@ export class ModuleAnalysis {
       return out;
     } finally {
       this.fieldComputing.delete(key);
+      fieldsInProgress.delete(key);
       if (--fieldWritesDepth === 0) provisionalWrites.clear();
     }
   }
@@ -22982,6 +23062,8 @@ export class ModuleAnalysis {
 
   /** The functions of the project being followed into for what they return (see `returnedFunctions`), outermost first. */
   private returnChain: FnNode[] = [];
+  /** What each call returns (see `returnedFunctions`), or `FOLLOWING` while it is being found. */
+  private returnedByCall = new Map<string, (Passed & { unknown?: Ast.Node }) | undefined | typeof FOLLOWING>();
 
   /**
    * Whether `callbacksIn` follows what a call returns past `CALLS_DEEP`: a call of functions of the project none of which
@@ -23035,6 +23117,25 @@ export class ModuleAnalysis {
    * of a library function that is handed none.
    */
   private returnedFunctions(call: Ast.CallExpression, depth: number): (Passed & { unknown?: Ast.Node }) | undefined {
+    // Each call once (`returnedByCall`): a ring of functions that return each other's results (`p0()` returning `p1()`
+    // or `p2()`, ...) was followed once per path through it, and grew with 2 to the number of them. A call reached
+    // again while what it returns is being found returns what it returns itself: what it may be cannot be told, as a
+    // recursion found when followed to `CALLS_DEEP` (the error says so at the call).
+    const key = keyOf(call);
+    if (this.returnedByCall.has(key)) {
+      const known = this.returnedByCall.get(key);
+      return known === FOLLOWING ? { fns: [], params: [], unknown: call } : known;
+    }
+    this.returnedByCall.set(key, FOLLOWING);
+    let found: (Passed & { unknown?: Ast.Node }) | undefined;
+    try {
+      found = this.returnedFunctionsOnce(call, depth);
+    } finally {
+      this.returnedByCall.set(key, found);
+    }
+    return found;
+  }
+  private returnedFunctionsOnce(call: Ast.CallExpression, depth: number): (Passed & { unknown?: Ast.Node }) | undefined {
     const k = this.kind;
     const out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] };
     if (!this.isExternalCall(call)) {
