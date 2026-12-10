@@ -156,7 +156,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
    */
   const shown = async (expected: string) => {
     await until(() => expect(text()).toBe(expected));
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Without requestAnimationFrame Preact's frame is its 35 ms timer and then a task: a timer of 40 and then a task runs after both.
+    await new Promise((resolve) => setTimeout(resolve, 40)).then(() => new Promise((resolve) => setTimeout(resolve, 0)));
   };
   const mutationOf = (log: RequestLog) => log.find((entry) => entry.kind === 'mutation')!;
   /** The query the mutation asked again. */
