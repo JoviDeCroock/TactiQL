@@ -77,6 +77,12 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
   'NOGQL1341/turn-off': 'a nogql.config.ts change',
   'NOGQL1347/config-later': "a nogql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
+  'NOGQL1348/config-refetch': 'a nogql.config.ts change: again.test.ts compiles startQuery(board) without the refetch line (NOGQL1348) and with it',
+  'NOGQL1348/read-with-parent': 'needs a type with no key (Stats in fixtures/again): again.test.ts reports the before (Count); the after reads the object as any component does',
+  'NOGQL1348/given-object': 'a call the compiler cannot follow: again.test.ts reports the before (Picked); the after is startQuery(todo) as again.test.ts compiles it',
+  'NOGQL1349/on-demand': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List) and not a row behind a guard (DoneOnly)',
+  'NOGQL1349/with-the-list': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List); the after reads the object as any component does',
+  'NOGQL1349/fetch-anyway': 'a note made where operations are linked, on a row of a list: again.test.ts checks the comment silences it (Ignored)',
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */
@@ -220,6 +226,8 @@ const alternativeTo: Record<string, string> = {
   'NOGQL2005/own-query': 'read-in-parent',
   // Whether showing a part at once is worth its fetch is the author's call: the note names its own query first.
   'NOGQL1342/fetch-anyway': 'own-query',
+  // The second way of the note when the type cannot be asked again by its key: the note names startQuery(todo) or the config line.
+  'NOGQL1342/query-by-id': 'own-query',
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */

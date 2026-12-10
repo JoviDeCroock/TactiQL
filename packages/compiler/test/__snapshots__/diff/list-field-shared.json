@@ -48,6 +48,7 @@
   "counts": {
     "new-operation": 0,
     "list-field": 1,
+    "asked": 0,
     "unconditional": 0,
     "first-part": 0,
     "refetch": 0,

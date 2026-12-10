@@ -26,9 +26,8 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
 
 ## What a query argument may be
 
-Allowed: literals, props and parameters (of a component or a hook), state (Preact signals' `.value`, set in
-handlers or effects), module constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`,
-`filter.status`. `null`/`undefined` if optional.
+Allowed: literals, props and parameters (of a component or a hook), state (Preact signals' `.value`, set in handlers or effects), module
+constants, and expressions over them: `onlyOpen ? 'OPEN' : null`, `page * size`, `filter.status`. `null`/`undefined` if optional.
 
 Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQuery()`; a hook's parameter may be
 any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same query: start a second query in a

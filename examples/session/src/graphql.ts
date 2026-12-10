@@ -122,10 +122,13 @@ export const definePages: <F extends (query: Query, param: never, arg: never) =>
  * Starts a query. Read fields off the returned object like plain data: the nogql
  * compiler follows what you read and builds the GraphQL operation from it. Given a
  * definition and its argument, runs the definition and returns what its callback returns.
+ * Given an object of the schema (`startQuery(todo)`), reads it again by its key in a request
+ * of its own, sent when the component mounts: what is read from the result is asked there.
  */
 export const startQuery: {
   (options?: $QueryOptions): Query;
   <R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $QueryOptions>): R;
+  <T extends { readonly __typename: string }>(object: T, options?: $QueryOptions): T;
 } = $startQuery as never;
 
 /** What `startPages()` returns: the pages loaded so far, and how to load the next one. */

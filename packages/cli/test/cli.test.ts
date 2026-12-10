@@ -1133,6 +1133,8 @@ describe('nogql agents', () => {
     // <Later> and its document first; then, for a server without @defer, the header that runs a definition the
     // details panel shares: its file, and the fixture of what that panel reads.
     'later-parts': 160,
+    // startQuery(todo) and its document, a part behind a guard in a list, what a row costs, an optimistic object.
+    again: 105,
     // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
   };
