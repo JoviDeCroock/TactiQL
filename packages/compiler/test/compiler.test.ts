@@ -1482,8 +1482,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
           "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
           "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
-          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
-          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), and write it in the call: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
           "21:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see an optimistic value: it selects every field an optimistic value writes.",
           "22:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { patch: { __typename: 'Todo', id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "patch", "remove" or "insert", and the compiler has to see an optimistic value, a patch, objects to remove or an insert: it selects every field an optimistic value writes, it checks which objects and fields a patch writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
         ]
@@ -4872,6 +4872,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
+  });
+
+  it('produces a persisted operation manifest for the soundness fixtures, a project of their own', async () => {
+    // The fixtures only soundness.test.ts reads (fixtures/soundness): out of the app, so a check of the app does not pay for them.
+    const own = await Compiler.create(resolveConfig({ root: join(root, '..', 'soundness'), schema: 'schema.graphql', backend, keyFields: false }));
+    try {
+      const { operations, manifest } = own.check();
+      expect(operations.length).toBeGreaterThan(1000);
+      for (const operation of operations) {
+        expect(manifest[operation.id]).toBe(operation.sent);
+        expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
+      }
+    } finally {
+      own.close();
+    }
   });
 });
 

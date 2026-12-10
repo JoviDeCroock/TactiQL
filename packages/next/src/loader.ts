@@ -17,6 +17,8 @@ export interface LoaderOptions {
   buildManifest?: string;
   /** What of the Next.js config decides where its routes are (see `withNogql`). */
   next?: NextOptions;
+  /** False: `next dev` leaves the operations snapshot alone (see `BuildOptions.snapshot`). */
+  snapshot?: boolean;
 }
 
 /** The part of webpack's loader context the loader uses; Turbopack implements it. */
@@ -58,6 +60,7 @@ async function runningFor(options: LoaderOptions, production: boolean): Promise<
         ...(options.verify !== undefined ? { verify: options.verify } : {}),
         ...(options.buildManifest !== undefined ? { buildManifest: options.buildManifest } : {}),
         ...(options.next !== undefined ? { next: options.next } : {}),
+        ...(options.snapshot !== undefined ? { snapshot: options.snapshot } : {}),
       });
       // `serve`: a dev server's builds check arguments and never strip documents.
       await session.start(options.root, { serve: !production, production });
@@ -141,6 +144,9 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
         return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
       }
       if (result.operations.length) writeManifest(running);
+      // `next dev`: the operations snapshot kept current once compiles settle, as webpack's
+      // watch mode and the other dev plugins keep it; `next build` writes none.
+      if (!production) session.scheduleSnapshot();
       if (result.code === undefined) return callback(null, code);
       callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
     },

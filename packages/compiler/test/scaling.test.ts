@@ -1,9 +1,11 @@
 /**
  * Scaling: compile time grows linearly with the size of a module and of the project.
  * Each test compiles two sizes, one twice the other, and compares them: linear work
- * takes about twice as long and asks the checker about twice as often (less, with what
- * is cached), work that grows with the square takes four times as long. A ratio does
- * not depend on how fast the machine is, or on what else runs on it.
+ * takes about twice the CPU time and asks the checker about twice as often (less, with
+ * what is cached), work that grows with the square four times. What is compared is
+ * counted, not timed on the clock: the round trips to the checker process, and the CPU
+ * time of this process (the compiler's own work: a round trip waits without using any).
+ * Neither grows when other test runs share the machine, as the time on the clock does.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,21 +53,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
 
   /**
    * Compiles the project `files(size)` makes at `size` and at twice that, `run` doing the
-   * work measured, after a first run of a small size warms up the code: the time and
-   * the round trips of the larger over those of the smaller. The fastest of three runs
-   * of each size counts, so that a pause of the machine does not, and the best of up to
-   * three such rounds.
+   * work measured, after a first run of a small size warms up the code: the CPU time of
+   * this process (`cpu`) and the round trips of the larger over those of the smaller. The
+   * lower of two runs of each size counts (a run on an efficiency core, or with its caches
+   * taken by another process, costs more CPU time), and the best of up to three such rounds.
    */
   const growth = async (files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
-    const measure = async (n: number) => {
+    const measure = async (n: number, runs = 2) => {
       let best = { ms: Infinity, requests: 0 };
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < runs; attempt++) {
         const { root, compiler } = await compilerFor(files(n));
         try {
           const counter = countRequests(compiler);
-          const start = performance.now();
+          const start = process.cpuUsage();
           run(compiler, root);
-          const ms = performance.now() - start;
+          const used = process.cpuUsage(start);
+          const ms = (used.user + used.system) / 1000;
           if (ms < best.ms) best = { ms, requests: counter.requests };
         } finally {
           compiler.close();
@@ -73,16 +76,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       }
       return best;
     };
-    await measure(Math.max(1, Math.floor(size / 8)));
-    // Work that grows faster than its input is slow in every round; a machine busy with
-    // other test runs is slow in some. The round with the lowest ratio counts, and a
-    // round already near twice the time ends the measuring.
-    let best: { time: number; requests: number; small: { ms: number; requests: number }; large: { ms: number; requests: number } } | undefined;
-    for (let round = 0; round < 3 && !(best && best.time < 2.5); round++) {
+    await measure(Math.max(1, Math.floor(size / 8)), 1);
+    // Work that grows faster than its input costs more in every round; a round on a busy
+    // machine may cost more by chance. The round with the lowest ratio counts, and a
+    // round already near twice the CPU time ends the measuring.
+    let best: { cpu: number; requests: number; small: { ms: number; requests: number }; large: { ms: number; requests: number } } | undefined;
+    for (let round = 0; round < 3 && !(best && best.cpu < 2.5); round++) {
       const small = await measure(size);
       const large = await measure(size * 2);
-      const result = { time: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
-      if (!best || result.time < best.time) best = result;
+      const result = { cpu: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
+      if (!best || result.cpu < best.cpu) best = result;
     }
     return best!;
   };
@@ -110,7 +113,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       compiler.transform(join(root, 'src', 'Owner.ts'));
       compiler.transform(join(root, 'src', 'Bulk.ts'));
     });
-    expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
+    expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 
@@ -170,7 +173,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
-    expect(growing.time, JSON.stringify(growing)).toBeLessThan(2.2);
+    expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(2.2);
   });
 
   it('asks the checker which implementations a type admits once, not at every call', async () => {
@@ -334,9 +337,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     } finally {
       compiler.close();
     }
-    // Not a request per read: as many for twice as many reads. The time is not compared: at
-    // tens of milliseconds it varies more with the load of the machine than with the size
-    // (from 1.2x to 6x for twice the reads), and the requests are what grew with the square.
+    // Not a request per read: as many for twice as many reads. The CPU time is not compared:
+    // at tens of milliseconds it varies more with the machine than with the size (on the
+    // clock, from 1.2x to 6x for twice the reads), and the requests are what grew with the square.
     const growing = await growth(files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')));
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
@@ -362,7 +365,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     };
     let size = 0;
     const growing = await growth((count) => ((size = count), files(count)), 100, (compiler, root) => recompile(size)(compiler, root));
-    expect(growing.time, JSON.stringify(growing)).toBeLessThan(3);
+    expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
   it("asks the checker no more for a project's test modules than for its other modules", async () => {

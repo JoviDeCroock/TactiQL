@@ -124,6 +124,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   const loader: LoaderOptions = { root, buildManifest, next };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
+  if (options.snapshot !== undefined) loader.snapshot = options.snapshot;
   return {
     ...nextConfig,
     // Inlined into the app's code: a route handler reads the manifest of its own build.
