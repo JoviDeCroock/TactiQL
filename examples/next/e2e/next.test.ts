@@ -1219,7 +1219,11 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
   running.add(server);
   if (command === 'dev') runningDev.add(server);
   // Ready when this child answers: a server of another process on the same port is not it.
-  await until(async () => child.exitCode === null && (await fetch(`${server.url}/graphql`)).ok || child.exitCode !== null, 60_000, () => output);
+  // Not within a fixed time, which a loaded machine exceeds (webpack's next dev at load 20):
+  // first Next.js's own line that it listens, then a first answer of /graphql, which compiles
+  // that route first and may take as long as the server keeps making progress (its output).
+  await until(() => child.exitCode !== null || /Ready in/.test(output), 120_000, () => `next ${command} printed no "Ready in":\n${output}`);
+  await untilProgress(async () => child.exitCode !== null || (await fetch(`${server.url}/graphql`)).ok, () => output, { quiet: 60_000, cap: 180_000 - (Date.now() - started) });
   if (child.exitCode !== null) {
     await server.stop();
     // Another process took the port between the check and the start: once more, on another.
@@ -1237,6 +1241,27 @@ async function until(check: () => Promise<boolean> | boolean, timeout: number, d
       if (await check()) return;
     } catch {}
     if (Date.now() > deadline) throw new Error(`Timed out. ${describe()}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
+ * `until`, with a deadline that runs from the last change of `output` (`quiet`) rather than
+ * from the start, within `cap`.
+ */
+async function untilProgress(check: () => Promise<boolean> | boolean, output: () => string, { quiet, cap }: { quiet: number; cap: number }): Promise<void> {
+  const end = Date.now() + cap;
+  let seen = output().length;
+  let deadline = Date.now() + quiet;
+  for (;;) {
+    try {
+      if (await check()) return;
+    } catch {}
+    if (output().length !== seen) {
+      seen = output().length;
+      deadline = Date.now() + quiet;
+    }
+    if (Date.now() > Math.min(deadline, end)) throw new Error(`Timed out (${Date.now() > end ? `${cap}ms in all` : `${quiet}ms without output`}). ${output()}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
