@@ -160,7 +160,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
             }
             controller.enqueue(encoder.encode(events ? 'event: complete\ndata:\n\n' : '--\r\n'));
             controller.close();
-          })();
+          })().catch((error: unknown) => controller.error(error)); // a throw ends the response with it, not never
         },
       });
       const type = events ? 'text/event-stream; charset=utf-8' : 'multipart/mixed; boundary="-"; deferSpec=20220824';

@@ -204,8 +204,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           later: (then) => {
             waiting++;
             setTimeout(() => {
-              then();
-              if (--waiting === 0) paint();
+              // A call that throws still paints: else the feed waits for a frame for good.
+              try {
+                then();
+              } finally {
+                if (--waiting === 0) paint();
+              }
             }, 5);
           },
         });

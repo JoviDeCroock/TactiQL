@@ -242,15 +242,20 @@ describe('nogql init --schema <url>', () => {
     const graphql = createRequire(join(here, '..', '..', 'compiler', 'package.json'))('graphql') as typeof import('graphql');
     const schema = graphql.buildSchema(SCHEMA);
     server = createServer(async (req, res) => {
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      if (req.headers.authorization !== `Bearer ${TOKEN}`) {
-        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
-        return;
+      // A throw here answers with its message: a response never ended leaves init waiting for good.
+      try {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+          res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
+          return;
+        }
+        const { query } = JSON.parse(body);
+        const result = await graphql.graphql({ schema, source: query });
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: `the test's server threw: ${String((error as Error)?.message ?? error)}` }] }));
       }
-      const { query } = JSON.parse(body);
-      const result = await graphql.graphql({ schema, source: query });
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = `http://127.0.0.1:${(server.address() as { port: number }).port}/graphql`;
