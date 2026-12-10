@@ -189,6 +189,8 @@ interface Feed {
   failedKeys: Set<number>;
   /** Mounted: its pages are subscribed and it may send requests. */
   active: boolean;
+  /** Stops its registration for optimistic updates (see `watch`), while a committed render shows it. */
+  unwatch?: () => void;
   /** Its first page is excluded by its conditions: nothing is sent, and it has no pages. */
   skipped: boolean;
   /** `partial`: a page whose data came with errors shows it. */
@@ -1588,7 +1590,7 @@ export function createPages(host: PagesHost) {
     // What this render made of the feed, committed with it: a render React does not commit
     // (a pending transition) must not change the callbacks `loadMore`, `refetch` and the
     // pages' subscriptions go by, nor the list they keep on screen.
-    const rendered: { callbacks: Callbacks; shown: Shown | undefined } = { callbacks, shown: undefined };
+    const rendered: { callbacks: Callbacks; shown: Shown | undefined; complete?: boolean } = { callbacks, shown: undefined };
     host.useLayoutEffect(() => {
       const before = site.feed;
       site.feed = current;
@@ -1621,7 +1623,17 @@ export function createPages(host: PagesHost) {
         deactivate(current);
       };
     }, [site, current]);
-    host.useLayoutEffect(() => watch(current), [current]);
+    // Registered once a render of it has its data: Preact runs the layout effects of a render
+    // that suspended, and never cleans them up. A feed watched so, its page one never in, would
+    // say that page is on its way (`replacing`) for good, and hold a patch over it.
+    host.useLayoutEffect(() => {
+      if (rendered.complete) current.unwatch ??= watch(current);
+      return () => {};
+    }, [current, rendered]);
+    host.useLayoutEffect(() => () => {
+      current.unwatch?.();
+      current.unwatch = undefined;
+    }, [current]);
     // Stopped when the commit no longer shows the feed: Preact runs passive cleanups after paint, also on unmount.
     const interval = options?.pollInterval;
     host.useLayoutEffect(() => poll(site, current, interval), [site, current, interval]);
@@ -1635,6 +1647,7 @@ export function createPages(host: PagesHost) {
     if (feed.skipped) {
       // Every root field of the first page is excluded: nothing is sent, and there are no pages.
       site.previous = undefined;
+      rendered.complete = true;
       return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false);
     }
 
@@ -1664,6 +1677,7 @@ export function createPages(host: PagesHost) {
           const kept = repatched(owner, shown, owner.callbacks);
           site.previous = { client, feed: owner, shown: kept, variables: before, error: previous?.error ?? committed?.error };
           void thrown.then(() => site.update());
+          rendered.complete = true;
           return handOutPages(site, kept, true, site.previous.error, true);
         }
         throw thrown;
@@ -1702,6 +1716,7 @@ export function createPages(host: PagesHost) {
     // Its pages overlapped and are being asked for again: what shows may change (see `checkOverlap`).
     // A nested feed's parent shown for its query's previous arguments (`keepPrevious`): so is the feed.
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
+    rendered.complete = true;
     return handOutPages(site, shown, loading, feed.error, false, !!feed.refresh?.overlap || parentStale);
   };
 
