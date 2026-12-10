@@ -507,7 +507,7 @@ export class Compiler implements AnalysisHost {
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
   readonly implementationsByType = new Map<string, Passed | undefined>();
   /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
-  readonly writesByType = new Map<string, { values: Ast.Node[]; unknown?: Ast.Node }>();
+  readonly writesByType = new Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>();
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
   private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
@@ -2262,6 +2262,8 @@ export class Compiler implements AnalysisHost {
       if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
         passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
       }
+      // `(read = (todo) => todo.text) => ...`: a call that passes nothing there runs the default.
+      if (!into.length) passes.push(this.analysisOf(callee.getSourceFile().fileName)?.parameterDefault(callee, at));
       for (const passed of passes) {
         for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
         for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
