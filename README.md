@@ -297,7 +297,11 @@ export function BookDetails({ id }: { id: string }) {
   field, and the other way round; spread the generated `graphcache` into the app's
   `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
   `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
-  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)). With urql's document
+  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)); without it, a
+  NoGQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
+  to objects the cache lacks) shows its loading state for good in production, and the line that
+  fixes it is `exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]`.
+  With urql's document
   cache each query is its own document, as two `useQuery` documents are.
 - **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
   every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
