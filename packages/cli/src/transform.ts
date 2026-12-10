@@ -62,7 +62,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(root, file);
-    // What the bundler plugins follow too (see `Compiler.dependenciesOf` and `affectedBy`).
+    // What the bundler plugins follow too (see `Compiler.dependencyOf` and `affectedBy`).
     const dependencies = result?.dependencies ?? [];
     const dependents = result ? compiler.affectedBy([file]) : [];
     if (result?.code === undefined) {

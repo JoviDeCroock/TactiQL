@@ -1,0 +1,94 @@
+/**
+ * The Vite dev server against a cold build: after each edit of each scenario (`served.ts`),
+ * every module a browser would load is what a new session compiles it to, and the operations
+ * snapshot the dev server keeps (`snapshot: true`) is what a check of the project makes.
+ */
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { SNAPSHOT_FILE, type BackendName } from '@nogql/compiler';
+import { createServer } from 'vite';
+import { afterAll, describe, expect, it } from 'vitest';
+import nogql from '../src/index.ts';
+import { errorText, makeProject, play, replace, scenarios, scratch, type Live, type Served } from './served.ts';
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** A dev server on a project, and what nogql last compiled each module to. */
+async function devServer(root: string): Promise<Live> {
+  const compiled = new Map<string, string>();
+  const server = await createServer({
+    root,
+    configFile: false,
+    logLevel: 'silent',
+    appType: 'custom',
+    plugins: [nogql(), {
+      name: 'record',
+      enforce: 'pre',
+      transform(code, id) {
+        if (id.startsWith(`${root}/`) && !id.includes('/node_modules/') && !id.includes('?')) compiled.set(relative(root, id), code);
+      },
+    }],
+    // The project's `paths` (scenarios that map an import through the tsconfig).
+    resolve: { tsconfigPaths: true },
+    server: { middlewareMode: true, ws: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  return {
+    /** The modules a browser loads, from the entry: as the server hands them out now. */
+    async served() {
+      const served = new Map<string, string>();
+      const queue = ['/src/main.tsx'];
+      const seen = new Set(queue);
+      while (queue.length) {
+        const url = queue.shift()!;
+        const file = url.slice(1);
+        try {
+          await server.transformRequest(url);
+          const text = compiled.get(file);
+          if (text !== undefined) served.set(file, text);
+        } catch (error) {
+          // A nogql error, or a later plugin's (an import that does not resolve yet): then
+          // what nogql compiled is what would be served once it does.
+          const text = errorText(error);
+          served.set(file, text.startsWith('ERROR') ? text : compiled.get(file) ?? text);
+        }
+        const module = await server.moduleGraph.getModuleByUrl(url);
+        for (const imported of module?.importedModules ?? []) {
+          if (!imported.file?.startsWith(`${root}/`) || imported.file.includes('/node_modules/')) continue;
+          const next = `/${relative(root, imported.file)}`;
+          if (!seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      served.delete('src/graphql.ts');
+      return served;
+    },
+    snapshot() {
+      const file = join(root, SNAPSHOT_FILE);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    },
+    async close() {
+      await server.close();
+    },
+  };
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('what the Vite dev server serves, on %s', (backend) => {
+  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes('vite')).map((scenario) => [scenario.name, scenario] as const))(
+    '%s',
+    { timeout: 240_000 },
+    async (_, scenario) => {
+      const root = makeProject(join(`vite-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
+      // The dev server keeps the operations snapshot current: each step compares it too.
+      replace(root, 'nogql.config.ts', '  persisted:', '  snapshot: true,\n  persisted:');
+      const live = await devServer(root);
+      try {
+        expect(await play(scenario, root, live, { serve: true, production: false })).toEqual([]);
+      } finally {
+        await live.close();
+      }
+    },
+  );
+});

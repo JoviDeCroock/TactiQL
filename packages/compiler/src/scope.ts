@@ -86,13 +86,23 @@ export function projectReason(compiler: Compiler): string | undefined {
   return stateOf(compiler).fellBack;
 }
 
+/**
+ * Drops what the walks found (`operationsIncluding`, the project order): it holds for the
+ * program it was found in, and the compiler binds another after each update (a build session
+ * asks again after an edit, without starting a new question).
+ */
+export function forgetWalks(compiler: Compiler): void {
+  const state = states.get(compiler);
+  if (!state) return;
+  state.including.clear();
+  state.order = undefined;
+}
+
 /** Starts counting a new question (a command run on a compiler that answered others before). */
 export function resetQuestionScope(compiler: Compiler): void {
   const state = stateOf(compiler);
   state.fellBack = undefined;
-  // What a walk found holds for the program it was found in: an update drops it.
-  state.including.clear();
-  state.order = undefined;
+  forgetWalks(compiler);
 }
 
 /** Records that a question analysed (part of) the whole project instead of what it is about, and why. */

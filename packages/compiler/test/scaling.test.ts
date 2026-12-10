@@ -7,12 +7,13 @@
  * time of this process (the compiler's own work: a round trip waits without using any).
  * Neither grows when other test runs share the machine, as the time on the clock does.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
+import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
+import { BuildSession, Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
@@ -114,6 +115,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     });
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
+  });
+
+  it('records what a module with thousands of calls of a hook depends on with work per module, not per call', async () => {
+    // Counted, not timed, so that load cannot hide it: the test-reads check asks the key plan
+    // at each of the operation's spreads (one per call), and each lookup asks whether a file
+    // is a test. A module's key plan is walked once per snapshot, and a file is matched
+    // against the `tests` globs once: the same at 200 calls as at 4000.
+    const files = (count: number) => ({
+      'Owner.ts': HOOK,
+      'Bulk.ts': `import { useData } from './Owner';\n${Array.from({ length: count }, (_, n) =>
+        `export function f${n}() { return [${Array.from({ length: n % 3 ? 7 : 6 }, () => 'useData().text').join(', ')}]; }`).join('\n')}\n`,
+    });
+    const work = async (count: number) => {
+      const { root, compiler } = await compilerFor(files(count));
+      try {
+        compiler.transform(join(root, 'src', 'Owner.ts'));
+        compiler.transform(join(root, 'src', 'Bulk.ts'));
+        return { ...compiler.recordingWork, files: compiler.projectFiles().length };
+      } finally {
+        compiler.close();
+      }
+    };
+    const [small, large] = [await work(30), await work(600)];
+    expect(large.planWalks, JSON.stringify({ small, large })).toBe(small.planWalks);
+    expect(large.testMatches, JSON.stringify({ small, large })).toBe(small.testMatches);
+    expect(large.planWalks).toBeLessThanOrEqual(large.files);
+    expect(large.testMatches).toBeLessThanOrEqual(large.files);
   });
 
   it('compiles calls of a method many classes of the project declare in time that does not grow with their number', async () => {
@@ -425,5 +453,105 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       operationsNamed(compiler, ['Page0Query'], true);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Edits in a build session (AH-3)
+// ---------------------------------------------------------------------------
+
+/**
+ * What an edit costs a build session that handed out every module (a dev server that
+ * loaded the whole app), in checker requests, which do not depend on how busy the machine
+ * is: on the bench's generated app (`bench/app.ts`) at 40 and at 160 features (200 and 800
+ * modules). An edit costs what it changes:
+ *
+ * - a utility module or a module of hooks whose documents do not change: the same at both
+ *   sizes (the modules that list the file are compiled again, and nothing else is);
+ * - a leaf component: its page and the hook whose query spreads its fragment, the same at
+ *   both sizes;
+ * - a component every feature renders, or a field no query selected before (which every
+ *   mutation result of the type selects with `mutationResults: 'shared'`): proportional to
+ *   the modules whose documents change;
+ * - a global declaration file: a cold compile of every module (each may read it).
+ */
+const sessionRoots: string[] = [];
+afterAll(() => {
+  for (const root of sessionRoots) rmSync(root, { recursive: true, force: true });
+});
+
+interface Measured {
+  /** Requests to compile every module once. */
+  handOut: number;
+  edits: Partial<Record<keyof typeof EDITS, EditCost>>;
+}
+
+async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[]): Promise<Measured> {
+  const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
+  sessionRoots.push(root);
+  generate(root, features);
+  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+  await session.start(root, { serve: true, production: false });
+  try {
+    const counts = countEditRequests(session.compiler!);
+    for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
+    const handOut = [...counts.values()].reduce((sum, count) => sum + count, 0);
+    const out: Measured = { handOut, edits: {} };
+    for (const name of edits) out.edits[name] = measureEdit(session, root, EDITS[name], counts);
+    return out;
+  } finally {
+    session.close();
+  }
+}
+
+const pages = (features: number) => Array.from({ length: features }, (_, i) => `f${i}/Page${i}.tsx`);
+const hooks = (features: number) => Array.from({ length: features }, (_, i) => `f${i}/use${i}.ts`);
+const sorted = (files: readonly string[]) => [...files].sort();
+
+describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session, on %s', (backend) => {
+  const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
+  let small: Measured;
+  let large: Measured;
+
+  it('measures the app at 40 and at 160 features', { timeout: 900_000 }, async () => {
+    small = await measure(backend, 40, [...edits, 'global']);
+    large = await measure(backend, 160, edits);
+    const rows = [...edits, 'global' as const].map((name) => {
+      const at = (measured: Measured) => measured.edits[name];
+      return `${name.padEnd(12)} ${String(at(small)?.requests ?? '-').padStart(6)} ${String(at(large)?.requests ?? '-').padStart(6)}   ${EDITS[name].what}`;
+    });
+    console.log(`checker requests on ${backend}, 40 and 160 features (handing out every module: ${small.handOut}, ${large.handOut})\n${rows.join('\n')}`);
+  });
+
+  it('an edit that changes no document costs the same whatever the size of the app', () => {
+    for (const name of ['utility', 'hook'] as const) {
+      expect([small.edits[name]!.affected, large.edits[name]!.affected], name).toEqual([[], []]);
+      expect(Math.abs(large.edits[name]!.requests - small.edits[name]!.requests), name).toBeLessThanOrEqual(20);
+      expect(small.edits[name]!.requests, name).toBeLessThan(small.handOut / 10);
+    }
+  });
+
+  it('a leaf component: its page and the hook that spreads its fragment, the same whatever the size of the app', () => {
+    for (const measured of [small, large]) expect(measured.edits.leaf!.affected).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
+    expect(Math.abs(large.edits.leaf!.requests - small.edits.leaf!.requests)).toBeLessThanOrEqual(20);
+  });
+
+  it('a component every feature renders, or a field every mutation result then selects: proportional to the modules that change', () => {
+    // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
+    expect(small.edits.widely!.affected).toEqual(sorted([...hooks(40), ...pages(40)]));
+    expect(large.edits.widely!.affected).toEqual(sorted([...hooks(160), ...pages(160)]));
+    expect(small.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
+    expect(large.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
+    for (const name of ['widely', 'sharedField'] as const) {
+      const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
+      // Four times the modules: within a quarter of four times the requests.
+      expect(perModule(large) / perModule(small), name).toBeGreaterThan(0.75);
+      expect(perModule(large) / perModule(small), name).toBeLessThan(1.25);
+    }
+  });
+
+  it('a global declaration file compiles every module again: a cold compile', () => {
+    expect(small.edits.global!.affected).toEqual([]);
+    expect(small.edits.global!.requests).toBeGreaterThan(small.handOut * 0.8);
   });
 });

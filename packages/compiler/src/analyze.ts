@@ -271,7 +271,7 @@ export interface AnalysisHost {
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
-  readonly implementationsByType: Map<string, Passed | undefined>;
+  readonly implementationsByType: { has(key: string): boolean; get(key: string, name: string): Passed | undefined; set(key: string, value: Passed | undefined): void };
   readonly writesByType: Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>;
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
   testOnlyForDispatch(file: string): boolean;
@@ -5659,10 +5659,12 @@ export class ModuleAnalysis {
 
   /**
    * The first of the statements run between the query start and a read (see
-   * `guardsOnPath`) with a call that may throw: an assertion function (`asserts x`), or
-   * a project function that throws, directly or through the functions it calls. A value
-   * that can throw must not run before it: where the call throws, the source never
-   * gets to the value.
+   * `guardsOnPath`) with a call that may throw (see `callMayThrow`), a getter or setter
+   * that may, or a read of what `!` says is there (`ids.at(0)!.length`, `ids[0].length`:
+   * a list may be empty). A value that can throw must not run before it: where the call
+   * throws, the source never gets to the value, and evaluated first the value would
+   * throw its own error in place of the one the code throws (a RangeError for `1n / n`
+   * where `JSON.parse` throws a SyntaxError: what catches the one may not catch the other).
    */
   private throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined {
     const k = this.kind;
@@ -5679,13 +5681,37 @@ export class ModuleAnalysis {
       let found = false;
       const visit = (node: Ast.Node) => {
         if (found || this.isFunctionBoundary(node)) return;
+        // What an exit (`if (n === 0n) throw new Error(...)`) runs leaves anyway, and the value is guarded by its
+        // condition (see `guardsOnPath`); a `throw` elsewhere makes the way unmodeled: only the condition counts.
+        if (node.kind === k.ThrowStatement) return;
+        const conditional = node as Ast.IfStatement;
+        if (node.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) return visit(conditional.expression);
         if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression, 0)) found = true;
         else if (node.kind === k.PropertyAccessExpression && this.accessorMayThrow(node as Ast.PropertyAccessExpression, 0)) found = true;
+        else if (this.readOfMissing(node)) found = true;
         else node.forEachChild(visit);
       };
       visit(statement);
       return found;
     });
+  }
+
+  /**
+   * For `throwingCallIn`: a read or call of what may not be there although its type says it is: what `!` asserts
+   * (`ids.at(0)!.length`, of a value whose type admits null or undefined) or an element of a list (`ids[i].length`).
+   */
+  private readOfMissing(node: Ast.Node): boolean {
+    const k = this.kind;
+    if (node.kind !== k.PropertyAccessExpression && node.kind !== k.ElementAccessExpression && node.kind !== k.CallExpression) return false;
+    if ((node as Ast.PropertyAccessExpression).questionDotToken) return false;
+    let object = (node as Ast.PropertyAccessExpression).expression;
+    while (object.kind === k.ParenthesizedExpression) object = (object as Ast.ParenthesizedExpression).expression;
+    if (object.kind === k.NonNullExpression) return this.mayBeNullish((object as Ast.NonNullExpression).expression);
+    if (object.kind !== k.ElementAccessExpression) return false;
+    const index = this.skipOuter((object as Ast.ElementAccessExpression).argumentExpression);
+    // `p['label']` names a member; a number reads an element, which a list may not have.
+    if (index.kind === k.StringLiteral || index.kind === k.NoSubstitutionTemplateLiteral) return false;
+    return !(object as Ast.ElementAccessExpression).questionDotToken;
   }
 
   /** Whether a property read or assignment runs a getter or setter of the project that may throw, like a call. */
@@ -5698,10 +5724,11 @@ export class ModuleAnalysis {
     const assigned = !!parent.parent && this.isAssignment(parent.parent) && same(parent.parent.left, parent);
     const read = !assigned || (parent.parent as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken;
     for (const handle of symbol.declarations) {
-      if (isExternalPath(handle.path)) continue;
       if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
+      // A library's, or one declared without code (`declare class`): it may run anything.
+      if (isExternalPath(handle.path)) return true;
       const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
-      if (accessor?.body && this.bodyMayThrow(accessor.body, depth)) return true;
+      if (!accessor?.body || this.bodyMayThrow(accessor.body, depth)) return true;
     }
     return false;
   }
@@ -5721,6 +5748,32 @@ export class ModuleAnalysis {
     return throws;
   }
 
+  /**
+   * For `callMayThrow`: the functions, with their code, a call whose callee is a value may run (see `valueCallees`; a
+   * name bound to a value: a parameter, a `let`, a binding of a pattern, a `const` of an expression), `unknown` where
+   * the compiler cannot follow the value to each. Undefined where the callee names its function.
+   */
+  private valueCandidates(call: Ast.CallExpression): readonly FnNode[] | 'unknown' | undefined {
+    const k = this.kind;
+    const bodies = (fns: readonly FnNode[]) => fns.map((fn) => this.implementationOf(fn) ?? fn);
+    const valued = this.valueCallees(call);
+    if (valued) return valued.unknown ? 'unknown' : bodies(valued.fns);
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(callee);
+    if (!declaration || this.isFnNode(declaration) || declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause) return undefined;
+    if (!this.mayBeProjectFunction(callee)) return undefined;
+    const found = this.functionsCalled(callee);
+    return found.unknown || found.params.length ? 'unknown' : bodies(found.fns);
+  }
+
+  /**
+   * Whether a call may throw: an assertion function (`asserts x`); a function of the project that throws, directly or
+   * through what it calls (each function a value may be, see `valueCandidates`); a function declared without code (a
+   * library's, `declare function`, a method of an interface, a function type), except the few of the language that
+   * cannot (see `quietLibraryCall`); a callee whose signature the checker does not know (typed any). The generated
+   * schema module's functions are taken as declared.
+   */
   private callMayThrow(call: Ast.CallExpression, depth: number): boolean {
     const k = this.kind;
     const key = keyOf(call);
@@ -5734,12 +5787,52 @@ export class ModuleAnalysis {
     // `asserts x`, `asserts x is T`: it throws where `x` does not hold.
     const predicate = declaration?.type;
     if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) throws = true;
-    else if (declaration && handle && !isExternalPath(handle.path) && depth < 4) {
-      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
-      throws = !!fn?.body && this.bodyMayThrow(fn.body, depth);
+    else if (!declaration || !handle) throws = this.skipOuter(call.expression).kind !== k.SuperKeyword;
+    else if (handle.path === this.host.generatedPath) throws = false;
+    else if (isExternalPath(handle.path)) throws = !this.quietLibraryCall(call, declaration);
+    else if (depth < 4) {
+      // A value that may be any of several functions (`run(n)` of `run = flag ? quiet : check`, a parameter, a `let`
+      // written elsewhere): each of them, not the one the checker names; one the compiler cannot follow may throw.
+      // (The generated schema module's functions are what the runtime has: as declared.)
+      const values = call.kind === k.CallExpression && handle.path !== this.host.generatedPath ? this.valueCandidates(call) : undefined;
+      if (values === 'unknown') throws = true;
+      else if (values) throws = values.some((fn) => !!fn.body && this.bodyMayThrow(fn.body, depth));
+      else {
+        const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
+        // Declared without code (`declare function`, `declare class`, a method of an interface, a function type): anything.
+        throws = fn?.body ? this.bodyMayThrow(fn.body, depth) : true;
+      }
     }
     this.throwingCalls.set(key, throws);
     return throws;
+  }
+
+  /**
+   * For `callMayThrow`: a function of the language that cannot throw on what it is given: `Math`'s of numbers,
+   * `Number.isInteger` and the other tests of `Number`, `Array.isArray`, `Object.is`. Any other library function may
+   * (`JSON.parse`, `structuredClone`, `new URL`, a getter, a function typed `never`): it is not read.
+   */
+  private quietLibraryCall(call: Ast.CallExpression, declaration: Ast.SignatureDeclaration): boolean {
+    const k = this.kind;
+    if (call.kind !== k.CallExpression) return false;
+    const owner = declaration.parent;
+    const member = declaration.kind === k.MethodSignature ? (declaration as Ast.MethodSignatureDeclaration).name : undefined;
+    if (!owner || owner.kind !== k.InterfaceDeclaration || member?.kind !== k.Identifier) return false;
+    const interfaceName = (owner as Ast.InterfaceDeclaration).name.text;
+    const name = (member as Ast.Identifier).text;
+    if (!/(^|\/)lib\.[\w.]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) return false;
+    if (interfaceName === 'Math') {
+      // Of a bigint or a symbol, a TypeError.
+      const { TypeFlags } = this.host.backend.sync;
+      const args = call.arguments.map((argument) => this.skipOuter(argument));
+      if (args.some((argument) => argument.kind === k.SpreadElement)) return false;
+      this.prefetchTypes(args);
+      return args.every((argument) => !!(this.typeAt(argument).flags & TypeFlags.NumberLike));
+    }
+    if (interfaceName === 'NumberConstructor') return ['isFinite', 'isInteger', 'isNaN', 'isSafeInteger'].includes(name);
+    if (interfaceName === 'ArrayConstructor') return name === 'isArray';
+    if (interfaceName === 'ObjectConstructor') return name === 'is';
+    return false;
   }
 
   /**
@@ -6179,10 +6272,62 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `calleeBodies`: the functions a name that holds a value may run (a binding of a pattern, a parameter, a `const`
+   * of a value that is no function written there), when following the value finds more than one; `unknown` where it
+   * cannot find each one. Undefined for any other name, or a value of one function.
+   */
+  private valueBodies(name: Ast.Node): FnNode[] | 'unknown' | undefined {
+    const k = this.kind;
+    const declaration = this.declarationOf(name);
+    if (!declaration) return undefined;
+    // A parameter (`make` of `make: typeof makeText`): any caller may pass any function, and what this function's code does
+    // (its summary) must not depend on its callers. Where the checker names a function of the project with code for it,
+    // that is one of many: none is taken for it. Callbacks a call passes are followed at that call (`spreadBinders`).
+    if (declaration.kind === k.Parameter) {
+      const call = name.parent;
+      const declared = call?.kind === k.CallExpression ? this.calleeFunction(call as Ast.CallExpression) : undefined;
+      return declared?.body && !isExternalPath(declared.getSourceFile().fileName) ? 'unknown' : undefined;
+    }
+    if (declaration.kind === k.VariableDeclaration) {
+      const initializer = (declaration as Ast.VariableDeclaration).initializer;
+      if (!initializer || this.isFunctionLiteral(this.skipOuter(initializer))) return undefined;
+    } else if (declaration.kind !== k.BindingElement) return undefined;
+    const found = this.functionsCalled(name);
+    if (found.unknown) return this.mayBeProjectFunction(name) ? 'unknown' : undefined;
+    const out: FnNode[] = [];
+    const add = (fn: FnNode) => {
+      const body = this.implementationOf(fn) ?? fn;
+      if (!out.some((other) => same(other, body))) out.push(body);
+    };
+    // (A binding of what a parameter holds: as the parameter, out of sight here.)
+    if (found.params.length) return 'unknown';
+    for (const fn of found.fns) add(fn);
+    return out.length > 1 ? out : undefined;
+  }
+
+  /**
    * The project functions, with their code, a call may run: those the callee's name
    * is declared as (each of a union's members), or the one its signature resolves to.
    * Empty for code out of sight.
    */
+  /**
+   * For `actionsOf`: the hooks a call may run. Of a name bound to a value (`valueBodies`), or a callee that does not name
+   * its function (`valueCallees`), each one; otherwise the one the checker names. Empty where one is out of sight.
+   */
+  private hooksCalled(call: Ast.CallExpression): FnNode[] {
+    const callee = this.skipOuter(call.expression);
+    const valued = callee.kind === this.kind.Identifier ? this.valueBodies(callee) : undefined;
+    if (valued) return valued === 'unknown' ? [] : valued;
+    const values = this.valueCallees(call);
+    if (values) return values.unknown ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
+    const signature = this.signatureOf(call);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    if (!declaration || isExternalPath(declaration.path)) return [];
+    const resolved = declaration.resolve();
+    const hook = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
+    return hook ? [hook] : [];
+  }
+
   private calleeBodies(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
     const k = this.kind;
     // `const run = makeHook().run; run(f)`: a const that holds what another expression names runs
@@ -6196,6 +6341,11 @@ export class ModuleAnalysis {
         return found.unknown || found.params.length ? [] : found.fns;
       }
     }
+    // `make()` of `const { make } = flag ? a : b`, of a parameter typed `typeof makeA`, of `const make = flag ? makeA : makeB`:
+    // a name that holds a value runs every function the value may be (the functions callers pass, for a parameter), not
+    // the one its type was made from. (Where some of them cannot be followed: as before.)
+    const valued = call.kind === k.CallExpression && named.kind === k.Identifier ? this.valueBodies(named) : undefined;
+    if (valued) return valued === 'unknown' ? [] : valued;
     const symbol = this.calleeTarget(call.expression)?.symbol;
     const declarations = (symbol?.declarations ?? []).filter((handle) => !isExternalPath(handle.path));
     if (symbol && !declarations.length) return [];
@@ -15516,6 +15666,24 @@ export class ModuleAnalysis {
       return this.union(this.returnsOf(callee as FnNode));
     }
 
+    // A callee that does not name the function the checker resolves it to, a value (`read` of `const read = flag ? fa : fb`,
+    // `fns.get(key)!`, `pick(flag)`): what each function it may be returns, not what the first of them does.
+    {
+      const values = this.valueCallees(call);
+      if (values) {
+        const results = values.unknown ? [] : values.fns.map((fn) => this.callResult(call, this.implementationOf(fn) ?? fn));
+        if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+        if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+        const text = this.text(call.expression);
+        return {
+          targets: EMPTY.targets,
+          why: `"${text}" may be ${values.unknown ? 'any function of its type' : `any of ${values.fns.map((fn) => `"${this.functionName(fn) ?? this.foreignText(fn)}"`).join(', ')}`}, ` +
+            'and the compiler follows what a call returns only where it is called by name, through a const, a property of a const object, or a conditional. ' +
+            `Call each function by its name where its result is read`,
+        };
+      }
+    }
+
     // A project function: what it returns says where the data comes from.
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
@@ -16417,6 +16585,9 @@ export class ModuleAnalysis {
     // The `run` of a `useAction(fn)`: it runs `fn` (or one of several).
     const actions = this.actionsOf(callee);
     if (actions?.length) return actions;
+    // A value of several functions (`const use = flag ? useA : useB`): each, as `resolveCall` follows them.
+    const values = this.valueCallees(call);
+    if (values) return values.unknown ? [] : values.fns.map((fn) => this.implementationOf(fn) ?? fn);
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     if (!declaration || isExternalPath(declaration.path)) return [];
@@ -18020,15 +18191,14 @@ export class ModuleAnalysis {
       const bound = this.calleeMember(call.expression);
       if (bound?.name === 'bind' && call.arguments.length <= 1 && !path.length) return this.actionsOf(bound.receiver, path, depth + 1, calls);
       if (this.isExternalCall(call)) return undefined;
-      // A hook of the project: what each of its `return`s hands back, its parameters being what this call passes.
-      const signature = this.signatureOf(call);
-      const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-      if (!declaration || isExternalPath(declaration.path)) return undefined;
-      const resolved = declaration.resolve();
-      const hook = resolved && this.isFnNode(resolved) ? this.implementationOf(resolved) : undefined;
-      if (!hook || calls.length > 4) return undefined;
-      const returns = this.returnsOf(hook);
-      return returns.length ? all(returns, path, [...calls, call]) : undefined;
+      // A hook of the project: what each of its `return`s hands back, its parameters being what this call passes. Of every
+      // hook the callee may be (`const useIt = flag ? useAdd : useAddDone`), not the one its type was made from.
+      // (Not `calleeBodies`, whose following of a member call through what its receiver holds asks every module: a hook's
+      // module would depend on all of them, see `foreignHeld`.)
+      const hooks = this.hooksCalled(call);
+      if (!hooks.length || calls.length > 4) return undefined;
+      const returns = hooks.flatMap((hook) => this.returnsOf(hook));
+      return returns.length && hooks.every((hook) => this.returnsOf(hook).length) ? all(returns, path, [...calls, call]) : undefined;
     }
     if (node.kind === k.ArrayLiteralExpression) {
       const index = path[0];
@@ -18066,12 +18236,7 @@ export class ModuleAnalysis {
     // A parameter of a hook this is followed into from a call: what the call passes (nothing: no function).
     if (declaration.kind === k.Parameter && !path.length) {
       const owner = declaration.parent;
-      const call = [...calls].reverse().find((candidate) => {
-        const signature = this.signatureOf(candidate);
-        const target = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
-        const fn = target && this.isFnNode(target) ? this.implementationOf(target) : undefined;
-        return !!fn && same(fn, owner);
-      });
+      const call = [...calls].reverse().find((candidate) => this.calleeBodies(candidate).some((fn) => same(fn, owner)));
       if (!call || (declaration as Ast.ParameterDeclaration).dotDotDotToken || (declaration as Ast.ParameterDeclaration).name.kind !== k.Identifier) return undefined;
       const index = (owner as FnNode).parameters.indexOf(declaration as Ast.ParameterDeclaration);
       const arg = call.arguments[index];
@@ -18211,6 +18376,9 @@ export class ModuleAnalysis {
    */
   private transparentlyWrapped(call: Ast.CallExpression): Ast.Node | undefined {
     const k = this.kind;
+    // A callee that may be several functions is no wrapper the checker's one names (`make()` of `const { make } = a ?? b`).
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind === k.Identifier ? this.valueBodies(callee) !== undefined : this.typeOnlyCallee(call)) return undefined;
     const declaration = this.signatureOf(call).declaration;
     if (!declaration || isExternalPath(declaration.path)) return undefined;
     const outer = declaration.resolve() as FnNode | undefined;
@@ -19108,6 +19276,17 @@ export class ModuleAnalysis {
     return references ? this.assignedThrough(references, 0, own) : variable;
   }
 
+  /**
+   * Whether a call of the project may write into what it is passed at `index`: a function it runs writes through that
+   * parameter (`held.read = ...`), or it runs a value the compiler cannot follow to each function. Not a library's.
+   */
+  private writesThrough(call: Ast.CallExpression | Ast.NewExpression, index: number): boolean {
+    if ((call.arguments ?? []).slice(0, index).some((arg) => arg.kind === this.kind.SpreadElement) || this.isExternalCallLike(call)) return false;
+    const bodies = this.calleeBodies(call);
+    return !bodies.length || bodies.some((fn) => this.host.fieldWritesFor(fn).writes.some((write) =>
+      write.target && 'param' in write.target && (write.target.param === index || (!!write.target.rest && write.target.param <= index))));
+  }
+
   /** `assignedWrite` through the given names of a list or object. */
   private assignedThrough(references: readonly Ast.Node[], depth: number, own = false): Ast.Node | undefined {
     const k = this.kind;
@@ -19145,6 +19324,13 @@ export class ModuleAnalysis {
         const owner = member?.receiver && this.skipOuter(member.receiver);
         const builtin = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
         if (member?.name && ((builtin === 'Object' && OBJECT_MUTATORS.has(member.name)) || (builtin === 'Reflect' && REFLECT_MUTATORS.has(member.name)))) return parent;
+      }
+      // `setDone(box)` of a function of the project that writes through that parameter (`held.read = ...`), or of a
+      // value the compiler cannot follow to each function it may be.
+      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
+        const call = parent as Ast.CallExpression;
+        const index = (call.arguments ?? []).findIndex((arg) => same(arg, node));
+        if (index >= 0 && this.writesThrough(call, index)) return parent;
       }
       // A second name for it, or for one of its items.
       const whole = same(node, reference) || node.kind === k.ElementAccessExpression;
@@ -20857,6 +21043,11 @@ export class ModuleAnalysis {
     if (call?.kind === k.CallExpression) {
       const at = (call as Ast.CallExpression).arguments.findIndex((arg) => same(arg, holder));
       const member = this.calleeMember((call as Ast.CallExpression).expression);
+      // `fns.forEach((fn, key, map) => ...)` of a `const` Map written out: its values, its keys, itself.
+      if (at === 0 && member?.name === 'forEach' && this.constMapEntries(member.receiver)) {
+        if (index > 2) return { fns: [], params: [] };
+        return this.functionsAlong(member.receiver, index === 2 ? path : [ELEMENT, index === 0 ? '1' : '0', ...path]);
+      }
       if (at === 0 && member?.name && Object.hasOwn(ELEMENT_PARAMETERS, member.name) && this.isListValue(member.receiver)) {
         const element = ELEMENT_PARAMETERS[member.name]!;
         if (element.includes(index)) return this.functionsAlong(member.receiver, [ELEMENT, ...path]);
@@ -20875,14 +21066,48 @@ export class ModuleAnalysis {
   }
 
   /**
-   * A call with schema data of fixed types whose callee is no parameter, nor a function
-   * the call names alone: `cellByKey[key](todo)`, `columns[i]!.cell(todo)`, `(compact ?
-   * short : long)(todo)`, `cell(todo)` with `cell` bound by a pattern or a loop over a
-   * list or object written out. What each function it may be reads is added
-   * (`spreadFunctions`); one the compiler cannot find is an error, rather than the one
-   * the checker names (the first of a list of function literals). Undefined for a call
-   * the caller handles as a call of one function.
+   * For what a call returns (`resolveCall`): every function a callee that does not name its function may be (see
+   * `typeOnlyCallee`), with `unknown` where the compiler cannot follow it to each one. Undefined for a callee that
+   * names its function.
    */
+  private valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined {
+    const flagged = this.typeOnlyCallee(call);
+    if (flagged) {
+      // (Where following finds no function at all, `R['useBracket']` of a namespace, an `any`: as the checker names it, below,
+      // where a call handed schema data is refused (`spreadCallees`) and data of a hook's own query is followed by its callers.)
+      const found = this.functionsCalled(flagged);
+      if (!found.fns.length) return undefined;
+      return { fns: found.fns, unknown: found.unknown ?? (found.params.length ? flagged : undefined) };
+    }
+    // A callee that names its function, by a name that may hold others too: an alias (`const read = shows.show`, of a
+    // method a prototype write replaces), a member of an object literal (`(flag ? a : b).read`). What following the
+    // value finds, where it finds more than that function; otherwise the call is of that function.
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    const declared = this.calleeFunction(call);
+    // A value whose type is declared apart from its functions (`const pick = flag ? a : b` of `a: Pick`): the checker names
+    // a function type, no function. Where following the value finds several, each.
+    // (Not a method of the generated schema module, `q.todos()`: what the runtime has.)
+    const typed = this.signatureOf(call).declaration;
+    if (!declared && typed && !isExternalPath(typed.path) && typed.path !== this.host.generatedPath) {
+      const found = this.functionsCalled(callee);
+      return !found.unknown && !found.params.length && found.fns.length > 1 ? { fns: found.fns } : undefined;
+    }
+    if (!declared || isExternalPath(declared.getSourceFile().fileName)) return undefined;
+    if (callee.kind === k.Identifier) {
+      const declaration = this.declarationOf(callee);
+      if (!declaration || this.isFnNode(declaration) || declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause) return undefined;
+    } else if (callee.kind === k.PropertyAccessExpression || callee.kind === k.ElementAccessExpression) {
+      let holder: Ast.Node = declared;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      const inObject = holder.parent?.kind === k.ObjectLiteralExpression || holder.parent?.parent?.kind === k.ObjectLiteralExpression;
+      if (!inObject) return undefined;
+    } else return undefined;
+    const found = this.functionsCalled(callee);
+    if (found.unknown || found.params.length || !found.fns.length || (found.fns.length === 1 && same(found.fns[0], declared))) return undefined;
+    return { fns: found.fns };
+  }
+
   /**
    * The callee of a call the checker resolves to a function of the project the callee does not name: a value
    * (`fns.values().next().value`, `list[i]`, `make()()`, `(a ? f : g)`, a loop's binding) whose type was made from
@@ -20906,9 +21131,20 @@ export class ModuleAnalysis {
       let holder: Ast.Node | undefined = declared;
       while (holder?.parent && this.isWrapper(holder.parent)) holder = holder.parent;
       const parent = holder?.parent;
-      if (declared.kind === k.MethodDeclaration || !parent ||
+      const name = declared.kind === k.MethodDeclaration ? this.nameOfProperty((declared as Ast.MethodDeclaration).name)
+        : parent?.kind === k.PropertyAssignment || parent?.kind === k.PropertyDeclaration ? this.nameOfProperty((parent as Ast.PropertyAssignment).name)
+        : parent && this.isAssignment(parent) ? this.calleeMember(parent.left)?.name : undefined;
+      // The member the call reads is the one declared (`shows.show` of `show() {}`), not another whose type was made from it
+      // (`[...[shows.show]][Symbol.iterator]().next().value`); a key the compiler cannot name (a symbol) is taken as it.
+      const key = callee.kind === k.ElementAccessExpression ? this.skipOuter((callee as Ast.ElementAccessExpression).argumentExpression) : undefined;
+      const read = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : this.nameOfProperty(key);
+      // A key that may name several members (`box[flag ? 'a' : 'b']`): no member of one name.
+      const { TypeFlags } = this.host.backend.sync;
+      if (key && read === undefined && !(this.typeAt(key).flags & (TypeFlags.ESSymbolLike))) return callee;
+      if ((declared.kind === k.MethodDeclaration || !parent ||
           parent.kind === k.PropertyAssignment || parent.kind === k.PropertyDeclaration || parent.kind === k.ClassDeclaration ||
-          parent.kind === k.ClassExpression || parent.kind === k.ObjectLiteralExpression || this.isAssignment(parent)) return undefined;
+          parent.kind === k.ClassExpression || parent.kind === k.ObjectLiteralExpression || this.isAssignment(parent)) &&
+          (read === undefined || name === undefined || read === name)) return undefined;
     }
     // A function declared with that name in scope (`declare function`, a global a script implements, an overload).
     if (callee.kind === k.Identifier) {
@@ -20918,6 +21154,15 @@ export class ModuleAnalysis {
     return callee;
   }
 
+  /**
+   * A call with schema data of fixed types whose callee is no parameter, nor a function
+   * the call names alone: `cellByKey[key](todo)`, `columns[i]!.cell(todo)`, `(compact ?
+   * short : long)(todo)`, `cell(todo)` with `cell` bound by a pattern or a loop over a
+   * list or object written out. What each function it may be reads is added
+   * (`spreadFunctions`); one the compiler cannot find is an error, rather than the one
+   * the checker names (the first of a list of function literals). Undefined for a call
+   * the caller handles as a call of one function.
+   */
   private spreadCallees(node: CallLike): { fixed: readonly number[]; tagged?: true } | undefined {
     if (node.kind === this.kind.JsxSelfClosingElement || node.kind === this.kind.JsxOpeningElement) {
       return this.spreadTagged(node as Ast.JsxSelfClosingElement | Ast.JsxOpeningElement);
@@ -21275,7 +21520,7 @@ export class ModuleAnalysis {
     if (this.isLoose(receiver)) return undefined;
     const key = `${keyOf(callee)}`;
     // A call that gets every implementation of the project depends on modules it does not reach through imports, which may add
-    // or drop one (see `Compiler.dependenciesOf`).
+    // or drop one (see `Compiler.dependencyOf`).
     const dispatched = (passed: Passed | undefined) => {
       if (passed) this.typeDispatched = true;
       return passed;
@@ -21285,7 +21530,7 @@ export class ModuleAnalysis {
     const inTest = this.host.testOnlyForDispatch(this.file);
     const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}`;
     if (this.host.implementationsByType.has(byType)) {
-      const known = this.host.implementationsByType.get(byType);
+      const known = this.host.implementationsByType.get(byType, member.name);
       this.implementations.set(key, known);
       return dispatched(known);
     }
@@ -21616,7 +21861,7 @@ export class ModuleAnalysis {
   private writtenMembers(instance: Ast.NewExpression, name: string, depth: number, binding?: Ast.Node, own = false): PropertyValues {
     const k = this.kind;
     const none: PropertyValues = { values: [], params: [], unknown: undefined, definite: false };
-    // Any module may write one, also one this module does not reach through imports (see `Compiler.dependenciesOf`).
+    // Any module may write one, also one this module does not reach through imports (see `Compiler.dependencyOf`).
     this.typeDispatched = true;
     // (The checker is asked nothing where the project writes no such member: most calls on an instance.)
     const isWrite = (entry: Member) => entry.member.kind === k.PropertyAccessExpression || entry.member.kind === k.ElementAccessExpression ||
@@ -22097,6 +22342,8 @@ export class ModuleAnalysis {
         if (found.values.length || found.params.length) this.feedCallbacks(target);
         const unknown = found.unknown ?? found.values.map((value) => this.callbacksIn(value).unknown).find((node) => !!node);
         if (!unknown) continue;
+        // (What this very call writes into it, `setDone(box)`: followed, or refused, where the object is read.)
+        if (this.isCallLike(call) && this.writesThrough(call, (call.arguments ?? []).findIndex((other) => same(other, arg)))) continue;
         this.report('error', codes.callbackUnbound, unknown,
           `Cannot see which function "${this.text(unknown)}" puts in "${property.name}": "${callee}" calls it with schema data, and what ` +
           `that function reads has to be added to the query. Pass "${property.name}" in an object literal written here, as a function ` +
@@ -22539,7 +22786,7 @@ export class ModuleAnalysis {
       const passed = this.passedFor(call, body, inner);
       if (passed !== undefined) {
         if (passed === 'unknown') out.unknown ??= call;
-        else if (passed) this.callbacksIn(passed, out, depth + 1);
+        else for (const each of passed) this.callbacksIn(each, out, depth + 1);
         continue;
       }
       const before = out.fns.length + out.params.length;
@@ -22614,11 +22861,12 @@ export class ModuleAnalysis {
 
   /**
    * For `returnedFunctions`: what `call` passes for the parameter of `fn` that `returned` names
-   * (`x` of `return x`), the parameter's default when it passes none, or null for neither.
-   * `unknown` for a parameter it may not hold as passed: a rest or a pattern, a spread
-   * argument, or one `fn` assigns. Undefined when `returned` names no parameter of `fn`.
+   * (`x` of `return x`), and the parameter's default when it may pass undefined there (none, or
+   * `flag ? undefined : read`): empty for neither. `unknown` for a parameter it may not hold as
+   * passed: a rest or a pattern, a spread argument, or one `fn` assigns. Undefined when
+   * `returned` names no parameter of `fn`.
    */
-  private passedFor(call: Ast.CallExpression, fn: FnNode, returned: Ast.Node): Ast.Node | null | 'unknown' | undefined {
+  private passedFor(call: Ast.CallExpression, fn: FnNode, returned: Ast.Node): readonly Ast.Node[] | 'unknown' | undefined {
     const k = this.kind;
     if (returned.kind !== k.Identifier) return undefined;
     const declaration = this.declarationOf(returned);
@@ -22639,7 +22887,19 @@ export class ModuleAnalysis {
     if (assigned) return 'unknown';
     const args = call.arguments.slice(0, index + 1);
     if (args.some((arg) => arg.kind === k.SpreadElement)) return 'unknown';
-    return call.arguments[index] ?? parameter.initializer ?? null;
+    const arg = call.arguments[index];
+    const initializer = parameter.initializer;
+    if (!arg) return initializer ? [initializer] : [];
+    return initializer && this.mayBeUndefined(arg) ? [arg, initializer] : [arg];
+  }
+
+  /** Whether a value may be undefined (its type says so, or says nothing): an argument that leaves a parameter its default. */
+  private mayBeUndefined(node: Ast.Node): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(node);
+    const flags = TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter;
+    if (type.flags & flags) return true;
+    return !!(type.flags & TypeFlags.Union) && (type as Sync.UnionOrIntersectionType).getTypes().some((member) => !!(member.flags & flags));
   }
 
   /**
@@ -24124,6 +24384,85 @@ export class ModuleAnalysis {
   }
 
   /**
+   * A call of a callee typed any (an import that does not resolve, a name its module does not export, a module declared
+   * without types, a value typed any) handed schema data, as an argument or as what a function it is given returns, where
+   * what it returns is used, or where it is given a function literal with a parameter typed any it may call with the data
+   * (NOGQL1160): typed any, that data cannot be followed back to the query, and the fields read from it are not fetched.
+   * (Otherwise what the callee may read of the data is NOGQL1096's.)
+   */
+  private checkUntypedCalls(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const holds = (node: Ast.Node) => this.carriedAt(node).length > 0 || this.typeHolds(this.withoutNullish(this.typeAt(node)));
+    const valueOf = (argument: Ast.Node) => this.skipOuter(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument);
+    const hands = (argument: Ast.Node): boolean => {
+      const value = valueOf(argument);
+      if (this.isFunctionLiteral(value)) return this.returnsOf(value).some((returned) => holds(returned));
+      return holds(value);
+    };
+    // A function literal whose parameter is typed any (`(t) => t.text` too): the callee may call it with the data.
+    const takesAny = (argument: Ast.Node) => {
+      const value = valueOf(argument);
+      return this.isFunctionLiteral(value) && value.parameters.some((parameter) => !!(this.typeAt(parameter).flags & TypeFlags.Any));
+    };
+    // The callees' types in one round trip, then what the calls of those typed any are given in another.
+    const candidates = calls.filter((node) => (node.kind === k.CallExpression || node.kind === k.NewExpression) &&
+      !!(node as Ast.CallExpression).arguments?.length && this.skipOuter((node as Ast.CallExpression).expression).kind !== k.SuperKeyword &&
+      this.skipOuter((node as Ast.CallExpression).expression).kind !== k.ImportKeyword) as Ast.CallExpression[];
+    this.prefetchTypes(candidates.map((call) => this.skipOuter(call.expression)));
+    const untyped = candidates.filter((call) => !!(this.typeAt(this.skipOuter(call.expression)).flags & TypeFlags.Any));
+    this.prefetchTypes(untyped.flatMap((call) => call.arguments!.flatMap((argument) => {
+      const value = valueOf(argument);
+      return this.isFunctionLiteral(value) ? this.returnsOf(value) : [value];
+    })));
+    for (const call of untyped) {
+      const callee = this.skipOuter(call.expression);
+      const input = call.arguments!.find(hands);
+      if (!input) continue;
+      // What it returns, kept (not a statement of its own, not `void`), or a function it may hand the data to.
+      let user = call.parent;
+      while (user && (this.isWrapper(user) || user.kind === k.AwaitExpression)) user = user.parent;
+      const used = !!user && user.kind !== k.ExpressionStatement && user.kind !== k.VoidExpression;
+      const back = used ? undefined : (call.arguments ?? []).find(takesAny);
+      if (!used && !back) continue;
+      // (One already says the data is lost there: a cast of what comes back, see `checkErasures`.)
+      const start = call.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= call.end)) continue;
+      const name = this.shortText(callee);
+      const given = valueOf(input);
+      const what = this.isFunctionLiteral(given) ? `what "${this.shortText(given)}" returns` : `"${this.shortText(given)}"`;
+      const where = back ? `what it calls "${this.shortText(valueOf(back))}" with` : `what "${this.shortText(call)}" returns`;
+      this.report('error', codes.typedAny, call,
+        `"${name}" is typed any here (${this.whyAny(callee)}) and is handed schema data, ${what}: ${where} may be that data, ` +
+          'but typed any it cannot be followed back to the query, so the fields read from it are not fetched. ' +
+          `Give "${name}" a type that says what it returns and calls its functions with (fix the import, declare the module's ` +
+          'types, or annotate it), or read the fields before the call and hand those.',
+        { recipe: 'type-callee' });
+    }
+  }
+
+  /** For `checkUntypedCalls`: why a callee is typed any, as far as its import says. */
+  private whyAny(callee: Ast.Node, depth = 0): string {
+    const k = this.kind;
+    const root = this.rootOf(callee);
+    const declaration = root.kind === k.Identifier ? this.symbolAt(root)?.declarations[0]?.resolve() : undefined;
+    // `const keep = untyped.keep`: what it is a copy of.
+    const initializer = declaration?.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).type ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+    if (initializer && depth < 4 && this.rootOf(initializer).kind === k.Identifier) return this.whyAny(initializer, depth + 1);
+    let statement: Ast.Node | undefined = declaration;
+    while (statement && statement.kind !== k.ImportDeclaration && statement.kind !== k.SourceFile) statement = statement.parent;
+    if (!declaration || statement?.kind !== k.ImportDeclaration) return `"${this.shortText(callee)}" is a value of type any`;
+    const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
+    const from = this.text(specifier);
+    const module = this.symbolAt(specifier);
+    if (!module) return `the module ${from} it is imported from does not resolve`;
+    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
+    if (ambient) return `the module ${from} is declared without types`;
+    const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
+    return named ? `the module ${from} has no export "${this.text(named)}"` : `what the module ${from} exports is typed any`;
+  }
+
+  /**
    * A parameter of a function of the project, with a body, typed `any` where schema data
    * is passed to it (NOGQL1160): reported at the annotation in this module, else at what is passed.
    */
@@ -24353,6 +24692,7 @@ export class ModuleAnalysis {
     this.sinkFlows(flows);
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
+    this.checkUntypedCalls(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);

@@ -95,6 +95,8 @@ interface Resolution {
 }
 
 const NONE: readonly string[] = Object.freeze([]);
+const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'];
+const SCRIPT_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', ...JS_EXTENSIONS];
 const isPackageFile = (file: string) => file.includes('/node_modules/');
 
 export class CallerIndex {
@@ -217,6 +219,35 @@ export class CallerIndex {
     if (this.resolveImporters() === null) return undefined;
     const targets = this.resolutions.get(file)?.targets ?? NONE;
     return targets.filter((target): target is string => !!target && this.files.has(target));
+  }
+
+  /**
+   * The relative imports of a project file that resolve to no file, each with the paths a file created
+   * at would make it resolve (`./prio`: prio.ts, prio.tsx, prio.d.ts, prio/index.ts, ...; `./prio.js`:
+   * prio.ts too). What a module compiles to can change when one appears: an import typed any until then
+   * (NOGQL1160), a component or hook it could not follow. Not a package's (where it would be installed
+   * is not a path of the project), nor an import of another kind of file (`./app.css`).
+   */
+  unresolvedImportsOf(file: string): readonly { specifier: string; candidates: readonly string[] }[] {
+    if (this.resolveImporters() === null) return [];
+    const resolution = this.resolutions.get(file);
+    if (!resolution) return [];
+    const unresolved: { specifier: string; candidates: string[] }[] = [];
+    resolution.specifiers.forEach((specifier, index) => {
+      if (resolution.targets[index] !== undefined || !/^\.\.?(\/|$)|^\//.test(specifier)) return;
+      const base = resolve(dirname(file), specifier);
+      const extension = /\.[^./]+$/.exec(base)?.[0] ?? '';
+      if (extension && !SCRIPT_EXTENSIONS.includes(extension) && extension !== '.json') return;
+      // `./prio.js` names prio.ts as well (and `.mjs` prio.mts, `.jsx` prio.tsx).
+      const stem = JS_EXTENSIONS.includes(extension) ? base.slice(0, -extension.length) : base;
+      const candidates = new Set<string>([base]);
+      for (const ending of SCRIPT_EXTENSIONS) candidates.add(stem + ending);
+      for (const ending of ['.d.ts', '.d.mts', '.d.cts']) candidates.add(stem + ending);
+      for (const ending of ['.ts', '.tsx', '.d.ts', '.js', '.jsx']) candidates.add(`${base}/index${ending}`);
+      candidates.add(`${base}/package.json`);
+      unresolved.push({ specifier, candidates: [...candidates] });
+    });
+    return unresolved;
   }
 
   /**
@@ -347,6 +378,23 @@ export class CallerIndex {
       }
     }
     return files;
+  }
+
+  /**
+   * The bare specifiers of the project's imports that resolve to no file: a package not
+   * installed yet (or a module only declared, `declare module 'x'`, which costs a look).
+   */
+  unresolvedPackages(): string[] {
+    if (this.resolveImporters() === null) return [];
+    const out = new Set<string>();
+    for (const file of this.files.keys()) {
+      const resolution = this.resolutions.get(file);
+      resolution?.specifiers.forEach((specifier, index) => {
+        if (resolution.targets[index] !== undefined || specifier.startsWith('.') || specifier.startsWith('/') || specifier.includes(':')) return;
+        out.add(specifier);
+      });
+    }
+    return [...out].sort();
   }
 
   private resolveImporters(): Importers | null {

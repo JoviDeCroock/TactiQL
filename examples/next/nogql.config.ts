@@ -5,7 +5,9 @@ export default defineConfig({
   output: 'src/graphql.ts',
   // The app router: modules are server components unless a 'use client' module imports them.
   serverComponents: true,
-  // Builds write persisted-operations.json, with the operations of both graphs; production
-  // builds send ids only, so the server answers from that manifest.
+  // Production builds write persisted-operations.json, with the operations of both graphs,
+  // and send ids only; the server answers from the manifest of the build that is running
+  // (process.env.NOGQL_MANIFEST: <distDir>/nogql/persisted-operations.json, which next dev
+  // writes too, never this file).
   persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' },
 });

@@ -140,6 +140,8 @@ export const codes = {
   pagesSourceNullable: 'NOGQL1235',
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
+  importCasing: 'NOGQL1260',
+  stripWithGraphcache: 'NOGQL1261',
   testReadsMore: 'NOGQL1320',
   snapshotStale: 'NOGQL1340',
   snapshotMissing: 'NOGQL1341',
@@ -2759,8 +2761,11 @@ const entries = {
       'The compiler fetches the fields code reads from schema data, which it knows by its type. Typed any (an annotation on ' +
       'the const that holds it, a cast, a parameter typed any that gets it), a value is no longer schema data to the type ' +
       'checker: the fields read from it after that cannot be followed back to the query, and only its key fields are ' +
-      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. Data ' +
-      'handed to code out of sight that takes any or unknown (JSON.stringify, a library) is another matter: NOGQL1096.',
+      'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. The same ' +
+      'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
+      'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
+      'types, a value annotated any. Data handed to code out of sight that takes any or unknown and whose result is not ' +
+      'used (JSON.stringify, a library) is another matter: NOGQL1096.',
     recipes: [
       {
         id: 'remove-any',
@@ -2779,6 +2784,15 @@ const entries = {
         after: 'const groups: Partial<Record<string, Todo[]>> = Object.groupBy(todos, (todo) => String(todo.done));',
         setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <ul>{(groups.true ?? []).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'type-callee',
+        when: 'A function typed any is handed schema data and what it returns is used',
+        title: 'Give the function a type that says what it returns',
+        before: 'const keep: any = (make: () => unknown) => make();\nconst first = keep(() => todos[0]);',
+        after: 'const keep = <T,>(make: () => T): T => make();\nconst first = keep(() => todos[0]);',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n  return <p>{first?.text}</p>;\n}',
+        reads: ['Todo.text'],
       },
       {
         id: 'type-parameter',
@@ -3074,6 +3088,44 @@ const entries = {
         title: 'Or stop generating the options (the config)',
         before: "schema: 'schema.graphql',",
         after: "schema: 'schema.graphql',\ngraphcache: false,",
+      },
+    ],
+  },
+  NOGQL1260: {
+    title: 'An import names a file in other case',
+    rule: "Write the file's name as it is on disk",
+    explanation:
+      'On a case-insensitive volume (macOS, Windows by default) `./todorow` finds `TodoRow.tsx`, and bundlers build it. The type ' +
+      'checker then knows the module by whichever spelling it saw first: the names of its fragments, and so the ids of the ' +
+      'operations, depend on it (a dev server or watcher starts the checker again when the module with the import changes). ' +
+      'On a case-sensitive volume (Linux, CI) the import does not resolve at all. The compiler does not ' +
+      'guess which spelling is meant: write the one on disk.',
+    recipes: [
+      {
+        id: 'file-name-case',
+        when: 'An import spells the file in another case than the file on disk',
+        title: "Write the file's name as it is on disk",
+        before: "import { TodoRow } from '../todos/todorow';",
+        after: "import { TodoRow } from '../todos/TodoRow';",
+      },
+    ],
+  },
+  NOGQL1261: {
+    title: 'Graphcache with persisted.stripDocuments',
+    rule: 'Keep the documents for Graphcache; send ids with @urql/exchange-persisted',
+    explanation:
+      'Graphcache writes a result into its normalized cache by walking the query document of the operation. `stripDocuments` ' +
+      'removes the document text from compiled operations (clients send ids only), so Graphcache has nothing to walk. ' +
+      "`'production'` strips in production builds only: the app works in development and breaks once deployed. To send ids " +
+      'and keep the documents, use @urql/exchange-persisted with generateHash: persistedHash: it sends the id first and the ' +
+      'text when the server does not know it.',
+    recipes: [
+      {
+        id: 'persisted-exchange',
+        when: 'The client uses Graphcache and the config strips documents',
+        title: 'Keep the documents and send ids with @urql/exchange-persisted',
+        before: "persisted: { manifest: 'persisted-operations.json', stripDocuments: true }",
+        after: "persisted: { manifest: 'persisted-operations.json' }\n// client: persistedExchange({ generateHash: persistedHash }) before fetchExchange",
       },
     ],
   },

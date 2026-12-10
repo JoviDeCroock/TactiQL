@@ -1,10 +1,10 @@
-export { Compiler, generatedFiles, rootFieldsOf, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
+export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, schemaTable, installedGraphcache } from './companions.ts';
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
-export type { CheckResult, LinkedOperation, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
-export { configFileOf, defineConfig, findConfigFile, loadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
+export type { CheckResult, LinkedOperation, ModuleDependencies, TransformOptions, TransformResult, UpdateOptions } from './compiler.ts';
+export { configFileOf, defineConfig, findConfigFile, loadConfig, reloadConfig, resolveConfig, RUNTIME_ENTRIES, signalsFix, SNAPSHOT_FILE } from './config.ts';
 export type { NogqlConfig, PersistedConfig, ResolvedConfig } from './config.ts';
 export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
 export type { NextOptions, NextRoutes } from './next.ts';
