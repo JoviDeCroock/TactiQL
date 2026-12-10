@@ -303,7 +303,10 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
     ];
   });
   if (open.length) out.open = open;
-  const reads = sorted(places.reads.keys()).filter((type) => places.reads.get(type)!.size);
+  // A type it reads nothing of but the key (`ticket(id:) { id }`, `assignee { id }`) is read
+  // too, of no field: without it the run time could not tell where the query holds it, and
+  // would ask the query after every result of the type (`holds Ticket`).
+  const reads = sorted(places.reads.keys());
   if (reads.length) out.reads = Object.fromEntries(reads.map((type) => [type, sorted(places.reads.get(type)!)]));
   return out;
 }

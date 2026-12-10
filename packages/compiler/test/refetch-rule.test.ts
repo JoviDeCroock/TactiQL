@@ -84,7 +84,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   });
 
   it('an interface by key is anchored per type it can be; a union in a list is open per type', () => {
-    expect(places('places_FoundQuery')).toEqual({ open: ['[Customer]', '[Ticket]'], reads: { Member: ['name'], Ticket: ['subject'] } });
+    // A Customer by key is read for nothing but its key: anchored all the same (`Customer: []`), not unknown.
+    expect(places('places_FoundQuery')).toEqual({ open: ['[Customer]', '[Ticket]'], reads: { Customer: [], Member: ['name'], Ticket: ['subject'] } });
   });
 
   it('writes the lists into the artifact, next to typenames, and nothing for a mutation', () => {
