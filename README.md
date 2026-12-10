@@ -2143,10 +2143,18 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
   in. A refetch called while a request for the same data is on its way (another refetch, a
-  poll, the cache asking again, a `network-only` fetch elsewhere) shares it: it takes that
-  request's answer, which the server gives after the call, and sends nothing; when urql
-  lets go of that request before its answer (its last reader left), the refetch asks
-  itself. The fresh data shows in the next render; a variable read before the `await`
+  poll, the cache asking again, a `network-only` fetch elsewhere) shares it when that
+  request was sent after this client's last mutation (sent or settled): it takes that
+  request's answer and sends nothing. That answer can be as old as the request has been on
+  its way: a change made elsewhere meanwhile is seen by the next refetch. A request sent
+  before the client's last mutation is not shared: the refetch sends its own, so `await
+  mutation(...)` then `await refetch(query)`, or a `catch` that refetches after a failed
+  mutation, shows data from after it (after a mutation whose result asks the query again,
+  the refetch shares that request). When urql lets go of the request before its answer
+  (its last reader left), the refetch asks itself. An answer never replaces a newer one:
+  for the same query and variables, an answer to a request sent before the request of an
+  answer already shown is dropped before the cache stores it (the request log's outcome
+  `superseded`), by `answers()`, which `connect()` puts after the cache. The fresh data shows in the next render; a variable read before the `await`
   keeps its old value: after `await refetch(query)`, `query` is still the data of the
   render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
@@ -3849,11 +3857,13 @@ An entry means nogql started an operation, not that an HTTP request was sent. A 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
-answer arrives, and `cancelled` when urql let go of it before any answer (a request it sent
-was aborted). `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
-to the network, in order, what the cache answered and what urql let go of left out.
-`log.lines` gives every entry as one line in a stable form, with `[cache]` or `[cancelled]`
-at the end of one that was no request (both are properties: `log.lines()` throws);
+answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
+was aborted), and `superseded` when it went to the network and its answer came after the
+answer to a later request of the same query and variables: `answers()` dropped it, and it
+showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network (a superseded one too), in order, what the cache answered and what urql let
+go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+`[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
@@ -3907,6 +3917,13 @@ how the cache learns about a mutation.
   page's query with every page merged, so the pages `startPages()` chains by their cursors
   no longer hold what it asked for. Use `startPages()` on a field without
   `relayPagination()`, and drop that field's resolver when moving a feed over.
+- **`answers()` after the cache**: a client the app builds itself lists it right after its
+  cache, `exchanges: [cacheExchange(...), answers(), fetchExchange]` (`import { answers }
+  from '@nogql/runtime'`; `connect(options)` puts it there by itself). It drops a network
+  answer whose request was sent before the request of an answer already passed for the same
+  query and variables, before either cache stores it: a slow refresh from before a mutation
+  that answers after the mutation's refetch did never replaces it, on screen or in the
+  cache. Without it nothing is dropped, as on urql alone.
 - **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
   sends 20 requests after each mutation that returns its type. Keep
   feeds that grow long on fields a frequent mutation does not return, or use Graphcache

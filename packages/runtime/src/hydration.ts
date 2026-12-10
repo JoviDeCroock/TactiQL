@@ -19,6 +19,7 @@
  * values of mutations and accepted results stay over a restored result (it answers a
  * request from before them) until a request sent after them answers.
  */
+import { answers } from './ledger.ts';
 import {
   Client,
   CombinedError,
@@ -365,7 +366,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
     withheld: false,
   };
-  const exchanges: Exchange[] = [tracking(hydration), ...(options.exchanges ?? [cacheExchange, fetchExchange])];
+  // `answers()` right after the cache: an answer older than one shown is dropped before the cache stores it (see ledger.ts).
+  const exchanges: Exchange[] = [tracking(hydration), ...(options.exchanges ?? [cacheExchange, answers(), fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);

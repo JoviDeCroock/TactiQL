@@ -14,6 +14,7 @@
  * returned a type the query can contain.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
+import { answerSince, keepLedger, onItsWaySince } from './ledger.ts';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -193,6 +194,8 @@ const tagging = new WeakMap<Client, Tagging>();
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
+  // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
+  keepLedger(client);
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
@@ -403,20 +406,24 @@ function settleOnItsWay(state: Tagging, key: number, result: OperationResult | u
 }
 
 /**
- * The answer of the key's `network-only` request on its way, when one is: what `refetch`
- * takes instead of sending another (urql shares a request of a key on its way, but not
- * after it handed the key's last result out again as stale, as it does to a reader that
- * already shows one). `undefined` (now, or as the promise's value) when none is, or when
- * urql let go of it before its answer: then the caller asks itself.
+ * Whether a `network-only` request of the key is on its way that was sent after this
+ * client's last write (a mutation sent or settled): what a refresh may share (see ledger.ts).
  */
-/** Whether a `network-only` request of the key is on its way (see `answerOnItsWay`). */
 export function requestOnItsWay(client: Client, key: number): boolean {
-  return !!tagging.get(client)?.onItsWay.has(key);
+  return onItsWaySince(client, key);
 }
 
+/**
+ * The answer of the key's `network-only` request on its way, when one is that was sent
+ * after this client's last write: what `refetch` takes instead of sending another (urql
+ * shares a request of a key on its way, but not after it handed the key's last result out
+ * again as stale, as it does to a reader that already shows one). `undefined` (now, or as
+ * the promise's value) when none is, or when urql let go of it before its answer: then the
+ * caller asks itself. A request from before the write is not shared: what it answers may
+ * not show the write (see ledger.ts).
+ */
 export function answerOnItsWay(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
-  const waiting = tagging.get(client)?.onItsWay.get(key);
-  return waiting && new Promise((resolve) => waiting.add(resolve));
+  return answerSince(client, key);
 }
 
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {
