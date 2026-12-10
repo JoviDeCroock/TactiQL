@@ -865,6 +865,11 @@ interface PagesMeta {
   arg?: Ast.ParameterDeclaration | undefined;
   /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
   nested?: NestedMeta | undefined;
+  /**
+   * `startPages(page, { previous })` and `definePages(page, { previous })`: the list is read from
+   * its end, and `next` (the function in the object) gives the parameter of the page before a page.
+   */
+  previous?: boolean | undefined;
 }
 
 /**
@@ -3895,12 +3900,16 @@ export class ModuleAnalysis {
     const source = all[0] && all[0].kind !== k.SpreadElement && !this.isFunctionLiteral(all[0]) && all[1] && this.isFunctionLiteral(all[1])
       ? call.arguments[0]!
       : undefined;
-    const [page, next, options] = source ? all.slice(1) : all;
+    const [page, then, options] = source ? all.slice(1) : all;
+    const chain = this.pagingOf(then, START_PAGES);
+    if (!chain) return undefined;
+    const next = chain.fn;
     const plain = !options || (options.kind !== this.kind.SpreadElement && !this.isFunctionLiteral(options));
     if (call.arguments.length > (source ? 4 : 3) || !plain || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
       this.report('error', codes.pagesCallbacks, call,
         `${START_PAGES}() takes two functions written inline: the page, (query, after = null) => query.field({ ..., after }), ` +
-        'and the parameter of the page after one, (page, after) => ... or undefined. The compiler builds the query from the first one ' +
+        'and the parameter of the page after one, (page, after) => ... or undefined (or { previous: (page, before) => ... } for a list ' +
+        'read from its end). The compiler builds the query from the first one ' +
         'and computes its variables per page, so it has to see both. For a list that belongs to an entity, its data comes first: ' +
         `${START_PAGES}(issue, (issue, after = null) => issue.comments({ first: 10, after }), next).`);
       return undefined;
@@ -3938,8 +3947,34 @@ export class ModuleAnalysis {
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
     const nested = source ? { source, refetchFrom: this.refetchFromIn(options) } : undefined;
-    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested };
+    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested, ...(chain.previous ? { previous: true } : {}) };
     return operation;
+  }
+
+  /**
+   * The second argument of `startPages()` and `definePages()`: the function itself, or an object
+   * `{ next }` or `{ previous }` holding it (a list read from its end). Undefined once reported:
+   * both together (NOGQL1295), a feed pages one way for now.
+   */
+  private pagingOf(then: Ast.Node | undefined, entry: string): { fn: Ast.Node | undefined; previous: boolean } | undefined {
+    const k = this.kind;
+    if (!then || then.kind !== k.ObjectLiteralExpression) return { fn: then, previous: false };
+    const properties = (then as Ast.ObjectLiteralExpression).properties;
+    const named = (name: string) => properties.find((property) =>
+      property.kind === k.PropertyAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === name) as Ast.PropertyAssignment | undefined;
+    const next = named('next');
+    const previous = named('previous');
+    if (next && previous) {
+      this.report('error', codes.pagesBothWays, then,
+        `A feed pages one way for now: ${entry}() takes { next } or { previous }, not both. { previous } reads a list from its end ` +
+        '(a chat, a log: it opens at the newest entries and loadPrevious() reads older ones); { next } reads it from its start. For both ' +
+        'directions around an entry in the middle, start two feeds from its cursor, one with { previous } and one with { next }.',
+        { recipe: 'one-direction' });
+      return undefined;
+    }
+    const chosen = properties.length === 1 ? previous ?? next : undefined;
+    // Anything else (another property, a method) is not a function the compiler sees: reported as one.
+    return { fn: chosen ? this.skipOuter(chosen.initializer) : undefined, previous: !!previous && chosen === previous };
   }
 
   /** The `refetchFrom` function literal of a nested feed's options object. */
@@ -4376,7 +4411,10 @@ export class ModuleAnalysis {
    */
   private feedDefinitionOperation(call: Ast.CallExpression, name: string | undefined, declaration: Ast.VariableDeclaration | undefined): OperationIR | undefined {
     const k = this.kind;
-    const [page, next] = call.arguments.map((arg) => this.skipOuter(arg));
+    const [page, then] = call.arguments.map((arg) => this.skipOuter(arg));
+    const chain = this.pagingOf(then, DEFINE_PAGES);
+    if (!chain) return undefined;
+    const next = chain.fn;
     if (call.arguments.length !== 2 || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
       this.report('error', codes.definitionPlacement, call,
         `${DEFINE_PAGES}() takes two functions written inline: the page, (query, after = null, arg) => query.field({ ..., after }), ` +
@@ -4409,6 +4447,7 @@ export class ModuleAnalysis {
     operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.pages, a route loader)`;
     this.operationMeta.get(operation)!.pages = {
       kind: 'definition', page: pageFn, next: next as Ast.ArrowFunction | Ast.FunctionExpression, param: pageFn.parameters[1], arg: pageFn.parameters[2], name,
+      ...(chain.previous ? { previous: true } : {}),
     };
     return operation;
   }
@@ -4647,8 +4686,16 @@ export class ModuleAnalysis {
   private pagesOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta; role: 0 | 1 } | undefined {
     if (!this.isFunctionLiteral(fn)) return undefined;
     let node: Ast.Node = fn;
-    while (node.parent && (node.parent.kind === this.kind.ParenthesizedExpression || node.parent.kind === this.kind.AsExpression ||
-      node.parent.kind === this.kind.SatisfiesExpression)) node = node.parent;
+    const outward = () => {
+      while (node.parent && (node.parent.kind === this.kind.ParenthesizedExpression || node.parent.kind === this.kind.AsExpression ||
+        node.parent.kind === this.kind.SatisfiesExpression)) node = node.parent;
+    };
+    outward();
+    // `{ next: fn }` or `{ previous: fn }`: the object is the argument.
+    if (node.parent?.kind === this.kind.PropertyAssignment && node.parent.parent?.kind === this.kind.ObjectLiteralExpression) {
+      node = node.parent.parent;
+      outward();
+    }
     const call = node.parent;
     if (!call || call.kind !== this.kind.CallExpression || !(call as Ast.CallExpression).arguments.some((arg) => same(arg, node))) return undefined;
     // Operations get their names in source order, whichever module asks first.
@@ -4821,12 +4868,12 @@ export class ModuleAnalysis {
   }
 
   /** What `startPages()` returns (`Pages<...>`), also when it may be null or undefined. */
-  private isFeedType(type: Sync.Type): boolean {
+  private isFeedType(type: Sync.Type, names: readonly string[] = ['Pages', 'PreviousPages', 'LiveFeed', 'LivePreviousFeed']): boolean {
     const { TypeFlags } = this.host.backend.sync;
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
     // What `startPages()` returned, or a live feed (`api.live(feedDefinition, arg)`).
-    return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages' || member.getSymbol()?.name === 'LiveFeed');
+    return present.length > 0 && present.every((member) => names.includes(member.getSymbol()?.name ?? ''));
   }
 
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
@@ -4837,6 +4884,7 @@ export class ModuleAnalysis {
       direct: (type) => this.facts.direct(type),
       carried: (type) => this.facts.carried(type),
       isFeed: (type) => this.isFeedType(type),
+      isPreviousFeed: (type) => this.isFeedType(type, ['PreviousPages', 'LivePreviousFeed']),
       constantArgument: (node, type) => this.literalArgument(node, type),
       responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
       start: (node) => node.getStart(this.sourceFile),
@@ -25404,7 +25452,7 @@ export class ModuleAnalysis {
       const second = meta.pages.next;
       return [
         { start: meta.call.getStart(this.sourceFile), end: page.getStart(this.sourceFile), text: `{ artifact: ${binding}, arity: ${arity}, variables: ${text}, read: ` },
-        { start: page.end, end: second.getStart(this.sourceFile), text: ', next: ' },
+        { start: page.end, end: second.getStart(this.sourceFile), text: meta.pages.previous ? ', previous: ' : ', next: ' },
         { start: second.end, end: meta.call.end, text: ', pages: true }' },
       ];
     }

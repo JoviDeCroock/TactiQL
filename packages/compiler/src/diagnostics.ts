@@ -112,6 +112,8 @@ export const codes = {
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
   insertFeedUnchecked: 'NOGQL1276',
+  pagesBothWays: 'NOGQL1295',
+  insertAt: 'NOGQL1296',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2383,6 +2385,49 @@ const entries = {
         title: 'Keep the entry 30 seconds or more',
         before: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 10 });",
         after: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 30 });",
+      },
+    ],
+  },
+  NOGQL1295: {
+    title: 'A feed is given both { next } and { previous }',
+    topic: 'pagination',
+    rule: 'A feed pages one way: { next } or { previous }',
+    explanation:
+      'startPages() and definePages() take, after the page function, the function that gives the parameter of the page after a ' +
+      'page (`next`, or `{ next }`), or of the page before one (`{ previous }`, a list read from its end: a chat, a log). A feed ' +
+      'that loads both ways around an entry in the middle is not built yet: start two feeds from that entry\'s cursor instead.',
+    recipes: [
+      {
+        id: 'one-direction',
+        title: 'Keep one direction; for both, start a second feed from the same cursor',
+        before: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), {\n' +
+          '  next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n' +
+          '  previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n})',
+        after: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), {\n' +
+          '  next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n})',
+        setup: 'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
+      },
+    ],
+  },
+  NOGQL1296: {
+    title: 'An insert into a feed read from its end does not say which end',
+    topic: 'mutations',
+    rule: "Insert into a { previous } feed with at: 'end' (a new item) or at: 'start'",
+    explanation:
+      'A feed started with { previous } is read from its end (a chat, a log): its start is the oldest item loaded and its ' +
+      'end the newest. A message sent belongs at the end, an item found before the oldest at the start, and a default ' +
+      "would put one of them in the wrong place without a word, so the insert names it. at: 'end' shows the item at once, " +
+      'after the newest, and with cursors asks the feed nothing again: the pages before it keep their boundaries. ' +
+      "at: 'start' shows it once hasPrevious is false.",
+    recipes: [
+      {
+        id: 'name-end',
+        title: "Name the end: at: 'end' for a new item",
+        before: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } })",
+        setup: 'export function Chat() {\n  const mutation = startMutation();\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    { previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null) },\n  );\n  const send = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}\n    <li><button onClick={() => send(\'hi\')}>Send</button></li></ul>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },

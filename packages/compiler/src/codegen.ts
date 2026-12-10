@@ -75,6 +75,8 @@ export const SUBSCRIPTION_STREAM = '$SubscriptionStream';
 export const QUERY_DEFINITION = '$QueryDefinition';
 /** What `definePages()` returns. */
 export const PAGES_DEFINITION = '$PagesDefinition';
+/** What `definePages()` returns for a list read from its end (`{ previous }`). */
+export const PREVIOUS_PAGES_DEFINITION = '$PreviousPagesDefinition';
 export const API = '$Api';
 export const SESSION_API = '$SessionApi';
 
@@ -288,6 +290,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`);
       optionTypes.push(
         'Pages as $Pages',
+        'PreviousPages as $PreviousPages',
         'PagesOptions as $PagesOptions',
         'QueryErrorEntry as $QueryErrorEntry',
         'QueryOptions as $QueryOptions',
@@ -320,7 +323,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
     const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
     out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
-    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
   }
   out += `import { ${entries.filter((entry) => !own(entry) && !live(entry)).join(', ')} } from ${runtime};\n`;
@@ -428,6 +431,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += 'type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) => unknown ? Exclude<P, undefined> : undefined;\n';
     out += '/** The argument list of a feed definition after the query root and the page parameter. */\n';
     out += 'type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;\n';
+    out += '/** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */\n';
+    out += 'type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;\n';
     out += '\n/**\n';
     out += ' * A list defined outside components with `definePages()`, read page by page: `R` is what its page\n';
     out += ' * function returns for one page, `P` the argument it takes after the page parameter. Read it with\n';
@@ -436,14 +441,20 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     // Required, so that a definition of one result is not one of these (both have optional members only otherwise).
     out += `export interface ${PAGES_DEFINITION}<R, P extends $Params = []> {\n  readonly $pages: true;\n  readonly $page?: R;\n  readonly $params?: P;\n}\n`;
     if (free('PagesDefinition')) out += `export type PagesDefinition<R, P extends $Params = []> = ${PAGES_DEFINITION}<R, P>;\n`;
+    out += '/** A list defined with `definePages(page, { previous })`: it opens at its end, and `loadPrevious()` reads the page before. */\n';
+    out += `export interface ${PREVIOUS_PAGES_DEFINITION}<R, P extends $Params = []> extends ${PAGES_DEFINITION}<R, P> {\n  readonly $previous: true;\n}\n`;
     out += '\n/**\n';
     out += ' * Defines a list read page by page, at module level' + (hooks ? ': the same two functions as `startPages()`.\n' : '.\n');
     out += " * `page` reads one page from the query, given the page parameter (the first page gets its default)\n";
     out += ' * and at most one argument after it; `next` returns the parameter of the page after a page, or\n';
     out += ' * `null` or `undefined` when there is none. Write both inline, reading only the query, the\n';
-    out += ' * parameters and module constants.\n';
+    out += ' * parameters and module constants. `{ previous }` in its place reads the list from its end: it\n';
+    out += ' * returns the parameter of the page before a page.\n';
     out += ' */\n';
-    out += `export const ${DEFINE_PAGES}: <F extends (query: ${query}, param: never, arg: never) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined) => ${PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>> = $${DEFINE_PAGES} as never;\n`;
+    out += `export const ${DEFINE_PAGES}: {\n` +
+      `  <F extends (query: ${query}, param: never, arg: never) => unknown>(page: F, then: { previous: $Then<F> }): ${PREVIOUS_PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>;\n` +
+      `  <F extends (query: ${query}, param: never, arg: never) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }): ${PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>;\n` +
+      `} = $${DEFINE_PAGES} as never;\n`;
     if (hooks) {
       out += '\n/**\n';
       out += ' * Starts a query. Read fields off the returned object like plain data: the nogql\n';
@@ -469,10 +480,17 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * key: `node(id:)`, the config\'s `refetch` field for its type, or `refetchFrom`. Given a definition of\n';
       out += ' * `definePages()` and its argument, reads that list.\n';
       out += ' */\n';
-      const next = '(page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined';
-      out += `export const ${START_PAGES}: {\n  <R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): ${pages}<R>;\n` +
+      // `{ previous }` reads the list from its end: `PreviousPages`, with `hasPrevious` and `loadPrevious()` (no `loadMore()`).
+      const next = '$Then<F> | { next: $Then<F> }';
+      const previous = '{ previous: $Then<F> }';
+      const nested = `$PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }`;
+      out += `export const ${START_PAGES}: {\n` +
+        `  <R, P extends $Params>(definition: ${PREVIOUS_PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;\n` +
+        `  <R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): ${pages}<R>;\n` +
+        `  <F extends (query: ${query}) => unknown>(page: F, then: ${previous}, options?: $PagesOptions): $PreviousPages<ReturnType<F>>;\n` +
         `  <F extends (query: ${query}) => unknown>(page: F, next: ${next}, options?: $PagesOptions): ${pages}<ReturnType<F>>;\n` +
-        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: ${next}, options?: $PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }): ${pages}<ReturnType<F>>;\n` +
+        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, then: ${previous}, options?: ${nested}): $PreviousPages<ReturnType<F>>;\n` +
+        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: ${next}, options?: ${nested}): ${pages}<ReturnType<F>>;\n` +
         `} = $${START_PAGES} as never;\n`;
       out += '\n/**\n';
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
@@ -522,6 +540,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += '   * subscriber. The argument is a value or a signal (`computed(() => ...)`); a new value runs it again.\n';
       out += '   * A feed definition\'s pages are `{ pages, hasMore, loading, error }`, with `loadMore()`: a new argument starts at page one.\n';
       out += '   */\n';
+      out += `  ${LIVE}<R, P extends $Params>(definition: ${PREVIOUS_PAGES_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $LivePreviousFeed<R>;\n`;
       out += `  ${LIVE}<R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;\n`;
       out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
     }

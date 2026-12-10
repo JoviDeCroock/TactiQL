@@ -4988,7 +4988,7 @@ describe('schema module', () => {
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
 
@@ -5021,9 +5021,12 @@ describe('schema module', () => {
        * \`definePages()\` and its argument, reads that list.
        */
       export const startPages: {
+        <R, P extends $Params>(definition: $PreviousPagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;
         <R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): Pages<R>;
-        <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
-        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+        <F extends (query: Query) => unknown>(page: F, then: { previous: $Then<F> }, options?: $PagesOptions): $PreviousPages<ReturnType<F>>;
+        <F extends (query: Query) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions): Pages<ReturnType<F>>;
+        <S extends object, F extends (source: S) => unknown>(source: S, page: F, then: { previous: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $PreviousPages<ReturnType<F>>;
+        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: $Then<F> | { next: $Then<F> }, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
       } = $startPages as never;
 
       /**
@@ -5135,7 +5138,7 @@ describe('schema module', () => {
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {

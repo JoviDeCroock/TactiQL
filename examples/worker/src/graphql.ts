@@ -107,6 +107,8 @@ export const defineQuery: <F extends (query: Query, arg: never) => unknown>(call
 type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) => unknown ? Exclude<P, undefined> : undefined;
 /** The argument list of a feed definition after the query root and the page parameter. */
 type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;
+/** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */
+type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;
 
 /**
  * A list defined outside components with `definePages()`, read page by page: `R` is what its page
@@ -119,15 +121,23 @@ export interface $PagesDefinition<R, P extends $Params = []> {
   readonly $params?: P;
 }
 export type PagesDefinition<R, P extends $Params = []> = $PagesDefinition<R, P>;
+/** A list defined with `definePages(page, { previous })`: it opens at its end, and `loadPrevious()` reads the page before. */
+export interface $PreviousPagesDefinition<R, P extends $Params = []> extends $PagesDefinition<R, P> {
+  readonly $previous: true;
+}
 
 /**
  * Defines a list read page by page, at module level.
  * `page` reads one page from the query, given the page parameter (the first page gets its default)
  * and at most one argument after it; `next` returns the parameter of the page after a page, or
  * `null` or `undefined` when there is none. Write both inline, reading only the query, the
- * parameters and module constants.
+ * parameters and module constants. `{ previous }` in its place reads the list from its end: it
+ * returns the parameter of the page before a page.
  */
-export const definePages: <F extends (query: Query, param: never, arg: never) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined) => $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>> = $definePages as never;
+export const definePages: {
+  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, then: { previous: $Then<F> }): $PreviousPagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
+  <F extends (query: Query, param: never, arg: never) => unknown>(page: F, next: $Then<F> | { next: $Then<F> }): $PagesDefinition<ReturnType<F>, $FeedParamsOf<F>>;
+} = $definePages as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {

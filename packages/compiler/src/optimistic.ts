@@ -1037,6 +1037,8 @@ export interface ListOptionsHost extends OptimisticHost {
   carried(type: Sync.Type): readonly string[];
   /** Whether a value of the type is what `startPages()` returned. */
   isFeed(type: Sync.Type): boolean;
+  /** Whether `type` is a feed read from its end (`{ previous }`: `PreviousPages`, `LivePreviousFeed`). */
+  isPreviousFeed(type: Sync.Type): boolean;
   /** The argument value a literal or a constant expression always is; undefined for anything else. */
   constantArgument(node: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
   /** The response key a read of a field with these arguments gets. */
@@ -1259,6 +1261,14 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     // A feed: the runtime finds the list in its first or last page.
     element = feedTarget(host, into, where, 'insert');
     if (!element) return;
+    if (host.isPreviousFeed(host.typeAt(target)) && !propertyOf(host, node, 'at')) {
+      // Its start is the oldest item loaded, its end the newest: no default fits both a message sent and one found.
+      host.report(codes.insertAt, into,
+        `"${host.text(into)}" is a feed read from its end ({ previous }), so the insert of ${where} names the end it goes to: ` +
+        `at: 'end' for a new item (a message sent shows at once, after the newest, and asks the feed nothing again), or ` +
+        `at: 'start' for one before the oldest (it shows once hasPrevious is false).`, 'name-end');
+      return;
+    }
     const source = into.getSourceFile();
     check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
   } else {
