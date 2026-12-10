@@ -4,7 +4,11 @@ type Query {
   todo(id: ID!): Todo
   todos: [Todo!]!
   viewer: User!
+  todoPages(first: Int!, after: String): TodoConnection!
 }
+type TodoConnection { edges: [TodoEdge!]!, pageInfo: PageInfo! }
+type TodoEdge { cursor: String!, node: Todo! }
+type PageInfo { endCursor: String, hasNextPage: Boolean! }
 type Todo {
   id: ID!
   text: String!

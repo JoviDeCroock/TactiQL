@@ -51,6 +51,58 @@ export function operationParts(schema: GraphQLSchema, document: string): Operati
   return out;
 }
 
+/**
+ * The labels of parts that bring nothing the first part does not: every field of the deferred
+ * fragment (deeply) is also selected outside it on the same object, so it is there at once.
+ */
+export function emptyParts(document: string): string[] {
+  if (!document.includes('@defer')) return [];
+  const parsed = parse(document, { noLocation: true });
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
+  type Shape = Map<string, Shape>;
+  const deferred = (selection: { directives?: readonly { name: { value: string } }[] | undefined }) =>
+    !!selection.directives?.some((directive) => directive.name.value === 'defer');
+  // What a set selects at once (not through a deferred spread), by response key, deeply.
+  const shape = (set: SelectionSetNode, out: Shape = new Map(), seen: ReadonlySet<string> = new Set()): Shape => {
+    for (const selection of set.selections) {
+      if (selection.kind === Kind.FIELD) {
+        const key = selection.alias?.value ?? selection.name.value;
+        const inner = out.get(key) ?? new Map();
+        if (selection.selectionSet) shape(selection.selectionSet, inner, seen);
+        out.set(key, inner);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        if (!deferred(selection)) shape(selection.selectionSet, out, seen);
+      } else if (!deferred(selection) && !seen.has(selection.name.value)) {
+        const fragment = fragments.get(selection.name.value);
+        if (fragment) shape(fragment.selectionSet, out, new Set([...seen, selection.name.value]));
+      }
+    }
+    return out;
+  };
+  const covers = (outside: Shape, part: Shape): boolean =>
+    [...part].every(([key, inner]) => outside.has(key) && covers(outside.get(key)!, inner));
+  const out: string[] = [];
+  const walk = (set: SelectionSetNode, seen: ReadonlySet<string>): void => {
+    const outside = shape(set);
+    for (const selection of set.selections) {
+      if (selection.kind === Kind.FIELD) {
+        if (selection.selectionSet) walk(selection.selectionSet, seen);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        walk(selection.selectionSet, seen);
+      } else {
+        const fragment = fragments.get(selection.name.value);
+        if (!fragment || seen.has(selection.name.value)) continue;
+        const label = selection.directives?.find((directive) => directive.name.value === 'defer')?.arguments?.find((argument) => argument.name.value === 'label')?.value;
+        if (label?.kind === Kind.STRING && covers(outside, shape(fragment.selectionSet))) out.push(label.value);
+        walk(fragment.selectionSet, new Set([...seen, selection.name.value]));
+      }
+    }
+  };
+  for (const definition of parsed.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) walk(definition.selectionSet, new Set());
+  return [...new Set(out)];
+}
+
 /** `*` for each list a field's type is (`[[Todo]]`: two). */
 function listSteps(type: GraphQLOutputType): string[] {
   const steps: string[] = [];

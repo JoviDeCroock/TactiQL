@@ -29,7 +29,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes } from './guard-notes.ts';
-import { operationParts, partKeys, type OperationPart } from './later.ts';
+import { emptyParts, operationParts, partKeys, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -2395,6 +2395,40 @@ export class Compiler implements AnalysisHost {
       if (problem.related) diagnostic.related = problem.related.map((related) => this.locate(related.file, related.start, related.end, related.message));
       return diagnostic;
     });
+    // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
+    let parts = !result.problems.length && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    if (parts.length) {
+      const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
+      const siteOf = (label: string) => {
+        for (const file of new Set(files)) {
+          const analysis = this.analysisOf(file);
+          const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+          if (analysis && site) return { analysis, site };
+        }
+        return undefined;
+      };
+      const where = operation.operation !== 'query' ? `in a ${operation.operation}'s result`
+        : owner.isPages(operation) || operation.feed ? "in a feed's rows (startPages)" : undefined;
+      if (where) {
+        for (const part of parts) {
+          const found = siteOf(part.label);
+          if (!found) continue;
+          const name = found.analysis.sourceText.slice(found.site.element.start + 1).match(/^[\w$.]+/)?.[0] ?? 'it';
+          diagnostics.push(found.analysis.diagnostic('error', codes.laterNotBuilt, found.site.element.start, found.site.element.end,
+            `A part that comes later ${where} is not built yet, so <Later> cannot defer <${name}>: ${operation.name} renders it there. ` +
+            `Today, render <${name}> outside <Later> (it comes with the rest), or give the slow part a query of its own by id.`, { recipe: 'outside-later' }));
+        }
+        parts = [];
+      } else {
+        for (const label of emptyParts(result.document)) {
+          const found = siteOf(label);
+          if (!found) continue;
+          diagnostics.push(found.analysis.diagnostic('warning', codes.laterDefersNothing, found.site.element.start, found.site.element.end,
+            `<Later> defers nothing for this site in ${operation.name}: every field ${found.site.fragment} selects is also read outside <Later>, ` +
+            'so it comes with the first part. Read the slow fields only inside <Later>, or render the component without <Later>.', { recipe: 'component-inside' }));
+        }
+      }
+    }
     // What tests read of an app operation's data: only what its document has (see test-reads.ts).
     if (!test && this.config.tests.length && !result.problems.length) diagnostics.push(...testReadProblems(this, operation, result.document));
     // What the inserts of a mutation write, against what their lists' items read.
@@ -2432,7 +2466,7 @@ export class Compiler implements AnalysisHost {
         : undefined,
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
-      ...(!result.problems.length && result.document.includes('@defer') ? { parts: operationParts(this.schema.schema, result.document) } : {}),
+      ...(parts.length ? { parts } : {}),
       entities,
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
