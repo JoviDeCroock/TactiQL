@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import type { Topic } from './topics.ts';
 
-export type Severity = 'error' | 'warning';
+/**
+ * `error`: the code does not do what it reads as; the build fails. `warning`: it works, and
+ * does something it likely does not mean to. `note`: it works as written, at a cost a reader
+ * does not see (a guard the query cannot keep, say); a build or `check` with notes passes.
+ */
+export type Severity = 'error' | 'warning' | 'note';
 
 /** A second place a diagnostic points at, such as the first of two conflicting spreads. */
 export interface RelatedLocation {
@@ -135,6 +140,7 @@ export const codes = {
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   testReadsMore: 'NOGQL1320',
+  guardDropped: 'NOGQL1340',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -2001,13 +2007,16 @@ const entries = {
     ],
   },
   NOGQL1101: {
-    title: 'A guard around a root field cannot be decided when the query starts (warning)',
+    title: 'A call in a guard cannot be decided when the query starts (warning)',
     rule: 'Compute the condition before the query starts',
     explanation:
       'A query whose every root field is excluded by its conditions sends no request. A condition is evaluated where the ' +
       'query starts; one that cannot be (a function call, a value computed after the query starts) is left out, so the ' +
       'field is fetched regardless: the data is there whenever the read happens, but the request is sent even when the ' +
-      'condition is false. This is a warning, not an error: the code works, it only sends more than it needs to.',
+      'condition is false. Said of a call around a root field, and around a component, a hook or function given the data, a ' +
+      'list or a field with arguments below it (what it covers is fetched for every item of a list it is in): called into a ' +
+      'const before the query starts, it is @include. This is a warning, not an error: the code works, it only sends more ' +
+      'than it needs to. A guard that cannot move before the query starts (query data, state declared after it) is NOGQL1340, a note.',
     recipes: [
       {
         id: 'compute-before',
@@ -3033,6 +3042,57 @@ const entries = {
       },
     ],
   },
+  NOGQL1340: {
+    topic: 'later-parts',
+    title: 'What a guard covers is fetched whatever it says (note)',
+    rule: 'Decide the guard before the query starts, give the part its own query, or keep it and say so',
+    explanation:
+      'A query is sent before the component that starts it renders: a guard it can compute there (a prop, state declared ' +
+      'before startQuery()) becomes @include, and what it covers is fetched only while it holds (the whole query is asked ' +
+      'again when it changes). A guard it cannot compute is left out, and what it covers is fetched whatever it says: query ' +
+      'data (a query cannot depend on its own answer), state declared after startQuery(), a call, a child component\'s own ' +
+      'state, a value a parent passes for a child\'s prop that is any of these. The code works; this note says what it costs ' +
+      'when the guard covers a component, a hook or function given the data, a list, or a field with arguments, for every ' +
+      'item of a list it is in. A guard on whether an object is there, and one around a single field, are not noted. Asked on ' +
+      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard).',
+    recipes: [
+      {
+        id: 'compute-before',
+        when: 'The guard is state, or a call, the component could know before the query starts',
+        title: 'Declare it before startQuery(): the part becomes @include, and the query is asked again when it flips',
+        before: 'const query = startQuery();\nconst [open, setOpen] = useState(false);\nconst todo = query.todo({ id });',
+        after: 'const [open, setOpen] = useState(false);\nconst query = startQuery();\nconst todo = query.todo({ id });',
+        setup:
+          'declare function useState<S>(initial: S): [S, (value: S) => void];\n' +
+          'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
+          'export function Page({ id }: { id: string }) {\n  {{recipe}}\n  return todo && <div><button onClick={() => setOpen(!open)}>{todo.text}</button>{open && <Details todo={todo} />}</div>;\n}',
+        reads: ['Comment.body'],
+      },
+      {
+        id: 'own-query',
+        when: 'The guard is query data, or the part\'s own state: only some items show it',
+        title: 'Give the part its own query by id: a second request, only where it is shown',
+        before: '{todo.done && <Details todo={todo} />}',
+        after: '{todo.done && <DetailsById id={todo.id} />}',
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
+          'function DetailsById({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body', 'Todo.done'],
+      },
+      {
+        id: 'fetch-anyway',
+        when: 'Showing the part at once is worth fetching it for every item',
+        title: 'Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config\'s diagnostics)',
+        before: '{todo.done && <Details todo={todo} />}',
+        after: '{/* nogql-ignore NOGQL1340: shown at once, fetched with the list */}\n    {todo.done && <Details todo={todo} />}',
+        setup:
+          'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {{recipe}}\n  </li>)}</ul>;\n}',
+        reads: ['Comment.body', 'Todo.done'],
+      },
+    ],
+  },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
     rule: 'Rename one of the functions or files',
@@ -3346,7 +3406,7 @@ function readSource(file: string): string | undefined {
 export function formatDiagnostic(diagnostic: Diagnostic, options: string | FormatOptions = {}): string {
   const { cwd, source, color = false, brief = false } = typeof options === 'string' ? { cwd: options } : options;
   const file = relativeTo(diagnostic.file, cwd);
-  const severity = paint(color, diagnostic.severity === 'error' ? '1;31' : '1;33', diagnostic.severity);
+  const severity = paint(color, diagnostic.severity === 'error' ? '1;31' : diagnostic.severity === 'note' ? '1;36' : '1;33', diagnostic.severity);
   const lines = [
     `${paint(color, '36', `${file}:${diagnostic.line}:${diagnostic.column}`)} - ${severity} ${paint(color, '2', diagnostic.code)}: ${diagnostic.message}`,
   ];

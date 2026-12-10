@@ -330,8 +330,9 @@ class Context {
     for (const diagnostic of diagnostics) {
       this.log(formatDiagnostic(diagnostic, { cwd: this.config.root, color: this.color }) + '\n');
     }
-    const warnings = diagnostics.length - errors;
-    if (errors || warnings) this.log(`${errors} error(s), ${warnings} warning(s)`);
+    const notes = diagnostics.filter((diagnostic) => diagnostic.severity === 'note').length;
+    const warnings = diagnostics.length - errors - notes;
+    if (errors || warnings || notes) this.log(`${errors} error(s), ${warnings} warning(s)${notes ? `, ${notes} note(s)` : ''}`);
     return errors === 0;
   }
 
@@ -1232,7 +1233,7 @@ function formatGuarded(context: Context, guarded: readonly WhyGuarded[]): string
   for (const entries of byGuard.values()) {
     const { guard } = entries[0]!;
     const given = guard.passed ? `, given ${guard.passed.text} at ${context.display(guard.passed.file)}:${guard.passed.line}` : '';
-    lines.push(`${context.display(guard.file)}:${guard.line}:${guard.column}: "${guard.text}" is a guard the query cannot compute where it starts (${guard.why}${given}).`);
+    lines.push(`${context.display(guard.file)}:${guard.line}:${guard.column}: "${guard.text}" is a guard the query cannot compute where it starts (${guard.why}${given}).${lateHint(guard.why)}`);
     for (const entry of entries) {
       const every = entry.guard.list ? ` for every item of ${entry.guard.list}` : '';
       const shown = entry.fields.slice(0, 6).map((field) => field.path);
@@ -1241,6 +1242,15 @@ function formatGuarded(context: Context, guarded: readonly WhyGuarded[]): string
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * State declared after the call that starts the query looks like state declared before it,
+ * and does something else: said where `why` names such a guard.
+ */
+function lateHint(why: string): string {
+  const late = /^declared at line \d+, after (.+)$/.exec(why);
+  return late ? ` Declared before ${late[1]}, it would be @include: fetched only while it holds, and the query asked again when it changes.` : '';
 }
 
 /** What `why` says about a line without reads: its calls, or that there is nothing. */
@@ -1416,7 +1426,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       if (inclusion.key) {
         lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
       }
-      for (const guard of inclusion.dropped ?? []) lines.push(`    ${ignoredGuardLine(context, guard)}`);
+      for (const guard of inclusion.dropped ?? []) lines.push(`    ${ignoredGuardLine(context, guard)}${lateHint(guard.why)}`);
       if (!inclusion.conditions.length) continue;
       lines.push(`    fetched only when ${formatConditions(inclusion.conditions)}`);
       for (const condition of new Map(inclusion.conditions.flat().map((condition) => [condition.variable, condition])).values()) {

@@ -27,6 +27,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
+import { guardNotes } from './guard-notes.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { pageLists } from './lists.ts';
@@ -2323,6 +2324,8 @@ export class Compiler implements AnalysisHost {
     };
     this.links.set(operation, linked);
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
+    // What a guard the query cannot keep covers (NOGQL1340): from the linked document, so after it is cached.
+    if (!rejected && !result.problems.length) diagnostics.push(...guardNotes(this, operation, linked));
     return linked;
   }
 
@@ -2347,7 +2350,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]);
+    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...operations.flatMap((operation) => operation.diagnostics)]));
     const dependencies = this.dependenciesOf(file, operations);
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     // What compiled code needs of the generated module's runtime comes from the core where it
@@ -2664,7 +2667,25 @@ export class Compiler implements AnalysisHost {
 
     const manifest: Record<string, string> = {};
     for (const operation of operations) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
-    return { diagnostics: unique(diagnostics), operations, fed, manifest };
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest };
+  }
+
+  /**
+   * The diagnostics the project shows: without the notes and warnings its config turns off
+   * (`diagnostics: { NOGQL1340: 'off' }`), and those under a `nogql-ignore <code>` comment on
+   * the line before (or at the end of their line). Errors are always shown.
+   */
+  shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+    const off = this.config.off ?? new Set<string>();
+    return diagnostics.filter((diagnostic) => {
+      if (diagnostic.severity === 'error') return true;
+      if (off.has(diagnostic.code)) return false;
+      const text = this.analysisOf(diagnostic.file)?.sourceText;
+      if (!text || !text.includes('nogql-ignore')) return true;
+      const lines = text.split('\n');
+      const ignores = (line: string | undefined) => !!line && new RegExp(`nogql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
+      return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
+    });
   }
 
   /**

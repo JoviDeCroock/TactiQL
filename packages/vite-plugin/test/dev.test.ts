@@ -30,11 +30,13 @@ function edit(root: string, file: string, from: string, to: string): void {
   writeFileSync(path, text.replace(from, to));
 }
 
-function serve(root: string): Promise<ViteDevServer> {
+function serve(root: string, warnings?: string[]): Promise<ViteDevServer> {
+  const quiet = () => {};
   return createServer({
     root,
     configFile: false,
     logLevel: 'silent',
+    ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
     appType: 'custom',
     plugins: [nogql()],
     server: { middlewareMode: true, ws: false },
@@ -58,6 +60,47 @@ async function until(read: () => Promise<string>, includes: string): Promise<str
 }
 
 describe('vite dev server', { timeout: 180_000 }, () => {
+  it('prints a note once, on the save that brings it, not again on every rebuild while it stays', async () => {
+    const root = project('notes');
+    const guarded = (marker: string, extra = '') => [
+      "import type { Client } from '@urql/core';",
+      "import { badge } from './badge';",
+      "import { connect } from './graphql';",
+      `export const marker = '${marker}';`,
+      'export async function guarded(client: Client) {',
+      '  const user = await connect(client).query((query) => query.viewer);',
+      `  return user && user.handle === 'ada' ? badge(user) : '';`,
+      '}',
+      extra,
+    ].join('\n');
+    writeFileSync(join(root, 'src', 'guarded.ts'), guarded('one'));
+    const warnings: string[] = [];
+    const server = await serve(root, warnings);
+    const code = async () => (await server.transformRequest('/src/guarded.ts'))!.code;
+    const notes = () => warnings.filter((warning) => warning.includes('NOGQL1340'));
+    try {
+      expect(await code()).toContain('"one"');
+      expect(notes()).toEqual([expect.stringContaining(`NOGQL1340: "user.handle === 'ada'" is query data`)]);
+      // Saved again with the guard still there: compiled again, not printed again.
+      writeFileSync(join(root, 'src', 'guarded.ts'), guarded('two'));
+      expect(await until(code, '"two"')).toContain('"two"');
+      expect(notes()).toHaveLength(1);
+      // A save that brings a second one prints that one.
+      writeFileSync(join(root, 'src', 'guarded.ts'), '// A line above moves the first note: it is not new.\n' + guarded('three', [
+        'export async function other(client: Client) {',
+        '  const user = await connect(client).query((query) => query.viewer);',
+        "  return user && user.handle === 'bob' ? badge(user) : '';",
+        '}',
+        '',
+      ].join('\n')));
+      expect(await until(code, '"three"')).toContain('"three"');
+      expect(notes()).toHaveLength(2);
+      expect(notes()[1]).toContain(`"user.handle === 'bob'" is query data`);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('transforms a definition and a parent again when a reader or a child changes, or a module starts reading', async () => {
     const root = project('live');
     const server = await serve(root);

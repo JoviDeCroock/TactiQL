@@ -3248,7 +3248,17 @@ export class ModuleAnalysis {
     };
     const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
-    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node) => {
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node): void => {
+      // `user && user.handle === 'ada'` holding is each part holding: the test of whether the object is there is none.
+      const inner = this.skipOuter(guard);
+      if (inner.kind === k.BinaryExpression) {
+        const operator = (inner as Ast.BinaryExpression).operatorToken.kind;
+        if (operator === (positive ? k.AmpersandAmpersandToken : k.BarBarToken)) {
+          add((inner as Ast.BinaryExpression).left, positive, at);
+          add((inner as Ast.BinaryExpression).right, positive, at);
+          return;
+        }
+      }
       if (onItself(guard)) return;
       const range = { start: guard.getStart(this.sourceFile), end: guard.end };
       if (kept.some((expression) => expression.getStart(this.sourceFile) >= range.start && expression.end <= range.end)) return;
@@ -5043,6 +5053,19 @@ export class ModuleAnalysis {
     // A guard on query data, or on values computed after the query starts, cannot move before it;
     // one that is written after the start must not (its value at the read is what counts). What
     // can move is a call of values that exist when the query starts.
+    if (!this.movableCall(blocked, meta)) return;
+    const guard = this.text(blocked);
+    const fix = meta.pages?.kind === 'definition'
+      ? `Make it part of the definition's argument, (query, { ok }) => (ok ? ... : ...), and compute it where "${meta.pages.name ?? DEFINE_QUERY}" is run ` +
+        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so the query sends nothing when no root field is read.`
+      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so the query sends nothing when no root field is read.`;
+    this.report('warning', codes.rootGuardNotDecided, blocked,
+      `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
+      `it is false. ${fix}`);
+  }
+
+  /** Whether a guard is a call of values that exist when the query starts: one that could move before it (see `checkRootGuard`). */
+  private movableCall(guard: Ast.Node, meta: OperationMeta): boolean {
     let movable = true;
     let call = false;
     const visit = (node: Ast.Node) => {
@@ -5055,16 +5078,23 @@ export class ModuleAnalysis {
       }
       if (!this.isFunctionBoundary(node)) node.forEachChild(visit);
     };
-    visit(blocked);
-    if (!movable || !call) return;
-    const guard = this.text(blocked);
-    const fix = meta.pages?.kind === 'definition'
+    visit(guard);
+    return movable && call;
+  }
+
+  /**
+   * NOGQL1101's advice for a guard at a range of an operation's function: undefined unless it
+   * is a call that could move before the query starts; else how to write it (see `checkRootGuard`).
+   */
+  movableGuardFix(operation: OperationIR, start: number, end: number): string | undefined {
+    const meta = this.operationMeta.get(operation);
+    const node = this.nodeAt(start, end);
+    if (!meta || !node || !this.movableCall(node, meta)) return undefined;
+    const guard = this.text(node);
+    return meta.pages?.kind === 'definition'
       ? `Make it part of the definition's argument, (query, { ok }) => (ok ? ... : ...), and compute it where "${meta.pages.name ?? DEFINE_QUERY}" is run ` +
-        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so the query sends nothing when no root field is read.`
-      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so the query sends nothing when no root field is read.`;
-    this.report('warning', codes.rootGuardNotDecided, blocked,
-      `"${guard}" cannot be decided when the query starts, so "${field}" is fetched regardless: ${operation.name} is sent even when ` +
-      `it is false. ${fix}`);
+        `(startQuery(${meta.pages.name ?? DEFINE_QUERY}, { ok: ${guard} })), so it is @include.`
+      : `Assign it to a const before ${this.startName(meta.pages)} (const ok = ${guard};) and test that, so it is @include: fetched only while it holds.`;
   }
 
   /**

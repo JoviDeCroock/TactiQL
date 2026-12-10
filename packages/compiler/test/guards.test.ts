@@ -4,6 +4,7 @@
  * not an `@include`: what it guards is fetched whatever it says. `print --fields` names it on
  * every field (`ignoredGuard`), `why` on the read and on the guard itself.
  */
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -128,4 +129,61 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     // A guard every operation keeps: nothing.
     expect(at(rows, 10)).toEqual([]);
   });
+
+  const notes = () => compiler.check().diagnostics
+    .filter((diagnostic) => diagnostic.code === 'NOGQL1340' || diagnostic.code === 'NOGQL1101')
+    .map((diagnostic) => `${diagnostic.severity} ${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.file.slice(root.length + 1)}:${diagnostic.line}:${diagnostic.column}`);
+
+  it('notes a guard dropped around a spread, a list or a field with arguments; a call that could move is NOGQL1101', () => {
+    expect(notes()).toEqual([
+      'note NOGQL1340[compute-before] src/guards/rows.tsx:26:24',
+      'warning NOGQL1101[compute-before] src/guards/rows.tsx:35:28',
+      'note NOGQL1340[own-query] src/guards/rows.tsx:47:13',
+      'note NOGQL1340[own-query] src/guards/rows.tsx:61:28',
+      'note NOGQL1340[own-query] src/guards/rows.tsx:80:58',
+      'note NOGQL1340[own-query] src/guards/Details.tsx:21:16',
+      'note NOGQL1340[own-query] src/guards/rows.tsx:99:28',
+      'note NOGQL1340[compute-before] src/guards/rows.tsx:110:23',
+    ]);
+  });
+
+  it('says in the note which of the two behaviours state declared after startQuery() has, and that moving the line changes it', () => {
+    const note = compiler.check().diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1340' && diagnostic.line === 26)!;
+    expect(note.message).toBe(
+      '"open" is declared at line 24, after startQuery(), so the query cannot keep it as a condition: what <Details todo={todo} /> reads ' +
+      '(text, comments) is fetched whatever it says. Declared before startQuery(), it would be @include: fetched only while it holds, and the ' +
+      'whole query asked again each time it changes. Or give the part its own query by id (a second request, only where it is shown), or keep ' +
+      'it with // nogql-ignore NOGQL1340 on the line before.',
+    );
+  });
+
+  it('leaves out a note under a nogql-ignore comment for its code, and only there', () => {
+    const text = readFileSync(rows, 'utf8');
+    const ignored = text.replace('        if (todo.done) return', '        // nogql-ignore NOGQL1340: shown at once\n        if (todo.done) return');
+    try {
+      const result = compiler.transform(rows, ignored)!;
+      const codes = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1340' && diagnostic.file === rows).map((diagnostic) => diagnostic.line);
+      // OfData's note (line 47, now 48) is gone; the others stay.
+      expect(codes).toEqual([26, 62, 81, 100, 111]);
+    } finally {
+      compiler.transform(rows, text);
+    }
+  });
+});
+
+describe("the config's diagnostics", () => {
+  it('turns a note off by its code, and refuses a value other than off or a key that is not a code', async () => {
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1340: 'off', NOGQL1101: 'off' } }));
+    try {
+      const codes = new Set(compiler.check().diagnostics.map((diagnostic) => diagnostic.code));
+      expect(codes.has('NOGQL1340')).toBe(false);
+      expect(codes.has('NOGQL1101')).toBe(false);
+    } finally {
+      compiler.close();
+    }
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1340: 'warning' as 'off' } })).toThrow(
+      `nogql: "diagnostics" sets NOGQL1340 to "warning". The only setting is 'off': { NOGQL1340: 'off' }.`,
+    );
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
+  }, 300_000);
 });

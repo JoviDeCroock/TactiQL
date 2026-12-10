@@ -205,6 +205,8 @@ const alternativeTo: Record<string, string> = {
   'NOGQL1011/literal-default': 'pass-prop',
   'NOGQL1137/pass-as-prop': 'provide-above',
   'NOGQL2005/own-query': 'read-in-parent',
+  // Whether showing a part at once is worth its fetch is the author's call: the note names its own query first.
+  'NOGQL1340/fetch-anyway': 'own-query',
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */
