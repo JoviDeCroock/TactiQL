@@ -6,7 +6,7 @@
  */
 import { cacheExchange, ssrExchange, subscriptionExchange, type Client } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe as vitestDescribe, expect, it as vitestIt, vi } from 'vitest';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -15,6 +15,7 @@ import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { quiet, until } from './scenarios.ts';
+import { mirroredBindings, mirrorWith } from './mirror.ts';
 
 interface Todo {
   id: string;
@@ -130,9 +131,39 @@ function events() {
   return { exchange, push: (todo: Todo) => sinks.forEach((sink) => sink.next({ data: { todoChanged: { __typename: 'Todo', ...todo } } })), sinks };
 }
 
-/** These scenarios never reset an error boundary: a view without `reset` runs them. */
-export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & { startSubscription: unknown }): void {
+/** The feed's operation for the mirrored list (`todoHistory`), keeping the forward one's response key and variable names (see mirror.ts). */
+const mirrorFeed = mirrorWith([[/todoPages\(first: \$first, after: \$after/g, () => 'todoPages: todoHistory(last: $first, before: $after']]);
+/** What a feed test's body names: the feed component. */
+const FEED_TEST = /\bFeed\b/;
+
+/**
+ * These scenarios never reset an error boundary: a view without `reset` runs them.
+ * `direction: 'previous'` runs the feed's tests again as a `{ previous }` feed over the mirrored
+ * list, case for case (see mirror.ts): what it shows, read the other way, is what the forward feed shows.
+ */
+export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { startSubscription: unknown }, direction: 'next' | 'previous' = 'next'): void {
   const { h, Suspense, Boundary } = view;
+  const mirrored = direction === 'previous';
+  const bindings = mirrored ? mirroredBindings(forward, mirrorFeed) : forward;
+  // Inside a group of feed tests (a describe whose body names the feed), every test runs.
+  let feedGroup = false;
+  const mirroredIt = (skip: boolean) => (name: string, fn: () => unknown, timeout?: number) => {
+    if (feedGroup || FEED_TEST.test(String(fn))) vitestIt.skipIf(skip)(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
+  };
+  const it = (mirrored ? Object.assign(mirroredIt(false), { skipIf: mirroredIt }) : vitestIt) as typeof vitestIt;
+  const describe = (mirrored
+    ? (name: string, fn: () => void) => {
+        if (!FEED_TEST.test(String(fn))) return;
+        vitestDescribe(name, () => {
+          feedGroup = true;
+          try {
+            fn();
+          } finally {
+            feedGroup = false;
+          }
+        });
+      }
+    : vitestDescribe) as typeof vitestDescribe;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object) => { todos: Todo[] };
   const startPages = bindings.startPages as <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback) => Pages<T>;
   const startMutation = bindings.startMutation as () => Mutate;
@@ -1435,14 +1466,21 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await sleep(40).then(() => sleep(0));
       const log = requestLog(client);
       await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
-      await until(() => expect(text()).toBe('feed t6:o t1:odetail t5:o'));
+      // A `{ previous }` feed: the insert goes at the end of its list (where the forward feed's
+      // start is), and nogql asks nothing of it (see `Inserted.quiet`). Graphcache asks again
+      // all the same: it lets go of the lists of a type a mutation returns a new object of.
+      const appended = mirrored && exchange === 'document cache';
+      await until(() => expect(text()).toBe(appended ? 'feed t6:o t1:o t2:odetail t5:o' : 'feed t6:o t1:odetail t5:o'));
       await sleep(80);
       // The feed: the server decides where the todo goes. The detail holds none of the result's
       // objects; with Graphcache nogql asks it after an insert, as before.
-      expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1);
+      expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(appended ? 0 : 1);
       expect(after(server, 'TodoQuery', 1)).toHaveLength(exchange === 'Graphcache' ? 1 : 0);
       const mutation = log.find((entry) => entry.kind === 'mutation')!;
-      expect(mutation.skipped).toEqual(exchange === 'Graphcache' ? undefined : [{ operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' }]);
+      expect(mutation.skipped).toEqual(exchange === 'Graphcache' ? undefined : [
+        ...(appended ? [{ operation: 'Feed_feedPagesQuery', variables: { after: null, first: 2 }, rule: 'appended at the end of a { previous } feed' }] : []),
+        { operation: 'TodoQuery', variables: { id: 't5' }, rule: 'holds none of its objects' },
+      ]);
       log.stop();
     });
   }

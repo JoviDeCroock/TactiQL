@@ -77,4 +77,5 @@ describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydratio
 
 describe('feeds whose first page comes with their parent (React)', () => {
   nestedScenarios(view, bindings);
+  nestedScenarios(view, bindings, 'previous');
 });

@@ -22,6 +22,7 @@ const schema = buildSchema(`
     todos(limit: Int): [Todo!]!
     todo(id: ID!): Todo
     todoPages(first: Int!, after: String): TodoConnection!
+    todoHistory(last: Int!, before: String): TodoConnection!
     mentions(first: Int): [Related!]!
     maybeTodos(limit: Int): [Todo]!
   }
@@ -31,7 +32,7 @@ const schema = buildSchema(`
   union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
-  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
   type Mutation {
     toggleTodo(id: ID!): Todo
     setDone(id: ID!, done: Boolean!): Todo
@@ -109,7 +110,20 @@ export function createServer() {
       const slice = server.todos.slice(start, start + first);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < server.todos.length, endCursor: slice.at(-1)?.id ?? null },
+        pageInfo: { hasNextPage: start + first < server.todos.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+      };
+    },
+    // The mirrored list (see mirror.ts): the todos reversed, read from its end. A `{ previous }`
+    // feed over it shows, in list order, what a forward feed of the todos shows reversed.
+    todoHistory: ({ last, before }: { last: number; before?: string | null }) => {
+      const list = [...server.todos].reverse();
+      const found = before ? list.findIndex((todo) => todo.id === before) : -1;
+      const end = found < 0 ? list.length : found;
+      const start = Math.max(0, end - last);
+      const slice = list.slice(start, end);
+      return {
+        edges: slice.map((node) => ({ cursor: node.id, node })),
+        pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
       };
     },
     rename: ({ id, text }: { id: string; text: string }) => {

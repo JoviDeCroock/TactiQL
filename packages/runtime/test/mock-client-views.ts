@@ -11,22 +11,25 @@ import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
 import type { Exchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SchemaModel, generateGraphcacheModule, schemaTable } from '../../compiler/src/index.ts';
-import type { OperationArtifact, Pages } from '../src/index.ts';
+import { temporaryId, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
-import { bindMockClient, requestLog, type MockFixture, type SchemaTable } from '../src/testing.ts';
+import { bindMockClient, lineOf, requestLog, type MockFixture, type SchemaTable } from '../src/testing.ts';
 import { type Bindings, type View, until } from './scenarios.ts';
 
 const SDL = `
-  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
+  type MessageEdge { node: Message! }
+  type MessageConnection { edges: [MessageEdge!]! pageInfo: PageInfo! }
+  type Message { id: ID! text: String! }
   type DraftEdge { node: Draft! }
   type DraftConnection { edges: [DraftEdge!]! pageInfo: PageInfo! }
   type Draft { id: ID! reply: String! status: String! }
   type Project { id: ID! name: String! description: String drafts(first: Int!, after: String): DraftConnection! }
   input Filter { status: String mine: Boolean }
   type User { id: ID! name: String! email: String project(id: ID!, filter: Filter): Project }
-  type Query { viewer: User! }
-  type Mutation { approveDraft(draftId: ID!): Draft }
-  type Subscription { draftChanged(id: ID!): Draft! }
+  type Query { viewer: User! messages(channel: ID!, last: Int!, before: String): MessageConnection! }
+  type Mutation { approveDraft(draftId: ID!): Draft sendMessage(channel: ID!, text: String!): Message! }
+  type Subscription { draftChanged(id: ID!): Draft! messageAdded(channel: ID!): Message! }
 `;
 const mockClient = bindMockClient<MockFixture>(schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable);
 const graphcacheOptions = await (async () => {
@@ -73,6 +76,35 @@ const draftSubscription: OperationArtifact = {
   typenames: ['Draft'],
 };
 
+/** A chat: its messages open at the end, and earlier ones load as the reader scrolls up (a `{ previous }` feed). */
+const chatPages: OperationArtifact = {
+  kind: 'query', name: 'Chat_feedPagesQuery', id: 'Chat_feedPagesQuery',
+  document: 'query Chat_feedPagesQuery($id: ID!, $before: String) { messages_c1: messages(channel: $id, last: 2, before: $before) ' +
+    '{ __typename edges { __typename node { __typename id text } } pageInfo { __typename hasPreviousPage startCursor } } }',
+  typenames: ['Message', 'MessageConnection', 'MessageEdge', 'PageInfo'],
+  keys: { Message: ['id'] },
+};
+const sendMessage: OperationArtifact = {
+  kind: 'mutation', name: 'Composer_sendMessageMutation', id: 'Composer_sendMessageMutation',
+  document: 'mutation Composer_sendMessageMutation($channel: ID!, $text: String!) { sendMessage(channel: $channel, text: $text) { __typename id text } }',
+  typenames: ['Message'],
+  entities: { Message: { keys: ['id'], fields: ['text'] } },
+};
+const messageAdded: OperationArtifact = {
+  kind: 'subscription', name: 'Chat_messageAddedSubscription', id: 'Chat_messageAddedSubscription',
+  document: 'subscription Chat_messageAddedSubscription($channel: ID!) { messageAdded(channel: $channel) { __typename id text } }',
+  typenames: ['Message'],
+  entities: { Message: { keys: ['id'], fields: ['text'] } },
+};
+interface History { edges: { node: { id: string; text: string } }[]; pageInfo: { hasPreviousPage: boolean; startCursor: string | null } }
+/** `messages(last, before)` over the list, oldest first: the `last` messages before the cursor. */
+const historyOf = (list: { id: string; text: string }[], last: number, before: string | null) => {
+  const end = before ? list.findIndex((message) => message.id === before) : list.length;
+  const start = Math.max(0, end - last);
+  const slice = list.slice(start, end);
+  return { edges: slice.map((node) => ({ node })), pageInfo: { hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null } };
+};
+
 const drafts = () => ['d1', 'd2', 'd3'].map((id) => ({ id, reply: `reply ${id}`, status: 'PENDING' }));
 const pageOf = (list: { id: string }[], first: number, after: string | null) => {
   const start = after ? list.findIndex((draft) => draft.id === after) + 1 : 0;
@@ -87,6 +119,7 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => Record<string, any>;
   const startPages = bindings.startPages as (...args: unknown[]) => Pages<Connection>;
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object, options?: object) => Promise<unknown>;
+  const refetchOf = bindings.refetch as (target: unknown) => Promise<void>;
   const errorsOf = bindings.errorsOf as (data: unknown) => { path?: readonly (string | number)[]; message: string }[];
 
   const app = (client: unknown, child: unknown) => h(bindings.Provider, { value: client }, h((bindings as unknown as { QueryBoundary: unknown }).QueryBoundary, {
@@ -223,6 +256,103 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
         ['subscription', 'mount', { id: 'd1' }],
         ['subscription', 'call', { id: 'd2' }],
       ]);
+      log.stop();
+    });
+
+    // A chat, end to end: it opens at the end, loads two earlier pages, sends a message with
+    // `insert at: 'end'`, hears of another one, and is refreshed. Each request is asserted.
+    it('a chat: opens at the end, loads earlier pages, appends a sent message without asking again, and refreshes from the end', async () => {
+      const list = Array.from({ length: 7 }, (_, index) => ({ id: `m${index + 1}`, text: `message ${index + 1}` }));
+      let push!: (message: { id: string; text: string }) => void;
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      const fixture = {
+        query: { messages: ({ last, before }: { last: number; before: string | null }) => historyOf(list, last, before) },
+        mutation: {
+          sendMessage: async ({ text }: { text: string }) => {
+            await answered;
+            const message = { id: `m${list.length + 1}`, text };
+            list.push(message);
+            return message;
+          },
+        },
+        subscription: {
+          messageAdded: async function* () {
+            while (true) yield await new Promise<{ id: string; text: string }>((resolve) => (push = resolve));
+          },
+        },
+      };
+      // Graphcache lets go of the lists of a type a mutation returns a new object of, and asks
+      // them again, unless an updater of the mutation's field says what changes: with one
+      // (here one that changes nothing: the insert shows the message), it asks nothing either.
+      const mock = _name === 'Graphcache'
+        ? mockClient(fixture, { exchanges: [graphcacheExchange({ ...graphcacheOptions, updates: { Mutation: { sendMessage: () => undefined } } })] })
+        : client(fixture);
+      const log = requestLog(mock);
+      const startSubscription = (bindings as unknown as { startSubscription: () => (artifact: OperationArtifact, field: string, variables: object, reducer?: unknown, options?: object) => unknown }).startSubscription;
+      let feed!: PreviousPages<History>;
+      let send!: ReturnType<typeof startMutation>;
+      function Chat() {
+        send = startMutation();
+        feed = (startPages as unknown as (...args: unknown[]) => PreviousPages<History>)(chatPages, (before: string | null = null) => [{ id: 'c1', before }, before],
+          (data: Record<string, any>) => data.messages_c1,
+          { previous: (page: History) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) });
+        // A message from elsewhere: inserting it from the event is a later step, so the event
+        // names its type and the feed is asked again (`refetch: ['Message']`).
+        startSubscription()(messageAdded, 'messageAdded', { channel: 'c1' }, undefined, { refetch: ['Message'] });
+        const texts = feed.pages.flatMap((page) => page.edges).map(({ node }) => (node.id.startsWith('m') ? node.id : 'sending'));
+        return h('p', null, `${texts.join(' ')}${feed.hasPrevious ? ' ^' : ''}`);
+      }
+      const sent = () => log.filter((entry) => entry.outcome === 'network' || entry.kind === 'mutation').map(lineOf);
+      view.render(app(mock, h(Chat, null)));
+      // In list order: the page it opened with is the last.
+      await until(() => expect(view.text()).toBe('m6 m7 ^'));
+      await feed.loadPrevious();
+      await until(() => expect(view.text()).toBe('m4 m5 m6 m7 ^'));
+      await feed.loadPrevious();
+      await until(() => expect(view.text()).toBe('m2 m3 m4 m5 m6 m7 ^'));
+      expect(feed.pages.map((page) => page.edges.map(({ node }) => node.id))).toEqual([['m2', 'm3'], ['m4', 'm5'], ['m6', 'm7']]);
+      expect(log.filter((entry) => entry.reason === 'page').map((entry) => [entry.cause?.direction, (entry.variables as { before: string }).before])).toEqual([['previous', 'm6'], ['previous', 'm4']]);
+      // Sending: the message shows at the end at once, the server's takes its place, and with
+      // three pages loaded that is one mutation and no query: an item appended at the end the
+      // feed is anchored to changes no earlier page.
+      const before = log.length;
+      const sending = send(sendMessage, 'sendMessage', { channel: 'c1', text: 'hi' }, {
+        insert: { into: { feed, type: 'Message', edge: 'MessageEdge' }, value: { __typename: 'Message', id: temporaryId(), text: 'hi' }, at: 'end' },
+      });
+      await until(() => expect(view.text()).toBe('m2 m3 m4 m5 m6 m7 sending ^'));
+      answer();
+      await sending;
+      await until(() => expect(view.text()).toBe('m2 m3 m4 m5 m6 m7 m8 ^'));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(view.text()).toBe('m2 m3 m4 m5 m6 m7 m8 ^');
+      const lines = (from: number) => log.slice(from).filter((entry) => entry.outcome !== 'cache');
+      expect(lines(before).map(lineOf)).toEqual(['mutation sendMessage']);
+      // The request log says why each page was left alone.
+      expect(log[before]!.skipped).toEqual(_name === 'Graphcache' ? undefined : [null, 'm6', 'm4'].map((cursor) => ({
+        operation: 'Chat_feedPagesQuery', variables: { id: 'c1', before: cursor }, rule: 'appended at the end of a { previous } feed',
+      })));
+      // A message from elsewhere: the event names its type, and the pages are asked again from the
+      // end, each with its parameter; the chain then follows the parameters page one gives now.
+      const heard = log.length;
+      list.push({ id: 'm9', text: 'from elsewhere' });
+      push(list.at(-1)!);
+      await until(() => expect(view.text()).toBe('m4 m5 m6 m7 m8 m9 ^'));
+      const event = lines(heard);
+      expect(event.slice(0, 3).map((entry) => [lineOf(entry).replace(/ after \d+$/, ''), (entry.variables as { before: string | null }).before])).toEqual(
+        [null, 'm6', 'm4'].map((cursor) => ['page Chat_feedPagesQuery (subscription: Chat_messageAddedSubscription)', cursor]),
+      );
+      expect(event.every((entry) => entry.operation === 'Chat_feedPagesQuery')).toBe(true);
+      // Refreshed: page one again with its own parameter, then outward with the parameters the
+      // refreshed pages give, as many pages as were loaded; never `last: n` from the oldest cursor.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const refreshed = log.length;
+      list.splice(list.findIndex((message) => message.id === 'm5'), 1);
+      await refetchOf(feed);
+      await until(() => expect(view.text()).toBe('m3 m4 m6 m7 m8 m9 ^'));
+      expect(lines(refreshed).map((entry) => [lineOf(entry).replace(/ after \d+$/, ''), (entry.variables as { before: string | null }).before])).toEqual(
+        [null, 'm8', 'm6'].map((cursor) => ['page Chat_feedPagesQuery (refetch)', cursor]),
+      );
       log.stop();
     });
   });

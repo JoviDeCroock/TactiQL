@@ -843,7 +843,8 @@ export function createPages(host: PagesHost) {
 
   /**
    * In development: a later page that came back holding every item of the first one, in
-   * order, at its start, is a page answered with more items than its own request could
+   * order, at its start (at its end for a `{ previous }` feed, whose later pages come before
+   * page one in the list), is a page answered with more items than its own request could
    * return: a cache resolver that merges pages (Graphcache's `relayPagination()`) answers
    * each page's query with every page so far. Said once per feed.
    */
@@ -860,12 +861,13 @@ export function createPages(host: PagesHost) {
     if (!first.length || first.includes(undefined)) return;
     const merged = feed.pages.slice(1).findIndex((page) => {
       const items = itemsOf(page);
-      return items.length > first.length && first.every((key, index) => items[index] === key);
+      const offset = feed.backward ? items.length - first.length : 0;
+      return items.length > first.length && first.every((key, index) => items[offset + index] === key);
     });
     if (merged < 0) return;
     feed.warnedMerged = true;
     console.warn(
-      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its start: more items than its own ` +
+      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its ${feed.backward ? 'end' : 'start'}: more items than its own ` +
         'request could return. A cache resolver that merges pages (Graphcache\'s relayPagination()) answers each page with every ' +
         'page so far, and startPages() chains pages by their own cursors: remove that resolver from the field the feed reads.',
     );

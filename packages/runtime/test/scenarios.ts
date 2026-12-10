@@ -11,6 +11,7 @@ import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPa
 import { holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
+import { forwardView, mirrorWith, unmirrored } from './mirror.ts';
 
 export interface Bindings {
   Provider: unknown;
@@ -287,67 +288,12 @@ export function gate(): { promise: Promise<void>; release(): void } {
 
 /**
  * A feed's operation for the mirrored list (`todoHistory`, `todoTail`), keeping the response
- * keys and variable names of the forward one: `todoPages: todoHistory(last: $first, before:
- * $after)`, `pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }`. The page
- * function, the next function and the server's request list read the same names either way.
+ * keys and variable names of the forward one (see mirror.ts).
  */
-const mirroredArtifacts = new Map<string, OperationArtifact>();
-export function mirror(artifact: OperationArtifact): OperationArtifact {
-  const key = `${artifact.name}\n${artifact.document}\n${JSON.stringify(artifact.keys)}\n${JSON.stringify(artifact.lists)}`;
-  let found = mirroredArtifacts.get(key);
-  if (found) return found;
-  const document = artifact.document!
-    .replace(/(\b\w+: )?todoPages\(first: \$first, after: \$after/g, (_, alias: string | undefined) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`)
-    .replace(/(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g, (_, alias: string | undefined) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`)
-    .replace(/hasNextPage endCursor/g, 'hasNextPage: hasPreviousPage endCursor: startCursor');
-  mirroredArtifacts.set(key, (found = { ...artifact, document }));
-  return found;
-}
-
-/**
- * A `{ previous }` feed as a forward feed's test reads it: the pages in load order (page one
- * first), each with its lists in the other order. The mirrored server's list is the todos
- * reversed, so this is what the forward feed shows. The test's `refetch(feed)`, `errorsOf` and
- * `isStale` get the feed itself (see `unmirrored`).
- */
-const forwardViews = new WeakMap<object, object>();
-const mirroredFeeds = new WeakMap<object, object>();
-const flipped = new WeakMap<object, unknown>();
-function flip(value: unknown): unknown {
-  if (typeof value !== 'object' || value === null) return value;
-  const known = flipped.get(value);
-  if (known !== undefined) return known;
-  let out: unknown = value;
-  if (Array.isArray(value)) {
-    const items = value.map(flip);
-    // A list of objects (todos, edges) is the list read the other way; a tuple keeps its order.
-    const list = items.length > 0 && items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item));
-    out = list ? items.reverse() : items.some((item, index) => item !== value[index]) ? items : value;
-  } else {
-    const entries = Object.entries(value).map(([name, field]) => [name, flip(field)] as const);
-    if (entries.some(([name, field]) => field !== (value as Record<string, unknown>)[name])) out = Object.fromEntries(entries);
-  }
-  flipped.set(value, out);
-  return out;
-}
-function forwardView<T>(feed: PreviousPages<T>): Pages<T> {
-  // The runtime hands out the same object while nothing changed: so does this.
-  const known = forwardViews.get(feed) as Pages<T> | undefined;
-  if (known) return known;
-  const view: Pages<T> = {
-    pages: [...feed.pages].reverse().map((page) => flip(page) as T),
-    hasMore: feed.hasPrevious,
-    loading: feed.loading,
-    error: feed.error,
-    loadMore: feed.loadPrevious,
-    retry: feed.retry,
-  };
-  forwardViews.set(feed, view);
-  mirroredFeeds.set(view, feed);
-  return view;
-}
-/** What a test hands `refetch`, `errorsOf` and `isStale`: the feed itself for a mirrored view. */
-export const unmirrored = (target: unknown): unknown => (typeof target === 'object' && target !== null ? mirroredFeeds.get(target) ?? target : target);
+export const mirror = mirrorWith([
+  [/(\b\w+: )?todoPages\(first: \$first, after: \$after/g, (alias) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`],
+  [/(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g, (alias) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`],
+]);
 
 /** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
 const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;

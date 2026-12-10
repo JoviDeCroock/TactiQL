@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core'
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { relayPagination } from '@urql/exchange-graphcache/extras';
 import { buildSchema, execute, parse } from 'graphql';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it as vitestIt, vi } from 'vitest';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import { connect } from '../src/client.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -17,6 +17,7 @@ import { lineOf, requestLog } from '../src/testing.ts';
 import { ssrExchange } from '@urql/core';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
+import { mirroredBindings, mirrorWith } from './mirror.ts';
 
 const schema = buildSchema(`
   type Query {
@@ -25,6 +26,7 @@ const schema = buildSchema(`
     allComments(id: ID!): [Comment!]!
     section(id: ID!): Section
     rootComments(id: ID!, first: Int!, after: String): CommentConnection!
+    rootHistory(id: ID!, last: Int!, before: String): CommentConnection!
     current: Issue
   }
   interface Node { id: ID! }
@@ -33,12 +35,15 @@ const schema = buildSchema(`
     title: String!
     comments(first: Int!, after: String): CommentConnection!
     list(offset: Int!, limit: Int!): [Comment!]!
+    "The comments reversed, read from their end (see mirror.ts)."
+    history(last: Int!, before: String): CommentConnection!
+    tail(skip: Int!, limit: Int!): [Comment!]!
   }
-  type Section { comments(first: Int!, after: String): CommentConnection! }
+  type Section { comments(first: Int!, after: String): CommentConnection! history(last: Int!, before: String): CommentConnection! }
   type Comment implements Node { id: ID! body: String! note: String }
   type CommentConnection { edges: [CommentEdge!]! pageInfo: PageInfo! }
   type CommentEdge { cursor: String! node: Comment! }
-  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
   type Mutation { editComment(id: ID!, body: String!): Comment addComment(issueId: ID!, body: String!): Comment! deleteComment(id: ID!): Boolean! }
 `);
 
@@ -89,7 +94,19 @@ function createServer() {
     const slice = issue.comments.slice(start, start + first);
     return {
       edges: slice.map((node) => ({ cursor: node.id, node })),
-      pageInfo: { hasNextPage: start + first < issue.comments.length, endCursor: slice.at(-1)?.id ?? null },
+      pageInfo: { hasNextPage: start + first < issue.comments.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+    };
+  };
+  /** The comments reversed, read from their end: a `{ previous }` feed's list (see mirror.ts). */
+  const history = (issue: Issue & { comments: Comment[] }, { last, before }: { last: number; before?: string | null }) => {
+    const list = [...issue.comments].reverse();
+    const found = before ? list.findIndex((comment) => comment.id === before) : -1;
+    const end = found < 0 ? list.length : found;
+    const start = Math.max(0, end - last);
+    const slice = list.slice(start, end);
+    return {
+      edges: slice.map((node) => ({ cursor: node.id, node })),
+      pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
     };
   };
   const issueOf = (id: string) => {
@@ -100,15 +117,24 @@ function createServer() {
       title: issue.title,
       comments: (args: { first: number; after?: string | null }) => connection(issue, args),
       list: ({ offset, limit }: { offset: number; limit: number }) => issue.comments.slice(offset, offset + limit),
+      history: (args: { last: number; before?: string | null }) => history(issue, args),
+      tail: ({ skip, limit }: { skip: number; limit: number }) => {
+        const list = [...issue.comments].reverse();
+        return list.slice(Math.max(0, list.length - skip - limit), Math.max(0, list.length - skip));
+      },
     };
   };
   const rootValue = {
     issue: ({ id }: { id: string }) => issueOf(id),
     current: () => (server.currentId === null ? null : issueOf(server.currentId)),
     node: ({ id }: { id: string }) => issueOf(server.nodeOf(id)),
-    section: ({ id }: { id: string }) => ({ comments: (args: { first: number; after?: string | null }) => connection(server.issues.get(id)!, args) }),
+    section: ({ id }: { id: string }) => ({
+      comments: (args: { first: number; after?: string | null }) => connection(server.issues.get(id)!, args),
+      history: (args: { last: number; before?: string | null }) => history(server.issues.get(id)!, args),
+    }),
     allComments: ({ id }: { id: string }) => server.issues.get(id)!.comments,
     rootComments: ({ id, ...args }: { id: string; first: number; after?: string | null }) => connection(server.issues.get(id)!, args),
+    rootHistory: ({ id, ...args }: { id: string; last: number; before?: string | null }) => history(server.issues.get(id)!, args),
     addComment: ({ issueId, body }: { issueId: string; body: string }) => {
       const comment = { id: `${issueId}c${server.issues.get(issueId)!.comments.length + 1}`, body };
       server.issues.get(issueId)!.comments.unshift(comment);
@@ -278,7 +304,30 @@ interface Connection {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function nestedScenarios(view: View, bindings: Bindings): void {
+/** The nested feeds' operations for the mirrored list (see mirror.ts): `history`, `tail`, `rootHistory`. */
+const mirrorNested = mirrorWith([
+  [/(\b\w+: )?comments\(after: ([^,)]+), first: (\w+)\)/g, (alias, after, first) => `${alias ?? 'comments: '}history(before: ${after}, last: ${first})`],
+  [/(\b\w+: )?list\(limit: (\w+), offset: ([^,)]+)\)/g, (alias, limit, offset) => `${alias ?? 'list: '}tail(limit: ${limit}, skip: ${offset})`],
+  [/(\b\w+: )?rootComments\(id: (\$\w+), first: (\w+), after: ([^,)]+)\)/g, (alias, id, first, after) => `${alias ?? 'rootComments: '}rootHistory(id: ${id}, last: ${first}, before: ${after})`],
+]);
+
+/**
+ * The nested feeds' scenarios; `previous` runs them again as `{ previous }` feeds over the
+ * mirrored list, case for case (see mirror.ts): an insert at a feed's start goes at the
+ * mirrored list's end.
+ */
+export function nestedScenarios(view: View, forward: Bindings, direction: 'next' | 'previous' = 'next'): void {
+  const bindings = direction === 'previous' ? mirroredBindings(forward, mirrorNested) : forward;
+  const mirrored = direction === 'previous';
+  /** An operation a test runs itself (`connect(client)`, `client.query`): the mirrored list's for a `{ previous }` feed. */
+  const asked = (artifact: OperationArtifact) => (mirrored ? mirrorNested(artifact) : artifact);
+  /** The request log's reason for a page `loadMore()` (`loadPrevious()`) asked for. */
+  const pageReason = mirrored ? '(page: previous)' : '(page)';
+  /** A path in a page's data as errors name it (field names): the mirrored list's are `history` and `tail`, its items in list order. */
+  const pathOf = (path: readonly (string | number)[], items = 2) => (mirrored
+    ? path.map((step, index) => (step === 'comments' ? 'history' : step === 'list' ? 'tail' : typeof step === 'number' ? (path[index - 1] === 'list' ? step : items - 1 - step) : step))
+    : path);
+  const it = (direction === 'next' ? vitestIt : (name: string, fn: () => unknown, timeout?: number) => vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout)) as typeof vitestIt;
   const { h, Suspense, Boundary } = view;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { issue: Record<string, unknown> };
   const startPages = bindings.startPages as (...args: unknown[]) => Pages<unknown>;
@@ -401,7 +450,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       const next = (page: Connection) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : undefined;
       for (const merging of cacheName === 'Graphcache' ? [true, false] : [false]) {
         const server = createServer();
-        const client = server.client(merging ? graphcache({ resolvers: { Query: { rootComments: relayPagination() } } }) : exchange());
+        const client = server.client(merging ? graphcache({ resolvers: { Query: { [mirrored ? 'rootHistory' : 'rootComments']: relayPagination() } } }) : exchange());
         let feed!: Pages<Connection>;
         function Root() {
           feed = startPages(rootPages, (after: string | null = null) => [{ after, id: '1' }, after],
@@ -417,7 +466,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
           await new Promise((resolve) => setTimeout(resolve, 50));
           const merged = warn.mock.calls.map((call) => String(call[0])).filter((message) => /came back with every item of page 1/.test(message));
           expect(merged).toEqual(merging
-            ? [expect.stringMatching(/^nogql: page 2 of MergedCommentsPages came back with every item of page 1 at its start.*relayPagination\(\)/)]
+            ? [expect.stringMatching(new RegExp(`^nogql: page 2 of MergedCommentsPages came back with every item of page 1 at its ${mirrored ? 'end' : 'start'}.*relayPagination\\(\\)`))]
             : []);
         } finally {
           warn.mockRestore();
@@ -702,13 +751,13 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         if (partial) {
           await until(() => expect(view.text()).toBe('1c1,1c2'));
           expect(queryErrors).toMatchObject([
-            { message: 'note resolver failed', path: ['issue', 'list', 0, 'note'] },
-            { message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] },
+            { message: 'note resolver failed', path: pathOf(['issue', 'list', 0, 'note']) },
+            { message: 'note resolver failed', path: pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']) },
           ]);
-          expect(firstPageErrors).toMatchObject([{ message: 'note resolver failed', path: ['issue', 'comments', 'edges', 0, 'node', 'note'] }]);
+          expect(firstPageErrors).toMatchObject([{ message: 'note resolver failed', path: pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']) }]);
         } else {
           // As a feed's own first page with errors: to the error boundary.
-          await until(() => expect(view.text()).toBe('error: IssueNotesQuery failed at issue.comments.edges.0.node.note: note resolver failed'));
+          await until(() => expect(view.text()).toBe(`error: IssueNotesQuery failed at ${pathOf(['issue', 'comments', 'edges', 0, 'node', 'note']).join('.')}: note resolver failed`));
         }
         expect(server.requests.every(({ operation }) => operation === 'IssueNotesQuery')).toBe(true);
       });
@@ -919,7 +968,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
         await seen.feed!.loadMore();
         if (partial) {
           await until(() => expect(view.text()).toBe('1c1,1c2,1c3,1c4 +'));
-          expect(errors).toMatchObject([{ message: 'note resolver failed', path: ['node', 'comments', 'edges', 0, 'node', 'note'] }]);
+          expect(errors).toMatchObject([{ message: 'note resolver failed', path: pathOf(['node', 'comments', 'edges', 0, 'node', 'note']) }]);
         } else {
           await until(() => expect(view.text()).toBe('1c1,1c2 + !'));
         }
@@ -946,7 +995,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
     it(`${cacheName}: a parent preloaded with connect(client) mounts with page one and sends nothing`, async () => {
       const server = createServer();
       const client = server.client(exchange());
-      const definition = { artifact: issueQuery, arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
+      const definition = { artifact: asked(issueQuery), arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
       await connect(client).preload(definition, '1');
       expect(server.requests).toHaveLength(1);
       function Preloaded() {
@@ -1104,7 +1153,8 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       const into = { feed: seen.feed, type: 'Comment', edge: 'CommentEdge' };
       const added = mutate(addComment, 'addComment', { issueId: '1', body: 'new' }, { insert: { into, value: { __typename: 'Comment', id: temporaryId(), body: 'new' } } });
       await until(() => expect(view.text()).toBe('new,1c1,1c2,1c3,1c4 +'));
-      expect(other).toEqual(['1c1', '1c2']);
+      // The parent's other list, read as it is (in list order: the mirrored list's other way round).
+      expect(other).toEqual(mirrored ? ['1c2', '1c1'] : ['1c1', '1c2']);
       const removed = mutate(deleteComment, 'deleteComment', { id: '1c3' }, { remove: { __typename: 'Comment', id: '1c3' } });
       await until(() => expect(view.text()).toBe('new,1c1,1c2,1c4 +'));
       server.hold = () => false;
@@ -1397,8 +1447,8 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       // Page three follows page two's answer, whose next parameter it was asked with.
       expect(sent.map(lineOf), lines).toEqual([
         'query DerivedIssueQuery (mount)',
-        'page DerivedIssue_Comments_feedPagesQuery (page)',
-        `page DerivedIssue_Comments_feedPagesQuery (page) after ${sent[1]?.id}`,
+        `page DerivedIssue_Comments_feedPagesQuery ${pageReason}`,
+        `page DerivedIssue_Comments_feedPagesQuery ${pageReason} after ${sent[1]?.id}`,
       ]);
       expect(sent.slice(1).map((entry) => entry.variables), lines).toEqual([{ after: '1c2', id_: '1' }, { after: '1c4', id_: '1' }]);
     });
@@ -1450,7 +1500,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
 
     it(`${cacheName}: a derived feed started from data of api.fetch() and of a restored server render reads later pages by its route`, async () => {
       const server = createServer();
-      const definition = { artifact: derivedIssue, arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
+      const definition = { artifact: asked(derivedIssue), arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
       const fetched = (await connect(server.client(exchange())).fetch(definition, '1')) as { issue_k: Record<string, unknown> };
       const fetchClient = server.client(exchange());
       view.render(app(fetchClient, h(DerivedComments, { issue: fetched.issue_k })));
@@ -1461,7 +1511,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       view.unmount();
       // A server render's results, restored in the browser: nothing is sent for page one.
       const rendering = ssrExchange({ isClient: false });
-      await server.client(exchange(), rendering).query(toDocument(derivedIssue), { id: '2' }).toPromise();
+      await server.client(exchange(), rendering).query(toDocument(asked(derivedIssue)), { id: '2' }).toPromise();
       const client = server.client(exchange(), ssrExchange({ isClient: true, initialState: rendering.extractData() }));
       const sent = server.requests.length;
       view.render(app(client, h(DerivedIssue, { id: '2' })));
@@ -1590,7 +1640,7 @@ export function nestedScenarios(view: View, bindings: Bindings): void {
       const server = createServer();
       const client = server.client(exchange());
       // Plain data, as a server component's props arrive: the note is on the object the query handed out, not on this one.
-      const definition = { artifact: derivedIssue, arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
+      const definition = { artifact: asked(derivedIssue), arity: 1 as const, variables: (id: unknown) => [{ id }, id] as const, read: (data: unknown) => data };
       const fetched = (await connect(client).fetch(definition, '1')) as { issue_k: Record<string, unknown> };
       const plain = JSON.parse(JSON.stringify(fetched.issue_k)) as Record<string, unknown>;
       view.render(app(client, h(DerivedComments, { issue: plain })));

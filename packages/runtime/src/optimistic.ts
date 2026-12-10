@@ -2753,6 +2753,15 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
 }
 
+/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */
+function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
+  const verdicts = new Map<number, Verdict>();
+  for (const view of store.views) {
+    for (const [key] of view.shown()) if (appendedTo(overlay, key)) verdicts.set(key, { ask: false, rule: APPENDED });
+  }
+  return verdicts;
+}
+
 /** The request log's words for a page of a `{ previous }` feed an item was appended to (see `Inserted.quiet`). */
 const APPENDED = "appended at the end of a { previous } feed";
 
@@ -2805,8 +2814,10 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   store.mutations++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
   const ruled = request.refetch === undefined && !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  // An append to a `{ previous }` feed (see `Inserted.quiet`): the cache's refetches of its pages are left out.
+  const appending = overlay.inserts.some((inserted) => inserted.quiet);
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
-  const filtering = request.refetch !== undefined || ruled || store.dropped.size > 0;
+  const filtering = request.refetch !== undefined || ruled || appending || store.dropped.size > 0;
   if (filtering) {
     store.filtering++;
     instrument(store);
@@ -2839,7 +2850,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
-        (store.dropped.size ? { verdicts: new Map(), ops: new Set(store.buffer), why: currentReason() } : undefined);
+        (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);
       // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
       // only where the cache asked it (urql's document cache), not with Graphcache.
       const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
