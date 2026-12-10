@@ -169,6 +169,8 @@ ${snippet.split('\n').map((line) => `    ${line};`).join('\n')}
  * the same mistake, from another point of view.
  */
 const alsoReported: Record<string, string[]> = {
+  // A key that can name the author: String() of the author reads none of its fields (NOGQL1096).
+  'NOGQL1343/narrow-key': ['NOGQL1096'],
   // A function without a body is given the data (NOGQL1007) and returns data (NOGQL1001).
   'NOGQL1001/use-followed-code': ['NOGQL1007'],
   // Props spread from a function whose code is out of sight: the prop (NOGQL1007) and the call's result (NOGQL1001).

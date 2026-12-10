@@ -3102,15 +3102,16 @@ const entries = {
       'followed: `keyof Todo` selects every field of Todo, a list or an object with its whole selection, for every item. ' +
       'It compiles and works; this warning says what it costs when the key can name a list or an object field, or more ' +
       'than five fields (a union written by hand names the two or three a column or a sort reads: past five it is most ' +
-      'often keyof the type). A key passed by the calls of a function is the names they pass, and is not said.',
+      'often keyof the type). A key typed `string` is the names the calls of its function pass (or NOGQL1013), and is not said.',
     recipes: [
       {
         id: 'narrow-key',
         title: 'Type the key as the fields it reads',
-        before: 'function Cell({ todo, field }: { todo: Todo; field: keyof Todo }) {\n  return <td>{String(todo[field])}</td>;\n}',
-        after: "function Cell({ todo, field }: { todo: Todo; field: 'text' | 'done' }) {\n  return <td>{String(todo[field])}</td>;\n}",
-        setup: "{{recipe}}\nexport function Page({ field }: { field: Parameters<typeof Cell>[0]['field'] }) {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <table><tbody><tr><Cell todo={todo} field={field} /></tr></tbody></table>;\n}",
-        reads: ['Todo.text', 'Todo.done'],
+        before: 'function Cell({ comment, field }: { comment: Comment; field: keyof Comment }) {\n  return <td>{String(comment[field])}</td>;\n}',
+        after: "function Cell({ comment, field }: { comment: Comment; field: 'body' | 'id' }) {\n  return <td>{String(comment[field])}</td>;\n}",
+        setup: "{{recipe}}\nexport function Page({ field }: { field: Parameters<typeof Cell>[0]['field'] }) {\n  const todo = startQuery().todo({ id: '1' });\n" +
+          "  return todo && <table><tbody>{todo.comments({ first: 3 }).map((comment) => <tr key={comment.id}><Cell comment={comment} field={field} /></tr>)}</tbody></table>;\n}",
+        reads: ['Comment.body', 'Comment.id'],
       },
     ],
   },
