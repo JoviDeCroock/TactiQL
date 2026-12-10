@@ -1,0 +1,86 @@
+/**
+ * The operations snapshot with Next.js, by the rule of the other plugins: a dev server keeps
+ * it current, a one-off build writes none. Webpack's `next dev` is a watch build (see
+ * `@nogql/unplugin`'s test); Turbopack's runs the loader below in development mode. And
+ * `withNogql(config, { snapshot: false })` leaves the file alone in development too.
+ */
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { BuildSession } from '@nogql/compiler';
+import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-snapshot-')));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const SNAPSHOT = 'nogql.operations.graphql';
+const config = { schema: 'schema.graphql', snapshot: true };
+
+function project(name: string): string {
+  const root = join(scratch, name);
+  cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  return root;
+}
+
+const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
+
+/** Turbopack compiles every module of the project with the loader, in `mode`. */
+async function turbopack(root: string, mode: 'development' | 'production', options: Partial<LoaderOptions> = {}): Promise<void> {
+  const loaderOptions: LoaderOptions = { root, config, ...options };
+  for (const file of readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))) {
+    const resourcePath = join(root, 'src', file);
+    await new Promise<void>((resolve, reject) => {
+      nogqlLoader.call(
+        {
+          resourcePath,
+          mode,
+          getOptions: () => loaderOptions,
+          async: () => (error: Error | null) => (error ? reject(error) : resolve()),
+          addDependency: () => {},
+          addContextDependency: () => {},
+          emitWarning: () => {},
+        },
+        readFileSync(resourcePath, 'utf8'),
+      );
+    });
+  }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
+
+describe('the operations snapshot with Next.js', { timeout: 120_000 }, () => {
+  it("next build (Turbopack's loader in production) writes none", async () => {
+    const root = project('build');
+    await turbopack(root, 'production');
+    await settle();
+    expect(snapshot(root)).toBeUndefined();
+  });
+
+  it('next dev (Turbopack) keeps it current once its compiles settle', async () => {
+    const root = project('dev');
+    await turbopack(root, 'development');
+    const deadline = Date.now() + 30_000;
+    while (snapshot(root) === undefined && Date.now() < deadline) await settle();
+    expect(snapshot(root)).toContain('# queries_viewerQuery · query');
+  });
+
+  it('withNogql(config, { snapshot: false }): next dev leaves it alone, with Turbopack and with webpack', async () => {
+    const root = project('off');
+    await turbopack(root, 'development', { snapshot: false });
+    await settle();
+    expect(snapshot(root)).toBeUndefined();
+    // Webpack's compilers share one session made with withNogql's options.
+    const session = new BuildSession({ config, snapshot: false });
+    await session.start(root, { serve: true, production: false });
+    try {
+      expect(session.writeSnapshot()).toBe(false);
+      session.scheduleSnapshot(0);
+      await settle();
+      expect(snapshot(root)).toBeUndefined();
+    } finally {
+      session.close();
+    }
+  });
+});

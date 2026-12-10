@@ -112,6 +112,7 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   const loader: LoaderOptions = { root, next };
   if (options.config !== undefined) loader.config = options.config;
   if (options.verify !== undefined) loader.verify = options.verify;
+  if (options.snapshot !== undefined) loader.snapshot = options.snapshot;
   return {
     ...nextConfig,
     turbopack: {
