@@ -14,7 +14,7 @@ import { connect } from '../src/client.ts';
 import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
-import { until } from './scenarios.ts';
+import { quiet, until } from './scenarios.ts';
 
 interface Todo {
   id: string;
@@ -904,7 +904,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await seen.mutate(archive, 'archive', { id: 't1' }, { optimistic: { __typename: 'Todo', id: 't1', done: true }, refetch: false });
       view.render(app(client, [h(First, { key: 'first' })]));
       await until(() => expect(text()).toMatch(/first t1:[ox] t2:o/));
-      await sleep(100);
+      await quiet();
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery')).toHaveLength(1);
     });
 
@@ -927,7 +927,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       view.render(app(client, [h(Todos, { key: 'todos' }), h(First, { key: 'first' })]));
       await until(() => expect(text()).toContain('first t1:x t2:o'));
       await until(() => expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]));
-      await sleep(100);
+      await quiet();
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
 
@@ -1048,7 +1048,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       start(client, h(First, { key: 'first' }));
       await until(() => expect(text()).toBe('first t1:x t2:o'));
       await until(() => expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]));
-      await sleep(100);
+      await quiet();
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
 
@@ -1430,8 +1430,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       const server = createServer();
       const client = start(server.client(exchange === 'Graphcache' ? graphcache() : cacheExchange), h(Feed, { key: 'feed' }), h(Detail, { key: 'detail', id: 't5' }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('feed t1:o t2:odetail t5:o'));
-      // Preact runs a mount's effects after the next frame: the views register then.
-      await sleep(120);
+      // Preact runs a mount's effects after the next frame: the views register then. Without a
+      // requestAnimationFrame that is its 35 ms timer and then a task; a timer of 40 and then a task runs after both.
+      await sleep(40).then(() => sleep(0));
       const log = requestLog(client);
       await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
       await until(() => expect(text()).toBe('feed t6:o t1:odetail t5:o'));
@@ -1456,8 +1457,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
       await until(() => expect(text()).toBe('feed t1:o t2:o t3:o t4:o'));
       void seen.feed!.loadMore();
       await until(() => expect(text()).toBe(`feed ${ALL}`));
-      // Preact runs a mount's effects after the next frame: the views register then.
-      await sleep(120);
+      // Preact runs a mount's effects after the next frame: the views register then. Without a
+      // requestAnimationFrame that is its 35 ms timer and then a task; a timer of 40 and then a task runs after both.
+      await sleep(40).then(() => sleep(0));
       return { server, client, log: requestLog(client) };
     };
     const pages = (log: ReturnType<typeof requestLog>) => log.filter((entry) => entry.operation === 'Feed_feedPagesQuery' && entry.kind === 'page');
