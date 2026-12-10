@@ -230,6 +230,76 @@ old document. The plugins take part in each cache, nothing to configure:
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
 
+## Adopting NoGQL in an app that uses urql
+
+Move one screen and keep the rest of the app on urql: NoGQL runs on urql, so the screen runs on
+the app's own client. In the app's directory, with the tarballs packed as in [Setup](#setup):
+
+```sh
+npm install ./vendor/nogql/nogql-runtime.tgz
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx nogql init            # --dry-run first shows what it would do, and writes nothing
+```
+
+The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,
+which `@nogql/compiler` brings, and what it generates type-checks under 5.x. `nogql init`
+prints every decision it takes. It finds the schema (else `nogql init --schema <url>`
+introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
+nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
+`tsconfig.app.json` is followed), adds `nogql()` to `vite.config.ts` when the edit is
+unambiguous and prints the two lines otherwise, and finds the app's urql `Provider` and
+client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
+`graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
+the app already has, and prints the first component to write, on the schema's first query
+field. Run again, it writes nothing.
+
+One screen before and after ([`examples/adopt-urql`](examples/adopt-urql/README.md) runs both,
+on one client, with tests):
+
+```tsx fragment
+// Before: src/BookDetails.tsx on urql
+const BookQuery = gql`
+  query Book($id: ID!) {
+    book(id: $id) { id title year author { id name } }
+  }
+`;
+
+export function BookDetails({ id }: { id: string }) {
+  const [{ data, fetching, error }] = useQuery<BookData>({ query: BookQuery, variables: { id } });
+  if (fetching) return <p>Loading book…</p>;
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data?.book) return <p>Not found</p>;
+  return <h2>{data.book.title} ({data.book.year}), by {data.book.author.name}</h2>;
+}
+```
+
+```tsx fragment
+// After: src/BookDetails.tsx on NoGQL, rendered inside <QueryRoot> under the same Provider
+import { startQuery } from './graphql';
+
+export function BookDetails({ id }: { id: string }) {
+  const query = startQuery();
+  const book = query.book({ id });
+  if (!book) return <p>Not found</p>;
+  return <h2>{book.title} ({book.year}), by {book.author.name}</h2>;
+}
+```
+
+- **Shared**: the client of the `Provider` above the screen, so its exchanges (an auth
+  exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
+  what the urql screens fetched answers the NoGQL query without a request when it has every
+  field, and the other way round; spread the generated `graphcache` into the app's
+  `cacheExchange({ ...graphcache, ...yours })` so both key the same types. With urql's document
+  cache each query is its own document, as two `useQuery` documents are.
+- **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
+  every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
+  applies the result and the app's `updates`, and NoGQL queries read the cache as `useQuery`
+  does. **A NoGQL mutation, and `useQuery` screens**: the same, the other way round; under the
+  document cache NoGQL also refetches its own queries that can hold the type in a list
+  ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
+- **Going back**: delete the component (and `QueryRoot`, `nogql.config.ts`, the generated
+  files and the `nogql()` line); nothing else of the app was changed.
+
 ## The rules
 
 `nogql codegen` (run by `init`, the Vite plugin and the CLI) turns your schema into a
@@ -3699,6 +3769,7 @@ first, the query the compiler wrote from them, and a `nogql why`.
 | [`examples/preact`](examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
 | [`examples/next`](examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
 | [`examples/session`](examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
+| [`examples/adopt-urql`](examples/adopt-urql/README.md) | An urql app with one screen moved to NoGQL: two `useQuery` screens and one NoGQL screen on the app's client, the screen before and after, a mutation from each side, on the document cache and Graphcache; TypeScript 5.9 (React, an in-page server) |
 | [`examples/worker`](examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
 
 The first three run against public APIs that need no key; their tests replay recorded responses.
@@ -3746,6 +3817,7 @@ Where each feature of this README is shown, by file:
 | Testing: `mockLive`, and the app's client set through its signal (`connect(signal)`) | [rick-and-morty/test/App.test.tsx](examples/rick-and-morty/test/App.test.tsx), [rick-and-morty/src/client.ts](examples/rick-and-morty/src/client.ts) |
 | Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](examples/next/test/hydrate.test.tsx) |
 | Testing: Vitest with the nogql plugin | [countries/vitest.config.ts](examples/countries/vitest.config.ts) |
+| Adopting NoGQL in an urql app: one screen moved, on the app's client | [adopt-urql/src/BookDetails.tsx](examples/adopt-urql/src/BookDetails.tsx#L5-L21), [adopt-urql/src/before/BookDetails.tsx](examples/adopt-urql/src/before/BookDetails.tsx), [adopt-urql/test/App.test.tsx](examples/adopt-urql/test/App.test.tsx) |
 | Persisted operations | [todos/nogql.config.ts](examples/todos/nogql.config.ts), [next/nogql.config.ts](examples/next/nogql.config.ts) |
 | Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](examples/worker/test/run.test.ts) |
 
