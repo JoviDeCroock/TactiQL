@@ -135,7 +135,7 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
@@ -241,7 +241,7 @@ its preload); later pages read `author` by `node(id:)`, config `refetch` or the 
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
-refetches each page; the list changes once all agree.
+refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 
@@ -347,8 +347,8 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Workflow
 
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
-   config is wrong (`--config`, `--cwd`).
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it).
+   1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).

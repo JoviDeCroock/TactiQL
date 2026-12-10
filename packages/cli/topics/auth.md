@@ -40,13 +40,15 @@ export const getServiceApi = cache(() =>
 - **Never the flag on an api with the server's own token**: what client components fetch would be rendered
   into a page every visitor gets. NOGQL1270 warns of a flagged `connect()` at a module's top level or in a
   function that neither reads `cookies()`/`headers()` nor takes a request; `<Hydrate>` refuses a flagged api
-  where there is no visitor (a prerender, `'use cache'`) and one given to two requests.
+  where there is no visitor (a build, a static shell) and one given to two requests. Made or fetching inside
+  `'use cache'` or `unstable_cache` (kept for every visitor) it throws: mark that `'use cache: private'`, which,
+  like a runtime prefetch, renders for one visitor, so a flagged api renders there as the visitor.
 - **An api of public data made once on purpose**: `connect({ url, shared: true })` (no NOGQL1186). Not inferred
   from an api without `fetchOptions`. `shared` and `clientComponentsAsVisitor` together throw.
 - **A mutation as the member** is a server action whose api is made the same way (`await getApi()`).
 - **Signing out**: a server action deletes the cookie, then `window.location.assign('/login')` loads the page in
   full, so the tab's client starts again, empty. A tab that holds its own token switches accounts without a
-  load with `connect(signal)` (below).
+  load with `connect(signal)` (below); a new client's `<Hydrate>` restores no payload without `connect({ session })`.
 
 ## Prerendered pages
 

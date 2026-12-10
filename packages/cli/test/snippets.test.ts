@@ -31,9 +31,10 @@ afterAll(() => {
 
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
- * README subscribes to the todos of one list, and the optimistic samples call a mutation
- * that returns a payload wrapper and one that returns a scalar, and the pagination samples
- * read the list of a board, which has no id.
+ * README subscribes to the todos of one list, the optimistic samples call a mutation
+ * that returns a payload wrapper and one that returns a scalar, the patch samples write
+ * counts no mutation returns (the root's `openCount`, a user's `todoCount`), and the
+ * pagination samples read the list of a board, which has no id.
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
@@ -42,8 +43,12 @@ function snippetSchema(): string {
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
       '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n',
-    );
-  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo')) throw new Error('The example schema changed: update snippetSchema()');
+    )
+    .replace('  viewer: User!\n', '  viewer: User!\n  openCount: Int!\n')
+    .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n');
+  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount')) {
+    throw new Error('The example schema changed: update snippetSchema()');
+  }
   // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
   const boards = extended.replace('  viewer: User!\n', '  viewer: User!\n  board(name: String!): Board\n');
   if (boards === extended) throw new Error('The example schema changed: update snippetSchema()');

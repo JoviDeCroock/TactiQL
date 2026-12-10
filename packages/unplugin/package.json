@@ -2,8 +2,23 @@
   "name": "@nogql/unplugin",
   "version": "0.0.0",
   "description": "nogql compiler for esbuild, Rollup, Rolldown, webpack and Rspack",
-  "type": "module",
+  "keywords": [
+    "graphql",
+    "urql",
+    "typescript",
+    "compiler"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoviDeCroock/NoGQL.git",
+    "directory": "packages/unplugin"
+  },
+  "homepage": "https://github.com/JoviDeCroock/NoGQL#readme",
+  "bugs": {
+    "url": "https://github.com/JoviDeCroock/NoGQL/issues"
+  },
+  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -28,11 +43,16 @@
     "./rspack": {
       "types": "./dist/rspack.d.ts",
       "default": "./dist/rspack.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "dependencies": {
     "@nogql/compiler": "workspace:*",
     "unplugin": "^3.7.0"

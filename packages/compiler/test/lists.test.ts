@@ -372,6 +372,56 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     `);
   });
 
+  it('names an argument the list reads as the reader wrote it, a value every query computes included (not its variable)', () => {
+    const [diagnostic, ...others] = transform('inserts/AmbientInsert.tsx', values).diagnostics;
+    expect(others).toEqual([]);
+    expect(diagnostic!.code).toBe('NOGQL1129');
+    expect(diagnostic!.message).toContain('Read me.avatar({ size: AVATAR }) where me comes from');
+    expect(diagnostic!.message).toContain('{ id: me.id, avatar: me.avatar({ size: AVATAR }) }');
+    expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
+  });
+
+  it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {
+    const { code, diagnostics } = transform('patches/PatchOption.tsx', values);
+    expect(diagnostics).toEqual([]);
+    const patch = (name: string) => JSON.stringify(artifact(code!, name).patch);
+    // An object, with optimistic beside it (the optimistic value keeps its own shape), with insert and with remove.
+    expect(patch('PatchOption_updateTodoMutation')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}');
+    expect(patch('PatchOption_updateTodoMutation2')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}},"Query":{"keys":{"Query":[]}}}}');
+    expect(artifact(code!, 'PatchOption_updateTodoMutation2').optimistic).toEqual({ keys: { Todo: ['id'] } });
+    expect(patch('PatchOption_addTodoMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
+    // A list, a payload wrapper and a scalar.
+    expect(patch('PatchOption_addTodosMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
+    expect(patch('PatchOption_saveTodoMutation')).toBe('{"keys":{},"typed":{"User":{"keys":{"User":["id"]}}}}');
+    expect(patch('PatchOption_deleteTodoMutation')).toBe('{"keys":{},"typed":{"Query":{"keys":{"Query":[]}}}}');
+    expect(patch('PatchOption_clearCompletedMutation')).toBe('{"keys":{},"typed":{"Todo":{"keys":{"Todo":["id"]}}}}');
+    // Nothing is selected for a patch: a scalar mutation's document is its field alone.
+    expect(operation('patches/PatchOption.tsx', 'PatchOption_clearCompletedMutation', values).document).toBe('mutation PatchOption_clearCompletedMutation {\n  clearCompleted\n}\n');
+    const errors = transform('patches/PatchErrors.tsx', values).diagnostics;
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
+      [
+        "8:105 NOGQL1125: clearCompleted() returns Int!, so its optimistic value and patch are the same thing: a typed patch of the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.",
+        "9:45 NOGQL1070: Write the patch as an object literal in the call, { patch: { __typename: 'Todo', id: todo.id, done: true } }, not as a variable: the compiler checks every object and field written in it, so it has to see them.",
+        "10:52 NOGQL1125: The patch of addTodo() names each object it changes by its type: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "11:52 NOGQL1071: The Todo in the patch of addTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+        "12:75 NOGQL1073: "todos" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
+        "13:75 NOGQL1075: Query.viewer is an object: write a patch of the User itself, { __typename: 'User', id: …, ... }, or insert into the list (insert: { into, value }); the root takes fields whose values are not objects.",
+        "14:87 NOGQL1073: "note" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
+      ]
+    `);
+    expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
+      [
+        "Keep patch, with every object in it:",
+        "Write the literal in the call instead of a variable:",
+        "Name the object with __typename and its key fields:",
+        "Write the id of the object that changes:",
+        "Leave the field out:",
+        "Patch the object by its own type and key fields:",
+        "Leave the field out:",
+      ]
+    `);
+  });
+
   it('takes optimistic and inserted values written as conditions, each arm checked alone', () => {
     const { code, diagnostics } = transform('choices/Choices.tsx', values);
     expect(diagnostics).toEqual([]);

@@ -19,7 +19,7 @@ import {
 import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
-import { createClient, isClient, trackDefinition, type ConnectOptions } from './hydration.ts';
+import { createClient, isClient, refuseInSharedCache, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
@@ -161,7 +161,7 @@ export interface Watching<A = unknown> {
   update(arg: A): void;
 }
 
-type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown>) => Promise<unknown>;
+type Mutate = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: MutationOptions<unknown, string, unknown>) => Promise<unknown>;
 type Subscribe = (artifact?: OperationArtifact, field?: string, variables?: Record<string, unknown>, options?: StreamOptions) => AsyncIterable<unknown>;
 
 /** The options of a subscription through `connect(client).subscription`. */
@@ -752,9 +752,9 @@ const warnedScalars = new Set<string>();
  * A mutation that returns no object (no types in its result) changes nothing on screen
  * and refetches nothing, unless its options say what it changes: said once per call site.
  */
-function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown> | undefined): void {
+function warnScalar(artifact: OperationArtifact, field: string, options: MutationOptions<unknown, string, unknown> | undefined): void {
   if (artifact.typenames?.length || warnedScalars.has(artifact.name)) return;
-  if (options?.optimistic !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
+  if (options?.optimistic !== undefined || options?.patch !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
   warnedScalars.add(artifact.name);
   console.warn(
     `nogql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
@@ -784,6 +784,13 @@ export function mutationExecutor(client: Client): Mutate {
             'compiler can select its fields and tell the runtime how to find its objects.',
         );
       }
+      if (options?.patch !== undefined && !artifact.patch) {
+        throw new Error(
+          `nogql: ${artifact.name} was called with a patch the compiler did not see. Write it as an object literal in the ` +
+            "call itself, e.g. mutation.addComment({ issueId, body }, { patch: { __typename: 'Issue', id: issueId, commentCount: n } }), " +
+            'so the compiler can check its objects and fields and tell the runtime how to find them.',
+        );
+      }
       warnScalar(artifact, field, options);
     }
     // Without the artifact's typenames: urql's document cache refetches the queries of
@@ -802,6 +809,7 @@ export function mutationExecutor(client: Client): Mutate {
         : new CombinedError({ networkError: new Error(`${artifact.name}: the response has neither data nor errors.`), response: undefined }));
     const pending = optimism.start(client, artifact, {
       optimistic: artifact.optimistic ? literal : undefined,
+      patch: artifact.patch ? options?.patch : undefined,
       remove: options?.remove,
       insert: options?.insert as optimism.Request['insert'],
       refetch: options?.refetch,
@@ -973,6 +981,7 @@ export function connect(client: Client | ConnectOptions): Api {
   tagRequests(client);
 
   const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined, reason: 'call' | 'page' = 'call') => {
+    refuseInSharedCache(client, artifact.name);
     const signal = signalOf(options);
     if (signal?.aborted) throw abortReason(signal);
     // Every root field is excluded by its conditions: nothing is sent, the root holds nothing.
@@ -1001,6 +1010,7 @@ export function connect(client: Client | ConnectOptions): Api {
     preload(value, ...rest) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
       const compiled = isFeedDefinition(value) ? value : definition(value, 'preload');
+      refuseInSharedCache(client, compiled.artifact.name);
       const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
       const signal = options?.signal;
       if (signal?.aborted) return Promise.reject(abortReason(signal));
@@ -1145,6 +1155,8 @@ export function connect(client: Client | ConnectOptions): Api {
         let loading = true;
         const unwatch = optimism.watch(client, {
           typenames: artifact.typenames,
+          // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
+          places: artifact,
           shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
           loading: (shownKey) => shownKey === key && loading,
           // What the listener gets next, in place of kept data or of nothing: sent before a

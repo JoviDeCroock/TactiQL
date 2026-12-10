@@ -7,9 +7,16 @@
  * and `after()`.
  */
 
-/** The render a server component is in: a request (a visitor's), or anything else (a prerender, a `'use cache'` scope). */
+/**
+ * The render a server component is in: a visitor's request; a render for one visitor that is
+ * not the response (`private`: Next.js's runtime prefetch, `'use cache: private'`); a render
+ * whose output serves other visitors (`prerender`: a build, a static shell); or a cache
+ * whose entries answer every visitor (`cache`: `'use cache'`, `unstable_cache`).
+ */
 export interface RenderScope {
-  kind: 'request' | 'prerender';
+  kind: 'request' | 'private' | 'prerender' | 'cache';
+  /** The framework's name for it, for messages. */
+  name?: string;
 }
 
 /** The render this server component is in, when the framework says. */

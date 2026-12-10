@@ -6,6 +6,7 @@ import { allTodos } from './feeds';
 import { Header } from './Header';
 import { LatestTodo } from './LatestTodo';
 import { Search } from './Search';
+import { Team } from './Team';
 import { TodoList } from './TodoList';
 
 export function App() {
@@ -59,6 +60,10 @@ export function App() {
             Show all todos
           </button>
         )}
+        <h2>Team</h2>
+        <Suspense fallback={<p>Loading…</p>}>
+          <Team />
+        </Suspense>
       </main>
     </QueryBoundary>
   );

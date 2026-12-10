@@ -136,7 +136,11 @@ describe('example app, compiled by the vite plugin', () => {
     // Every todo shows on request: the server renders the button that preloads them.
     expect(html).toContain('<h2>All todos</h2><button>Show all todos</button>');
 
-    expect(requests).toHaveLength(3);
+    // A status that failed: the rest of the list shows, and errorsOf says which field.
+    expect(html).toMatch(/<li>Grace<!-- -->: <!-- -->status unknown<\/li>/);
+    expect(html).toContain('<p role="status">Could not load <!-- -->todos.1.author.status, todos.3.author.status</p>');
+
+    expect(requests).toHaveLength(4);
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
@@ -148,6 +152,7 @@ describe('example app, compiled by the vite plugin', () => {
       'mutation TodoList_markDoneMutation',
       'mutation TodoList_onSubmit_addTodoMutation',
       'query SearchQuery',
+      'query TeamQuery',
       'query TodoDetails_AuthorTodos_feedPagesQuery',
       'query TodoListQuery',
       'query details_todoDetailsQuery',
@@ -246,7 +251,7 @@ describe('example app, compiled by the vite plugin', () => {
 
     expect(html).toContain('Write the compiler');
     expect(html).toContain('User: Ada');
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     for (const request of requests) {
       expect(request.query).toBeUndefined();
       expect(persisted.manifest[request.documentId!]).toMatch(/^query /);

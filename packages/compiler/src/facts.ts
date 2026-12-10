@@ -33,25 +33,32 @@ const MAX_NAMED_TYPES = 2000;
  */
 export class TypeFacts {
   private readonly backend: Backend;
+  private readonly api: Sync.API;
   private readonly checker: Sync.Checker;
   private readonly schema: SchemaModel;
   /** Canonical path key of the generated schema module. */
   private readonly generatedPath: string;
+  private callSignatures = new Map<number, readonly Sync.Signature[]>();
+  private argumentsByType = new Map<number, readonly Sync.Type[]>();
+  private childrenByType = new Map<number, readonly Sync.Type[]>();
   private objectNames = new Map<number, string | null>();
   private directNames = new Map<number, readonly string[]>();
   private carriedNames = new Map<number, readonly string[]>();
   private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
   private lists = new Map<number, boolean>();
-  private aliases = new Map<number, Sync.Symbol>();
+  private symbolTypes = new WeakMap<Sync.Symbol, Sync.Type>();
+  private parameterTypes = new Map<number, Map<number, Sync.Type>>();
+  private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
   private ownNames = new Map<number, OwnNames>();
   private deepNamesOf = new Map<number, PropertyNames>();
   private definitions = new Map<number, boolean>();
   private apis = new Map<number, boolean>();
 
-  constructor(backend: Backend, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
+  constructor(backend: Backend, api: Sync.API, checker: Sync.Checker, schema: SchemaModel, generatedPath: string) {
     this.backend = backend;
     this.checker = checker;
+    this.api = api;
     this.schema = schema;
     this.generatedPath = generatedPath;
   }
@@ -71,12 +78,57 @@ export class TypeFacts {
     return list;
   }
 
+  /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
+  callSignaturesOf(type: Sync.Type): readonly Sync.Signature[] {
+    const known = this.callSignatures.get(type.id);
+    if (known) return known;
+    const { TypeFlags, SignatureKind } = this.backend.sync;
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const signatures = members.flatMap((member) => this.checker.getSignaturesOfType(member, SignatureKind.Call));
+    this.callSignatures.set(type.id, signatures);
+    return signatures;
+  }
+
+  /** Declared types of symbols can be shared across all modules in this checker snapshot. */
+  typesOfSymbols(symbols: readonly Sync.Symbol[]): Sync.Type[] {
+    const missing = symbols.filter((symbol) => !this.symbolTypes.has(symbol));
+    if (missing.length) {
+      const types = this.checker.getTypeOfSymbol(missing);
+      missing.forEach((symbol, index) => this.symbolTypes.set(symbol, types[index]!));
+    }
+    return symbols.map((symbol) => this.symbolTypes.get(symbol)!);
+  }
+
+  parameterType(signature: Sync.Signature, index: number): Sync.Type {
+    let parameters = this.parameterTypes.get(signature.id);
+    if (!parameters) this.parameterTypes.set(signature.id, parameters = new Map());
+    let type = parameters.get(index);
+    if (!type) {
+      type = this.checker.getParameterType(signature, index);
+      parameters.set(index, type);
+    }
+    return type;
+  }
+
+  /** Resolve the aliases found by a module's batched name lookup together. */
+  prefetchAliases(symbols: readonly (Sync.Symbol | undefined)[]): void {
+    const missing = [...new Set(symbols)].filter((symbol): symbol is Sync.Symbol =>
+      !!symbol && !!(symbol.flags & this.backend.sync.SymbolFlags.Alias) && !this.aliases.has(symbol));
+    if (!missing.length) return;
+    try {
+      const targets = this.api.batch(...missing.map((symbol) => this.checker.getAliasedSymbol.gen(symbol)));
+      missing.forEach((symbol, index) => this.aliases.set(symbol, targets[index]!));
+    } catch {
+      // Resolve individually when needed if this checker could not service the batch.
+    }
+  }
+
   /** The symbol an import or export alias stands for. */
   aliased(symbol: Sync.Symbol): Sync.Symbol {
-    let target = this.aliases.get(symbol.id);
+    let target = this.aliases.get(symbol);
     if (!target) {
       target = this.checker.getAliasedSymbol(symbol);
-      this.aliases.set(symbol.id, target);
+      this.aliases.set(symbol, target);
     }
     return target;
   }
@@ -250,7 +302,7 @@ export class TypeFacts {
             // A generic type of the project holds what its structure holds (see `heldTypes`).
             for (const held of this.heldTypes(type)) for (const name of this.carried(held, depth + 1)) set.add(name);
           } else {
-            for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) {
+            for (const argument of this.typeArguments(type)) {
               for (const name of this.carried(argument, depth + 1)) set.add(name);
             }
           }
@@ -270,10 +322,35 @@ export class TypeFacts {
    */
   private isProjectGeneric(type: Sync.Type): boolean {
     if (this.isList(type)) return false;
-    if (!this.checker.getTypeArguments(type as Sync.TypeReference).length) return false;
+    if (!this.typeArguments(type).length) return false;
     const declarations = type.getSymbol()?.declarations ?? [];
     return declarations.length > 0 && declarations.every((declaration) =>
       !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
+  }
+
+  private typeArguments(type: Sync.Type): readonly Sync.Type[] {
+    let args = this.argumentsByType.get(type.id);
+    if (!args) this.argumentsByType.set(type.id, (args = this.checker.getTypeArguments(type as Sync.TypeReference)));
+    return args;
+  }
+
+  /** The next types in a search for schema data in containers. Only the immediate
+   * children are cached: the walk's depth and visited set belong to its caller. */
+  containerChildren(type: Sync.Type): readonly Sync.Type[] {
+    const known = this.childrenByType.get(type.id);
+    if (known) return known;
+    const { ObjectFlags } = this.backend.sync;
+    const flags = (type as Sync.ObjectType).objectFlags;
+    const children: Sync.Type[] = [];
+    if (flags & ObjectFlags.Reference) children.push(...this.typeArguments(type));
+    const lookInside = !(flags & ObjectFlags.Reference) || (!this.isList(type) && !!(flags & ObjectFlags.Anonymous));
+    if (lookInside && !this.callSignaturesOf(type).length) {
+      for (const info of this.checker.getIndexInfosOfType(type)) children.push(info.valueType);
+      const properties = this.checker.getPropertiesOfType(type);
+      if (properties.length && properties.length <= 64) children.push(...this.typesOfSymbols(properties));
+    }
+    this.childrenByType.set(type.id, children);
+    return children;
   }
 
   /**
@@ -287,7 +364,7 @@ export class TypeFacts {
     if (known) return known;
     const out: Sync.Type[] = [];
     const properties = this.checker.getPropertiesOfType(type);
-    const types: (Sync.Type | undefined)[] = properties.length ? [...this.checker.getTypeOfSymbol(properties)] : [];
+    const types: (Sync.Type | undefined)[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
     for (const info of this.checker.getIndexInfosOfType(type)) types.push(info.valueType);
     for (const member of types) {
       if (!member) continue;
@@ -344,11 +421,11 @@ export class TypeFacts {
     } else if (!(type.flags & TypeFlags.Object)) own = { names: [], index: false, any: false, children: [] };
     else if (this.isList(type)) {
       const reference = (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
-      own = { names: ['length'], index: true, any: false, children: reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [] };
+      own = { names: ['length'], index: true, any: false, children: reference ? this.typeArguments(type) : [] };
     } else if (this.checker.getIndexInfosOfType(type).length) own = { names: [], index: false, any: true, children: [] };
     else {
       const properties = this.checker.getPropertiesOfType(type);
-      own = { names: properties.map((property) => property.name), index: false, any: false, children: properties.length ? this.checker.getTypeOfSymbol(properties) : [] };
+      own = { names: properties.map((property) => property.name), index: false, any: false, children: properties.length ? this.typesOfSymbols(properties) : [] };
     }
     this.ownNames.set(type.id, own);
     return own;

@@ -480,6 +480,8 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     const current_ = () => active === run && run.current === watched && !disposed;
     const unwatch = optimism.watch(client, {
       typenames: artifact.typenames,
+      // What a mutation's result must carry for the query not to be asked again (see refetch-rule.ts).
+      places: artifact,
       shown: () => (watched.raw !== undefined ? [[key, watched.raw] as const] : watched.kept ? [[watched.kept.key, watched.kept.raw] as const] : []),
       loading: (shownKey) => shownKey === key && watched.loading,
       // The request whose answer the live query shows next, in place of kept data or of nothing:

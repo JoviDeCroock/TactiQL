@@ -214,12 +214,17 @@ type $Typename = 'AddNotePayload' | 'Note' | 'User' | 'UserError';
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field. */
-  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticAddNotePayload, $Typename>): globalThis.Promise<AddNotePayload>;
+  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticAddNotePayload, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<AddNotePayload>;
 }
 
+/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */
+type $OptimisticPatch = ($OptimisticNote & { readonly __typename: 'Note' }) | ($OptimisticUser & { readonly __typename: 'User' });
+/** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
+type $Patch = $OptimisticPatch;
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
 type $OptimisticNote = { readonly __typename?: 'Note'; readonly id: string; readonly text?: string };
 type $OptimisticAddNotePayload = { readonly __typename?: 'AddNotePayload'; readonly note?: $OptimisticNote };
+type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string };
 
 /**
  * Returns the mutation executor. Call it while rendering and run mutations with it

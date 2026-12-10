@@ -16,6 +16,10 @@ import { connect, type CompiledDefinition } from '../src/client.ts';
 import { Hydrate } from '../src/hydrate.ts';
 import { htmlPassClient, tabClient, visitorsFiled, VISITOR_TTL, fileVisitor, type BrowserClientConfig } from '../src/hydration.ts';
 import { Provider, QueryBoundary, startQuery } from '../src/react.ts';
+import { resetHydration } from '../src/testing.ts';
+
+// Each test is a new page for <Hydrate> (see resetHydration).
+afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it. */
 vi.mock('@nogql/runtime/insert-html', async () => {
@@ -28,7 +32,7 @@ const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Insertin
 
 /** The framework's render store and `after()`, as `@nogql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
-  scope: undefined as { kind: 'request' | 'prerender' } | undefined,
+  scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
   /** What `after()` was given: run when the test ends the response. */
   released: [] as (() => void)[],
   hasAfter: true,
@@ -128,7 +132,7 @@ function stoppedPass(tree: ReactNode, after = 50): Promise<string> {
 }
 
 /** One request: `<Hydrate api>` in its server components, then its HTML pass; the response ends after it. */
-async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'prerender' = 'request') {
+async function request(api: { client: import('@urql/core').Client }, kind: 'request' | 'private' | 'prerender' | 'cache' = 'request') {
   framework.scope = { kind };
   const element = await Hydrate({ api, url: '/api/graphql', children: page });
   framework.scope = undefined;
@@ -385,9 +389,48 @@ describe('an api that cannot be a visitor\'s', () => {
     expect(server.requests.map((sent) => sent.authorization)).toEqual([null]);
     expect(visitorsFiled()).toBe(0);
     expect(error).toHaveBeenCalledTimes(1);
-    expect(String(error.mock.calls[0]![0])).toContain('while Next.js prerenders');
+    expect(String(error.mock.calls[0]![0])).toContain('in a render whose output serves other visitors');
     await request(service, 'prerender');
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['prerender-runtime', 'private-cache'])("a render for one visitor that is not the response (Next.js's %s: a runtime prefetch, 'use cache: private') renders as the visitor, unrefused", async (name) => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    framework.scope = { kind: 'private', name };
+    const element = await Hydrate({ api: visitorApi(server.fetch, 'tok-ada'), url: '/api/graphql', children: page });
+    framework.scope = undefined;
+    expect((element as { props: { visitor?: string } }).props.visitor).toMatch(/^[0-9a-f]{32}$/);
+    const { html } = await htmlPass(element as ReactNode);
+    expect(html).toContain('<p id="me">Ada</p>');
+    expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-ada']);
+    expect(error).not.toHaveBeenCalled();
+    framework.released.splice(0).forEach((release) => release());
+  });
+
+  it.each([
+    ['cache', "a 'use cache' function or component"],
+    ['unstable-cache', 'unstable_cache()'],
+  ])("in a cache shared by every visitor (Next.js's %s), a visitor's api is refused where it is made, fetches or preloads; <Hydrate> refuses it; an api without the flag goes on", async (name, where) => {
+    const server = membersApi();
+    globalThis.fetch = server.fetch as typeof fetch;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const outside = visitorApi(server.fetch, 'tok-ada');
+    const service = visitorApi(server.fetch, 'tok-service', false);
+    framework.scope = { kind: 'cache', name };
+    try {
+      expect(() => visitorApi(server.fetch, 'tok-ada')).toThrow(`nogql: an api with clientComponentsAsVisitor: true was made inside ${where}`);
+      await expect(outside.fetch(viewer)).rejects.toThrow(`fetched Me_viewerQuery inside ${where}, whose result is kept for every visitor`);
+      expect(() => outside.preload(viewer)).toThrow("Mark it 'use cache: private'");
+      expect(await service.fetch(viewer)).toMatchObject({ name: 'Service' });
+      const element = await Hydrate({ api: outside, url: '/api/graphql', children: page });
+      expect((element as { props: { visitor?: string } }).props.visitor).toBeUndefined();
+    } finally {
+      framework.scope = undefined;
+    }
+    expect(String(error.mock.calls[0]![0])).toContain(`(Next.js's ${name}:`);
+    expect(server.requests.map((sent) => sent.authorization)).toEqual(['Bearer tok-service']);
   });
 
   it('one api for every request: the first request files it, from the second on it is refused, and said once', async () => {

@@ -16,6 +16,9 @@
  * - the result holds an object without key fields of a type the query can contain (the patch
  *   writes nothing of it): `Stats has no key fields`.
  *
+ * An open place of a type the result only names by key says so: `link to Member (Member only
+ * named by the result)`, the requests a stricter rule would save.
+ *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
  * object reached through a nested link that carries only its key fields identifies the
@@ -30,6 +33,14 @@
 export interface Places {
   readonly open?: readonly string[] | undefined;
   readonly reads?: Readonly<Record<string, readonly string[]>> | undefined;
+  /** A feed's pages: the arguments down to its list (see `stays`). */
+  readonly pagedBy?: readonly string[] | undefined;
+}
+
+/** A feed's pages, decided each: what every loaded page shows, and the fields its author says do not move an item (`stableUnder`). */
+export interface FeedOf {
+  readonly stableUnder: readonly string[] | undefined;
+  readonly pages: readonly unknown[];
 }
 
 /** A keyed object of the result, with the fields the patch writes (see `collectResult` in optimistic.ts). */
@@ -66,6 +77,26 @@ export interface Result {
  */
 export const countsAsReturned = (_object: ResultObject): boolean => true;
 
+/** The result carries nothing of the object but its key fields. */
+const keyOnly = (object: ResultObject): boolean => object.fields.size === 0;
+
+/**
+ * The object only says where a field links: the result carries nothing of it but its key,
+ * and reaches it through a nested link. One the mutation returns directly (through a list
+ * or an unkeyed payload) with only its key can have changed (`Result.direct`).
+ */
+const onlyLinked = (result: Result, key: string, object: ResultObject): boolean => keyOnly(object) && !result.direct.has(key);
+
+/**
+ * Whether the result only names objects of a type: each carries nothing but its key fields
+ * and is reached through a nested link (`setStatus { assignee { id } }`). A query asked for
+ * that alone says so in its rule (`link to Member (Member only named by the result)`): the
+ * requests a rule where such links do not count as returned would save (`countsAsReturned`),
+ * counted in the request log.
+ */
+const onlyNamed = (result: Result, type: string): boolean =>
+  [...result.objects].every(([key, object]) => object.typename !== type || onlyLinked(result, key, object));
+
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 const fieldOf = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)?.[0] ?? entry;
@@ -82,13 +113,21 @@ export const decidable = (result: Result): boolean => [...result.objects.values(
  * Whether a mounted query is asked again after the result: `data` is what it shows (the
  * response as it came, before any patch), `typenames` its artifact's.
  */
-export function decide(result: Result, places: Places, typenames: readonly string[] | undefined, data: unknown): Verdict {
+export function decide(result: Result, given: Places, typenames: readonly string[] | undefined, data: unknown, feed?: FeedOf): Verdict {
   for (const type of result.unkeyed) if (typenames?.includes(type)) return { ask: true, rule: `${type} has no key fields` };
+  const stayed = feed ? stays(result, given, feed) : given;
+  if (typeof stayed === 'string') return { ask: true, rule: stayed };
+  const places = stayed;
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
+  // An open place of a type the result only names (each of its objects carries only its key):
+  // asked, with words that say so, when nothing else asks (see `onlyNamed`).
+  let named: Verdict | undefined;
   for (const object of returned) {
     const rule = open.get(object.typename);
-    if (rule) return { ask: true, rule };
+    if (!rule) continue;
+    if (!onlyNamed(result, object.typename)) return { ask: true, rule };
+    named ??= { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
   }
   let held = 0;
   let verdict: Verdict | undefined;
@@ -110,7 +149,7 @@ export function decide(result: Result, places: Places, typenames: readonly strin
     for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1);
   };
   visit(data, 0);
-  return verdict ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
+  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
 }
 
 /**
@@ -149,7 +188,9 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
 }
 
 /**
- * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it,
+ * The open places of a query, by type, with the rule's words: `[Ticket]` a list of it
+ * (`[Comment] Ticket.comments`: one that is a field of a keyed object), `Member from Ticket`
+ * (or `Member`, compiled before the types were written) a link to it from objects of those types,
  * `Ticket` a link to it from an object nothing anchors, `Ticket ticket(status:)` a root field
  * that takes its key and other arguments, which can stop matching the object.
  */
@@ -157,10 +198,233 @@ function openPlaces(places: Places): Map<string, string> {
   const out = new Map<string, string>();
   for (const entry of places.open ?? []) {
     const space = entry.indexOf(' ');
-    const [type, rule] = entry.startsWith('[') ? [entry.slice(1, -1), `list of ${entry.slice(1, -1)}`]
+    const [type, rule] = entry.startsWith('[') ? [entry.slice(1, entry.indexOf(']')), `list of ${entry.slice(1, entry.indexOf(']'))}`]
       : space < 0 ? [entry, `link to ${entry}`]
+        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)}`]
         : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
     if (!out.has(type)) out.set(type, rule);
+  }
+  return out;
+}
+
+/** A list an `insert` adds to, as the mutation names it (see `decideChanged`). */
+export interface Insertion {
+  /** The entity key of the list's object; `null` the root's list, `undefined` a feed's. */
+  readonly parent: string | null | undefined;
+  /** The type of the list's object. */
+  readonly parentType?: string | undefined;
+  /** The list's response key in its object. */
+  readonly key: string | undefined;
+  /** The type of its items. */
+  readonly type: string;
+  readonly at: 'start' | 'end';
+}
+
+/** What a mutation that inserts or removes changes beside its result's objects. */
+export interface Changed {
+  /** What `remove` hides from every list: entity key, typename. */
+  readonly removed: ReadonlyMap<string, string>;
+  readonly inserts: readonly Insertion[];
+}
+
+/** `Ticket.comments`, `todos` (the root's), `the feed`: the list an insertion adds to. */
+const listOf = (insertion: Insertion): string =>
+  insertion.parent === undefined ? 'the feed' : insertion.parent === null ? `${insertion.key}` : `${insertion.parentType}.${insertion.key}`;
+
+/**
+ * The rule for a mutation that inserts or removes (see `decide`), after its result: a query
+ * that holds what it removes is asked (`Ticket removed`: the server says what it shows now,
+ * none or another object); one that holds the list an insert adds to is asked (`inserts into
+ * Ticket.comments`: the server decides where the item goes, and what else of the list
+ * changed) unless the result carries that list whole and the patch shows it (see `carried`);
+ * one that holds the list's object, which the result only names or does not carry, is asked
+ * too (what else of it changed, a count, is the server's to say). The rest is the rule's.
+ * `holds` says whether the query's data has an insertion's list, as the patch finds it;
+ * `raw` is the result's data.
+ */
+export function decideChanged(
+  result: Result,
+  places: Places,
+  typenames: readonly string[] | undefined,
+  data: unknown,
+  changed: Changed,
+  holds: (insertion: Insertion) => boolean,
+  raw: unknown,
+  feed?: FeedOf,
+): Verdict {
+  if (changed.removed.size) {
+    const removed = findIn(data, (object) => {
+      const key = result.keyOf(object);
+      return key !== undefined && changed.removed.has(key);
+    });
+    if (removed) return { ask: true, rule: `${changed.removed.get(result.keyOf(removed)!)} removed` };
+  }
+  let decided = places;
+  for (const insertion of changed.inserts) {
+    if (holds(insertion)) {
+      const proven = carried(result, decided, data, insertion, raw);
+      if (!proven) return { ask: true, rule: `inserts into ${listOf(insertion)}` };
+      decided = proven;
+      continue;
+    }
+    const parent = insertion.parent;
+    if (typeof parent !== 'string') continue;
+    const object = result.objects.get(parent);
+    if ((!object || keyOnly(object)) && findIn(data, (candidate) => result.keyOf(candidate) === parent)) {
+      return { ask: true, rule: `inserts into ${listOf(insertion)}` };
+    }
+  }
+  return decide(result, decided, typenames, data, feed);
+}
+
+/**
+ * Whether the result carries the list an insert adds to whole, as the query shows it: then
+ * the patch (the insert, at its end of the list, and the result's values for each item) is
+ * what a request would bring, and the query's lists, with this one taken as patched, are
+ * returned. It has to be the query's only place of the item type (the compiler names it:
+ * `[Comment] Ticket.comments`), held under the one object the insert names; the result's
+ * list is the query's with one new item at the insert's end; every object of the type in the
+ * result is in it; and each item carries every field the query shows of an item (fields with
+ * a value, not objects: an empty list shows none, and is asked). Anything else is undefined:
+ * the list is asked.
+ */
+function carried(result: Result, places: Places, data: unknown, insertion: Insertion, raw: unknown): Places | undefined {
+  const { parent, parentType, key: field, type } = insertion;
+  if (typeof parent !== 'string' || !parentType || !field) return undefined;
+  const open = places.open ?? [];
+  const own = open.filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+  if (!own.length || own.some((entry) => entry !== `[${type}] ${parentType}.${field}`)) return undefined;
+  const holders = (value: unknown) => allIn(value, (object) => object.__typename === parentType && Array.isArray(object[field]));
+  const shownBy = holders(data);
+  if (!shownBy.length || shownBy.some((object) => result.keyOf(object) !== parent)) return undefined;
+  const given = holders(raw).filter((object) => result.keyOf(object) === parent);
+  if (!given.length) return undefined;
+  const keysOf = (list: unknown): string[] | undefined => {
+    const keys = (list as unknown[]).map((item) => (isObject(item) ? result.keyOf(item) : undefined));
+    return keys.some((key) => key === undefined) ? undefined : (keys as string[]);
+  };
+  const shown = shownBy[0]![field] as unknown[];
+  const before = keysOf(shown);
+  if (!before || shownBy.some((object) => !sameKeys(keysOf(object[field]), before))) return undefined;
+  const after = keysOf(given[0]![field]);
+  if (!after || given.some((object) => !sameKeys(keysOf(object[field]), after))) return undefined;
+  const added = after.filter((key) => !before.includes(key));
+  if (added.length !== 1 || !sameKeys(after, insertion.at === 'end' ? [...before, added[0]!] : [added[0]!, ...before])) return undefined;
+  for (const [key, object] of result.objects) if (object.typename === type && !after.includes(key)) return undefined;
+  // What the query shows of an item: every item has it (one selection).
+  const shape = shown.find(isObject);
+  if (!shape) return undefined;
+  const names = Object.keys(shape).filter((name) => name !== '__typename');
+  for (const key of after) {
+    const object = result.objects.get(key);
+    if (!object || keyOnly(object)) return undefined;
+    const item = (shown.find((each) => isObject(each) && result.keyOf(each) === key) ?? shape) as Record<string, unknown>;
+    for (const name of names) {
+      if (name in object.keys) continue;
+      const value = item[name];
+      if (isObject(value) || (Array.isArray(value) && value.some((each) => typeof each === 'object' && each !== null))) return undefined;
+      if (!object.fields.has(name)) return undefined;
+    }
+  }
+  const reads = { ...places.reads };
+  if (reads[parentType]) reads[parentType] = reads[parentType]!.filter((entry) => entry !== `${field}[]`);
+  reads[type] = names.filter((name) => !(name in result.objects.get(after[0]!)!.keys));
+  return { open: open.filter((entry) => !own.includes(entry)), reads };
+}
+
+const sameKeys = (a: readonly string[] | undefined, b: readonly string[]): boolean => !!a && a.length === b.length && a.every((key, index) => key === b[index]);
+
+/** The first object in data (depth first) that matches. */
+function findIn(value: unknown, matches: (object: Record<string, unknown>) => boolean, depth = 0): Record<string, unknown> | undefined {
+  if (depth > 64) return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findIn(item, matches, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isObject(value)) return undefined;
+  if (matches(value)) return value;
+  for (const [name, child] of Object.entries(value)) {
+    if (name === '__typename') continue;
+    const found = findIn(child, matches, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Every object in data that matches. */
+function allIn(value: unknown, matches: (object: Record<string, unknown>) => boolean): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  findIn(value, (object) => {
+    if (matches(object)) out.push(object);
+    return false;
+  });
+  return out;
+}
+
+/**
+ * A feed's own list after a mutation (see `decide`): a list of its items is asked whenever the
+ * result has one, as any list, unless the feed says which fields of its items do not move one
+ * (`stableUnder`) and every item of the result is one the feed holds (in a loaded page), with
+ * more than its key, whose every field the result carries is shown by the feed with the same
+ * value, or is stable and not one the feed is paged by (`pagedBy`: the server filters by it).
+ * Then nothing enters, leaves or moves in the feed, and its items are checked as the objects of
+ * a query are, by what the feed shows of them: the lists are returned without that list. The
+ * rule's words otherwise (`list of Todo (Todo.text is not in stableUnder)`).
+ */
+function stays(result: Result, places: Places, feed: FeedOf): Places | string {
+  const stable = feed.stableUnder;
+  const open = places.open ?? [];
+  let out = places;
+  for (const type of new Set([...result.objects.values()].map((object) => object.typename))) {
+    // Only the feed's list, a list nothing else names: any other place of the type asks as before.
+    const own = open.filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+    if (!stable || own.length !== 1 || own[0] !== `[${type}]`) continue;
+    const shown = new Map<string, Record<string, unknown>>();
+    for (const page of feed.pages) {
+      for (const item of allIn(page, (object) => object.__typename === type)) {
+        const key = result.keyOf(item);
+        if (key !== undefined && !shown.has(key)) shown.set(key, item);
+      }
+    }
+    const names = new Set<string>();
+    for (const [key, object] of result.objects) {
+      if (object.typename !== type) continue;
+      const label = `${type} ${Object.values(object.keys).join(' ')}`;
+      if (onlyLinked(result, key, object)) return `list of ${type} (${label} only named by the result)`;
+      // Returned itself with only its key: it can have changed, and the result does not say how.
+      if (keyOnly(object)) return `list of ${type} (${label} is returned with only its key)`;
+      const item = shown.get(key);
+      if (!item) return `list of ${type} (${label} is not in the feed)`;
+      for (const [name, value] of object.fields) {
+        const now = item[name];
+        const ref = result.refOf(value);
+        const same = name in item && (ref === undefined ? value === now : isObject(now) && result.keyOf(now) === ref);
+        if (same) continue;
+        if (places.pagedBy?.includes(name)) return `list of ${type} (the feed is paged by ${name})`;
+        if (!stable.includes(name)) return `list of ${type} (${type}.${name} is not in stableUnder)`;
+      }
+      for (const name of Object.keys(item)) if (name !== '__typename' && !(name in object.keys)) names.add(name);
+    }
+    out = { ...out, open: (out.open ?? []).filter((entry) => entry !== `[${type}]`), reads: { ...out.reads, [type]: [...names] } };
+    // Nothing enters, leaves or moves: a link from its items alone is as a link from an object
+    // a query's arguments name (a change of it is a change of the item, which the result carries).
+    for (const entry of out.open ?? []) {
+      const [linked, from] = entry.split(' from ');
+      if (from !== type || !linked) continue;
+      // What the feed shows of the linked objects, by the key fields the result has for the type
+      // (none in the result: none is held, nothing to read).
+      const sample = [...result.objects.values()].find((object) => object.typename === linked);
+      const fields = new Set<string>();
+      for (const page of sample ? feed.pages : []) {
+        for (const object of allIn(page, (candidate) => candidate.__typename === linked)) {
+          for (const name of Object.keys(object)) if (name !== '__typename' && !(name in sample!.keys)) fields.add(name);
+        }
+      }
+      out = { ...out, open: (out.open ?? []).filter((each) => each !== entry), reads: { ...out.reads, [linked]: [...fields] } };
+    }
   }
   return out;
 }

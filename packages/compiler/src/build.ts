@@ -63,7 +63,12 @@ export interface BuildMessage {
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
-type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[] };
+/**
+ * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
+ * module introduces: a dev server prints a note once, on the save that brings it, not again
+ * on every rebuild while it stays (`nogql check` lists them all).
+ */
+type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[] };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -88,6 +93,7 @@ export class BuildSession {
   private handed = new Map<string, Handed>();
   /** The modules handed out, by each file their output depends on (see `Compiler.dependenciesOf`). */
   private dependents = new Map<string, Set<string>>();
+  private watchingSharedReads = false;
   /** The operations each compiled module contains, so a module that changes replaces its own. */
   private operations = new Map<string, readonly LinkedOperation[]>();
   /** Modification times of the files the compiler has read, to find changes between builds. */
@@ -116,8 +122,10 @@ export class BuildSession {
     this.handed.clear();
     this.dependents.clear();
     this.operations.clear();
+    this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
+    this.notesOf.clear();
     for (const file of [...this.config.schema, this.config.tsconfig]) this.remember(file);
   }
 
@@ -176,7 +184,19 @@ export class BuildSession {
     if (!result) return undefined;
     this.hand(id, code, result);
     if (result.errors.length) this.failed = true;
-    return result;
+    return { ...result, notes: this.introduced(id, result.notes) };
+  }
+
+  /** The notes of each module's last compile handed out, by place and text (see `SessionResult`). */
+  private notesOf = new Map<string, Set<string>>();
+
+  /** The notes a module's compile has that its last one did not. */
+  private introduced(id: string, notes: readonly Diagnostic[]): Diagnostic[] {
+    // By text, not offset: a line added above it does not make it new.
+    const key = (note: Diagnostic) => `${note.code}\0${note.file}\0${note.message}`;
+    const before = this.notesOf.get(id);
+    this.notesOf.set(id, new Set(notes.map(key)));
+    return notes.filter((note) => !before?.has(key(note)));
   }
 
   /**
@@ -239,6 +259,9 @@ export class BuildSession {
     }
     if (schema) compiler.reloadSchema();
     if (created.length || updated.length || deleted.length) compiler.update({ created, changed: updated, deleted });
+    // A changed import can bring an existing file outside tsconfig.include into
+    // the program. Its next edit also has to be visible to rebuild().
+    if (this.watchingSharedReads) this.watchProjectFiles();
     return this.affected(changes.map((change) => change.file));
   }
 
@@ -256,6 +279,11 @@ export class BuildSession {
     const candidates = new Set<string>();
     for (const file of files) for (const id of this.dependents.get(file) ?? []) candidates.add(id);
     for (const id of compiler.affectedBy(files)) candidates.add(id);
+    // A query in an unrelated module can change the fields returned by a mutation
+    // or subscription even when there is no import between them.
+    for (const [id, operations] of this.operations) {
+      if (!candidates.has(id) && operations.some((operation) => compiler.sharedReadsChanged(operation))) candidates.add(id);
+    }
     const affected: string[] = [];
     for (const id of candidates) {
       if (changed.has(id)) continue;
@@ -357,7 +385,9 @@ export class BuildSession {
     return {
       ...result,
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
-      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity !== 'error'),
+      warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
+      // Made for a dev server only: a build prints no notes.
+      notes: this.mode.serve ? this.compiler!.notes(result.operations) : [],
     };
   }
 
@@ -371,6 +401,12 @@ export class BuildSession {
       modules.add(id);
     }
     this.operations.set(id, result.operations);
+    if (!this.watchingSharedReads && result.operations.some((operation) => this.compiler!.readsSharedFields(operation))) {
+      // rebuild() receives no watcher event. A reader outside the loaded bundle can
+      // still change this document; remember its timestamp before the first edit.
+      this.watchProjectFiles();
+      this.watchingSharedReads = true;
+    }
   }
 
   private forget(id: string): void {

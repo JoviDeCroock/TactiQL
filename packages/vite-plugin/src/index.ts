@@ -81,7 +81,8 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
         const { text: _, ...error } = session.message(diagnostic, id, code);
         return error;
       };
-      for (const diagnostic of result.warnings) this.warn(message(diagnostic));
+      // A note once, on the compile that introduces it (see `SessionResult.notes`).
+      for (const diagnostic of [...result.warnings, ...result.notes]) this.warn(message(diagnostic));
       if (result.errors.length) this.error(message(result.errors[0]!));
       // The files its output depends on. The dev server watches its root itself and hears
       // of a change through `hotUpdate`, which names the modules whose output it changes: a

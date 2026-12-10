@@ -61,7 +61,7 @@ import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { decidable, decide, hasPlaces, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -233,6 +233,20 @@ interface Overlay {
   skips?: ReadonlySet<number> | undefined;
   /** A typed patch: data from before that agrees does not let it go where it shows its objects; the server's values are not in the result. */
   readonly strict: boolean;
+  /** The objects of the call's `patch` option, as written (the root with no key fields). */
+  readonly patched: ReadonlyMap<string, Entity>;
+  /** The call's `patch` option as written. */
+  readonly patch: unknown;
+  /** The objects `optimistic` names, without those of `patch`: what its warnings are about. */
+  readonly own: ReadonlyMap<string, Entity>;
+  /**
+   * Once confirmed: the objects of `patch` with the fields the result does not carry. Where
+   * data shows one of those, data from before that agrees does not let the overlay go (the
+   * server's values are not in the result), and the key is asked again.
+   */
+  uncarried?: ReadonlyMap<string, Entity> | undefined;
+  /** Once confirmed: why each key that shows a field of `patch` the result does not carry is asked again (`cause.rule`). */
+  rules?: ReadonlyMap<number, string> | undefined;
   confirmed: boolean;
   /**
    * The store's clock when the mutation's result came out of the exchanges, or when an
@@ -310,6 +324,11 @@ export interface View {
    * overlays stay over what it shows until it shows the new one (see `displayed`).
    */
   holds?(key: number): boolean;
+  /**
+   * A feed: the fields of its items whose change does not move one (`stableUnder`), which its
+   * pages are decided by together (see `stays` in refetch-rule.ts).
+   */
+  stableUnder?(): readonly string[] | undefined;
   /**
    * Keys the view loads to show in place of what it shows (`keepPrevious`: new arguments):
    * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
@@ -714,7 +733,10 @@ function flush(store: Store): void {
     const why = only?.rule?.why;
     if (rule && why?.cause) {
       const cause = { ...why.cause, types: types.filter((type) => only.types.has(type)), rule };
-      because({ ...why, cause }, () => original.call(store.client, operation));
+      // A feed's page stays a page in the request log (`page Feed_feedPagesQuery (mutation: …)`):
+      // by its tag, or, for one urql holds untagged, by the feed that shows it (only feeds have `stableUnder`).
+      const page = tagOf(operation)?.page ?? ([...store.views].some((view) => view.stableUnder && [...view.shown()].some(([key]) => key === operation.key)) || undefined);
+      because({ ...why, cause, page }, () => original.call(store.client, operation));
     } else original.call(store.client, operation);
   }
   release(store);
@@ -998,6 +1020,9 @@ function apply(
 
   // Where in the data a pass is, for an insert into a list known by its place (see `placeOf`).
   const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined || inserted.place !== undefined);
+  // A `patch` of the root: the top of the data is that object.
+  let root: string | undefined;
+  for (const [entityKey, entity] of merged.entities) if (isRoot(entity)) root = entityKey;
   const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] | undefined;
@@ -1019,7 +1044,7 @@ function apply(
       return out ?? value;
     }
     if (!isObject(value)) return value;
-    const own = entityOf(value, typenames);
+    const own = root !== undefined && value === data ? root : entityOf(value, typenames);
     const fields = own === undefined ? undefined : merged.fields.get(own);
     let out = value;
     for (const name of Object.keys(value)) {
@@ -1561,12 +1586,49 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
 }
 
 /** Whether data has any object the entities name. */
-function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>): boolean {
-  if (Array.isArray(data)) return data.some((item) => contains(item, entities, typenames));
+function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>, top = true): boolean {
+  // The root (a `patch` of `Query`): at the top of a query's data, where it has a field written.
+  if (top && isObject(data) && [...entities.values()].some((entity) => isRoot(entity) && [...entity.fields.keys()].some((name) => name in data))) return true;
+  if (Array.isArray(data)) return data.some((item) => contains(item, entities, typenames, false));
   if (!isObject(data)) return false;
   const key = entityOf(data, typenames);
   if (key !== undefined && entities.has(key)) return true;
-  return Object.values(data).some((value) => contains(value, entities, typenames));
+  return Object.values(data).some((value) => contains(value, entities, typenames, false));
+}
+
+/** The query root, as a `patch` of `Query` names it: an object without key fields. */
+const isRoot = (entity: Entity): boolean => Object.keys(entity.keys).length === 0;
+
+/**
+ * The first field of `entities` that data shows, as `Type.field` (the root's at the top of
+ * the data): where a `patch` the result does not carry shows, and so why the key is asked again.
+ */
+function writesShown(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>): string | undefined {
+  if (isObject(data)) {
+    for (const entity of entities.values()) {
+      if (!isRoot(entity)) continue;
+      for (const name of entity.fields.keys()) if (name in data) return `${entity.typename}.${name}`;
+    }
+  }
+  const inner = (value: unknown): string | undefined => {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = inner(item);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (!isObject(value)) return undefined;
+    const own = entityOf(value, typenames);
+    const entity = own === undefined ? undefined : entities.get(own);
+    if (entity) for (const name of entity.fields.keys()) if (name in value) return `${entity.typename}.${name}`;
+    for (const child of Object.values(value)) {
+      const found = inner(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return inner(data);
 }
 
 const applicable = (store: Store, key: number, except?: Overlay, confirmedOnly = false): Overlay[] =>
@@ -2100,7 +2162,8 @@ function review(store: Store, key: number, data: unknown): void {
  * contested overlay needs data from after it wherever the data shows its objects.
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
-  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames));
+  agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && contains(data, overlay.entities, store.typenames)) &&
+  !(overlay.uncarried?.size && writesShown(data, overlay.uncarried, store.typenames) !== undefined);
 
 /**
  * Whether the overlay's contest still keeps data that agrees from letting it go: while a
@@ -2131,8 +2194,11 @@ const covering = (store: Store, overlay: Overlay): boolean =>
 function reexecute(store: Store, key: number): void {
   const overlays = store.reexecuting.get(key);
   if (!overlays) return;
-  // Asked again for one mutation: that is why; for several, the cache's rule asks.
-  const why = overlays.length === 1 ? overlays[0]!.why : undefined;
+  // Asked again for one mutation: that is why; for several, the cache's rule asks. A key that
+  // shows a field of its `patch` the result does not carry says which (`cause.rule`).
+  const only = overlays.length === 1 ? overlays[0]! : undefined;
+  const rule = only?.rules?.get(key);
+  const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
   const ask = (view: View) => (why ? because(why, () => view.reexecute(key)) : view.reexecute(key));
   for (const view of store.views) {
     for (const [shown] of view.shown()) {
@@ -2224,6 +2290,8 @@ export interface Pending {
 /** What a mutation call was given, of what changes the screen. */
 export interface Request {
   readonly optimistic?: unknown;
+  /** Objects the result does not return, written with their type and key fields (`artifact.patch` says how to find them). */
+  readonly patch?: unknown;
   readonly remove?: unknown;
   readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end' } | undefined;
   readonly refetch?: false | readonly string[] | undefined;
@@ -2380,6 +2448,23 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   } else if (shape && request.optimistic !== undefined) {
     collect(request.optimistic, request.optimistic, shape, entities);
   }
+  const own = new Map(entities);
+  // `patch`: objects the result does not return, written as a typed patch is. Where the
+  // optimistic value writes the same field of the same object, its value shows.
+  const patched = new Map<string, Entity>();
+  const typed = artifact.patch?.typed;
+  if (typed) {
+    for (const item of asArray(request.patch)) {
+      const typename = isObject(item) && typeof item.__typename === 'string' ? item.__typename : undefined;
+      const each = typename === undefined ? undefined : typed[typename];
+      if (each) collect(item, item, each, patched);
+    }
+  }
+  for (const [key, entity] of patched) {
+    const written = entities.get(key);
+    if (!written) entities.set(key, { ...entity, fields: new Map(entity.fields) });
+    else for (const [name, value] of entity.fields) if (!written.fields.has(name)) written.fields.set(name, value);
+  }
   const removed = new Map<string, Entity>();
   const scoped: Scoped[] = [];
   const remove = request.remove;
@@ -2457,7 +2542,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
-      if (overlay.skips?.has(key) && !inserts.length) return false;
+      if (overlay.skips?.has(key)) return false;
       if (refetch === undefined || inserts.length) return true;
       if (!refetch) return false;
       for (const view of store.views) {
@@ -2466,6 +2551,9 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
       return false;
     },
     strict: !!shape?.typed,
+    patched,
+    patch: request.patch,
+    own,
     confirmed: false,
     settled: 0,
     held: new Set(),
@@ -2481,15 +2569,24 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
  * (see refetch-rule.ts): a key some view shows without them gets no verdict, and is asked
  * as before. None at all for a result without a keyed object.
  */
-function decideViews(store: Store, artifact: OperationArtifact, data: unknown): Rule | undefined {
+function decideViews(store: Store, artifact: OperationArtifact, data: unknown, overlay?: Overlay): Rule | undefined {
   const result = resultOf(artifact, data);
   if (!result) return undefined;
+  // `insert` and `remove`: what they name beside the result (see `decideChanged`).
+  // What it removes from one feed counts as removed: a query that holds it is asked.
+  const changed: Changed | undefined = overlay && (overlay.inserts.length || overlay.removed.size || overlay.scoped.length)
+    ? {
+        removed: new Map([...[...overlay.removed].map(([key, entity]) => [key, entity.typename] as const), ...overlay.scoped.map((each) => [each.entity, each.typename] as const)]),
+        inserts: overlay.inserts.map((inserted) => ({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at })),
+      }
+    : undefined;
   const verdicts = new Map<number, Verdict>();
   const unruled = new Set<number>();
   // The queries the cache would ask again: those that can contain a type of the result.
   const types = typenamesIn(data);
   for (const view of store.views) {
     if (!view.typenames?.some((typename) => types.has(typename))) continue;
+    const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
       if (!hasPlaces(view.places)) {
@@ -2497,7 +2594,12 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown): 
         verdicts.delete(key);
         continue;
       }
-      verdicts.set(key, decide(result, view.places!, view.typenames, shown));
+      const verdict = changed
+        ? decideChanged(result, view.places!, view.typenames, shown, changed, (insertion) => hasList(store, overlay!.inserts[changed.inserts.indexOf(insertion)]!, key, shown), data, feed)
+        : decide(result, view.places!, view.typenames, shown, feed);
+      // A field of `patch` the result does not carry: the query is asked for the server's value.
+      const patched = overlay?.rules?.get(key);
+      verdicts.set(key, patched && !verdict.ask ? { ask: true, rule: patched } : verdict);
     }
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason() };
@@ -2546,8 +2648,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   const overlay = overlayFor(store, artifact, request);
   store.mutations++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
-  const ruled = request.refetch === undefined && request.insert === undefined && request.remove === undefined &&
-    !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  const ruled = request.refetch === undefined && !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
   const filtering = request.refetch !== undefined || ruled || store.dropped.size > 0;
   if (filtering) {
@@ -2578,13 +2679,18 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   return {
     confirm(value, data) {
       if (done) return;
+      const carried = resultEntities(overlay, artifact, value, data);
+      if (overlay.patched.size) uncarry(store, overlay, carried);
       // Whether the refetches the cache asks for because of this result go out.
-      const rule = (ruled ? decideViews(store, artifact, data) : undefined) ??
+      const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size ? { verdicts: new Map(), ops: new Set(store.buffer), why: currentReason() } : undefined);
-      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask ? [] : [key])));
+      // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
+      // only where the cache asked it (urql's document cache), not with Graphcache.
+      const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (overlay.inserts.length && !asked.has(key)) ? [] : [key])));
       claim(store, typenamesIn(data), request.refetch === undefined, rule);
       settle();
-      confirm(store, overlay, artifact, value, data, pending);
+      confirm(store, overlay, artifact, value, data, pending, carried);
       if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);
     },
     fail() {
@@ -2617,6 +2723,44 @@ export function event(client: Client, artifact: OperationArtifact, data: unknown
 }
 
 /**
+ * The objects of a mutation's result, with the values of those its optimistic value names
+ * where the result has them (a typed patch keeps its own): what `patch` does not write.
+ */
+function resultEntities(overlay: Overlay, artifact: OperationArtifact, value: unknown, data: unknown): Map<string, Entity> {
+  const entities = new Map<string, Entity>();
+  if (artifact.entities) collectResult(data, artifact.entities, entities);
+  if (overlay.shape?.typed) for (const [key, entity] of overlay.entities) entities.set(key, entity);
+  else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
+  return entities;
+}
+
+/**
+ * Once the result is in: the fields of `patch` it does not carry, and for each key on screen
+ * that shows one, why it is asked again (`patch writes Ticket.commentCount`).
+ */
+function uncarry(store: Store, overlay: Overlay, carried: ReadonlyMap<string, Entity>): void {
+  const uncarried = new Map<string, Entity>();
+  for (const [key, entity] of overlay.patched) {
+    const returned = carried.get(key);
+    const fields = new Map([...entity.fields].filter(([name]) => !returned?.fields.has(name)));
+    if (fields.size) uncarried.set(key, { ...entity, fields });
+  }
+  overlay.uncarried = uncarried;
+  const typenames = new Map(store.typenames);
+  for (const entity of uncarried.values()) typenames.set(entity.typename, Object.keys(entity.keys));
+  const rules = new Map<number, string>();
+  if (uncarried.size) {
+    for (const view of store.views) {
+      for (const [key, data] of view.shown()) {
+        const field = rules.has(key) ? undefined : writesShown(data, uncarried, typenames);
+        if (field) rules.set(key, `patch writes ${field}`);
+      }
+    }
+  }
+  overlay.rules = rules;
+}
+
+/**
  * The mutation's result came out of the exchanges (the cache has seen it; refetches it
  * causes are sent after this). The overlay takes the server's values (every object with
  * key fields in the result, and those the literal names where the result has them: one
@@ -2625,12 +2769,23 @@ export function event(client: Client, artifact: OperationArtifact, data: unknown
  * overwrite. A typed patch, `remove` and `insert` keep what they show: the result does
  * not have it.
  */
-function confirm(store: Store, overlay: Overlay, artifact: OperationArtifact, value: unknown, data: unknown, pending: boolean): void {
+function confirm(
+  store: Store,
+  overlay: Overlay,
+  artifact: OperationArtifact,
+  value: unknown,
+  data: unknown,
+  pending: boolean,
+  carried = resultEntities(overlay, artifact, value, data),
+): void {
   const covered = pending ? coveredBy(store, overlay) : [];
-  const entities = new Map<string, Entity>();
-  if (artifact.entities) collectResult(data, artifact.entities, entities);
-  if (overlay.shape?.typed) for (const [key, entity] of overlay.entities) entities.set(key, entity);
-  else if (overlay.shape && overlay.literal !== undefined) collect(overlay.literal, value, overlay.shape, entities);
+  const entities = carried;
+  // `patch` keeps what the result does not carry: the server's values are not in it.
+  for (const [key, entity] of overlay.patched) {
+    const returned = entities.get(key);
+    if (!returned) entities.set(key, { ...entity, fields: new Map(entity.fields) });
+    else for (const [name, field] of entity.fields) if (!returned.fields.has(name)) returned.fields.set(name, field);
+  }
   overlay.entities = entities;
   overlay.confirmed = true;
   overlay.why ??= currentReason();
@@ -2855,19 +3010,31 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
   // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
-  if (asArray(overlay.literal).some(isObject) && !overlay.entities.size) {
+  if (asArray(overlay.literal).some(isObject) && !overlay.own.size) {
     console.warn(
       `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',
     );
   }
+  if (asArray(overlay.patch).some(isObject) && !overlay.patched.size) {
+    console.warn(
+      `nogql: the patch of ${overlay.name} names no object: each object in it needs its __typename and key fields, with values ` +
+        'that are not null.',
+    );
+  }
   const shown = [...store.views].flatMap((view) => [...view.shown()]);
   const describe = (entities: Iterable<Entity>) => [...entities].map((entity) => `${entity.typename} ${JSON.stringify(entity.keys)}`).join(', ');
-  if (overlay.entities.size && !shown.some(([, data]) => contains(data, overlay.entities, store.typenames))) {
+  if (overlay.own.size && !shown.some(([, data]) => contains(data, overlay.own, store.typenames))) {
     console.warn(
-      `nogql: the optimistic value of ${overlay.name} matched nothing on screen (${describe(overlay.entities.values())}). Optimistic ` +
+      `nogql: the optimistic value of ${overlay.name} matched nothing on screen (${describe(overlay.own.values())}). Optimistic ` +
         'values change objects that mounted queries show, found by their key fields; an object being created has no id yet: show it ' +
         'with insert: { into, value }.',
+    );
+  }
+  if (overlay.patched.size && !shown.some(([, data]) => contains(data, overlay.patched, store.typenames))) {
+    console.warn(
+      `nogql: the patch of ${overlay.name} matched nothing on screen (${describe(overlay.patched.values())}). A patch changes ` +
+        'objects that mounted queries show, found by their key fields (the root by the fields it writes).',
     );
   }
   // What the other overlays show counts: an object an earlier insert shows can be removed.

@@ -6,10 +6,16 @@
  */
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import type { Client } from '@urql/core';
+import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { OperationArtifact } from '../src/index.ts';
+import { temporaryId, type OperationArtifact } from '../src/index.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import {
+  addComment,
+  addCommentLinked,
+  addCommentToTicket,
+  commentsQuery,
+  deleteTicket,
   assign,
   assignedQuery,
   assigneeContactQuery,
@@ -33,7 +39,9 @@ import {
   ticketsQuery,
   timelineQuery,
   touch,
+  viewerQuery,
 } from './helpdesk.ts';
+import { connect } from '../src/signals.ts';
 import { gate, watchdog } from './optimistic.ts';
 import type { Bindings, View } from './scenarios.ts';
 import { until } from './scenarios.ts';
@@ -103,6 +111,16 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
   function Assigned() {
     const viewer = startQuery(assignedQuery, { run }).viewer as { name: string; assignedTicket: Shown | null };
     return h('p', null, `assigned: ${viewer.name} ${describeTicket(viewer.assignedTicket)};`);
+  }
+  /** A ticket's comments: `insert.into` names the list as the read `ticket.comments` gives it. */
+  function Comments({ id }: { id: string }) {
+    const ticket = startQuery(commentsQuery, { id, run }).ticket as { id: string; status: string; comments: { text: string }[] } | null;
+    seen.queries.set(`comments ${id}`, ticket);
+    return h('p', null, `comments: ${ticket ? `${ticket.id} ${ticket.status} ${ticket.comments.map((comment) => comment.text).join('/')}` : '-'};`);
+  }
+  function Viewer() {
+    const viewer = startQuery(viewerQuery, { run }).viewer as { name: string };
+    return h('p', null, `viewer: ${viewer.name};`);
   }
   function Mutator() {
     seen.mutate = startMutation();
@@ -371,11 +389,12 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
 
   it('changes nothing with Graphcache: it asks nothing again by type, a list neither', async () => {
     const server = helpdeskServer();
-    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }));
-    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;');
+    // The viewer too: a link to a member the result only names (no words, nothing asked).
+    const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Tickets, { key: 'list' }), h(Viewer, { key: 'v' }));
+    await shown('ticket: t1 Printer OPEN Ada;list: t1 Printer OPEN, t2 Login OPEN;viewer: Ada;');
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
-    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'));
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;viewer: Ada;'));
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus']);
     expect(mutationOf(log).skipped).toBeUndefined();
@@ -530,5 +549,129 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(text()).toBe('managed: Ada / -;');
     held.release();
     await until(() => expect(text()).toBe('managed: Grace / Pat;'));
+  });
+
+  it('says where a query is asked only for an object the result names by key: the requests a stricter rule would save', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Viewer, { key: 'v' }), h(Assigned, { key: 'a' }));
+    await shown('viewer: Ada;assigned: Ada t1 Printer OPEN;');
+    log.clear();
+    // `assignee { id }`: the viewer is asked for that alone; the assigned ticket for a link to a ticket the result carries.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(server.after('ViewerQuery')).toHaveLength(1));
+    await until(() => expect(server.after('AssignedQuery')).toHaveLength(1));
+    const rules = () => Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
+    expect(rules()).toEqual({ ViewerQuery: 'link to Member (Member only named by the result)', AssignedQuery: 'link to Ticket' });
+    // `assignee { id name }`: the result says something of the member; the words are the rule's alone.
+    log.clear();
+    await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
+    await until(() => expect(server.after('ViewerQuery')).toHaveLength(2));
+    await until(() => expect(rules().ViewerQuery).toBe('link to Member'));
+  });
+
+  /** The same request as a component's `Ticket`, read as signals (`api.live()`): what it shows, and how to stop it. */
+  const live = (client: Client, artifact: OperationArtifact, id: string) => {
+    const reader = connect(client).live({ artifact, arity: 1, variables: (arg: unknown) => [{ id: arg, run }, arg], read: (data: unknown) => (data as { ticket: Shown }).ticket }, id);
+    const stop = effect(() => void reader.data.value);
+    return { text: () => describeTicket(reader.data.peek() as Shown | undefined), stop: () => (stop(), reader.dispose()) };
+  };
+
+  it('decides a request a component and a signal both read for each: left alone when both are patched, asked once when both ask', async () => {
+    const server = helpdeskServer();
+    const client = server.client();
+    const log = start(client, h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'ticket' }), h(Ticket, { key: 'n', artifact: noteQuery, id: 't1', label: 'note' }));
+    const signals = [live(client, ticketQuery, 't1'), live(client, noteQuery, 't1')];
+    await shown('ticket: t1 Printer OPEN Ada;note: t1 OPEN note vip;');
+    await until(() => expect(signals.map((signal) => signal.text())).toEqual(['t1 Printer OPEN Ada', 't1 OPEN note vip']));
+    log.clear();
+    server.tickets.find((ticket) => ticket.id === 't1')!.internalNote = 'call back';
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;note: t1 CLOSED note call back;'));
+    await until(() => expect(signals.map((signal) => signal.text())).toEqual(['t1 Printer CLOSED Ada', 't1 CLOSED note call back']));
+    await settle();
+    // The ticket: patched for the component and the signal, not asked. The note: one request for both.
+    expect(server.after('TicketQuery')).toEqual([]);
+    expect(server.after('NoteQuery')).toHaveLength(1);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
+    expect(queried(log)!.cause?.rule).toBe('reads Ticket.internalNote');
+    for (const signal of signals) signal.stop();
+  });
+
+  /** `{ insert: { into: ticket.comments, value, at: 'end' } }` as the compiler writes it: the server adds a comment last. */
+  const intoComments = (id: string, text: string) => {
+    const ticket = seen.queries.get(`comments ${id}`) as object;
+    return { insert: { into: { parent: ticket, key: 'comments', type: 'Comment' }, value: { __typename: 'Comment', id: temporaryId(), text }, at: 'end' } };
+  };
+
+  it('asks the list an insert names and a query of its parent the result only names, and leaves a query of another ticket alone', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Comments, { key: 'c', id: 't1' }), h(Ticket, { key: 'b', artifact: noteQuery, id: 't1', label: 'note' }), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't2', label: 'other' }));
+    await shown('comments: t1 OPEN first;note: t1 OPEN note vip;other: t2 Login OPEN Grace;');
+    log.clear();
+    // The comment, and its ticket by key: the list it goes in, and what else of the ticket changed, are the server's to say.
+    await seen.mutate(addCommentLinked, 'addComment', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
+    await until(() => expect(server.after('CommentsQuery')).toHaveLength(1));
+    await until(() => expect(text()).toBe('comments: t1 OPEN first/second;note: t1 OPEN note vip;other: t2 Login OPEN Grace;'));
+    await settle();
+    const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
+    expect(rules).toEqual({ CommentsQuery: 'inserts into Ticket.comments', NoteQuery: 'inserts into Ticket.comments' });
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' }]);
+  });
+
+  it('asks a list of the type that the insert does not name: the result cannot say it is not in it', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Comments, { key: 'c', id: 't1' }), h(Comments, { key: 'd', id: 't2' }));
+    await shown('comments: t1 OPEN first;comments: t2 OPEN ;');
+    log.clear();
+    await seen.mutate(addComment, 'addComment', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
+    await until(() => expect(server.after('CommentsQuery')).toHaveLength(2));
+    await until(() => expect(text()).toBe('comments: t1 OPEN first/second;comments: t2 OPEN ;'));
+    const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [(entry.variables as { id: string }).id, entry.cause?.rule]));
+    expect(rules).toEqual({ t1: 'inserts into Ticket.comments', t2: 'list of Comment' });
+  });
+
+  it('leaves the list an insert names alone when the result carries it whole: the patch shows what a request would bring', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Comments, { key: 'c', id: 't1' }));
+    await shown('comments: t1 OPEN first;');
+    log.clear();
+    await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
+    await until(() => expect(text()).toBe('comments: t1 OPEN first/second;'));
+    await settle();
+    expect(sent(log)).toEqual(['mutation addCommentToTicket']);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'CommentsQuery', variables: { id: 't1', run }, rule: 'patched' }]);
+    // A list the result's does not match (another comment came in meanwhile): asked.
+    log.clear();
+    server.tickets.find((ticket) => ticket.id === 't1')!.comments = ['c1', 'c2', 'c9'];
+    server.comments.set('c9', 'elsewhere');
+    await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'third' }, intoComments('t1', 'third'));
+    await until(() => expect(text()).toBe('comments: t1 OPEN first/second/elsewhere/third;'));
+    expect(queried(log)!.cause?.rule).toBe('inserts into Ticket.comments');
+  });
+
+  it('asks a query that holds what a mutation removes: the server says what it shows now (here: none)', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't1', label: 'gone' }), h(Ticket, { key: 'b', artifact: ticketQuery, id: 't2', label: 'other' }), h(Tickets, { key: 'list' }));
+    await shown('gone: t1 Printer OPEN Ada;other: t2 Login OPEN Grace;list: t1 Printer OPEN, t2 Login OPEN;');
+    log.clear();
+    await seen.mutate(deleteTicket, 'deleteTicket', { id: 't1' }, { remove: (seen.queries.get('gone') as { ticket: unknown }).ticket });
+    await until(() => expect(text()).toBe('gone: -;other: t2 Login OPEN Grace;list: t2 Login OPEN;'));
+    await settle();
+    const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [`${entry.operation} ${(entry.variables as { id?: string }).id ?? ''}`, entry.cause?.rule]));
+    expect(rules).toEqual({ 'TicketQuery t1': 'Ticket removed', 'TicketsQuery ': 'Ticket removed' });
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' }]);
+  });
+
+  it('changes nothing with Graphcache for a mutation that inserts or removes', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(graphcache()), h(Comments, { key: 'c', id: 't1' }), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't2', label: 'other' }));
+    await shown('comments: t1 OPEN first;other: t2 Login OPEN Grace;');
+    log.clear();
+    // The insert's list is asked by nogql itself, as before; nothing by type.
+    await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
+    await until(() => expect(text()).toBe('comments: t1 OPEN first/second;other: t2 Login OPEN Grace;'));
+    await settle();
+    expect(sent(log)).toEqual(['mutation addCommentToTicket', `query CommentsQuery (mutation: addCommentToTicket) after ${mutationOf(log).id}`]);
+    expect(mutationOf(log).skipped).toBeUndefined();
   });
 }

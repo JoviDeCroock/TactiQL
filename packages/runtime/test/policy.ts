@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { createServer, until, type Bindings, type View } from './scenarios.ts';
+import { createServer, gate, until, type Bindings, type View } from './scenarios.ts';
 
 interface Todo {
   id: string;
@@ -313,12 +313,17 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     view.render(app(client, h(Todos, { limit: 2, options: { keepPrevious: true } })));
     await until(() => expect(view.text()).toBe('t1,t2'));
     const before = fallbacks;
-    server.delay = () => 40;
+    const held = gate();
+    server.hold = () => held.promise;
+    const asked = server.requests.length;
     seen.stale = [];
     view.render(app(client, h(Todos, { limit: 3, options: { keepPrevious: true } })));
+    // The answer is held until the test has looked.
+    await until(() => expect(server.requests.length).toBe(asked + 1));
     await sleep(10);
     expect(view.text()).toBe('t1,t2');
     expect(seen.stale.at(-1)).toBe(true);
+    held.release();
     await until(() => expect(view.text()).toBe('t1,t2,t3'));
     expect(seen.stale.at(-1)).toBe(false);
     expect(fallbacks).toBe(before);
@@ -348,13 +353,17 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     view.render(app(client, h(Settings, null, h(Prices, null))));
     await until(() => expect(view.text()).toBe('1 EUR2 EUR3 EUR'));
     const before = { requests: server.requests.length, fallbacks, renders };
-    server.delay = () => 40;
+    const held = gate();
+    server.hold = () => held.promise;
     seen.stale = [];
     setCurrency('USD');
+    // The answer is held until the test has looked.
+    await until(() => expect(server.requests.length).toBe(before.requests + 1));
     await sleep(10);
     expect(view.text()).toBe('1 EUR2 EUR3 EUR');
     expect(seen.stale.at(-1)).toBe(true);
     expect(renders).toBeGreaterThan(before.renders);
+    held.release();
     await until(() => expect(view.text()).toBe('1 USD2 USD3 USD'));
     expect(seen.stale.at(-1)).toBe(false);
     expect(server.requests.slice(before.requests).map((request) => request.variables)).toEqual([{ currency: 'USD' }]);
@@ -386,12 +395,17 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
     const client = server.client();
     view.render(app(client, h(Feed, { options: { keepPrevious: true } })));
     await until(() => expect(view.text()).toBe('feed:t1,t2 +'));
-    server.delay = () => 40;
+    const held = gate();
+    server.hold = () => held.promise;
+    const asked = server.requests.length;
     seen.stale = [];
     view.render(app(client, h(Feed, { prefix: 't1', options: { keepPrevious: true } })));
+    // The answer is held until the test has looked.
+    await until(() => expect(server.requests.length).toBe(asked + 1));
     await sleep(10);
     expect(view.text()).toBe('feed:t1,t2');
     expect(seen.stale.at(-1)).toBe(true);
+    held.release();
     await until(() => expect(view.text()).toBe('feed:t1'));
     expect(seen.stale.at(-1)).toBe(false);
   });

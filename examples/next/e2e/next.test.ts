@@ -544,6 +544,58 @@ export default function MemberHole() {
   return <main><h1 id="shell">Shell</h1><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
 }
 `,
+  // 'use cache: private' (Cache Components builds): kept for this visitor only, so a flagged
+  // api renders there as the visitor.
+  'member-private/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { Hydrate } from '@nogql/runtime/react';
+import { QueryBoundary } from '../../../graphql';
+import { getMemberApi } from '../member/api';
+import { Member } from '../member/Member';
+import { me } from '../private/viewer';
+
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const api = await getMemberApi(true);
+  const viewer = await api.fetch(me);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <p id="server">{viewer.name}</p>
+      <QueryBoundary pending={<p id="pending">Loading</p>} fallback={<p id="anonymous">Not signed in</p>}><Member /></QueryBoundary>
+    </Hydrate>
+  );
+}
+
+export default function MemberPrivate() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Private /></Suspense></main>;
+}
+`,
+  // A shared 'use cache' around a fetch as the visitor (its token passed in): refused.
+  'member-cached/page.cc.tsx': `import { Suspense } from 'react';
+import { cookies } from 'next/headers';
+import { connect } from '../../../graphql';
+import { me } from '../private/viewer';
+
+async function Cached({ member }: { member: string }) {
+  'use cache';
+  const api = connect({
+    url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`,
+    preferGetMethod: false,
+    fetchOptions: { headers: { authorization: \`Bearer user:\${member}\` } },
+    clientComponentsAsVisitor: true,
+  });
+  return <p id="cached">{(await api.fetch(me)).name}</p>;
+}
+
+async function Signed() {
+  return <Cached member={(await cookies()).get('member')?.value ?? 'nobody'} />;
+}
+
+export default function MemberCached() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Signed /></Suspense></main>;
+}
+`,
   // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
   'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
 
@@ -931,6 +983,9 @@ function env(distDir: string): NodeJS.ProcessEnv {
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
 function build(bundler: Bundler, distDir: string): Promise<string> {
   const started = Date.now();
+  // Next keeps `unstable_cache` and fetch entries in the build directory across builds: an
+  // entry an earlier run stored would answer this one (a year's revalidate by default).
+  rmSync(join(root, distDir, 'cache', 'fetch-cache'), { recursive: true, force: true });
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir) });
     let output = '';
@@ -1492,7 +1547,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       expect(html).toContain('<p id="member-browser"></p>');
       expect(html).not.toContain(MARKER);
     }
-    expect(server.output()).toContain('while Next.js prerenders');
+    expect(server.output()).toContain('in a render whose output serves other visitors');
     // The browser asks for who is signed in, with its own cookie.
     browser.defaultContext.cookieContainer.addCookies([{ key: 'member', value: 'erin', originURL: new URL(server.url), path: '/' }]);
     try {
@@ -1504,13 +1559,13 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     }
   });
 
-  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page, generateStaticParams and unstable_cache are prerenders (refused); a route handler, generateMetadata and a server action are a request', async () => {
+  it('tells a visitor\'s render from one without a visitor on the installed Next.js: a static page and generateStaticParams are prerenders and unstable_cache a shared cache (refused); a route handler, generateMetadata and a server action are a request', async () => {
     const html = async (path: string) => (await fetch(server.url + path)).text();
     expect(await html('/e2e/kinds/static')).toContain('<p id="kind">prerender</p>');
     const params = await fetch(`${server.url}/e2e/kinds/params/prerender`);
     expect(params.status).toBe(200);
     expect(await params.text()).toContain('<p id="kind">prerender</p>');
-    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">prerender</p>');
+    expect(await html('/e2e/kinds/cached')).toContain('<p id="kind">cache</p>');
     expect(await (await fetch(`${server.url}/e2e/kinds/route`)).json()).toBe('request');
     const meta = await html('/e2e/kinds/meta');
     expect(meta).toContain('<title>kind:request</title>');
@@ -1826,10 +1881,45 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   });
 });
 
+/** One Cache Components build per bundler, for the tests that use it. */
+const cacheComponentsBuilds = new Map<Bundler, Promise<string>>();
+function cacheComponentsBuild(bundler: Bundler): Promise<string> {
+  let built = cacheComponentsBuilds.get(bundler);
+  if (!built) cacheComponentsBuilds.set(bundler, (built = build(bundler, `.next-e2e-cc-build-${bundler}`)));
+  return built;
+}
+
 describe.each(['turbopack', 'webpack'] as const)('next build with Cache Components (%s)', (bundler) => {
+  const distDir = `.next-e2e-cc-build-${bundler}`;
+
+  it("'use cache: private' around a flagged <Hydrate> renders each visitor as themselves, asking once; a shared 'use cache' around a fetch as the visitor is refused", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    try {
+      for (const member of ['alice', 'bob', 'alice']) {
+        await clear(server);
+        const html = await (await fetch(`${server.url}/e2e/member-private`, { headers: { cookie: `member=${member}` } })).text();
+        const other = member === 'alice' ? 'bob' : 'alice';
+        expect(/id="server">(\w+)</.exec(html)?.[1], member).toBe(member);
+        expect(/id="member">(\w+)</.exec(html)?.[1], member).toBe(member);
+        expect(html, member).not.toContain(other);
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
+      }
+      expect(server.output()).not.toMatch(/nogql:/);
+
+      await clear(server);
+      const cached = await fetch(`${server.url}/e2e/member-cached`, { headers: { cookie: 'member=alice' } });
+      expect(await cached.text()).not.toContain('id="cached"');
+      await until(() => server.output().includes("an api with clientComponentsAsVisitor: true was made inside a 'use cache' function or component"), 10_000, () => server.output());
+      expect(await log(server)).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("a signed-in visitor's hole in a prerendered shell asks once per visit, as the visitor; the shell asks nothing", async () => {
-    const distDir = `.next-e2e-cc-build-${bundler}`;
-    const output = await build(bundler, distDir);
+    const output = await cacheComponentsBuild(bundler);
     // Prerendered with a hole (partial prerendering), and nothing refused while it was.
     expect(output).toMatch(/[◐].*\/e2e\/member-hole/);
     expect(output).not.toMatch(/nogql:/);

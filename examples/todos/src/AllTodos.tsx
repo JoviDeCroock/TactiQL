@@ -12,12 +12,14 @@ import { useViewer } from './useViewer';
  * "Retry" (`feed.retry()`) does it again; the poll goes on at its pace meanwhile.
  * A todo added here shows at the start of this feed at once (`insert: { into: feed }`), and
  * one deleted here leaves it at once (`remove: { from: feed }`); other lists wait for the server.
+ * `stableUnder`: a todo's status does not move it in or out of the feed (it is every todo,
+ * oldest first), so a toggle patches the pages in place instead of asking each one again.
  */
 export function AllTodos() {
   // The viewer from the hook Header uses: its query is in by the time this list shows.
   const viewer = useViewer();
   const mutation = startMutation();
-  const feed = startPages(allTodos, { pollInterval: 30_000 });
+  const feed = startPages(allTodos, { pollInterval: 30_000, stableUnder: ['status'] });
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

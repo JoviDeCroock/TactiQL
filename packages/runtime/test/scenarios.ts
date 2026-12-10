@@ -232,6 +232,16 @@ export async function until(check: () => void, timeout = 2000): Promise<void> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * A promise the test releases: the server holds an answer on it (`server.hold`) until the
+ * test has looked at what shows while it is on its way, however busy the machine is.
+ */
+export function gate(): { promise: Promise<void>; release(): void } {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  return { promise, release };
+}
+
 /** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
 const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
 
@@ -471,10 +481,15 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     await until(() => expect(view.text()).toBe('t1,t2'));
     const before = fallbacks;
     server.revise('!');
-    server.delay = () => 30;
+    const held = gate();
+    server.hold = () => held.promise;
+    const asked = server.requests.length;
     const done = refetch(seen.query);
+    // The answer is held until the test has looked: the request is out, the data stays.
+    await until(() => expect(server.requests.length).toBe(asked + 1));
     await sleep(10);
     expect(view.text()).toBe('t1,t2');
+    held.release();
     await done;
     await until(() => expect(view.text()).toBe('t1!,t2!'));
     expect(fallbacks).toBe(before);
@@ -863,12 +878,16 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.revise('!');
     server.requests.length = 0;
-    server.delay = () => 15;
+    const held = gate();
+    server.hold = (_number, variables) => (variables.after === 't2' ? held.promise : undefined);
     seen.renders = [];
     const done = refetch(seen.feed);
-    await sleep(20);
-    // Page one is in, page two is not: the list on screen stays as it was.
+    // Page two is asked once page one is in, and held until the test has looked: the list
+    // on screen stays as it was.
+    await until(() => expect(server.requests.map((request) => request.variables.after)).toEqual([null, 't2']));
+    await sleep(10);
     expect(view.text()).toBe('t1,t2,t3,t4 +');
+    held.release();
     await done;
     await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
     expect(server.requests.map((request) => request.variables)).toEqual([{ first: 2, after: null }, { first: 2, after: 't2' }]);
@@ -1735,10 +1754,14 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
     server.revise('!');
     server.requests.length = 0;
-    server.delay = () => 40;
+    const held = gate();
+    server.hold = () => held.promise;
     const pending = refetch(seen.feed, { requestPolicy: 'cache-and-network' });
-    await sleep(20);
+    // Page one's answer is held until the test has looked: the list stays as it was.
+    await until(() => expect(server.requests.length).toBe(1));
+    await sleep(10);
     expect(view.text()).toBe('t1,t2,t3,t4 +');
+    held.release();
     await pending;
     await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
     expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
@@ -2157,12 +2180,15 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
       },
     });
     const client = new Client({ url: 'http://localhost/graphql', exchanges: [sameData, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+    // Refetched as soon as the page is on screen; in Preact before its effects ran (held to a
+    // frame that never comes): a failure that carries the page's data rejects either way.
+    const frames = view.frames?.();
     view.render(app(client, h(Feed, null)));
     await until(() => expect(view.text()).toBe('t1,t2 +'));
-    await sleep(30);
     server.fail = 1;
     const refreshed = refetch(seen.feed).then(() => 'resolved', () => 'rejected');
     expect(await Promise.race([refreshed, sleep(300).then(() => 'stuck')])).toBe('rejected');
     expect(view.text()).toBe('t1,t2 +');
+    frames?.release();
   });
 }

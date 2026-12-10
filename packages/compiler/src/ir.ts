@@ -77,6 +77,8 @@ export interface SpreadNode {
   elements?: readonly number[] | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
+  /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `nogql why`. */
+  through?: string | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
    * what the callback reads, merged into the set when it can be (see `isMerged` in link.ts).
@@ -428,6 +430,10 @@ export interface OperationIR {
   argsStart: number;
   /** How the runtime finds the objects of a mutation's optimistic value (see optimistic.ts). */
   optimistic?: OptimisticShape | undefined;
+  /** How the runtime finds the objects of a mutation call's `patch` option: a typed patch (see optimistic.ts). */
+  patch?: OptimisticShape | undefined;
+  /** The fields `patch` writes, by type (key fields left out): what `nogql print` says it reaches. */
+  patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
   entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */

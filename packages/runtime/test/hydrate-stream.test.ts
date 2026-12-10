@@ -19,6 +19,10 @@ import { tabId, type BrowserClientConfig } from '../src/hydration.ts';
 import { Provider, startQuery } from '../src/react.ts';
 import { gate } from './optimistic.ts';
 import { createServer } from './scenarios.ts';
+import { resetHydration } from '../src/testing.ts';
+
+// Each test is a new page for <Hydrate> (see resetHydration).
+afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
 vi.mock('@nogql/runtime/insert-html', async () => {

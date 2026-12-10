@@ -231,7 +231,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const named = getNamedType(def.type);
     const list = isListType(getNullableType(def.type));
     const value = isCompositeType(named) ? (list ? undefined : optimisticType(named.name)) : typedPatch();
-    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename>`]);
+    typedPatches = true;
+    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[]>`]);
     // A schema type may be called `Promise`; the global one is meant.
     return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
@@ -551,6 +552,15 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       });
       out += '/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */\n';
       out += `type $OptimisticPatch = ${patches.length ? patches.join(' | ') : 'never'};\n`;
+      // The root's own values (`{ __typename: 'Query', openCount: n }`): fields without
+      // arguments whose values are not objects. An object a root field returns is patched by its type.
+      const root = model.schema.getQueryType();
+      const rootFields = root ? Object.values(root.getFields()).filter((def) => !def.args.length && !isCompositeType(getNamedType(def.type))) : [];
+      const rootPatch = root && rootFields.length
+        ? `{ readonly __typename: '${root.name}'; ${rootFields.map((def) => `readonly ${def.name}?: ${output(def.type)}`).join('; ')} }`
+        : undefined;
+      out += '/** What `patch` takes on any mutation: objects that say their type, and the root\'s own values. */\n';
+      out += `type $Patch = ${rootPatch ? `$OptimisticPatch | ${rootPatch}` : '$OptimisticPatch'};\n`;
     }
     if (optimisticTypes) {
       out += '/** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */\n';

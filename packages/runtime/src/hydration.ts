@@ -34,7 +34,7 @@ import {
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender } from '@nogql/runtime/request';
+import { currentRender, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -332,6 +332,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     );
   }
   if (shared && onServer() && process.env.NODE_ENV !== 'production') checkShared(options);
+  if (clientComponentsAsVisitor && onServer()) refuseVisitorIn(currentRender(), 'was made');
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
@@ -613,12 +614,19 @@ export function ownsPayload(hydration: Hydration, payload: Pick<HydrationPayload
 function noteRefused(hydration: Hydration, why: string): void {
   if (process.env.NODE_ENV === 'production' || hydration.noted) return;
   hydration.noted = true;
+  // Once per tab: each client a tab gets after the next switch would say it again.
+  const tabs = [...hydration.tabs];
+  if (tabs.length && tabs.every((tab) => notedTabs.has(tab))) return;
+  for (const tab of tabs) notedTabs.add(tab);
   console.warn(
     `nogql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client ` +
       'instead. To restore what the server renders for this session after a switch, give connect() the same opaque ' +
       '{ session } on the server and in the browser (a random id kept with the session, never a credential).',
   );
 }
+
+/** Tabs whose refusal was said (see `noteRefused`). */
+const notedTabs = new Set<string>();
 
 /** The payloads each client restored, by their results. */
 const restoredPayloads = new WeakMap<Client, WeakSet<object>>();
@@ -746,6 +754,27 @@ export function fileVisitor(client: Client, release: (run: () => void) => boolea
 /** How many entries the registry holds: for tests. */
 export const visitorsFiled = (): number => visitors().size;
 
+/**
+ * A visitor's api in a cache whose entries answer every visitor (`'use cache'`,
+ * `unstable_cache`): what it fetched would be kept for the next visitor. Thrown, naming the
+ * cache and the two ways out; anything else goes on.
+ */
+function refuseVisitorIn(scope: RenderScope | undefined, what: string): void {
+  if (scope?.kind !== 'cache') return;
+  const where = scope.name === 'unstable-cache' ? 'unstable_cache()' : "a 'use cache' function or component";
+  throw new Error(
+    `nogql: an api with clientComponentsAsVisitor: true ${what} inside ${where}, whose result is kept for every visitor: ` +
+      "one visitor's data would answer the next. Mark it 'use cache: private' (kept for this visitor only), or fetch outside " +
+      'the cached function and pass it what it needs.',
+  );
+}
+
+/** Refuses a fetch by a visitor's api inside a cache shared by every visitor (see `refuseVisitorIn`). */
+export function refuseInSharedCache(client: Client, operation: string): void {
+  if (!onServer() || !hydrations.get(client)?.visitor) return;
+  refuseVisitorIn(currentRender(), `fetched ${operation}`);
+}
+
 /** Whether a client's options are the visitor's (`clientComponentsAsVisitor`). */
 export const isVisitorClient = (client: Client): boolean => !!hydrations.get(client)?.visitor;
 
@@ -782,10 +811,13 @@ export function visitorClient(config: BrowserClientConfig, handle: string | unde
   // every page so, after the response). Asking there sends the query a second time for HTML
   // nobody receives, as the visitor while the entry is filed and anonymously once it is
   // gone: what the payload holds is answered, nothing is sent.
-  if (currentRender()?.kind === 'prerender') return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
+  if (sharedRender(currentRender())) return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
   const filed = visitors().get(handle);
   return filed && (filed.client ??= createClient(filed.options, tabId(config)));
 }
+
+/** A render whose output serves more than one visitor (a prerender, a shared cache). */
+export const sharedRender = (scope: RenderScope | undefined): boolean => scope?.kind === 'prerender' || scope?.kind === 'cache';
 
 /** In place of the exchange that sends: takes every operation and answers none (what was restored is answered before it). */
 const unanswered: Exchange = () => (operations) => pipe(operations, filter((_operation): _operation is never => false));
@@ -936,6 +968,23 @@ function takeStreamed(hydration: Hydration, key: number): Restored | undefined {
 /** Characters that would end or change a script element, as JSON escapes them. */
 const UNSAFE: Record<string, string> = { '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\u2028': '\\u2028', '\u2029': '\\u2029' };
 
+/**
+ * The client of the tab's last mounted `<Hydrate>`, by tab, kept after every boundary of the
+ * tab unmounted (a route without one): a boundary that mounts later under another client
+ * (a Provider whose client the app swapped meanwhile) has a client that replaced it (see
+ * `nameTab`). Held weakly: a client that is gone keeps nothing alive, and cannot be the new
+ * one either. A tab's first boundary has nothing to compare with (a first load, a reload);
+ * the page a back-forward cache restores keeps its clients.
+ */
+const lastBoundary = new Map<string, WeakRef<Client>>();
+
+/** For tests: forgets which clients the tabs' boundaries had (a new page). */
+export function forgetBoundaries(): void {
+  lastBoundary.clear();
+  mountedBoundaries.clear();
+  notedTabs.clear();
+}
+
 /** The `<Hydrate>` boundaries mounted in the browser, by tab, and how many of each client. */
 const mountedBoundaries = new Map<string, Map<Client, number>>();
 
@@ -947,6 +996,7 @@ export function mountBoundary(client: Client, tab: string): () => void {
   let clients = mountedBoundaries.get(tab);
   if (!clients) mountedBoundaries.set(tab, (clients = new Map()));
   clients.set(client, (clients.get(client) ?? 0) + 1);
+  lastBoundary.set(tab, new WeakRef(client));
   return () => {
     const count = (clients.get(client) ?? 1) - 1;
     if (count > 0) clients.set(client, count);
@@ -957,15 +1007,17 @@ export function mountBoundary(client: Client, tab: string): () => void {
 /**
  * In the browser, the client of a `<Hydrate>` boundary of this tab (the tab's own, or the
  * app's in a urql Provider): it takes what the server's inserted HTML sent for the tab, as
- * the tab's client would. It replaced another client (`replaced`, or while a boundary of
- * another client of the tab is mounted): from now on it takes only what was restored into
- * it, or names its session (see `successor`).
+ * the tab's client would. It replaced another client (`replaced`; while a boundary of
+ * another client of the tab is mounted; or the tab's last boundary had another one, also
+ * after it unmounted: a Provider whose client the app swapped on a route without one): from
+ * now on it takes only what was restored into it, or names its session (see `successor`).
  */
 export function nameTab(client: Client, tab: string, replaced = false): void {
   const hydration = hydrations.get(client);
   if (!hydration) return;
   const mounted = mountedBoundaries.get(tab);
-  if (replaced || (mounted && [...mounted.keys()].some((other) => other !== client))) hydration.successor = true;
+  const last = lastBoundary.get(tab);
+  if (replaced || (mounted && [...mounted.keys()].some((other) => other !== client)) || (last && last.deref() !== client)) hydration.successor = true;
   hydration.tabs.add(tab);
   claimStreamed(hydration);
 }

@@ -19,10 +19,10 @@ import type { Client, Operation, OperationResult } from '@urql/core';
 import { subscribe } from 'wonka';
 import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
+import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
-import type { Live, LiveFeed } from './signals.ts';
 
 /**
  * Any part of a schema type: each field optional, a field with arguments given as its
@@ -118,6 +118,27 @@ function answer(target: object, field: string, key: string, args: unknown, state
   return wrap(result, [...state.path, key === field ? field : `${field}(…)`], fields, state.scalars);
 }
 
+/**
+ * What `api.live()` returns, as `mockLive()` takes it: by its shape, so these types do not
+ * need `@preact/signals-core` in an app that does not use signals (its `tsc` without
+ * `skipLibCheck` reads them through the generated `graphql.testing.ts`).
+ */
+export interface LiveLike<T> {
+  readonly data: { readonly value: T | undefined };
+  readonly loading: { readonly value: boolean };
+  readonly error: { readonly value: Error | undefined };
+  dispose(): void;
+}
+
+/** What `api.live()` of a feed definition returns, as `mockLive()` takes it: by its shape, as `LiveLike`. */
+export interface LiveFeedLike<T> {
+  readonly pages: { readonly value: readonly T[] };
+  readonly hasMore: { readonly value: boolean };
+  readonly loading: { readonly value: boolean };
+  readonly error: { readonly value: Error | undefined };
+  dispose(): void;
+}
+
 /** What `mockLive()` sets besides the data. */
 export interface MockLiveState {
   /** `false` unless given. */
@@ -142,7 +163,10 @@ const onTestFinished = env?.VITEST
 const globalAfterEach = (globalThis as { afterEach?: (fn: () => void) => void }).afterEach;
 if (!onTestFinished && typeof globalAfterEach === 'function') {
   try {
-    globalAfterEach(restoreLive);
+    globalAfterEach(() => {
+      restoreLive();
+      resetHydration();
+    });
   } catch {
     // Loaded where hooks cannot be added: `restoreLive()` by hand.
   }
@@ -157,9 +181,9 @@ if (!onTestFinished && typeof globalAfterEach === 'function') {
  * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
-export function mockLive<T>(feed: LiveFeed<T>, pages: readonly T[] | undefined, state?: MockLiveState): () => void;
-export function mockLive<T>(live: Live<T>, data: T | undefined, state?: MockLiveState): () => void;
-export function mockLive<T>(live: Live<T> | LiveFeed<T>, data: unknown, state: MockLiveState = {}): () => void {
+export function mockLive<T>(feed: LiveFeedLike<T>, pages: readonly T[] | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: LiveLike<T>, data: T | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: LiveLike<T> | LiveFeedLike<T>, data: unknown, state: MockLiveState = {}): () => void {
   const set = liveMocks.get(live);
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });
@@ -187,6 +211,27 @@ export function restoreLive(): void {
 export { networkError };
 export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, MockFixture, SchemaTable, SubscriptionAnswer } from './mock-client.ts';
 
+/**
+ * Each test is a new page for `<Hydrate>`: the browser remembers the client of a tab's last
+ * boundary, and a boundary under another client later is a switch to another account (what
+ * the server sent is not restored into it, see the README's Server components). Forgets it:
+ * done when a test that made a `mockClient()` finishes (in Vitest), or after each test (in a
+ * runner with a global `afterEach`, Jest). A test that mounts `<Hydrate>` with clients of
+ * its own, one test after another in a file, calls it in an `afterEach`.
+ */
+export function resetHydration(): void {
+  forgetBoundaries();
+}
+
+/** A test made a mockClient: the page of `<Hydrate>` ends with it (see `resetHydration`). */
+function newPage(): void {
+  try {
+    onTestFinished?.(resetHydration);
+  } catch {
+    // Not in a test (a `beforeAll`, a `describe` body): `resetHydration()` by hand.
+  }
+}
+
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
 export interface MockClient<F> {
   /**
@@ -206,13 +251,17 @@ export interface MockClient<F> {
 export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
   const bound = (fixture: F | string, options?: MockClientOptions) => {
     if (typeof fixture !== 'object' || fixture === null) throw new TypeError('nogql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
+    newPage();
     return $mockClient(table, fixture, options);
   };
   return Object.assign(bound, { networkError });
 }
 
 /** The unbound form: `mockClient(table, fixture, options)`. */
-export { $mockClient as mockClientOf };
+export function mockClientOf(...args: Parameters<typeof $mockClient>): Client {
+  newPage();
+  return $mockClient(...args);
+}
 // ---------------------------------------------------------------------------
 // Why did it fetch?
 // ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ const table: SchemaTable = {
     Todo: { id: 'ID!', text: 'String!', status: 'Status!', author: 'User!', comments: '[Comment!]!' },
     TodoConnection: { edges: '[TodoEdge!]!', pageInfo: 'PageInfo!' },
     TodoEdge: { cursor: 'String!', node: 'Todo!' },
-    User: { id: 'ID!', name: 'String!', avatar: 'String!', todoPages: 'TodoConnection!' },
+    User: { id: 'ID!', name: 'String!', avatar: 'String!', status: 'String', todoPages: 'TodoConnection!' },
   },
   possibleTypes: {
     Node: ['Comment', 'Todo', 'User'],

@@ -8,12 +8,12 @@
  * selects nothing where it is written: the callers that pass schema data select what
  * the type names. `why` finds those call sites through the property's declaration.
  */
-import type { ArgumentSite, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
+import type { ArgumentSite, GuardContext, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
-import { ambientKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet } from './ir.ts';
+import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isListType, Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -85,12 +85,44 @@ export interface WhyInclusion {
    * hidden prop `$nogql`.
    */
   key?: { key: string; site: string; why: string };
+  /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
+  through?: { fragment: string; call: string }[];
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
    * modules select the field there (otherwise it is NOGQL1320 at the read).
    */
   test?: { fetched: boolean };
+  /** Guards around the read, or around the places on the way that spread its fragment, that the document does not keep. */
+  dropped?: WhyDroppedGuard[];
+}
+
+/**
+ * A guard around the read, or around a place on the way that spreads the fragment it is in
+ * (`open && <Details todo={todo} />`), that the operation does not keep: the field is
+ * fetched whatever it says.
+ */
+export interface WhyDroppedGuard {
+  text: string;
+  file: string;
+  start: number;
+  end: number;
+  line: number;
+  column: number;
+  /**
+   * Why the query cannot compute it where it starts: `query data`, `a call`, `local state` (a
+   * fragment's own), `declared at line n, after startQuery()`, `in onClick` (a nested function);
+   * for a fragment's prop, why the query cannot compute what its caller passes (see `passed`).
+   */
+  why: string;
+  /** The place it guards: the read, or the spread (a JSX element, a hook or function given the data). */
+  around: { text: string; file: string; line: number; column: number; spread?: string };
+  /** Whether what it guards is where it holds (`open && x`), or where it does not (`open ? y : x`). */
+  positive: boolean;
+  /** For a fragment's prop: what the caller passes for it, and where. */
+  passed?: { text: string; file: string; start: number; end: number; line: number; column: number } | undefined;
+  /** The outermost list on the response path above it (`todos`): the field is fetched for every item of it. */
+  list?: string | undefined;
 }
 
 /** An `@include` (or `@skip`) variable on the way to a field, and the code it is computed from. */
@@ -303,10 +335,12 @@ function inclusions(
   target: FragmentIR,
   path: string[],
   via: string[],
-  out: { via: string[]; path: string[]; keys?: SiteKeys; test?: true }[],
+  out: Found[],
   root: RootIR,
   keys?: SiteKeys,
   test = false,
+  chain: readonly ChainLink[] = [],
+  through: readonly { fragment: string; call: string }[] = [],
 ): void {
   for (const spread of set.spreads.values()) {
     if (via.includes(spread.name)) continue;
@@ -316,11 +350,117 @@ function inclusions(
     const own = keys && compiler.passesOn(spread, fragment, root) ? keys : compiler.siteKeys(root, spread);
     // Through a test module's fragment: what it (and what it renders) reads adds nothing to an app operation.
     const inTest = test || compiler.testOnly(fragment.file);
-    if (fragment === target) out.push({ via: [...via, fragment.name], path, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}) });
-    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest);
+    const links = [...chain, { root, spread, path }];
+    const hops = spread.through ? [...through, { fragment: fragment.name, call: spread.through }] : through;
+    if (fragment === target) out.push({ via: [...via, fragment.name], path, chain: links, ...(own ? { keys: own } : {}), ...(inTest ? { test: true as const } : {}), ...(hops.length ? { through: [...hops] } : {}) });
+    else inclusions(compiler, fragment.set, target, path, [...via, fragment.name], out, fragment, own, inTest, links, hops);
   }
-  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test);
-  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test);
+  for (const [key, field] of set.fields) if (field.set) inclusions(compiler, field.set, target, [...path, keys?.renames.get(key) ?? key], via, out, root, keys, test, chain, through);
+  for (const inline of set.inline.values()) inclusions(compiler, inline, target, path, via, out, root, keys, test, chain, through);
+}
+
+/** A spread on the way from an operation to a fragment: the root it is in, and the response path it is at. */
+interface ChainLink {
+  root: RootIR;
+  spread: SpreadNode;
+  path: readonly string[];
+}
+
+type Found = { via: string[]; path: string[]; chain: readonly ChainLink[]; keys?: SiteKeys; test?: true; through?: { fragment: string; call: string }[] };
+
+/** A guard an operation drops around something that costs, and what: the fields (names) it does not decide, and the response paths of what it guards. */
+export interface DroppedIn {
+  guard: WhyDroppedGuard;
+  fields: string[];
+  paths: string[];
+}
+
+/** Every way an operation reaches each fragment through spreads (as `inclusions`, for every fragment). */
+function reachable(compiler: Compiler, set: SelectionSet, path: string[], via: string[], out: Found[], root: RootIR, chain: readonly ChainLink[] = []): void {
+  for (const spread of set.spreads.values()) {
+    if (via.includes(spread.name)) continue;
+    const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
+    if (!fragment) continue;
+    const links = [...chain, { root, spread, path }];
+    out.push({ via: [...via, fragment.name], path, chain: links });
+    reachable(compiler, fragment.set, path, [...via, fragment.name], out, fragment, links);
+  }
+  for (const [key, field] of set.fields) if (field.set) reachable(compiler, field.set, [...path, key], via, out, root, chain);
+  for (const inline of set.inline.values()) reachable(compiler, inline, path, via, out, root, chain);
+}
+
+/** A response key a selection set selects on its own object, itself or through the fragments it spreads; `__typename` last. */
+function firstKey(compiler: Compiler, set: SelectionSet, seen: Set<string>): string | undefined {
+  for (const key of set.fields.keys()) if (key !== '__typename') return key;
+  for (const spread of set.spreads.values()) {
+    if (seen.has(spread.name)) continue;
+    seen.add(spread.name);
+    const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
+    const key = fragment && firstKey(compiler, fragment.set, seen);
+    if (key !== undefined) return key;
+  }
+  for (const inline of set.inline.values()) {
+    const key = firstKey(compiler, inline, seen);
+    if (key !== undefined) return key;
+  }
+  return set.fields.has('__typename') ? '__typename' : undefined;
+}
+
+/** The fields a selection set selects on its object, through the fragments it spreads: names, `comments` for `comments(first: 3)`. */
+function fieldNames(compiler: Compiler, set: SelectionSet, seen: Set<string>): string[] {
+  const names = [...set.fields.values()].map((field) => field.name).filter((name) => name !== '__typename');
+  for (const spread of set.spreads.values()) {
+    if (seen.has(spread.name)) continue;
+    seen.add(spread.name);
+    const fragment = compiler.analyze(spread.file)?.fragments.get(spread.name);
+    if (fragment) names.push(...fieldNames(compiler, fragment.set, seen));
+  }
+  for (const inline of set.inline.values()) names.push(...fieldNames(compiler, inline, seen));
+  return [...new Set(names)];
+}
+
+/**
+ * The guards an operation drops around something that costs: a fragment spread (a component,
+ * a hook or function given the data), a list, a field with arguments. Not one on whether an
+ * object is there, and not one around a scalar read alone. For the note NOGQL1342.
+ */
+export function droppedIn(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): DroppedIn[] {
+  const analysis = compiler.analyze(ir.file);
+  if (!analysis) return [];
+  return new Why(compiler, analysis, { operations: [operation] }).droppedIn(ir, operation);
+}
+
+/** A read and the guards around it (see `ModuleAnalysis.readContext`), for `Why.droppedAlong`. */
+interface GuardedPlace {
+  file: string;
+  root: RootIR;
+  context: GuardContext;
+  around: WhyDroppedGuard['around'];
+  /** Response keys from the root to the field. */
+  path: readonly string[];
+}
+
+/** `siteContext` of each spread, once per analysis. */
+const siteContexts = new WeakMap<ModuleAnalysis, Map<SpreadNode, GuardContext>>();
+
+function siteContextOf(analysis: ModuleAnalysis, root: RootIR, spread: SpreadNode): GuardContext {
+  let byNode = siteContexts.get(analysis);
+  if (!byNode) siteContexts.set(analysis, (byNode = new Map()));
+  let context = byNode.get(spread);
+  if (!context) byNode.set(spread, (context = analysis.siteContext(root, spread.start, spread.end)));
+  return context;
+}
+
+/** The place a spread hands its data over (`<Details todo={todo} />`), as `WhyDroppedGuard.around` has it. */
+function placeAround(analysis: ModuleAnalysis, link: ChainLink, at: { line: number; column: number }): WhyDroppedGuard['around'] {
+  const place = analysis.handedAt(link.spread.start, link.spread.end);
+  return { text: siteText(analysis.sourceText, place.start, place.end), file: link.root.file, ...at, spread: link.spread.name.split(' ')[0]! };
+}
+
+/** A place in a module as one line: `<Details todo={todo} />`, `summary(todo)`. */
+function siteText(text: string, start: number, end: number): string {
+  const first = text.slice(start, end).split('\n')[0]!.trim();
+  return first.length > 80 ? `${first.slice(0, 79)}…` : first + (text.slice(start, end).includes('\n') ? ' …' : '');
 }
 
 const describeRoot = (root: RootIR): WhyLanding['root'] => ({ kind: root.kind, name: root.name, file: root.file });
@@ -353,7 +493,7 @@ class Why {
   private readonly analysis: ModuleAnalysis;
   private readonly text: string;
   private readonly options: WhyOptions;
-  private readonly diagnostics: Diagnostic[];
+  private linkedDiagnostics: Diagnostic[] | undefined;
   private structural = new Map<string, StructuralSelection[]>();
   private files = new Map<StructuralSelection, ModuleAnalysis>();
   /** Printed documents, parsed (see `conditionsAlong`). */
@@ -364,8 +504,13 @@ class Why {
     this.analysis = analysis;
     this.text = analysis.sourceText;
     this.options = options;
-    const linked = analysis.operations.map((operation) => compiler.link(operation));
-    this.diagnostics = [...analysis.diagnostics, ...linked.flatMap((operation) => operation.diagnostics)];
+  }
+
+  /** The module's diagnostics and those of its operations, linked when first asked (a note is made while one is linked). */
+  private get diagnostics(): Diagnostic[] {
+    if (this.linkedDiagnostics) return this.linkedDiagnostics;
+    const linked = this.analysis.operations.map((operation) => this.compiler.link(operation));
+    return (this.linkedDiagnostics = [...this.analysis.diagnostics, ...linked.flatMap((operation) => operation.diagnostics)]);
   }
 
   /** 1-based line to the offsets of its start and end. */
@@ -561,6 +706,7 @@ class Why {
         ...(lost && where ? { lost: { file: lost.file, text: lost.text, ...this.position(lost.start, where) } } : {}),
       };
     }
+    let context: GuardContext | undefined;
     for (const land of read.lands) {
       const inRoot = rootPath(land.root, land.set);
       if (!inRoot) continue;
@@ -573,7 +719,9 @@ class Why {
         path,
         ...(land.structural ? { structural: true as const } : {}),
       });
-      result.operations.push(...this.includedIn(land.root, path));
+      context ??= this.analysis.readContext(read.start, true);
+      const around = { text: result.read.text, file: this.analysis.file, line: result.read.line, column: result.read.column };
+      result.operations.push(...this.includedIn(land.root, path, { file: this.analysis.file, root: land.root, context, around, path }));
     }
     return result;
   }
@@ -691,8 +839,11 @@ class Why {
     return analysis.guardSourcesOf(root, variable).map((source) => ({ file, ...source, ...this.position(source.start, analysis) }));
   }
 
-  /** The operations whose document contains a field of a root at a path. */
-  includedIn(root: RootIR, path: string[]): WhyInclusion[] {
+  /**
+   * The operations whose document contains a field of a root at a path. `read`: a read of it
+   * in the root's module and the guards around it, which the operations may drop.
+   */
+  includedIn(root: RootIR, path: string[], read?: GuardedPlace): WhyInclusion[] {
     const only = this.options.operations;
     if (root.kind === 'operation' && root.derived) {
       // A feed read again by each parent's path: the pages operation of every route, the path to
@@ -708,24 +859,212 @@ class Why {
       const operation = only
         ? only.find((candidate) => candidate.name === root.name && candidate.file === root.file)
         : this.linkedOperation(root);
-      return operation ? [{ operation: describeOperation(operation), via: [], path, conditions: this.conditions(operation, path), ...this.sent(operation, path) }] : [];
+      if (!operation) return [];
+      const conditions = this.conditions(operation, path);
+      const dropped = this.droppedAlong(operation, [], conditions, path, read);
+      return [{ operation: describeOperation(operation), via: [], path, conditions, ...this.sent(operation, path), ...(dropped.length ? { dropped } : {}) }];
     }
     const operations = only ?? operationsIncluding(this.compiler, [root]);
     const out: WhyInclusion[] = [];
     for (const operation of operations) {
       const ir = this.compiler.analyze(operation.file)?.operations.find((candidate) => candidate.name === operation.name);
       if (!ir) continue;
-      const found: { via: string[]; path: string[]; keys?: SiteKeys; test?: true }[] = [];
+      const found: Found[] = [];
       inclusions(this.compiler, ir.set, root as FragmentIR, [], [], found, ir);
       for (const inclusion of found) {
         const renames = inclusion.keys?.renames;
         const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
         const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions: this.conditions(operation, full), ...this.sent(operation, full), ...key, ...test });
+        const conditions = this.conditions(operation, full);
+        const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
       }
     }
     return out;
+  }
+
+  /**
+   * The guards an operation does not keep around a field it reaches through these spreads
+   * (see `WhyInclusion.dropped`), outermost first: around each place that spreads a fragment
+   * on the way, and around the read. A guard is kept when a condition of the field comes from
+   * it; a fragment's prop is dropped when its caller passes what the query cannot compute.
+   */
+  droppedAlong(operation: LinkedOperation, chain: readonly ChainLink[], conditions: WhyCondition[][], path: readonly string[], read?: GuardedPlace, from = 0): WhyDroppedGuard[] {
+    const sources = conditions.flat().flatMap((condition) => condition.sources);
+    const kept = (file: string, guard: { start: number; end: number }) =>
+      sources.some((source) => source.file === file && source.start < guard.end && guard.start < source.end);
+    const out: WhyDroppedGuard[] = [];
+    // A list is above a guard when it is on the way to the place it guards, or read in its root before the guard (`todos.map((todo) => todo.done && ...)`).
+    type Above = (depth: number, guard: { start: number }) => boolean;
+    const places: { file: string; root: RootIR; context: GuardContext; around: WhyDroppedGuard['around']; at: readonly string[]; caller: ChainLink | undefined; above: Above }[] = [];
+    for (const [index, link] of chain.entries()) {
+      const analysis = this.compiler.analyze(link.root.file);
+      if (!analysis || index < from) continue;
+      places.push({
+        file: link.root.file,
+        root: link.root,
+        context: siteContextOf(analysis, link.root, link.spread),
+        around: placeAround(analysis, link, this.position(analysis.handedAt(link.spread.start, link.spread.end).start, analysis)),
+        at: link.path,
+        caller: chain[index - 1],
+        above: (depth, guard) => {
+          const from = chain[index - 1]?.path.length ?? 0;
+          return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start, depth - from);
+        },
+      });
+    }
+    if (read) {
+      const from = path.length - read.path.length;
+      places.push({
+        file: read.file,
+        root: read.root,
+        context: read.context,
+        around: read.around,
+        at: path.slice(0, -1),
+        caller: chain.at(-1),
+        above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start, depth - from),
+      });
+    }
+    for (const place of places) {
+      const analysis = this.compiler.analyze(place.file)!;
+      for (const guard of place.context.guards) {
+        if (kept(place.file, guard)) continue;
+        let why = guard.why;
+        let passed: WhyDroppedGuard['passed'];
+        if (guard.argument) {
+          const value = place.caller && this.passedFor(place.caller, guard.text);
+          if (!value) continue;
+          why = value.why;
+          passed = { text: value.text, file: value.file, start: value.start, end: value.end, line: value.line, column: value.column };
+        }
+        const list = this.listAbove(operation, place.at, (depth) => place.above(depth, guard));
+        out.push({
+          text: guard.text,
+          file: place.file,
+          start: guard.start,
+          end: guard.end,
+          ...this.position(guard.start, analysis),
+          why,
+          positive: guard.positive,
+          around: place.around,
+          ...(passed ? { passed } : {}),
+          ...(list ? { list } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** What a spread passes for a fragment's prop named by a guard (`detailed`, `props.detailed`, `!detailed`), and why the query cannot compute it. */
+  private passedFor(caller: ChainLink, guard: string): { text: string; file: string; start: number; end: number; line: number; column: number; why: string } | undefined {
+    const name = /([\w$]+)\s*\)?\s*$/.exec(guard)?.[1];
+    if (!name) return undefined;
+    const analysis = this.compiler.analyze(caller.root.file);
+    if (!analysis) return undefined;
+    let value: import('./ir.ts').PassedValue | undefined;
+    for (const [key, passed] of caller.spread.passed.values) {
+      const parsed = JSON.parse(key) as [number, string?];
+      if (parsed[1] === name || (parsed[1] === undefined && caller.spread.passed.values.size === 1 && key === passedValueKey(parsed[0]))) value = passed;
+    }
+    const site = { file: caller.root.file, start: caller.spread.start, end: caller.spread.end, ...this.position(caller.spread.start, analysis) };
+    if (!value) return { text: `nothing for "${name}"`, ...site, why: 'its default' };
+    if (value.kind === 'unknown' && value.text) {
+      const why = analysis.passedReason(caller.root, value.start, value.end) ?? 'a value the query cannot compute where it starts';
+      return { text: value.text, file: caller.root.file, start: value.start, end: value.end, ...this.position(value.start, analysis), why };
+    }
+    const text = value.kind === 'hoist' ? value.expr : value.kind === 'slot' ? value.label : value.kind === 'object' ? value.text : name;
+    return { text, ...site, why: 'a value the query cannot compute where it starts' };
+  }
+
+  /**
+   * The guards an operation drops around something that costs (see `droppedIn`): around each
+   * place that spreads a fragment, and around a read of a list or of a field with arguments.
+   */
+  droppedIn(ir: OperationIR, operation: LinkedOperation): DroppedIn[] {
+    const { schema } = this.compiler;
+    const out = new Map<string, DroppedIn>();
+    const add = (guard: WhyDroppedGuard, fields: readonly string[], operationPath: readonly string[]) => {
+      const key = `${guard.file}:${guard.start}:${guard.around.file}:${guard.around.line}:${guard.around.column}`;
+      const entry = out.get(key) ?? out.set(key, { guard, fields: [], paths: [] }).get(key)!;
+      for (const field of fields) if (!entry.fields.includes(field)) entry.fields.push(field);
+      const path = operationPath.join('.');
+      if (!entry.paths.includes(path)) entry.paths.push(path);
+    };
+    const places: { root: RootIR; chain: readonly ChainLink[]; path: readonly string[] }[] = [{ root: ir, chain: [], path: [] }];
+    const found: Found[] = [];
+    reachable(this.compiler, ir.set, [], [], found, ir);
+    for (const inclusion of found) {
+      const link = inclusion.chain.at(-1)!;
+      const fragment = this.compiler.analyze(link.spread.file)?.fragments.get(link.spread.name);
+      if (fragment) places.push({ root: fragment, chain: inclusion.chain, path: inclusion.path });
+    }
+    const contexts = new Map<number, GuardContext>();
+    for (const place of places) {
+      if (place.chain.length) {
+        // A field the fragment selects through this spread: its conditions have the spread's.
+        const fragment = place.root as FragmentIR;
+        const key = firstKey(this.compiler, fragment.set, new Set());
+        if (key !== undefined) {
+          const at = [...place.path, key];
+          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, at), at, undefined, place.chain.length - 1)) {
+            add(guard, fieldNames(this.compiler, fragment.set, new Set()), place.path);
+          }
+        }
+      }
+      const analysis = this.compiler.analyze(place.root.file);
+      if (!analysis) continue;
+      for (const read of analysis.readsIn(0, analysis.sourceText.length)) {
+        for (const land of read.lands) {
+          if (land.root !== place.root) continue;
+          const definition = schema.field(land.set.type, land.field);
+          if (!definition || (!definition.args.length && !isListType(getNullableType(definition.type)))) continue;
+          const inRoot = pathTo(place.root.set, land.set);
+          if (!inRoot) continue;
+          let context = contexts.get(read.start);
+          if (!context) contexts.set(read.start, (context = analysis.readContext(read.start, true)));
+          if (!context.guards.length) continue;
+          const rootPath = [...inRoot, land.key];
+          const full = [...place.path, ...rootPath];
+          const around = { text: analysis.sourceText.slice(read.start, read.end), file: analysis.file, ...this.position(read.start, analysis) };
+          const guarded = { file: analysis.file, root: place.root, context, around, path: rootPath };
+          for (const guard of this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length)) {
+            add(guard, [land.field], full.slice(0, -1));
+          }
+        }
+      }
+    }
+    return [...out.values()];
+  }
+
+  /** Whether the root's module reads the field at these response keys of the root before an offset. */
+  private readBefore(root: RootIR, keys: readonly string[], before: number, length: number): boolean {
+    if (length <= 0 || keys.length < length) return length <= 0;
+    const want = keys.slice(0, length);
+    const analysis = this.compiler.analyze(root.file);
+    for (const read of analysis?.readsIn(0, before) ?? []) {
+      for (const land of read.lands) {
+        if (land.root !== root) continue;
+        const at = pathTo(root.set, land.set);
+        if (at && at.length + 1 === want.length && [...at, land.key].every((key, index) => key === want[index])) return true;
+      }
+    }
+    return false;
+  }
+
+  /** The outermost list field on a response path of an operation (`todos`), by its name. */
+  private listAbove(operation: LinkedOperation, path: readonly string[], above: (depth: number) => boolean): string | undefined {
+    const { schema } = this.compiler;
+    let type: string | undefined = { query: schema.queryType, mutation: schema.mutationType, subscription: schema.subscriptionType }[operation.kind];
+    for (let index = 1; index <= path.length && type; index++) {
+      const node = fieldsAlong(operation.document, path.slice(0, index), this.documents)[0];
+      if (!node) return undefined;
+      const field = schema.field(type, node.name.value);
+      if (!field) return undefined;
+      if (isListType(getNullableType(field.type))) return above(index) ? node.name.value : undefined;
+      type = getNamedType(field.type).name;
+    }
+    return undefined;
   }
 
   /** An operation of the project as `Compiler.check()` lists it: linked, when its module is one of the project's. */
@@ -763,6 +1102,67 @@ export function why(compiler: Compiler, file: string, line: number, column: numb
   // A column past the end of the line stays on that line.
   const offset = start + Math.min(Math.max(0, column - 1), end - start);
   return { ...context.at(line, offset), line, column };
+}
+
+/** What a guard at a position does not decide, in one operation (see `guardedAt`). */
+export interface WhyGuarded {
+  guard: WhyDroppedGuard;
+  operation: string;
+  /** The fields fetched whatever it says: their response paths, and the reads that select them. */
+  fields: { path: string; text: string; file: string; line: number; column: number }[];
+}
+
+/**
+ * `why` asked on a guard (`open && <Details todo={todo} />`, `if (todo.done) return ...`, or a
+ * value passed for a fragment's guard, `detailed={todo.done}`): the operations that fetch
+ * what it guards whatever it says, and the fields. Empty when every operation keeps it (an
+ * `@include`), or there is no such guard at the position (a 1-based line, or a column of it).
+ */
+export function guardedAt(compiler: Compiler, file: string, line: number, column?: number, options: WhyOptions = {}): WhyGuarded[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const context = new Why(compiler, analysis, options);
+  const range = context.lineRange(line);
+  const [low, high] = column === undefined ? [range.start, range.end] : [range.start + column - 1, range.start + column - 1];
+  const hits = (at: { file: string; start: number; end: number } | undefined) => !!at && at.file === file && at.start <= high && low <= at.end;
+  // Where what it guards is read: this module, and the modules of the fragments spread under it.
+  const files = new Set([file]);
+  const follow = (fragment: FragmentIR | undefined) => {
+    if (!fragment || files.has(`${fragment.file}#${fragment.name}`)) return;
+    files.add(`${fragment.file}#${fragment.name}`);
+    files.add(fragment.file);
+    walkSpreads(fragment.set, (spread) => follow(compiler.analyze(spread.file)?.fragments.get(spread.name)));
+  };
+  for (const root of [...analysis.operations, ...analysis.fragments.values()]) {
+    walkSpreads(root.set, (spread) => {
+      const place = analysis.handedAt(spread.start, spread.end);
+      const guarded = siteContextOf(analysis, root, spread).guards.some((guard) => hits({ file, ...guard }));
+      if (guarded || hits({ file, ...place })) follow(compiler.analyze(spread.file)?.fragments.get(spread.name));
+    });
+  }
+  const out = new Map<string, WhyGuarded>();
+  for (const module of files) {
+    if (module.includes('#')) continue;
+    for (const result of whyFile(compiler, module, options) ?? []) {
+      for (const inclusion of result.operations) {
+        for (const guard of inclusion.dropped ?? []) {
+          if (!hits(guard) && !hits(guard.passed)) continue;
+          const key = `${inclusion.operation.name}|${guard.file}:${guard.start}`;
+          const entry = out.get(key) ?? out.set(key, { guard, operation: inclusion.operation.name, fields: [] }).get(key)!;
+          const path = inclusion.path.join('.');
+          if (!entry.fields.some((field) => field.path === path)) entry.fields.push({ path, text: result.read?.text ?? '', file: result.file, line: result.line, column: result.column });
+        }
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/** Every spread of a selection set, at any depth of its fields and inline fragments. */
+function walkSpreads(set: SelectionSet, visit: (spread: SpreadNode) => void): void {
+  for (const spread of set.spreads.values()) visit(spread);
+  for (const field of set.fields.values()) if (field.set) walkSpreads(field.set, visit);
+  for (const inline of set.inline.values()) walkSpreads(inline, visit);
 }
 
 /** A call on a line that is not a read of schema data (see `ModuleAnalysis.callsIn`), at its 1-based position. */
