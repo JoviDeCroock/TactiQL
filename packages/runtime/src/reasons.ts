@@ -34,7 +34,8 @@ declare const process: { env: { NODE_ENV?: string } };
  * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
  *   types of its result the query can contain, when the cache asked).
  * - `subscription`: a subscription's event asked (its `refetch` option).
- * - `page`: `loadMore()` (`cause.name`: the feed, `cause.param`: the page parameter).
+ * - `page`: `loadMore()` or `loadPrevious()` (`cause.name`: the feed, `cause.param`: the page
+ *   parameter; `cause.direction`: `previous` for a page of a `{ previous }` feed).
  * - `consistency`: a feed asked a page again to keep its pages one list (`cause.rule`:
  *   `page one changed`, `next parameter changed`, `order`, `overlap`).
  * - `stale`: data older than an optimistic patch, `cache-and-network` asking the network
@@ -57,6 +58,8 @@ export interface RequestCause {
   readonly types?: readonly string[];
   /** `page`: the page parameter. */
   readonly param?: unknown;
+  /** `page`: `previous` for an earlier page of a `{ previous }` feed (`loadPrevious()`); absent for `loadMore()`. */
+  readonly direction?: 'previous';
   /**
    * `consistency`: which rule. `mutation`: why the result could not have patched the query
    * (`list of Ticket`, `link to Ticket`, `reads Ticket.timeline`, `Ticket.assignee changed`).

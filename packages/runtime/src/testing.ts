@@ -378,7 +378,9 @@ export function lineOf(entry: RequestEntry): string {
   const what = entry.reason === 'consistency' ? entry.cause?.rule
     : entry.reason === 'refetch' || entry.reason === 'stale' ? (entry.cause?.name !== entry.reason ? entry.cause?.name : undefined)
       : entry.reason === 'mutation' || entry.reason === 'subscription' ? entry.cause?.name
-        : undefined;
+        // An earlier page of a `{ previous }` feed (`loadPrevious()`).
+        : entry.reason === 'page' ? entry.cause?.direction
+          : undefined;
   const reason = entry.reason === 'call' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
   return `${entry.kind} ${entry.operation}${reason}${entry.after !== undefined ? ` after ${entry.after}` : ''}`;
 }

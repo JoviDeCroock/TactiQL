@@ -185,6 +185,12 @@ interface Inserted {
   readonly value: Record<string, unknown>;
   readonly entity: string;
   readonly at: 'start' | 'end';
+  /**
+   * `at: 'end'` into a `{ previous }` feed that pages by cursors (see `FeedInfo.appends`): an
+   * item appended at the end the feed opened with changes none of its pages but that one, and
+   * the server's object takes the value's place there. Its pages are not asked again.
+   */
+  readonly quiet: boolean;
   /** Into a feed: the page it showed in when the overlays last changed (see `feedsMoved`). */
   page?: number | undefined;
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
@@ -1438,8 +1444,22 @@ function apply(
  */
 function pageOf(inserted: Inserted): number | undefined {
   const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
-  if (!feed) return inserted.at === 'end' ? undefined : inserted.origin?.first;
-  return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
+  if (!feed) return inserted.at === nearEnd(!!inserted.origin?.backward) ? inserted.origin?.first : undefined;
+  return insertPage(feed, inserted.at);
+}
+
+/** The end of a feed's list its page one holds: the start, or for a `{ previous }` feed (a chat opened at its newest message) the end. */
+const nearEnd = (backward: boolean): 'start' | 'end' => (backward ? 'end' : 'start');
+
+/**
+ * The page an insert at `at` shows in, by its key: page one at the end of the list it holds
+ * (at once: that end is loaded by definition), the last page loaded at the other end once
+ * nothing is left to load there (`hasMore`, or a `{ previous }` feed's `hasPrevious`, false).
+ * Where in the page it goes is `at`'s: its start or its end.
+ */
+export function insertPage(feed: Pick<FeedInfo, 'keys' | 'hasMore' | 'backward'>, at: 'start' | 'end'): number | undefined {
+  if (at === nearEnd(!!feed.backward)) return feed.keys[0];
+  return feed.hasMore ? undefined : feed.keys.at(-1);
 }
 
 /**
@@ -1468,6 +1488,8 @@ function destinationOf(client: Client, feed: unknown, origin: FeedOrigin | undef
 /** What an insert into a feed keeps of the list the feed showed when the mutation was called. */
 interface FeedOrigin {
   readonly first: number;
+  /** A `{ previous }` feed: its page one holds the list's end (see `insertPage`). */
+  readonly backward: boolean;
   readonly within: string | undefined;
   readonly list: string | undefined;
   /** Page one handed over by the parent: the parent's object (`null`: the root), as an entity key, or its place. */
@@ -1480,7 +1502,7 @@ type GivenTarget =
 
 /** The list a feed shows, as an insert's destination: decided when the mutation is called. */
 function originOf(feed: FeedInfo): FeedOrigin {
-  return { first: feed.keys[0]!, within: feed.within, list: feed.list, given: feed.given && givenTarget(feed.given) };
+  return { first: feed.keys[0]!, backward: !!feed.backward, within: feed.within, list: feed.list, given: feed.given && givenTarget(feed.given) };
 }
 
 /** Page one handed over by a parent with key fields (or the root): its object as an entity key. */
@@ -2491,8 +2513,17 @@ function pathTo(value: unknown, target: object, at: (string | number)[]): (strin
 }
 /** What `startPages()` knows of the feed behind a `Pages` object, as its call site shows it now. */
 export interface FeedInfo {
+  /** Its pages' keys in load order: page one first. */
   readonly keys: readonly number[];
   readonly hasMore: boolean;
+  /** A `{ previous }` feed: `hasMore` is `hasPrevious`, and page one holds the list's end. */
+  readonly backward?: boolean;
+  /**
+   * A `{ previous }` feed whose pages chain by cursors (page one's parameter is no number): an
+   * item appended at its end moves no boundary of an earlier page. With offsets it does (each
+   * earlier page's offset counts from the end), so those are asked again as for any insert.
+   */
+  readonly appends?: boolean;
   readonly within?: string;
   readonly list?: string;
   readonly given?: GivenPage;
@@ -2620,7 +2651,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         value,
         entity: found.key,
         at,
-        page: shows && (at === 'end' ? (shows.hasMore ? undefined : shows.keys.at(-1)) : shows.keys[0]),
+        quiet: at === 'end' && !!shows?.appends,
+        page: shows && insertPage(shows, at),
       });
     }
   }
@@ -2646,8 +2678,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
-      if (overlay.skips?.has(key)) return false;
-      if (refetch === undefined || inserts.length) return true;
+      if (overlay.skips?.has(key) || appendedTo(overlay, key)) return false;
+      if (refetch === undefined || inserts.some((inserted) => !inserted.quiet)) return true;
       if (!refetch) return false;
       for (const view of store.views) {
         if (view.typenames?.some((typename) => refetch.includes(typename)) && [...view.shown()].some(([shown]) => shown === key)) return true;
@@ -2694,6 +2726,11 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
+      // A page of a `{ previous }` feed the item was appended to the end of: what it shows is the patch.
+      if (overlay && appendedTo(overlay, key)) {
+        verdicts.set(key, { ask: false, rule: APPENDED });
+        continue;
+      }
       if (!hasPlaces(view.places)) {
         unruled.add(key);
         verdicts.delete(key);
@@ -2714,6 +2751,14 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
+}
+
+/** The request log's words for a page of a `{ previous }` feed an item was appended to (see `Inserted.quiet`). */
+const APPENDED = "appended at the end of a { previous } feed";
+
+/** Whether the key is a page of a `{ previous }` feed an insert of the overlay appended to (see `Inserted.quiet`). */
+function appendedTo(overlay: Overlay, key: number): boolean {
+  return overlay.inserts.some((inserted) => inserted.quiet && !!destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key));
 }
 
 /** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
@@ -2798,7 +2843,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
       // only where the cache asked it (urql's document cache), not with Graphcache.
       const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
-      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (overlay.inserts.length && !asked.has(key)) ? [] : [key])));
+      const inserting = overlay.inserts.some((inserted) => !inserted.quiet);
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (inserting && !asked.has(key)) ? [] : [key])));
       claim(store, typenamesIn(data), request.refetch === undefined, rule,
         request.refetch === undefined ? undefined : { refetch: request.refetch, why: currentReason() });
       settle();

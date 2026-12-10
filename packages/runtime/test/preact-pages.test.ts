@@ -58,6 +58,7 @@ const view: View = {
 describe('refetch and startPages (Preact)', () => {
   scenarios(view, bindings);
   scenarios(view, bindings, 'definitions');
+  scenarios(view, bindings, 'previous');
 });
 
 describe('the development check of hoisted arguments (Preact)', () => {

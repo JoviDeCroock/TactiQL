@@ -55,14 +55,25 @@ export interface CompiledFeedDefinition {
   readonly variables: (param: unknown, arg: unknown) => readonly [Record<string, unknown>, unknown];
   /** The page function, compiled: what one page is, read from the response data. */
   readonly read: (query: unknown, param: unknown, arg: unknown) => unknown;
-  /** The parameter of the page after a page; `null` or `undefined` when there is none. */
-  readonly next: (page: unknown, param: unknown) => unknown;
+  /** The parameter of the page after a page; `null` or `undefined` when there is none. Absent for a `{ previous }` feed. */
+  readonly next?: ((page: unknown, param: unknown) => unknown) | undefined;
+  /**
+   * `definePages(page, { previous })`: the parameter of the page before a page, for a feed read
+   * toward the start of its list. Its pages are handed out in list order (see `PreviousPages`).
+   */
+  readonly previous?: ((page: unknown, param: unknown) => unknown) | undefined;
   readonly pages: true;
 }
 
 /** Whether a value is a compiled feed definition (`definePages()`). */
 export function isFeedDefinition(value: unknown): value is CompiledFeedDefinition {
-  return isDefinition(value) && (value as unknown as CompiledFeedDefinition).pages === true && typeof (value as unknown as CompiledFeedDefinition).next === 'function';
+  const feed = value as unknown as CompiledFeedDefinition;
+  return isDefinition(value) && feed.pages === true && (typeof feed.next === 'function' || typeof feed.previous === 'function');
+}
+
+/** A feed definition's chain function (`next`, or `previous`) and whether it reads toward the list's start. */
+export function chainOfDefinition(compiled: CompiledFeedDefinition): { next: (page: unknown, param: unknown) => unknown; backward: boolean } {
+  return compiled.previous ? { next: compiled.previous, backward: true } : { next: compiled.next!, backward: false };
 }
 
 /** The variables of a definition's first request for an argument: a feed definition's first page. */
@@ -1136,7 +1147,8 @@ export function connect(client: Client | ConnectOptions): Api {
           const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
           yield page;
           if (signal?.aborted) throw abortReason(signal);
-          const after = compiled.next(page, resolved);
+          // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.
+          const after = chainOfDefinition(compiled).next(page, resolved);
           if (after == null) return;
           param = after;
         }

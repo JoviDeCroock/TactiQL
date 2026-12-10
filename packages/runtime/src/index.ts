@@ -258,7 +258,7 @@ export interface EntityRef<Typename extends string = string> {
 /** `remove: { from: feed, value }`: objects hidden from one feed only, by their key fields. */
 export interface RemoveFrom<Typename extends string = string> {
   /** What `startPages()` returned: the list it showed when the mutation was called. */
-  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
   value: EntityRef<Typename> | readonly EntityRef<Typename>[];
 }
 
@@ -268,10 +268,16 @@ export interface Insert {
    * The list: a field read from query data (`issue.comments({ first: 20 })`, `query.todos`),
    * a connection (its `edges` get the object), or what `startPages()` returned.
    */
-  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> } |
+    { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
   /** The object, with every field the list's queries select on its items; `temporaryId()` for its key. */
   value: object;
-  /** `start` (the default) or `end`. On a feed with more pages to load, `end` shows nothing. */
+  /**
+   * `start` (the default) or `end` of the list. A feed shows it only where its end is loaded:
+   * `end` on a feed with more pages to load shows nothing until they are; on a `{ previous }`
+   * feed `end` shows at once (the end of the page it opened with) and `start` once nothing
+   * earlier is left (`hasPrevious` false).
+   */
   at?: 'start' | 'end';
 }
 
@@ -365,6 +371,27 @@ export interface Pages<T> {
   /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
   loadMore(): Promise<void>;
   /** Does again what failed (`error.during`); nothing when nothing failed. Never rejects: a failure shows in `error` again. */
+  retry(): Promise<void>;
+}
+
+/**
+ * What `startPages(source, page, { previous })` returns: a feed read toward the start of its
+ * list (a chat opened at its newest message). `pages` are in list order: the page it opened
+ * with (page one) last, the earliest page loaded first. The members mirror `Pages`:
+ * `hasPrevious` for `hasMore`, `loadPrevious()` for `loadMore()`.
+ */
+export interface PreviousPages<T> {
+  /** One entry per loaded page, in list order: what the first callback returned for it. */
+  readonly pages: readonly T[];
+  /** Whether `previous` gave a parameter for a page before the first one in `pages`. */
+  readonly hasPrevious: boolean;
+  /** Whether an earlier page is being loaded. */
+  readonly loading: boolean;
+  /** What failed last, and during what (`page` for `loadPrevious()`); see `Pages.error`. */
+  readonly error: FeedError | undefined;
+  /** Loads the page before the first one. Never rejects; does nothing while loading or when there is none. */
+  loadPrevious(): Promise<void>;
+  /** Does again what failed (`error.during`); nothing when nothing failed. Never rejects. */
   retry(): Promise<void>;
 }
 

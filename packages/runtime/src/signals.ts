@@ -30,6 +30,7 @@ import {
   consumePreload,
   emptyRoot,
   isDefinition,
+  chainOfDefinition,
   isFeedDefinition,
   onNetworkAnswer,
   onPreload,
@@ -794,6 +795,27 @@ export interface LiveFeed<T> {
   dispose(): void;
 }
 
+/**
+ * What `api.live()` returns for a `{ previous }` feed definition (`definePages(page, { previous })`):
+ * its pages in list order, the earliest loaded first, and the members of its direction.
+ */
+export interface LivePreviousFeed<T> {
+  /** One entry per loaded page, in list order; empty until the first page is in. */
+  readonly pages: ReadonlySignal<readonly T[]>;
+  /** Whether `previous` gave a parameter for a page before the first one in `pages`. */
+  readonly hasPrevious: ReadonlySignal<boolean>;
+  /** Whether the first page, or a page `loadPrevious()` asked for, is on its way. */
+  readonly loading: ReadonlySignal<boolean>;
+  /** What failed last, and during what (see `FeedError`); cleared when it is asked again. */
+  readonly error: ReadonlySignal<FeedError | undefined>;
+  /** Loads the page before the first one. Never rejects; does nothing while loading, when there is none, or while nothing observes the feed. */
+  loadPrevious(): Promise<void>;
+  /** Does again what failed (`error.value.during`); nothing when nothing failed. Never rejects. */
+  retry(): Promise<void>;
+  /** Stops it for good (hot reload, tests): nothing is requested after this. */
+  dispose(): void;
+}
+
 /** What the four signals of a live feed show, written together. */
 interface FeedState {
   readonly pages: readonly unknown[];
@@ -853,6 +875,7 @@ function outsidePages(): ReturnType<typeof createPages> {
  */
 function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: unknown, options: LiveOptions | undefined): LiveFeed<unknown> {
   const { artifact } = compiled;
+  const { next: chain, backward } = chainOfDefinition(compiled);
   const query = toDocument(artifact);
   const partial = !!options?.partial;
   const keep = !!options?.keepPrevious;
@@ -907,7 +930,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
   const callbacksOf = (arg: unknown) => ({
     variables: (param: unknown) => compiled.variables(param, arg) as readonly [Record<string, unknown>, unknown],
     page: (root: unknown, param: unknown) => compiled.read(root, param, arg),
-    next: (page: unknown, param: unknown) => compiled.next(page, param),
+    next: (page: unknown, param: unknown) => chain(page, param),
   });
 
   /** Starts the feed for a client and an argument, unless it runs for them already. */
@@ -943,7 +966,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     current = entry;
     entry.run = because(why, () => outsidePages().runPages(client, artifact, callbacksOf(arg), partial, context, () => {
       if (current === entry) update();
-    }));
+    }, backward));
     entry.run.adopt(result);
     if (current === entry) update();
   };
@@ -1003,12 +1026,11 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
   const loading = new Reading<boolean>(true, sync, noFollow, watched, unwatched);
   const error = new Reading<FeedError | undefined>(undefined, sync, noFollow, watched, unwatched);
 
-  const result: LiveFeed<unknown> = {
+  const more = () => (current && !mocked ? current.run.loadMore() : Promise.resolve());
+  const members = {
     pages,
-    hasMore,
     loading,
     error,
-    loadMore: () => (current && !mocked ? current.run.loadMore() : Promise.resolve()),
     retry: () => (current && !mocked ? current.run.retry() : Promise.resolve()),
     dispose() {
       if (disposed) return;
@@ -1016,6 +1038,10 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
       disposed = true;
     },
   };
+  // A `{ previous }` feed: the members of its direction (its pages come in list order, see `runPages`).
+  const result = (backward
+    ? { ...members, hasPrevious: hasMore, loadPrevious: more } satisfies LivePreviousFeed<unknown>
+    : { ...members, hasMore, loadMore: more } satisfies LiveFeed<unknown>) as LiveFeed<unknown>;
   registerTarget(result, {
     // `refetch(feed)`: every loaded page again, from the first; the pages stay until they are in.
     refetch: (requestPolicy) => (current && !mocked ? current.run.refetch(requestPolicy) : Promise.resolve()),

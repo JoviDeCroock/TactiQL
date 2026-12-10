@@ -61,7 +61,7 @@ import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
 import * as optimism from './optimistic.ts';
-import { createPages, type NextCallback, type PageCallback, type PageVariables } from './pages.ts';
+import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -1464,13 +1464,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           definition.artifact,
           (param) => definition.variables(param, arg),
           (query, param) => definition.read(query, param, arg),
-          definition.next,
+          definition.previous ? { previous: definition.previous } : definition.next!,
           options,
         );
       }
       // A feed whose first page comes with its parent takes the parent's data first.
       const nested = !!artifact?.feed;
-      const [page, next, options] = (nested ? rest.slice(1) : rest) as [PageCallback?, NextCallback?, PagesOptions?];
+      const [page, next, options] = (nested ? rest.slice(1) : rest) as [PageCallback?, PagesThen?, PagesOptions?];
       if (!artifact || !variables || !page || !next) notCompiled('startPages');
       return pages.startPages(artifact, variables as PageVariables, page, next, options, nested ? { value: rest[0] } : undefined);
     },

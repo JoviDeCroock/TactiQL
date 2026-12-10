@@ -7,7 +7,7 @@ import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, 
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe as vitestDescribe, expect, it as vitestIt } from 'vitest';
-import { afterCacheExchange, type OperationArtifact, type Pages } from '../src/index.ts';
+import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
@@ -52,11 +52,15 @@ const schema = buildSchema(`
     todos(limit: Int): [Todo!]!
     todoPages(first: Int!, after: String, prefix: String): TodoConnection!
     todoList(offset: Int!, limit: Int!): [Todo!]!
+    "The list read from its end (a chat): the last \`last\` before \`before\`, in list order. The list is the todos reversed (see \`mirror\`)."
+    todoHistory(last: Int!, before: String, prefix: String): TodoConnection!
+    "The list read from its end by offsets: \`limit\` items, \`skip\` from the end, in list order."
+    todoTail(skip: Int!, limit: Int!): [Todo!]!
   }
   type Todo { id: ID! text: String price(currency: String): String }
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
-  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
   type Mutation { removeTodo(id: ID!): Todo renameTodo(id: ID!, text: String!): Todo }
 `);
 
@@ -117,10 +121,27 @@ export function createServer(count = 7) {
       const slice = list.slice(start, start + first);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null },
+        pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
       };
     },
     todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit),
+    // The mirrored list (see `mirror`): the todos reversed, read from its end. Its last page is
+    // the todos' first, in the opposite order: a `{ previous }` feed shows, in list order, what
+    // a forward feed of the todos shows reversed.
+    todoHistory: ({ last, before, prefix }: { last: number; before?: string | null; prefix?: string | null }) => {
+      const list = server.todos.filter((todo) => !prefix || todo.text.startsWith(prefix)).reverse();
+      const end = before ? list.findIndex((todo) => todo.id === before) : list.length;
+      const start = Math.max(0, (end < 0 ? list.length : end) - last);
+      const slice = list.slice(start, end < 0 ? list.length : end);
+      return {
+        edges: slice.map((node) => ({ cursor: node.id, node })),
+        pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+      };
+    },
+    todoTail: ({ skip, limit }: { skip: number; limit: number }) => {
+      const list = [...server.todos].reverse();
+      return list.slice(Math.max(0, list.length - skip - limit), Math.max(0, list.length - skip));
+    },
     renameTodo: ({ id, text }: { id: string; text: string }) => {
       const todo = server.todos.find((candidate) => candidate.id === id);
       if (todo) todo.text = text;
@@ -264,20 +285,86 @@ export function gate(): { promise: Promise<void>; release(): void } {
   return { promise, release };
 }
 
+/**
+ * A feed's operation for the mirrored list (`todoHistory`, `todoTail`), keeping the response
+ * keys and variable names of the forward one: `todoPages: todoHistory(last: $first, before:
+ * $after)`, `pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }`. The page
+ * function, the next function and the server's request list read the same names either way.
+ */
+const mirroredArtifacts = new Map<string, OperationArtifact>();
+export function mirror(artifact: OperationArtifact): OperationArtifact {
+  const key = `${artifact.name}\n${artifact.document}\n${JSON.stringify(artifact.keys)}\n${JSON.stringify(artifact.lists)}`;
+  let found = mirroredArtifacts.get(key);
+  if (found) return found;
+  const document = artifact.document!
+    .replace(/(\b\w+: )?todoPages\(first: \$first, after: \$after/g, (_, alias: string | undefined) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`)
+    .replace(/(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g, (_, alias: string | undefined) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`)
+    .replace(/hasNextPage endCursor/g, 'hasNextPage: hasPreviousPage endCursor: startCursor');
+  mirroredArtifacts.set(key, (found = { ...artifact, document }));
+  return found;
+}
+
+/**
+ * A `{ previous }` feed as a forward feed's test reads it: the pages in load order (page one
+ * first), each with its lists in the other order. The mirrored server's list is the todos
+ * reversed, so this is what the forward feed shows. The test's `refetch(feed)`, `errorsOf` and
+ * `isStale` get the feed itself (see `unmirrored`).
+ */
+const forwardViews = new WeakMap<object, object>();
+const mirroredFeeds = new WeakMap<object, object>();
+const flipped = new WeakMap<object, unknown>();
+function flip(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  const known = flipped.get(value);
+  if (known !== undefined) return known;
+  let out: unknown = value;
+  if (Array.isArray(value)) {
+    const items = value.map(flip);
+    // A list of objects (todos, edges) is the list read the other way; a tuple keeps its order.
+    const list = items.length > 0 && items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item));
+    out = list ? items.reverse() : items.some((item, index) => item !== value[index]) ? items : value;
+  } else {
+    const entries = Object.entries(value).map(([name, field]) => [name, flip(field)] as const);
+    if (entries.some(([name, field]) => field !== (value as Record<string, unknown>)[name])) out = Object.fromEntries(entries);
+  }
+  flipped.set(value, out);
+  return out;
+}
+function forwardView<T>(feed: PreviousPages<T>): Pages<T> {
+  // The runtime hands out the same object while nothing changed: so does this.
+  const known = forwardViews.get(feed) as Pages<T> | undefined;
+  if (known) return known;
+  const view: Pages<T> = {
+    pages: [...feed.pages].reverse().map((page) => flip(page) as T),
+    hasMore: feed.hasPrevious,
+    loading: feed.loading,
+    error: feed.error,
+    loadMore: feed.loadPrevious,
+    retry: feed.retry,
+  };
+  forwardViews.set(feed, view);
+  mirroredFeeds.set(view, feed);
+  return view;
+}
+/** What a test hands `refetch`, `errorsOf` and `isStale`: the feed itself for a mirrored view. */
+export const unmirrored = (target: unknown): unknown => (typeof target === 'object' && target !== null ? mirroredFeeds.get(target) ?? target : target);
+
 /** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
 const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
 
 /**
  * The scenarios, with the feeds started as compiled code starts them: `calls` passes the
  * operation and the two functions to `startPages()`; `definitions` passes a feed definition
- * (what `definePages()` compiles to) and its argument, and runs only the tests of feeds.
+ * (what `definePages()` compiles to) and its argument, and runs only the tests of feeds;
+ * `previous` runs those as `{ previous }` feeds over the mirrored list (see `mirror`), case
+ * for case: what each shows, read through `forwardView`, is what the forward feed shows.
  */
-export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'definitions' = 'calls'): void {
+export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'definitions' | 'previous' = 'calls'): void {
   const { h, Suspense, Boundary } = view;
   const it = (through === 'calls'
     ? vitestIt
     : (name: string, fn: () => unknown, timeout?: number) => {
-        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (through a definition)`, fn as () => Promise<void>, timeout);
+        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (${through === 'previous' ? 'a { previous } feed' : 'through a definition'})`, fn as () => Promise<void>, timeout);
       }) as typeof vitestIt;
   const describe = (through === 'calls'
     ? vitestDescribe
@@ -292,6 +379,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
    */
   const startPages = <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options?: object): Pages<T> => {
     if (through === 'calls') return call<T>(artifact, variables, page, next, options);
+    if (through === 'previous') return forwardView(call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>);
     type Arg = { variables: PageVariables; page: PageCallback };
     const definition = {
       artifact,
@@ -303,10 +391,17 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     };
     return call<T>(definition, { variables, page } satisfies Arg, options);
   };
-  const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
-  const isStale = bindings.isStale as (target: unknown) => boolean;
+  const errorsOf = (target: unknown) => (bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[])(unmirrored(target));
+  const isStale = (target: unknown) => (bindings.isStale as (target: unknown) => boolean)(unmirrored(target));
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
-  const { refetch } = bindings;
+  const refetch: Bindings['refetch'] = (target, options) => bindings.refetch(unmirrored(target), options);
+  /** The schema field the connection feed reads: the mirrored list's for a `{ previous }` feed (an app's Graphcache updater names it). */
+  const pagesField = through === 'previous' ? 'todoHistory' : 'todoPages';
+  /**
+   * Where the first todo's text is in a connection page's data, as an error names it: a
+   * `{ previous }` feed's page is in list order, the mirrored list's, so it is the page's last edge.
+   */
+  const firstText = through === 'previous' ? 'todoHistory.edges.1.node.text' : 'todoPages.edges.0.node.text';
 
   /** Counts fallbacks shown: a refetch or a later page must not show one. */
   let fallbacks = 0;
@@ -802,7 +897,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
           Mutation: {
             // The app's own update: the removed todo leaves every loaded page.
             removeTodo(_result, args, cache) {
-              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
                 const connection = cache.resolve('Query', field.fieldKey) as string;
                 const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
                 cache.link(connection, 'edges', edges);
@@ -845,7 +940,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
         Mutation: {
           // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
           removeTodo(_result, args, cache) {
-            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
               const connection = cache.resolve('Query', field.fieldKey) as string;
               const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
               cache.link(connection, 'edges', edges);
@@ -1231,7 +1326,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Feed, null));
-    await until(() => expect(view.text()).toBe('error: Feed_feedPagesQuery failed at todoPages.edges.0.node.text: Text resolver failed'));
+    await until(() => expect(view.text()).toBe(`error: Feed_feedPagesQuery failed at ${firstText}: Text resolver failed`));
   });
 
   it('a later page with partial data is a page that failed', async () => {
@@ -1252,7 +1347,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     await until(() => expect(view.text()).toBe(',t2 +'));
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe(',t2,,t4 +'));
-    expect(errorsOf(seen.feed).map((error) => error.path?.join('.'))).toEqual(['todoPages.edges.0.node.text', 'todoPages.edges.0.node.text']);
+    expect(errorsOf(seen.feed).map((error) => error.path?.join('.'))).toEqual([firstText, firstText]);
   });
 
   it('a first page without data goes to the error boundary', async () => {

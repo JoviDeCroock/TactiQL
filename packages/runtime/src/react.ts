@@ -31,6 +31,7 @@ export type {
   MutationOptions,
   OperationArtifact,
   Pages,
+  PreviousPages,
   PagesOptions,
   QueryErrorEntry,
   QueryOptions,
