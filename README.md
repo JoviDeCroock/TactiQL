@@ -4153,7 +4153,11 @@ was aborted), and `superseded` when it went to the network and its answer came a
 answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
 to the network (a superseded one too), in order, what the cache answered and what urql let
-go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+go of left out. With `afterCacheExchange()` on the client (`connect(options)` puts it there)
+the log hears what the cache forwards and which request each network answer answers: every
+request the server sees has an entry in `log.sent` and every entry there is one (an
+operation sent again under an entry answered already, a hook subscribing again after a
+mutation emptied the cache, gets an entry of its own, `detail` `sent again`). `log.lines` gives every entry as one line in a stable form, with `[cache]`,
 `[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.

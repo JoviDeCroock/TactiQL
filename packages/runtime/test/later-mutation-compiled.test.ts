@@ -2,7 +2,8 @@
  * A mutation while a response in parts is coming (later-rules.md, "A mutation while a response
  * in parts is coming"), with the compiler's own artifacts (a page with a `<Later>`, a rename
  * mutation), against graphql-js 17.1 answering `@defer` (test/incremental.ts), on both caches
- * and both bindings. From QA11 (findings 2, 4 and 5).
+ * and both bindings, and the request log against what the server saw. From QA11 (findings 2, 4, 5
+ * and 14).
  */
 import { rmSync } from 'node:fs';
 import { cacheExchange as documentCache, composeExchanges, type Client } from '@urql/core';
@@ -237,6 +238,49 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         view.again();
         await new Promise((resolve) => setTimeout(resolve, 1500));
         expect([view.text(), server.requests.length - before], `${log.lines.join(' | ')}`).toEqual(['renamed;hello', 0]);
+      } finally {
+        log.stop();
+        view.unmount();
+      }
+    });
+
+    it.each(['PlainPage', 'TodoPage'])('the request log against the server (%s): each request the server saw has a line, and each line of log.sent is a request (QA11 14)', async (component) => {
+      const { exports } = await project();
+      const server = createDeferServer();
+      const responses = heldResponses(server);
+      const client = clientOf(server, cache, responses.fetch);
+      const log = requestLog(client);
+      const view = await mount(client, component, { id: 't1' });
+      const seen: string[] = [];
+      const check = (step: string) => {
+        const sent = log.sent.length;
+        if (sent !== server.requests.length) seen.push(`${step}: log.sent has ${sent}, the server saw ${server.requests.length} (${server.requests.map((request) => request.operation.replace(/^App_/, '')).join(',')}); lines: ${log.lines.join(' | ')}`);
+      };
+      try {
+        await until(() => expect(view.text()).toBe('first;hello'));
+        await settle();
+        await tasks(10);
+        check('after the first load');
+        await exports.handles.refetch();
+        await tasks(10);
+        check('after a refetch');
+        await exports.handles.rename('renamed');
+        await until(() => expect(view.text()).toBe('renamed;hello'));
+        await tasks(20);
+        check('after a mutation');
+        // A refetch whose response is late, a mutation, then the late response.
+        const late = server.requests.length;
+        responses.holdResponse(late);
+        const refetched = exports.handles.refetch().catch(() => {});
+        await until(() => expect(server.requests).toHaveLength(late + 1));
+        await exports.handles.rename('again');
+        await until(() => expect(view.text()).toBe('again;hello'));
+        await tasks(20);
+        responses.release(late);
+        await Promise.race([refetched, new Promise((resolve) => setTimeout(resolve, 500))]);
+        await tasks(20);
+        check('after a refetch answered after a mutation');
+        expect(seen.join('\n')).toBe('');
       } finally {
         log.stop();
         view.unmount();

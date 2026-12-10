@@ -200,6 +200,10 @@ export interface Listener {
   payload?(operation: Operation, payload: Payload): void;
   /** The cache dropped its own ask (tag), and nogql did not ask it: two queries undo each other's data (see `dropped`). */
   loop?(tag: RequestTag): void;
+  /** `afterCacheExchange()` saw the cache forward a query: a request (see `requestLog`). */
+  forwarded?(operation: Operation): void;
+  /** `afterCacheExchange()` passed a network answer to the cache, with the operation of the request it answers. */
+  answered?(result: OperationResult): void;
   /** A query the cache would have asked again after a mutation, left alone (see refetch-rule.ts): `mutation` is the mutation's tag id. */
   skipped?(mutation: number | undefined, operation: string, variables: Readonly<Record<string, unknown>>, rule: string): void;
 }
@@ -340,6 +344,11 @@ export function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
   });
 }
 
+/** Whether nogql sees what the client's cache forwards (`afterCacheExchange()` acts on it). */
+export function seesForwards(client: Client): boolean {
+  return !!tagging.get(client)?.observes;
+}
+
 /** Whether an exchange is `afterCacheExchange()`'s. */
 export function isAfterCache(exchange: Exchange): boolean {
   return !!(exchange as unknown as Record<symbol, unknown>)[AFTER_CACHE];
@@ -375,11 +384,16 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
     const own = tagOf(operation);
     if (own) state.forwarded.add(own);
-    if (operation.kind === 'query') state.sending.add(operation.key);
+    if (operation.kind !== 'query') return;
+    state.sending.add(operation.key);
+    for (const listener of state.listeners) listener.forwarded?.(operation);
   };
   // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
   const answered = (result: OperationResult) => {
-    if (acts() && result.operation.kind === 'query' && !result.hasNext) tagging.get(client)?.sending.delete(result.operation.key);
+    const state = tagging.get(client);
+    if (!state || !acts() || result.operation.kind !== 'query') return;
+    if (!result.hasNext) state.sending.delete(result.operation.key);
+    for (const listener of state.listeners) listener.answered?.(result);
   };
   return (operations$) => pipe(forward(pipe(operations$, onPush(forwarding))), filter((result) => !acts() || !superseded(client, result)), onPush(answered));
 }
