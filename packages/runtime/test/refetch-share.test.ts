@@ -1,6 +1,6 @@
 /**
  * What `refetch()` shares and what an answer may replace (see ledger.ts), React and Preact,
- * on the document cache and on Graphcache, each with `answers()` after the cache as
+ * on the document cache and on Graphcache, each with `afterCacheExchange()` after the cache as
  * `connect()` lists it. The server (`helpdesk.ts`) answers from its state when a request
  * arrives and holds the answer back: a slow response.
  */
@@ -13,7 +13,7 @@ import { until } from './scenarios.ts';
 import { cacheExchange, composeExchanges } from '@urql/core';
 import { requestLog } from '../src/testing.ts';
 import { connect } from '../src/client.ts';
-import { answers } from '../src/ledger.ts';
+import { afterCacheExchange } from '../src/reasons.ts';
 
 const clear: (() => void)[] = [];
 afterEach(() => {
@@ -27,8 +27,8 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       const view = mount(framework);
       clear.push(view.unmount);
       const server = helpdeskServer();
-      // As `connect()` lists them: the cache, then `answers()`, then the fetch.
-      const client = server.client(composeExchanges([cache?.() ?? cacheExchange, answers()]));
+      // As `connect()` lists them: the cache, then `afterCacheExchange()`, then the fetch.
+      const client = server.client(composeExchanges([cache?.() ?? cacheExchange, afterCacheExchange()]));
       const seen: { query?: unknown; mutate?: any } = {};
       const mine = ++run;
       function Ticket() {

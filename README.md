@@ -103,7 +103,9 @@ which shows a first load that fails, with a retry ([Errors](#errors)). Subscript
 urql's `subscriptionExchange` in the client. A component rendered under another client (a
 `Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
 it showed, held or polled on the previous client stays on screen or is sent to it, its first
-load suspends and a failure goes to its boundary, also with `keepPrevious`. For Preact, set
+load suspends and a failure goes to its boundary, also with `keepPrevious`. A `QueryBoundary`
+that shows the previous client's error starts its tree over too; an error of the client still
+above stays until its retry. For Preact, set
 `runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
@@ -293,7 +295,9 @@ export function BookDetails({ id }: { id: string }) {
   exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
   what the urql screens fetched answers the NoGQL query without a request when it has every
   field, and the other way round; spread the generated `graphcache` into the app's
-  `cacheExchange({ ...graphcache, ...yours })` so both key the same types. With urql's document
+  `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
+  `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
+  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)). With urql's document
   cache each query is its own document, as two `useQuery` documents are.
 - **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
   every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
@@ -2160,7 +2164,7 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   (its last reader left), the refetch asks itself. An answer never replaces a newer one:
   for the same query and variables, an answer to a request sent before the request of an
   answer already shown is dropped before the cache stores it (the request log's outcome
-  `superseded`), by `answers()`, which `connect()` puts after the cache. The fresh data shows in the next render; a variable read before the `await`
+  `superseded`), by `afterCacheExchange()`, which `connect()` puts after the cache. The fresh data shows in the next render; a variable read before the `await`
   keeps its old value: after `await refetch(query)`, `query` is still the data of the
   render that called it.
 - When it fails, the promise rejects with a `QueryError` (urql's `CombinedError`) and the
@@ -3865,7 +3869,7 @@ over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, an
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
 was aborted), and `superseded` when it went to the network and its answer came after the
-answer to a later request of the same query and variables: `answers()` dropped it, and it
+answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
 to the network (a superseded one too), in order, what the cache answered and what urql let
 go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
@@ -3923,13 +3927,6 @@ how the cache learns about a mutation.
   page's query with every page merged, so the pages `startPages()` chains by their cursors
   no longer hold what it asked for. Use `startPages()` on a field without
   `relayPagination()`, and drop that field's resolver when moving a feed over.
-- **`answers()` after the cache**: a client the app builds itself lists it right after its
-  cache, `exchanges: [cacheExchange(...), answers(), fetchExchange]` (`import { answers }
-  from '@nogql/runtime'`; `connect(options)` puts it there by itself). It drops a network
-  answer whose request was sent before the request of an answer already passed for the same
-  query and variables, before either cache stores it: a slow refresh from before a mutation
-  that answers after the mutation's refetch did never replaces it, on screen or in the
-  cache. Without it nothing is dropped, as on urql alone.
 - **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
   sends 20 requests after each mutation that returns its type. Keep
   feeds that grow long on fields a frequent mutation does not return, or use Graphcache
@@ -3955,10 +3952,37 @@ how the cache learns about a mutation.
   query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
   again by itself, and in the pass of a query's answer it drops that ask when the read
   misses: nothing is sent, and urql has already handed the last result out again as stale,
-  so its readers would wait for good. nogql sees the ask leave the exchanges with no answer
-  and no request, and asks the query once, `network-only` (reason `stale`, cause
-  `dropped`; the log marks the cache's ask `cancelled`). Not while a mutation is on its
-  way, and only through urql's fetch exchange.
+  so its readers would wait for good. nogql sees what the cache forwards through an exchange
+  of its own right after the cache, `afterCacheExchange()` (`connect(options)` puts it there
+  by itself; a client you make takes one line, below). When the cache asks a query again,
+  someone reads it, and by the end of that dispatch the ask has no result, the exchange did
+  not see the cache forward it and nothing of its key is on its way, nogql asks the query
+  once, `network-only` (reason `stale`, cause `dropped`; the log marks the cache's ask
+  `cancelled`, "the cache sent nothing: asked as #n"). Every such drop is asked, also a
+  second one minutes later and one after an ask that failed, with two exceptions: not while a
+  mutation is on its way (the cache sends what its optimistic data held back once it
+  settles), and not for two queries whose answers undo each other's data (the drop comes in
+  the dispatch caused by the answer nogql asked for, of a query whose own last answer came
+  from such an ask too): development names the loop, the log marks the ask `cancelled`
+  ("not asked, two queries undo each other's data"), and the readers keep what they show.
+  `context.fetchOptions` stays yours: nogql neither reads nor replaces it. The same exchange,
+  with either cache, drops a network answer whose request was sent before the request of an
+  answer it passed already for the same query and variables, before the cache stores it: a
+  slow refresh from before a mutation that answers after the mutation's refetch did never
+  replaces it, on screen or in the cache (the request log's outcome `superseded`).
+
+  ```ts fragment
+  import { afterCacheExchange } from '@nogql/runtime';
+
+  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+  ```
+
+  Right after the cache: an exchange between them that holds operations (an async
+  `mapExchange`, an auth exchange refreshing a token) goes after it. Without it nogql cannot
+  see what the cache forwards and asks nothing (the readers wait, as on urql alone); in
+  development it says which line to add, once, when a reader still waits on such an ask a
+  few seconds later. `nogql init` writes the line into a client it makes, and names the file
+  of a Graphcache client of yours that lacks it.
 
 ## Coming from Relay
 

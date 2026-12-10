@@ -10,7 +10,7 @@
  * - every awaited `refetch()` resolved with data at least as new as every mutation this
  *   client had sent before the call (its answer is to a request sent after them).
  *
- * The document cache and Graphcache, each with `answers()` after the cache, as `connect()`
+ * The document cache and Graphcache, each with `afterCacheExchange()` after the cache, as `connect()`
  * lists it. A fixed seed, so a failure is a case to replay.
  */
 import { effect } from '@preact/signals-core';
@@ -19,7 +19,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { expect, it } from 'vitest';
 import type { CompiledDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
-import { answers } from '../src/ledger.ts';
+import { afterCacheExchange } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
 import { requestLog } from '../src/testing.ts';
 import { sleep } from './framework-views.ts';
@@ -68,7 +68,7 @@ it.each([
     const held: { request: number; release: () => void }[] = [];
     const client = new Client({
       url: 'http://localhost/graphql',
-      exchanges: [cache(), answers(), fetchExchange],
+      exchanges: [cache(), afterCacheExchange(), fetchExchange],
       preferGetMethod: false,
       fetch: async (_url, init) => {
         const body = JSON.parse(String(init?.body)) as { query: string };
