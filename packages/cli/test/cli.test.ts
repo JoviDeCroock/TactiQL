@@ -354,6 +354,27 @@ describe('nogql CLI', { timeout: 90_000 }, () => {
     expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
   });
 
+  it('print <mutation>: the fields its patch writes, and the queries that read each', async () => {
+    // The optimistic values' fixtures (packages/compiler/test/fixtures/optimistic): patch beside any mutation.
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'PatchOption_updateTodoMutation2', 'PatchOption_clearCompleted', '--config', own];
+    const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    expect(stdout).toContain(
+      '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
+        "#   Todo.done: read by ChoicesQuery (the result carries it: where the patch names the object the mutation returns, the result's value shows and nothing is asked for it)\n" +
+        '#   Query.openCount: read by PatchOptionQuery\n',
+    );
+    expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
+    const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
+    const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
+    expect(mutation.patch).toEqual([
+      { field: 'Todo.done', queries: ['ChoicesQuery'], carried: true },
+      { field: 'Query.openCount', queries: ['PatchOptionQuery'], carried: false },
+    ]);
+  });
+
   it('print: comments why each field no read selected is there, which is never sent', async () => {
     const { stdout } = await nogql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
