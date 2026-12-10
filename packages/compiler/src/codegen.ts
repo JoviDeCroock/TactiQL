@@ -45,6 +45,8 @@ export const ERRORS_OF = 'errorsOf';
 export const IS_STALE = 'isStale';
 export const USE_ACTION = 'useAction';
 export const QUERY_BOUNDARY = 'QueryBoundary';
+/** A `QueryBoundary` whose children's data may arrive after the rest: a part of one response (`@defer`). */
+export const LATER = 'Later';
 export const START_MUTATION = 'startMutation';
 export const START_SUBSCRIPTION = 'startSubscription';
 export const DEFINE_QUERY = 'defineQuery';
@@ -327,6 +329,15 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   if (hooks && model.queryType) {
     out += '\n/** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */\n';
     out += `export { ${QUERY_BOUNDARY} } from ${runtime};\n`;
+    // Without `@defer` in the schema, `<Later>` is the compiler's error (it names `later: 'defer'`), and the
+    // runtime need not have it: the name is a `QueryBoundary`, so the app's code types as written.
+    const later = model.canDefer ? LATER : QUERY_BOUNDARY;
+    out += `import { ${later} as $${later} } from ${runtime};\n`;
+    out += '\n/**\n';
+    out += ' * A `QueryBoundary` whose children\'s data may arrive after the rest of the response (`@defer`):\n';
+    out += ' * `<Later pending={...} fallback={(error, retry) => ...}><Comments todo={todo} /></Later>`.\n';
+    out += ' */\n';
+    out += `export const ${LATER}: typeof $${later} = $${later};\n`;
   }
   if (model.schema.getMutationType()) {
     out += '\n/** A key for an object that is being created, for `insert: { into, value: { id: temporaryId(), ... } }`. */\n';

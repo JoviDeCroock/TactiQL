@@ -128,6 +128,12 @@ export interface OperationArtifact {
    * take. Each result notes the entity at the path with them (see routes.ts).
    */
   routes?: readonly FeedRoute[];
+  /**
+   * Set on a query whose document defers fragment spreads (`<Later>`, `@defer`): one entry per
+   * spread, in document order. The response arrives in parts: the first with every field
+   * outside them, then one per spread (see parts.ts).
+   */
+  parts?: readonly { label: string; fragment: string; path: readonly string[] }[];
 }
 
 /** A route of a nested feed whose entity has no key lookup (see `OperationArtifact.routes`). */

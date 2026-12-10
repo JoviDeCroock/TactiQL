@@ -1,0 +1,24 @@
+directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+type Query {
+  todo(id: ID!): Todo
+  todos: [Todo!]!
+  viewer: User!
+  todoPages(first: Int!, after: String): TodoConnection!
+  result: SearchResult
+}
+union SearchResult = Todo | User
+type TodoConnection { edges: [TodoEdge!]!, pageInfo: PageInfo! }
+type TodoEdge { cursor: String!, node: Todo! }
+type PageInfo { endCursor: String, hasNextPage: Boolean! }
+type Todo {
+  id: ID!
+  text: String!
+  done: Boolean!
+  author: User!
+  comments(first: Int!): [Comment!]!
+}
+type Comment { id: ID!, body: String! }
+type User { id: ID!, name: String! }
+type Mutation { toggleTodo(id: ID!): Todo! }
+type Subscription { todoChanged: Todo! }

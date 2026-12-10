@@ -9,7 +9,7 @@ export { temporaryId } from './index.ts';
 export { FeedError, QueryError } from './errors.ts';
 export type { FeedFailure } from './errors.ts';
 export { Hydrate } from './hydrate.ts';
-export { QueryBoundary, Provider } from './boundary-client.ts';
+export { Later, QueryBoundary, Provider } from './boundary-client.ts';
 
 /** What every hook of the bindings is in a server component: an error that says what to do instead. */
 function serverOnly(name: string): () => never {

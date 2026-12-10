@@ -5,6 +5,7 @@ import type { Client } from '@urql/core';
 import { Context, useQuery } from '@urql/preact';
 import { boundaryRetried, createBindings } from './bindings.ts';
 import { noClient } from './index.ts';
+import { laterStatus, retryParts, type LaterPart } from './parts.ts';
 
 export { Provider } from '@urql/preact';
 export { verifyArguments } from './guard.ts';
@@ -137,5 +138,38 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
     if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
     // A new key mounts the children anew on a retry, and under another client.
     return h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, children);
+  }
+}
+
+/**
+ * What a `<Later>` renders inside its `Suspense`: its children once the parts they read are
+ * in, `pending` while they are on their way, and it throws to the `<Later>` when the response
+ * ended without them (see parts.ts).
+ */
+function PartsGate({ parts, pending, children }: { parts: readonly LaterPart[] | undefined; pending: ComponentChildren; children?: ComponentChildren }) {
+  const status = laterStatus(parts);
+  if (status.status === 'failed') throw status.error;
+  return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
+}
+
+/**
+ * `<Later>`: a `QueryBoundary` whose children's data may arrive after the rest of the
+ * response (`@defer`). Its props are the boundary's. The compiler gives it the objects its
+ * children are passed and the fields their parts bring (`$parts`); it shows `pending` until
+ * those are in, and `fallback(error, retry)` when the response ended without them. `retry`
+ * asks the query again, and the children show once its response is complete.
+ */
+export class Later extends QueryBoundary {
+  override retry = () => {
+    retryParts((this.props as { $parts?: readonly LaterPart[] }).$parts);
+    boundaryRetried();
+    this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  };
+  override render() {
+    const { error, attempt } = this.state;
+    const { fallback, pending, children } = this.props;
+    if (error) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
+    const parts = (this.props as { $parts?: readonly LaterPart[] }).$parts;
+    return h(Suspense, { key: attempt, fallback: pending ?? null }, h(PartsGate, { parts, pending }, children));
   }
 }

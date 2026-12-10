@@ -35,6 +35,7 @@ import {
   guardUncompiled,
   cachelessFrom,
   eventOf,
+  firstPart,
   isDefinition,
   missedElsewhere,
   mutationExecutor,
@@ -54,7 +55,8 @@ import {
 } from './client.ts';
 import { isRestored } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, tagOf, tagRequests, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -80,6 +82,8 @@ export interface UrqlHooks {
       operation?: Operation | undefined;
       stale?: boolean;
       fetching?: boolean;
+      /** More of the response is to come (`@defer`): urql's hooks hand out each payload merged in. */
+      hasNext?: boolean;
     },
     ...unknown[],
   ];
@@ -177,6 +181,8 @@ interface ActionSite {
 interface Awaited {
   promise: Promise<void>;
   result: OperationResult | undefined;
+  /** A response in parts is read here until it is complete or a reader of the call site takes over (see `firstPart`). */
+  stop?: () => void;
   /** When its failure was first handed out here, if it failed: it is held from then (see `moment`). */
   failed?: Moment;
 }
@@ -295,6 +301,8 @@ interface Snapshot {
   errors: readonly QueryErrorEntry[];
   /** The error the result came with (a query with `partial: true` shows such data). */
   error?: CombinedError | undefined;
+  /** From a response still arriving in parts (`hasNext`): a first load shows them as they come (see parts.ts). */
+  open?: boolean;
 }
 
 /** Data `startQuery()` handed out: the call sites that showed it, and the request it came from (none when it was skipped). */
@@ -521,8 +529,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   /** A result for exactly this request in urql's cache, read without sending anything. */
   const readCached = (client: Client, query: DocumentInput, variables: Record<string, unknown>, context: Partial<OperationContext>) => {
     const cached = readCache(client, query, variables, context);
-    // What a cache has of a query in part is not in the cache (see `cachePartial`).
-    return cached && cached.data != null && !cached.error && !cachePartial(cached) ? cached : undefined;
+    // What a cache has of a query in part is not in the cache (see `cachePartial`), nor the first
+    // payloads of a response in parts it kept (`hasNext`: a stream torn down midway).
+    return cached && cached.data != null && !cached.error && !cachePartial(cached) && !cached.hasNext ? cached : undefined;
   };
 
   /**
@@ -563,6 +572,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     key: number,
     context: Partial<OperationContext>,
     again = false,
+    /** The operation's artifact when it has parts (see parts.ts), in the browser. */
+    parts?: OperationArtifact,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, context);
@@ -581,8 +592,21 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!entry) {
       const started: Awaited = { result: undefined, promise: undefined! };
       const patches = optimism.patches(client);
+      const policy = requestPolicyOf(client, createRequest(query, variables), context.requestPolicy);
+      // An operation with parts is answered by its first payload (see parts.ts). What a cache
+      // hands out lacking a part (the first payloads urql's document cache kept of a response torn
+      // down midway; Graphcache's read of what it has) is not one, and nothing more comes to it:
+      // with no request of it on its way, the network is asked (`stale`, `parts`).
+      const kept = parts && policy !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, parts, readCache(client, query, variables, context));
+      const later = (result: OperationResult) => partCame(client, key, result);
+      const asked = kept
+        ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
+        : parts
+          ? firstPart(client.query(query, variables, context), policy, later)
+          : { promise: completeResult(client.query(query, variables, context), policy), stop: undefined };
+      started.stop = asked.stop;
       // The query's answer: not a cache's partial result (see `cachePartial`).
-      started.promise = completeResult(client.query(query, variables, context), requestPolicyOf(client, createRequest(query, variables), context.requestPolicy))
+      started.promise = asked.promise
         .then(async (result: OperationResult | undefined) => {
           // Ended without a result: another reader of the request (urql's hook, unmounting or
           // suspending) tore it down, which ends every source of it. The next render asks again.
@@ -701,7 +725,73 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    */
   const release = (client: Client, key: number) => {
     const requests = awaited.get(client);
-    if (requests?.get(key)?.result) requests.delete(key);
+    const entry = requests?.get(key);
+    if (!entry?.result) return;
+    requests!.delete(key);
+    // A response in parts read here is let go of once another reader reads it (Preact's hook
+    // subscribes after paint, and again as its effects run again): letting go before would tear
+    // the stream down. Once the last call site of it unmounts, at once (see `partSite`).
+    const stop = entry.stop;
+    if (!stop) return;
+    let byKey = lettingGo.get(client);
+    if (!byKey) lettingGo.set(client, (byKey = new Map()));
+    const waiting = byKey;
+    const once = () => {
+      if (waiting.get(key) === once) waiting.delete(key);
+      stop();
+    };
+    waiting.set(key, once);
+    whenRead(client, key, once);
+  };
+
+  /** Held call sites of a request with parts, by client and key: they hear of each part `awaitResult`'s reader reads. */
+  const partHearers = new WeakMap<Client, Map<number, Set<(result: OperationResult) => void>>>();
+  const hearParts = (client: Client, key: number, listener: (result: OperationResult) => void) => {
+    let byKey = partHearers.get(client);
+    if (!byKey) partHearers.set(client, (byKey = new Map()));
+    let set = byKey.get(key);
+    if (!set) byKey.set(key, (set = new Set()));
+    set.add(listener);
+    const own = set;
+    return () => void own.delete(listener);
+  };
+  /**
+   * What came after the first answer of a response in parts, read by `awaitResult`'s reader: a
+   * call site without a hook of its own (held) hears of each part; the complete result is an
+   * answer like any other (`carried` tells `onAnswer`'s listeners).
+   */
+  const partCame = (client: Client, key: number, result: OperationResult) => {
+    const answer = carried(client, result);
+    // A render after this (the call site may not have mounted yet) gets it.
+    const entry = awaited.get(client)?.get(key);
+    if (entry?.result && !pageError(answer.error)) entry.result = answer;
+    if (!answer.hasNext) return;
+    for (const listener of [...(partHearers.get(client)?.get(key) ?? [])]) listener(answer);
+  };
+
+  /** The readers of a response in parts `release` lets go of once another reads it, by client and key. */
+  const lettingGo = new WeakMap<Client, Map<number, () => void>>();
+  /** The call sites of a request with parts mounted now, by client and key. */
+  const partSites = new WeakMap<Client, Map<number, number>>();
+
+  /**
+   * A call site of a request with parts mounted: the cleanup it returns lets go of the
+   * response once the last one unmounted (a microtask later: React's StrictMode mounts again
+   * at once). Its hook may not read it then (Preact's lets go between renders).
+   */
+  const partSite = (client: Client, key: number): (() => void) => {
+    let byKey = partSites.get(client);
+    if (!byKey) partSites.set(client, (byKey = new Map()));
+    const sites = byKey;
+    sites.set(key, (sites.get(key) ?? 0) + 1);
+    return () => {
+      const left = (sites.get(key) ?? 1) - 1;
+      if (left) return void sites.set(key, left);
+      sites.delete(key);
+      queueMicrotask(() => {
+        if (!sites.has(key)) lettingGo.get(client)?.get(key)?.();
+      });
+    };
   };
 
   /**
@@ -781,13 +871,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * everyone waiting for it, so a cache read that another render starts meanwhile reaches
    * this one too: it is not the answer.
    */
-  const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>): Promise<void> => {
+  const execute = (request: Fetch, requestPolicy: NonNullable<RefetchOptions['requestPolicy']>, now = false): Promise<void> => {
     let byKey = running.get(request.client);
     if (!byKey) running.set(request.client, (byKey = new Map()));
     const since = lastWrite(request.client);
     const known = byKey.get(request.key);
     if (known && known.at >= since) return known.promise;
-    const onItsWay = requestPolicy === 'network-only' ? answerOnItsWay(request.client, request.key) : undefined;
+    const onItsWay = requestPolicy === 'network-only' && !now ? answerOnItsWay(request.client, request.key) : undefined;
     // Sent now when nothing is on its way, with the caller's reason; after, when urql let go
     // of the request on its way before its answer.
     const why = currentReason();
@@ -952,6 +1042,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const query = toDocument(artifact);
     const partial = !!options?.partial;
     const keep = !!options?.keepPrevious;
+    // Its response arrives in parts (`@defer`, see parts.ts).
+    // A response in parts shows its first part only in the browser: a server renders the HTML
+    // from the complete result (and `<Hydrate>` sends that), so the browser hydrates all of it.
+    const parts = !!artifact.parts?.length && typeof window !== 'undefined';
+    // Seen from its first payload on (what Graphcache says of `hasNext` is not enough, see parts.ts).
+    if (parts) followParts(client);
     const skipped = skippedBy(artifact, variables);
     const requested = createRequest(query, variables);
     const { key } = requested;
@@ -1029,7 +1125,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const held = !skipped && (policy ?? requestPolicyOf(client, requested, undefined)) === 'cache-first' && cacheless(client, query, variables);
     // With `keepPrevious` urql's hook must not suspend for new variables: the call site
     // decides, and suspends itself (`awaitResult`) only when the previous data cannot stay.
-    const context = queryContext(client, artifact, policy, keep ? false : (hooks.suspense ?? true));
+    // An operation in parts neither: urql's Suspense hook reads a response it suspended on to its
+    // end, also once the call site unmounted, when the first payload came after the render that
+    // subscribed. The call site suspends on its own reader (`firstPart`), which lets go once the
+    // hook reads: the response ends with the call site's last reader.
+    const context = queryContext(client, artifact, policy, keep || parts ? false : (hooks.suspense ?? true));
     useLayoutEffect(() => {
       if (preload) consumePreload(client, key);
       if (fresh) mountedWith(client, key);
@@ -1146,15 +1246,18 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // screen when a render for other variables (a pending transition) came in between.
     const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
     // A first load that fails throws to the error boundary; with `partial`, one with data shows it.
-    const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!failed.error && (failed.data == null || !partial);
+    // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
+    const own = (failed: { error?: CombinedError | undefined }) => (parts ? pageError(failed.error) : failed.error);
+    const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
     let good: Snapshot;
     let stale = false;
-    const snapshot = (from: { error?: CombinedError | undefined }, data: object): Snapshot => ({
+    const snapshot = (from: { error?: CombinedError | undefined; hasNext?: boolean }, data: object): Snapshot => ({
       key,
       data,
       variables,
       errors: partial ? errorEntries(query, from.error) : NO_ERRORS,
       error: from.error,
+      open: !!from.hasNext,
     });
     const failing = !had && result.operation?.key === key && fails(result);
     const last = failing ? thrownFor.get(client)?.get(key) : undefined;
@@ -1165,7 +1268,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // counts as one for other variables, so what the call site had stays, or the request's
     // own answer is awaited. Every snapshot below has data (see `Snapshot`).
     // So is what a cache has of the query in part, unless the call site shows partial data.
-    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result));
+    // A response in parts (`hasNext`) answers only a first load of an operation with parts, from
+    // the network, in the browser (see parts.ts): a refetch, a poll, a re-ask after a mutation,
+    // new arguments with `keepPrevious` and a server's render show what they bring once complete.
+    const inParts = result.operation?.key === key && !!result.hasNext;
+    const firstPart = inParts && parts && result.operation!.context.meta?.cacheOutcome !== 'hit' && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
+    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result)) && (!inParts || firstPart);
     if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,
@@ -1194,34 +1302,34 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again));
+          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined));
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);
-          throw queryError(artifact, query, awaitedResult.error!);
+          throw queryError(artifact, query, own(awaitedResult) ?? awaitedResult.error!);
         }
         good = snapshot(awaitedResult, data);
       }
-    } else if (result.error && had && (result.data == null || !partial || result.data === had.data)) {
+    } else if (own(result) && had && (result.data == null || !partial || result.data === had.data)) {
       // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
       // on screen; with `partial`, only one without data does.
       good = had;
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.
       thrown(client, key, result);
-      throw queryError(artifact, query, result.error!);
+      throw queryError(artifact, query, own(result) ?? result.error!);
     } else if (!had && renewing(client, key, result as OperationResult, context)) {
       // A first load answered with data from before a mutation that settled meanwhile.
       const newer = renew(client, query, variables, key, context, result.data);
       const data = dataOf(newer);
       if (fails(newer) || !data) {
         thrown(client, key, newer);
-        throw queryError(artifact, query, newer.error!);
+        throw queryError(artifact, query, own(newer) ?? newer.error!);
       }
       good = snapshot(newer, data);
     } else {
       const data = dataOf(result)!;
-      good = had && had.data === data ? had : snapshot(result, data);
+      good = had && had.data === data && !!had.open === !!result.hasNext ? had : snapshot(result, data);
       thrownFor.get(client)?.delete(key);
       const id = tagOf(result.operation)?.id;
       if (id !== undefined) {
@@ -1244,8 +1352,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       if (before !== undefined && before !== good.key) optimism.moved(client);
       return () => {};
     }, [site, good]);
+    // What a held call site rendered of the request `awaitResult` reads (see `partCame`).
+    const rendered = held ? awaited.get(client)?.get(key)?.result : undefined;
     useLayoutEffect(() => {
-      if (!held) return () => {};
+      const unmounted = parts ? partSite(client, key) : undefined;
+      if (!held) return () => unmounted?.();
       // The result the request brought stays shared while a held call site shows it: another
       // reader that mounts meanwhile (under another Suspense boundary, a sibling that mounts
       // later) reads it, as it would read a cache. The last one to let go lets it go: mounting
@@ -1254,14 +1365,21 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       let byKey = holders.get(client);
       if (!byKey) holders.set(client, (byKey = new Map()));
       byKey.set(key, (byKey.get(key) ?? 0) + 1);
-      const stop = onAnswer(client, key, (answer) => {
+      const heard = (answer: OperationResult) => {
         site.heard = answer;
         // A later answer is what a reader that mounts now reads; a failure keeps what it had.
         const entry = awaited.get(client)?.get(key);
-        if (entry?.result && !answer.error) entry.result = answer;
+        if (entry?.result && !(parts ? pageError(answer.error) : answer.error)) entry.result = answer;
         site.update();
-      });
+      };
+      const stop = onAnswer(client, key, heard);
+      // The parts of a response in parts, as they come (see `partCame`); one that came between
+      // the render and now is rendered.
+      const stopParts = parts ? hearParts(client, key, heard) : undefined;
+      if (parts && !site.heard && awaited.get(client)?.get(key)?.result !== rendered) site.update();
       return () => {
+        unmounted?.();
+        stopParts?.();
         stop();
         const left = (byKey.get(key) ?? 1) - 1;
         if (left) byKey.set(key, left);
@@ -1270,7 +1388,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           release(client, key);
         }
       };
-    }, [site, client, key, held]);
+    }, [site, client, key, held, parts]);
     const patched = optimism.patch(client, good.key, good.data, artifact.nullable);
     site.handed = patched;
     let staleSites = staleShown.get(client);
@@ -1282,6 +1400,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // does not check the arguments of reads made on it (they are the new ones).
     const value = handOut(patched, artifact, good.variables);
     markStale(value, stale);
+    // The objects the parts arrive on, for `<Later>`: retrying asks the request again, as `refetch` does.
+    // A `<Later>` that retries asks the request again, as `refetch` does (`refetch: retry`).
+    if (parts && request) {
+      // Sent at once: the part's response ended, and an ask still on its way for the key is no answer
+      // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its
+      // loop guard can drop that ask).
+      const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => {});
+      place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined);
+    }
     const state = stale || good.errors.length ? { errors: good.errors, stale } : NOT_STALE;
     handed.set(value as object, state);
     remember(value, patched, site, request!);

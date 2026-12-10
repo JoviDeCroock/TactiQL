@@ -138,9 +138,23 @@ function started(artifact: OperationArtifact): string {
   return artifact.kind === 'query' ? `${artifact.name} was started` : `the ${artifact.kind} ${artifact.name} was sent`;
 }
 
-function message(key: string, origin: Origin): string {
+/**
+ * What a key missing from an object of a response in parts says, when a part brings it
+ * (`<Later>`, see parts.ts): the part has not come yet, or the response ended without it.
+ */
+type PartNote = (object: object, path: readonly string[], artifact: OperationArtifact, key: string) => string | undefined;
+let partNote: PartNote | undefined;
+
+/** parts.ts tells the guard which keys a part brings (it imports the guard, not the other way round). */
+export function notePartKeys(note: PartNote): void {
+  partNote = note;
+}
+
+function message(key: string, origin: Origin, object?: object): string {
   const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
   const { artifact, variables } = origin.run;
+  const part = object && artifact.parts?.length ? partNote?.(object, origin.path, artifact, key) : undefined;
+  if (part) return part;
   const conditions = artifact.verify?.conditions?.[key];
   if (conditions) {
     // The compiler selected the field under @include/@skip: it saw the read, but the
@@ -211,7 +225,7 @@ const HANDLER: ProxyHandler<object> = {
       // Shown while the data of newer variables loads (a live query whose condition changed):
       // a field those variables include and these did not is not there yet.
       if (origin.run.stale) return undefined;
-      throw new Error(message(key, origin));
+      throw new Error(message(key, origin, target));
     }
     // A frozen property must be returned as it is (a proxy invariant).
     const descriptor = Object.getOwnPropertyDescriptor(target, key);

@@ -313,7 +313,8 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
           hydration.latest.set(key, at);
           hydration.held.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
-          if (onServer() && !result.stale) hydration.fetched.set(key, serialize(result, at));
+          // A response in parts (`@defer`) is sent to the browser once complete: a first part would show there as all of it.
+          if (onServer() && !result.stale && !result.hasNext) hydration.fetched.set(key, serialize(result, at));
         } else if (kind === 'mutation') {
           hydration.changed = at;
         }

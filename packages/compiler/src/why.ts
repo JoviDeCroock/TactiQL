@@ -8,6 +8,7 @@
  * selects nothing where it is written: the callers that pass schema data select what
  * the type names. `why` finds those call sites through the property's declaration.
  */
+import { firstPartHas } from './later.ts';
 import type { ArgumentSite, GuardContext, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
@@ -87,6 +88,11 @@ export interface WhyInclusion {
   key?: { key: string; site: string; why: string };
   /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
   through?: { fragment: string; call: string }[];
+  /**
+   * Inside `<Later>` on the way: the part of the response the field is in (the innermost
+   * `@defer` label), and whether it comes with the first part anyway (selected outside it too).
+   */
+  part?: { label: string; first: boolean };
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
@@ -908,7 +914,9 @@ class Why {
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}) });
+        const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
+        const part = label ? { part: { label, first: firstPartHas(operation.document, full, label) } } : {};
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
       }
     }
     return clean(out);

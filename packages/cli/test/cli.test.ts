@@ -1130,8 +1130,9 @@ describe('nogql agents', () => {
     mutations: 115,
     'client-state': 120,
     testing: 185,
-    // The header runs a definition the details panel shares: its file, and the fixture of what that panel reads.
-    'later-parts': 115,
+    // <Later> and its document first; then, for a server without @defer, the header that runs a definition the
+    // details panel shares: its file, and the fixture of what that panel reads.
+    'later-parts': 160,
     // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
   };

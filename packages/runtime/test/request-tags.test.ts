@@ -5,7 +5,7 @@
 import { Client, cacheExchange, composeExchanges, createRequest, fetchExchange, gql, makeOperation, mapExchange, type Operation } from '@urql/core';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { because } from '../src/reasons.ts';
+import { afterCacheExchange, because } from '../src/reasons.ts';
 import { REQUEST_REASONS, requestLog } from '../src/testing.ts';
 import { cleanUp, project, type Project } from './live-build.ts';
 
@@ -65,7 +65,7 @@ describe('the request log names the requests that went out', () => {
       await new Promise<void>((resolve) => held.push(resolve));
       return new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), { headers: { 'content-type': 'application/json' } });
     }) as typeof globalThis.fetch;
-    const client = new Client({ url: 'http://localhost/graphql', exchanges: [fetchExchange], fetch });
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [afterCacheExchange(), fetchExchange], fetch });
     const log = requestLog(client);
     const release = () => held.splice(0).forEach((resolve) => resolve());
     return { client, log, sent, release };
@@ -173,6 +173,55 @@ describe('the request log names the requests that went out', () => {
     release();
     await settle();
     expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'cancelled']);
+    log.stop();
+  });
+});
+
+// The log hears a request went out from `afterCacheExchange()` (see reasons.ts, `Listener.sent`):
+// nothing of what the app put on an operation's context is replaced for it.
+describe("an operation's context keeps the app's fetch", () => {
+  const document = gql('query TodoQuery { todo { __typename id } }');
+  const answer = () => new Response(JSON.stringify({ data: { todo: { __typename: 'Todo', id: '1' } } }), { headers: { 'content-type': 'application/json' } });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('the fetch exchange gets the app\'s own function, with no log listening and with one', async () => {
+    const fetch = (async () => answer()) as typeof globalThis.fetch;
+    const seen: unknown[] = [];
+    const watch = mapExchange({ onOperation: (operation) => void seen.push(operation.context.fetch) });
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), watch, fetchExchange], fetch });
+    const request = createRequest(document, {});
+    const quiet = await client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).toPromise();
+    expect(quiet.data).toBeDefined();
+    const log = requestLog(client);
+    const heard = await client.executeRequestOperation(client.createRequestOperation('query', request, { requestPolicy: 'network-only' })).toPromise();
+    expect(heard.data).toBeDefined();
+    await settle();
+    expect(seen).toHaveLength(2);
+    expect(seen.every((each) => each === fetch)).toBe(true);
+    expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount)']);
+    log.stop();
+  });
+
+  it("an app exchange that compares or calls the context's fetch works with the log on", async () => {
+    const fetch = (async () => answer()) as typeof globalThis.fetch;
+    let compared = 0;
+    let called = 0;
+    // An app's exchange that recognizes its own fetch and wraps it to count the calls.
+    const own = mapExchange({
+      onOperation: (operation) => {
+        if (operation.context.fetch !== fetch) return operation;
+        compared++;
+        const mine = operation.context.fetch;
+        return makeOperation(operation.kind, operation, { ...operation.context, fetch: (input, init) => (called++, mine(input, init)) });
+      },
+    });
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), own, fetchExchange], fetch });
+    const log = requestLog(client);
+    const result = await client.executeRequestOperation(client.createRequestOperation('query', createRequest(document, {}))).toPromise();
+    await settle();
+    expect(result.data).toEqual({ todo: { __typename: 'Todo', id: '1' } });
+    expect({ compared, called }).toEqual({ compared: 1, called: 1 });
+    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network']);
     log.stop();
   });
 });

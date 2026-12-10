@@ -1,3 +1,6 @@
+"""The server answers one response in parts (`<Later>`)."""
+directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
 type Query {
   todos(limit: Int, offset: Int, filter: TodoFilter, status: Status): [Todo!]!
   todo(id: ID!): Todo
