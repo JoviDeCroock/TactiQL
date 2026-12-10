@@ -4662,9 +4662,10 @@ export class ModuleAnalysis {
     const member = this.calleeMember(callee);
     if (member && (member.name === 'preload' || member.name === 'fetch' || member.name === 'watch' || member.name === LIVE || member.name === 'pages')) {
       if (this.facts.isApi(this.typeAt(member.receiver))) kind = member.name === 'pages' ? 'iterate' : member.name === LIVE ? 'live' : member.name;
-    } else if ((callee.kind === k.Identifier || member) && this.facts.isDefinition(this.typeAt(arg))) {
+    } else if (callee.kind === k.Identifier || member) {
+      // The generated module's entry first: the type of the argument of every other call is a round trip to the checker for nothing.
       const entry = this.generatedEntry(call);
-      kind = entry === START_QUERY ? 'start' : entry === START_PAGES ? 'pages' : undefined;
+      if ((entry === START_QUERY || entry === START_PAGES) && this.facts.isDefinition(this.typeAt(arg))) kind = entry === START_QUERY ? 'start' : 'pages';
     }
     return kind && { kind, arg, fn: this.definitionOf(arg), feed: this.facts.isFeedDefinition(this.typeAt(arg)) };
   }
