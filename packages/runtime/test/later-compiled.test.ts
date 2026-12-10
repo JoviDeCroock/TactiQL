@@ -32,9 +32,41 @@ const example = /```tsx\n(\/\/ src\/TodoPage\.tsx\nimport \{ Later, startQuery[\
 
 type Framework = 'react' | 'preact';
 
+/**
+ * A part whose child reads a field under a guard, and a `pending` that reads data (QA10 #3, #7): the
+ * parent reads `text`, which the part's `has` would hold at once; what `pending` renders comes with
+ * the first payload.
+ */
+const parts = `import { Later, startQuery, type Todo } from './graphql';
+
+function Title({ todo }: { todo: Todo }) {
+  return <h2>{todo.text}</h2>;
+}
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 5 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+function Details({ todo, open }: { todo: Todo; open: boolean }) {
+  return <p>{todo.text}:{open && todo.comments({ first: 5 }).map((comment) => comment.body).join(',')}</p>;
+}
+
+export function Guarded({ id, open }: { id: string; open: boolean }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return null;
+  return <div>{todo.text}<Later pending="waiting"><Details todo={todo} open={open} /></Later></div>;
+}
+
+export function PendingReads({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return null;
+  return <Later pending={<Title todo={todo} />}><Comments todo={todo} /></Later>;
+}
+`;
+
 /** Writes the project, compiles every module and imports the page from the output. */
-async function build(framework: Framework) {
-  const root = join(scratch, framework);
+async function build(framework: Framework, source = example!, page = 'TodoPage') {
+  const root = join(scratch, `${framework}-${page}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   const tsconfig = (paths: boolean) =>
@@ -48,7 +80,7 @@ async function build(framework: Framework) {
     });
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), tsconfig(true));
-  writeFileSync(join(root, 'src', 'TodoPage.tsx'), example!);
+  writeFileSync(join(root, 'src', `${page}.tsx`), source);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}` });
   const compiler = await Compiler.create(config);
   try {
@@ -58,7 +90,7 @@ async function build(framework: Framework) {
     mkdirSync(join(out, 'src'), { recursive: true });
     writeFileSync(join(out, 'tsconfig.json'), tsconfig(false));
     let compiled = '';
-    for (const file of ['graphql.ts', 'TodoPage.tsx']) {
+    for (const file of ['graphql.ts', `${page}.tsx`]) {
       const path = join(root, 'src', file);
       const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true });
       const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
@@ -69,8 +101,8 @@ async function build(framework: Framework) {
       const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, 'src', file), resolved);
     }
-    const { TodoPage } = (await import(pathToFileURL(join(out, 'src', 'TodoPage.tsx')).href)) as { TodoPage: (props: { id: string }) => unknown };
-    return { TodoPage, compiled };
+    const exports = (await import(pathToFileURL(join(out, 'src', `${page}.tsx`)).href)) as Record<string, (props: Record<string, unknown>) => unknown>;
+    return { TodoPage: exports.TodoPage!, page: exports, compiled };
   } finally {
     compiler.close();
   }
@@ -117,6 +149,36 @@ describe.each<Framework>(['react', 'preact'])("the README's <Later> example, com
     } finally {
       log.stop();
       view.unmount();
+    }
+  }, 300_000);
+});
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read in the part, data in pending (%s)', (framework) => {
+  it('a part with a field under @include shows its children once the response is complete; pending shows the first payload\'s data', async () => {
+    const { page, compiled } = await build(framework, parts, 'Parts');
+    // Nothing tells the guarded part is in but the response being complete; Title comes with the first payload.
+    expect(compiled).toContain('$parts={[{ label: "Parts_Guarded_Details", of: todo, has: [] }]}');
+    expect(compiled).toContain('<Later pending={<Title todo={todo} />} $parts={[{ label: "Parts_PendingReads_Comments"');
+
+    for (const [name, props, first, all] of [
+      ['Guarded', { id: 't1', open: true }, 'firstwaiting', 'firstfirst:hello'],
+      ['PendingReads', { id: 't2' }, 'second', 'hiyo'],
+    ] as const) {
+      const server = createDeferServer();
+      const comments = gate();
+      server.hold = () => comments.promise;
+      const client = server.client();
+      const view = await viewOf(framework);
+      const { Provider, QueryBoundary } = view.bindings;
+      view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `failed: ${error.message}` }, view.h(page[name]!, props))));
+      try {
+        await until(() => expect([name, view.text()]).toEqual([name, first]));
+        comments.release();
+        await until(() => expect([name, view.text()]).toEqual([name, all]));
+        expect(server.requests).toHaveLength(1);
+      } finally {
+        view.unmount();
+      }
     }
   }, 300_000);
 });

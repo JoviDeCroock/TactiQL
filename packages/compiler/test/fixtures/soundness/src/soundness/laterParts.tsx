@@ -1,4 +1,4 @@
-import { Later, startQuery, type Todo } from '../graphql';
+import { Later, startQuery, type SearchResult, type Todo } from '../graphql';
 
 // <Later>: one response in parts. The parent renders with the first part, <Later>'s children when their part came.
 function Comments({ todo }: { todo: Todo }) {
@@ -47,4 +47,43 @@ export function Overlapping({ id }: { id: string }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;
   return <article><h1>{todo.author.name}</h1><Later pending="…"><Avatar todo={todo} /></Later></article>;
+}
+
+function Done({ todo, open }: { todo: Todo; open: boolean }) {
+  return <p>{todo.text}{open && (todo.done ? 'done' : 'open')}</p>;
+}
+
+/** The part brings `done` only when `open` (QA10 #3): no path tells, so the whole response is waited for. */
+export function GuardedInside({ id, open }: { id: string; open: boolean }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return null;
+  return <article><h1>{todo.text}</h1><Later pending="…"><Done todo={todo} open={open} /></Later></article>;
+}
+
+function Title({ todo }: { todo: Todo }) {
+  return <h2>{todo.text}</h2>;
+}
+
+/** What `pending` renders shows while the part is on its way (QA10 #7): it comes with the first part. */
+export function PendingReads({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return null;
+  return <Later pending={<Title todo={todo} />}><Comments todo={todo} /></Later>;
+}
+
+/** One branch defers Details, the other renders it at once (QA10 #1): the part is not empty. */
+export function EitherBranch({ id, open }: { id: string; open: boolean }) {
+  const todo = startQuery().todo({ id });
+  if (!todo) return null;
+  return open ? <Later pending="…"><Details todo={todo} /></Later> : <Details todo={todo} />;
+}
+
+function Found({ item }: { item: SearchResult }) {
+  return item.__typename === 'Todo' ? <b>{item.text}</b> : <b>{item.name}</b>;
+}
+
+/** Objects of a union in a part (QA10 #2): the keys of each member come with the first part. */
+export function UnionPart() {
+  const items = startQuery().search({ text: 'a' });
+  return <Later pending="…">{items.map((item) => <Found item={item} />)}</Later>;
 }

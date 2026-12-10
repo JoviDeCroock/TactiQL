@@ -4,7 +4,7 @@
  * the compiled code hands the runtime is here: an operation's parts (its artifact's `parts`) and,
  * for each `<Later>` element, the objects its parts arrive on (the `$parts` prop).
  */
-import { getNamedType, isListType, isNonNullType, isObjectType, isInterfaceType, Kind, parse, type FragmentDefinitionNode, type GraphQLOutputType, type GraphQLSchema, type SelectionSetNode } from 'graphql';
+import { getNamedType, isListType, isNonNullType, isObjectType, isInterfaceType, Kind, parse, visit, type DirectiveNode, type FragmentDefinitionNode, type GraphQLOutputType, type GraphQLSchema, type SelectionSetNode } from 'graphql';
 import type { FragmentIR, SelectionSet } from './ir.ts';
 
 /** A part of an operation's response: its label, the fragment, and the path to the objects it arrives on (`*`: every item of a list). */
@@ -52,89 +52,115 @@ export function operationParts(schema: GraphQLSchema, document: string): Operati
 }
 
 /**
- * Whether a field at a response path comes with the first part: it is selected there outside
- * every deferred spread (key fields are, and what is read outside `<Later>` too).
+ * The labels two `@defer` directives of a document carry: two parts the response cannot tell apart.
+ * One directive reached by two paths (a fragment with a `<Later>` spread under two objects) is one
+ * part arriving at each, as in the rows of a list.
  */
-export function firstPartHas(document: string, path: readonly string[]): boolean {
-  if (!document.includes('@defer')) return true;
+export function labelsTwice(document: string): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  visit(parse(document, { noLocation: true }), {
+    Directive(directive) {
+      if (directive.name.value !== 'defer') return;
+      const label = directive.arguments?.find((argument) => argument.name.value === 'label')?.value;
+      if (label?.kind !== Kind.STRING) return;
+      if (seen.has(label.value)) twice.add(label.value);
+      seen.add(label.value);
+    },
+  });
+  return twice;
+}
+
+/**
+ * The `@include` and `@skip` conditions of a selection, as literals: `$open`, `!$open`, and `false`
+ * for one never there (`@include(if: false)`).
+ */
+export function conditionsOf(directives: readonly DirectiveNode[] | undefined): string[] {
+  const out: string[] = [];
+  for (const directive of directives ?? []) {
+    const include = directive.name.value === 'include';
+    if (!include && directive.name.value !== 'skip') continue;
+    const value = directive.arguments?.find((argument) => argument.name.value === 'if')?.value;
+    if (value?.kind === Kind.VARIABLE) out.push(`${include ? '' : '!'}$${value.name.value}`);
+    else if (value?.kind === Kind.BOOLEAN && value.value !== include) out.push('false');
+  }
+  return out;
+}
+
+/**
+ * Whether a selection under the conditions `outer` is there whenever one under `inner` is: each of
+ * its conditions is one of `inner`'s (none: always there). `$not_open` is not implied by `$open`.
+ */
+export function implied(outer: readonly string[], inner: readonly string[]): boolean {
+  return outer.every((condition) => inner.includes(condition));
+}
+
+/** A field of a document at a response path, the conditions it is selected under, and the part it is in. */
+interface Selected {
+  readonly path: string;
+  readonly conditions: readonly string[];
+  readonly part: string | undefined;
+}
+
+/** Every field selection of a document, through its fragments, with its conditions and part. */
+function selections(document: string): Selected[] {
   const parsed = parse(document, { noLocation: true });
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
-  // The selection sets at a key of a set, at once: through inline fragments and spreads without @defer.
-  const at = (set: SelectionSetNode, key: string, out: (SelectionSetNode | null)[], seen: ReadonlySet<string>): void => {
+  const out: Selected[] = [];
+  const walk = (set: SelectionSetNode, path: readonly string[], conditions: readonly string[], part: string | undefined, seen: ReadonlySet<string>): void => {
     for (const selection of set.selections) {
+      const here = [...conditions, ...conditionsOf(selection.directives)];
       if (selection.kind === Kind.FIELD) {
-        if ((selection.alias?.value ?? selection.name.value) === key) out.push(selection.selectionSet ?? null);
-      } else if (selection.directives?.some((directive) => directive.name.value === 'defer')) {
+        const at = [...path, selection.alias?.value ?? selection.name.value];
+        out.push({ path: at.join('.'), conditions: here, part });
+        if (selection.selectionSet) walk(selection.selectionSet, at, here, part, seen);
         continue;
-      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        at(selection.selectionSet, key, out, seen);
-      } else if (!seen.has(selection.name.value)) {
+      }
+      const label = selection.directives?.find((directive) => directive.name.value === 'defer')?.arguments?.find((argument) => argument.name.value === 'label')?.value;
+      const inner = label?.kind === Kind.STRING ? label.value : part;
+      if (selection.kind === Kind.INLINE_FRAGMENT) walk(selection.selectionSet, path, here, inner, seen);
+      else if (!seen.has(selection.name.value)) {
         const fragment = fragments.get(selection.name.value);
-        if (fragment) at(fragment.selectionSet, key, out, new Set([...seen, selection.name.value]));
+        if (fragment) walk(fragment.selectionSet, path, here, inner, new Set([...seen, selection.name.value]));
       }
     }
   };
-  let sets: (SelectionSetNode | null)[] = parsed.definitions.flatMap((definition) => (definition.kind === Kind.OPERATION_DEFINITION ? [definition.selectionSet] : []));
-  for (const key of path) {
-    const next: (SelectionSetNode | null)[] = [];
-    for (const set of sets) if (set) at(set, key, next, new Set());
-    if (!next.length) return false;
-    sets = next;
-  }
-  return true;
+  for (const definition of parsed.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) walk(definition.selectionSet, [], [], undefined, new Set());
+  return out;
+}
+
+/** Whether a selection in a part is there at once: the first part selects the field whenever the part does. */
+const atOnce = (outside: readonly Selected[], selection: Selected): boolean =>
+  outside.some((other) => other.path === selection.path && implied(other.conditions, selection.conditions));
+
+/**
+ * Whether a field at a response path that a part selects (`label`; any part without it) comes with
+ * the first part: it is selected there outside every deferred spread whenever the part selects it
+ * (key fields are, and what is read outside `<Later>` too, under no condition the part's does not have).
+ */
+export function firstPartHas(document: string, path: readonly string[], label?: string): boolean {
+  if (!document.includes('@defer')) return true;
+  const all = selections(document);
+  const key = path.join('.');
+  const outside = all.filter((selection) => selection.part === undefined);
+  const inside = all.filter((selection) => selection.path === key && selection.part !== undefined && (label === undefined || selection.part === label));
+  return inside.length ? inside.every((selection) => atOnce(outside, selection)) : outside.some((selection) => selection.path === key);
 }
 
 /**
  * The labels of parts that bring nothing the first part does not: every field of the deferred
- * fragment (deeply) is also selected outside it on the same object, so it is there at once.
+ * fragment (deeply) is also selected outside it on the same object whenever the part is, so it is
+ * there at once. (`open ? <Later><Title /></Later> : <Title />` selects it under `$not_open` outside
+ * and `$open` inside: the part is not empty.)
  */
 export function emptyParts(document: string): string[] {
   if (!document.includes('@defer')) return [];
-  const parsed = parse(document, { noLocation: true });
-  const fragments = new Map<string, FragmentDefinitionNode>();
-  for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
-  type Shape = Map<string, Shape>;
-  const deferred = (selection: { directives?: readonly { name: { value: string } }[] | undefined }) =>
-    !!selection.directives?.some((directive) => directive.name.value === 'defer');
-  // What a set selects at once (not through a deferred spread), by response key, deeply.
-  const shape = (set: SelectionSetNode, out: Shape = new Map(), seen: ReadonlySet<string> = new Set()): Shape => {
-    for (const selection of set.selections) {
-      if (selection.kind === Kind.FIELD) {
-        const key = selection.alias?.value ?? selection.name.value;
-        const inner = out.get(key) ?? new Map();
-        if (selection.selectionSet) shape(selection.selectionSet, inner, seen);
-        out.set(key, inner);
-      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        if (!deferred(selection)) shape(selection.selectionSet, out, seen);
-      } else if (!deferred(selection) && !seen.has(selection.name.value)) {
-        const fragment = fragments.get(selection.name.value);
-        if (fragment) shape(fragment.selectionSet, out, new Set([...seen, selection.name.value]));
-      }
-    }
-    return out;
-  };
-  const covers = (outside: Shape, part: Shape): boolean =>
-    [...part].every(([key, inner]) => outside.has(key) && covers(outside.get(key)!, inner));
-  const out: string[] = [];
-  const walk = (set: SelectionSetNode, seen: ReadonlySet<string>): void => {
-    const outside = shape(set);
-    for (const selection of set.selections) {
-      if (selection.kind === Kind.FIELD) {
-        if (selection.selectionSet) walk(selection.selectionSet, seen);
-      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
-        walk(selection.selectionSet, seen);
-      } else {
-        const fragment = fragments.get(selection.name.value);
-        if (!fragment || seen.has(selection.name.value)) continue;
-        const label = selection.directives?.find((directive) => directive.name.value === 'defer')?.arguments?.find((argument) => argument.name.value === 'label')?.value;
-        if (label?.kind === Kind.STRING && covers(outside, shape(fragment.selectionSet))) out.push(label.value);
-        walk(fragment.selectionSet, new Set([...seen, selection.name.value]));
-      }
-    }
-  };
-  for (const definition of parsed.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) walk(definition.selectionSet, new Set());
-  return [...new Set(out)];
+  const all = selections(document);
+  const outside = all.filter((selection) => selection.part === undefined);
+  const parts = new Map<string, Selected[]>();
+  for (const selection of all) if (selection.part !== undefined) parts.set(selection.part, [...(parts.get(selection.part) ?? []), selection]);
+  return [...parts].filter(([, inside]) => inside.every((selection) => atOnce(outside, selection))).map(([label]) => label);
 }
 
 /** `*` for each list a field's type is (`[[Todo]]`: two). */
@@ -153,11 +179,15 @@ function listSteps(type: GraphQLOutputType): string[] {
  * What tells that everything a part brings is there, on the object it is spread on: a path of
  * response keys to each leaf it selects (`"*"` for every item of a list), from the fragment and
  * the fragments it spreads, always, on the same type, at any depth. Left out: the object's own key
- * fields (in the first part), `__typename`, fields under `@include` (they may never come), and a
- * field whose key an argument value of the fragment changes. Every path there (a missing key on the
- * way: not; `null` or an empty list on the way: nothing below to wait for) means every field the
- * part selects is in, whichever part brought it: the first part may select some of them too
- * (`author { name }` outside, `author { avatar }` in the part), so the top-level keys alone cannot tell.
+ * fields (in the first part) and `__typename`. Every path there (a missing key on the way: not;
+ * `null` or an empty list on the way: nothing below to wait for) means every field the part selects
+ * is in, whichever part brought it: the first part may select some of them too (`author { name }`
+ * outside, `author { avatar }` in the part), so the top-level keys alone cannot tell.
+ *
+ * None (`[]`: in once the response is complete) when a field of the part has no path that tells:
+ * one under `@include` (`{open && todo.done}`: there or not, by a variable `<Later>` does not see),
+ * one whose key an argument value of the fragment changes, one in an inline fragment or in a spread
+ * on another type (by the object's type), or in a spread under `@include`.
  */
 export function partKeys(
   fragment: FragmentIR,
@@ -166,12 +196,19 @@ export function partKeys(
   typeOf: (type: string, field: string) => GraphQLOutputType | undefined,
 ): string[][] {
   const out = new Map<string, string[]>();
+  let untold = false;
   const visit = (set: SelectionSet, prefix: readonly string[], seen: ReadonlySet<string>): boolean => {
     let found = false;
     const keys = prefix.length ? [] : keyFields(set.type);
+    if (set.inline.size) untold = true;
     for (const field of set.fields.values()) {
-      if (field.cond !== null || field.name === '__typename' || keys.includes(field.name)) continue;
-      if (field.args.some((argument) => JSON.stringify(argument.value).includes('"variable"'))) continue;
+      if (field.name === '__typename' || keys.includes(field.name)) continue;
+      // (A key field is selected whatever guards its reads: see `withKeys` in print.ts.)
+      const guarded = field.cond !== null && !keyFields(set.type).includes(field.name);
+      if (guarded || field.args.some((argument) => JSON.stringify(argument.value).includes('"variable"'))) {
+        untold = true;
+        continue;
+      }
       const type = typeOf(set.type, field.name);
       // An object: its leaves, through its lists; one with none of its own (only keys under @include): the object.
       if (field.set && visit(field.set, [...prefix, field.key, ...(type ? listSteps(type) : [])], seen)) {
@@ -183,12 +220,15 @@ export function partKeys(
       found = true;
     }
     for (const spread of set.spreads.values()) {
-      if (spread.cond !== null || spread.defer !== undefined || seen.has(spread.name)) continue;
+      // (A part of its own has a `<Later>` of its own.)
+      if (spread.defer !== undefined || seen.has(spread.name)) continue;
       const child = fragmentOf(spread.name, spread.file);
-      if (child && child.on === set.type && visit(child.set, prefix, new Set([...seen, spread.name]))) found = true;
+      if (spread.cond !== null || !child || child.on !== set.type) untold = true;
+      else if (visit(child.set, prefix, new Set([...seen, spread.name]))) found = true;
     }
     return found;
   };
   visit(fragment.set, [], new Set([fragment.name]));
+  if (untold) return [];
   return [...out.values()].sort((a, b) => (a.join('.') < b.join('.') ? -1 : a.join('.') > b.join('.') ? 1 : 0));
 }

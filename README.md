@@ -2855,12 +2855,23 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   the function after its module as fragment names have it (`TodoPage_Comments` in `TodoPage.tsx`,
   `list_Row_Comments` for `Row` in `list.tsx`), so two modules' parts never share one. The label
   is in the document, so in the persisted id. In a list row, `<Later>` in the row's
-  component is one part per row.
+  component is one part per row; so is a component with `<Later>` rendered for two objects
+  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
+- What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
+  component given there (`pending={<Title todo={todo} />}`) is not part of it, its data comes
+  with the first part.
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
   the part arrives (NOGQL1344). A field also read outside `<Later>` comes with the first part, key
-  fields always; `nogql print` says so on the field (`# with the first part: also read at ...`) and
-  `nogql why` on a read inside a part names the part. A `<Later>` that defers nothing is NOGQL1345.
+  fields always (of each member, for a union's object); `nogql print` says so on the field
+  (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
+  part. A read outside under another condition does not count: in `open ? <Later><Title
+  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A `<Later>`
+  that defers nothing is NOGQL1345.
+- `<Later>` shows its children when every field the part brings is on its object. A part with a
+  field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
+  component's) cannot be told by its fields: that `<Later>` shows its children once the whole
+  response is complete.
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
