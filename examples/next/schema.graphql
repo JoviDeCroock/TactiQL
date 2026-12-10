@@ -1,3 +1,6 @@
+"""The server answers `@defer` in parts (graphql-js 17's experimentalExecuteIncrementally): `<Later>` asks for a part."""
+directive @defer(label: String, if: Boolean! = true) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+
 type Query {
   todos(limit: Int, offset: Int, status: Status): [Todo!]!
   """Every todo, a page at a time: `first` after the cursor `after`."""

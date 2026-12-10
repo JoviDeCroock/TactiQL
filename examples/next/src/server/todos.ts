@@ -2,7 +2,7 @@
 // the same schema and data. It keeps a log of the operations it answered, for the tests.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildSchema, graphql } from 'graphql';
+import { buildSchema, experimentalExecuteIncrementally, parse, validate, type DocumentNode } from 'graphql';
 
 const schema = buildSchema(readFileSync(join(process.cwd(), 'schema.graphql'), 'utf8'));
 
@@ -26,11 +26,14 @@ function createTodo(text: string, index: number, author = users[index % users.le
     text,
     status: index % 2 ? 'DONE' : 'OPEN',
     author,
-    comments: ({ first }: { first?: number }) =>
-      [
+    comments: async ({ first }: { first?: number }) => {
+      // A test may hold the comments (PATCH /graphql?hold): a part that brings them comes when it releases them.
+      await state.held?.promise;
+      return [
         { __typename: 'Comment', id: `c${index}a`, body: 'Looks good', author: users[1] },
         { __typename: 'Comment', id: `c${index}b`, body: 'Ship it', author: users[0] },
-      ].slice(0, first ?? undefined),
+      ].slice(0, first ?? undefined);
+    },
   };
 }
 
@@ -91,10 +94,30 @@ export interface Logged {
   credentials: boolean;
   /** The member it was sent as (`Bearer user:<name>`, or the route's `member` cookie), if any. */
   member?: string;
+  /** For an answer in parts (`@defer`): how many payloads it has sent so far, the first one included. */
+  payloads?: number;
+}
+
+interface Held {
+  promise: Promise<void>;
+  release(): void;
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
-const state = ((globalThis as { __todos?: { log: Logged[] } }).__todos ??= { log: [] });
+const state = ((globalThis as { __todos?: { log: Logged[]; held?: Held | undefined } }).__todos ??= { log: [] });
+
+/** The todos' comments wait until `release()` (the tests' way to order a response's parts). */
+export function hold(): void {
+  if (state.held) return;
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => (release = resolve));
+  state.held = { promise, release };
+}
+
+export function release(): void {
+  state.held?.release();
+  state.held = undefined;
+}
 
 /**
  * The manifest of the build that is running: `withNogql` sets `NOGQL_MANIFEST` to the file
@@ -117,11 +140,24 @@ interface Body {
   variables?: Record<string, unknown>;
 }
 
+/** A response in parts (`@defer`): the first payload, then the others as they come. */
+export interface Incremental {
+  initialResult: unknown;
+  subsequentResults: AsyncIterable<unknown>;
+}
+
+/** An answer in one piece. */
+export interface Whole {
+  data?: unknown;
+  errors?: readonly unknown[];
+}
+
 /**
  * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
  * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
+ * A document with `@defer` is answered in parts (`Incremental`), the rest in one piece.
  */
-export async function execute(body: Body, authorization: string | null = null): Promise<unknown> {
+export async function execute(body: Body, authorization: string | null = null): Promise<Whole | Incremental> {
   const source = body.query ?? (body.documentId ? manifest()[body.documentId] : undefined);
   if (!source) return { errors: [{ message: `No document for the id ${body.documentId}`, extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] };
   const operation = body.operationName ?? /^(?:query|mutation|subscription) (\w+)/.exec(source)?.[1] ?? '';
@@ -133,7 +169,26 @@ export async function execute(body: Body, authorization: string | null = null): 
   if (member !== undefined) entry.member = member;
   state.log.push(entry);
   if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
-  return graphql({ schema, source, rootValue, variableValues: body.variables, contextValue: { authorization } });
+  let document: DocumentNode;
+  try {
+    document = parse(source);
+  } catch (error) {
+    return { errors: [error] };
+  }
+  const errors = validate(schema, document);
+  if (errors.length) return { errors };
+  const result = (await experimentalExecuteIncrementally({ schema, document, rootValue, variableValues: body.variables, contextValue: { authorization } })) as Whole | Incremental;
+  if (!('initialResult' in result)) return result;
+  entry.payloads = 1;
+  return {
+    initialResult: result.initialResult,
+    subsequentResults: (async function* () {
+      for await (const payload of result.subsequentResults) {
+        entry.payloads!++;
+        yield payload;
+      }
+    })(),
+  };
 }
 
 export function log(): Logged[] {

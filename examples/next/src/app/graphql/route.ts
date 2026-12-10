@@ -1,5 +1,5 @@
 import { connection } from 'next/server';
-import { clearLog, execute, log } from '../../server/todos';
+import { clearLog, execute, hold, log, release, type Incremental } from '../../server/todos';
 
 /**
  * A bearer token (the server's, or a server component's for the visitor), else the visitor's
@@ -11,7 +11,24 @@ export async function POST(request: Request): Promise<Response> {
   const authorization = request.headers.get('authorization') ?? (member ? `Bearer user:${member}` : null);
   // A session that ended: the API refuses it with 401, as an API behind a session does.
   if (authorization === 'Bearer user:expired') return Response.json({ errors: [{ message: 'Session expired' }] }, { status: 401 });
-  return Response.json(await execute(await request.json(), authorization));
+  const result = await execute(await request.json(), authorization);
+  return 'initialResult' in result ? parts(result) : Response.json(result);
+}
+
+/** A response in parts, as servers that answer `@defer` send it: multipart/mixed, each payload followed by its boundary. */
+function parts(result: Incremental): Response {
+  const encoder = new TextEncoder();
+  const part = (payload: unknown, first: boolean) =>
+    encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(part(result.initialResult, true));
+      for await (const payload of result.subsequentResults) controller.enqueue(part(payload, false));
+      controller.enqueue(encoder.encode('--\r\n'));
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
 }
 
 /** The operations answered so far, for the tests: `GET /graphql`, and `DELETE /graphql` starts over. */
@@ -19,6 +36,13 @@ export async function GET(): Promise<Response> {
   // Never prerendered: what was asked so far (also with Cache Components, which refuse \`dynamic\`).
   await connection();
   return Response.json(log());
+}
+
+/** For the tests: `PATCH /graphql?hold` holds the todos' comments (a part that brings them), `PATCH /graphql?release` lets them go. */
+export function PATCH(request: Request): Response {
+  if (new URL(request.url).searchParams.has('hold')) hold();
+  else release();
+  return new Response(null, { status: 204 });
 }
 
 export function DELETE(): Response {
