@@ -22,7 +22,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OperationArtifact, Pages } from '../src/index.ts';
-import { createServer, until } from './scenarios.ts';
+import { createServer, quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -251,13 +251,11 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           render(2);
         }
         await until(() => expect(first).toBeDefined());
-        const settled = (promise: Promise<void> | undefined) => promise === undefined ? Promise.resolve(undefined) : Promise.race([
-          promise.then((): Settled => 'resolved', (error: Error): Settled => `rejected: ${error.message}`),
-          sleep(1000).then((): Settled => 'pending'),
-        ]);
+        const settled = (promise: Promise<void> | undefined) => promise === undefined ? Promise.resolve(undefined) :
+          promise.then((): Settled => 'resolved', (error: Error): Settled => `rejected: ${error.message}`);
         await sleep(10);
         const outcome = await Promise.all([settled(first), settled(second!())]);
-        await sleep(150);
+        await quiet();
         const requested = server.requests.slice(1).map(({ variables }) => `${String(variables.offset)}+${String(variables.limit)}`);
         const cell = expected[`${timing}|${name}`]!;
         const want = Array.isArray(cell.sent) ? cell.sent : cell.sent[framework];
