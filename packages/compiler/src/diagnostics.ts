@@ -135,6 +135,8 @@ export const codes = {
   connectSignalValue: 'NOGQL1245',
   graphcacheVersion: 'NOGQL1250',
   testReadsMore: 'NOGQL1320',
+  snapshotStale: 'NOGQL1340',
+  snapshotMissing: 'NOGQL1341',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -3030,6 +3032,59 @@ const entries = {
         title: 'Read it in the app, where the data is shown',
         before: 'return <h1>{todo.text}</h1>;',
         after: "return <h1>{todo.text}{todo.done ? ' ✓' : ''}</h1>;",
+      },
+    ],
+  },
+  NOGQL1340: {
+    topic: 'costs',
+    title: 'The operations snapshot is not what the operations are',
+    rule: 'Run `nogql codegen` and commit the snapshot with the change',
+    explanation:
+      'The operations snapshot (nogql.operations.graphql, the config\'s "snapshot") lists every request the app sends, field ' +
+      'by field, with where each field is read and how many times it is fetched, so that the pull request\'s diff shows what ' +
+      'a change costs: a field fetched for every item of a list, a new request, a mutation\'s response grown by a read ' +
+      'elsewhere. It is generated, like a lockfile: a file that does not match the code means the diff a reviewer reads is ' +
+      'not what the app will send. `nogql codegen` writes it (after a merge conflict in it too: it never reads the old one), ' +
+      'and so do the dev plugins while the dev server runs; `nogql diff` says what changed against the base branch.',
+    recipes: [
+      {
+        id: 'run-codegen',
+        when: 'The code changed (or a merge conflicts in the file) and the snapshot was not written again',
+        title: 'Write it again and commit it',
+        before: '    text  # per item of todos(limit: 50)',
+        after: '    comments(first: 5) {  # list · per item of todos(limit: 50)\n    ...\n    text  # per item of todos(limit: 50)',
+      },
+      {
+        id: 'turn-off',
+        when: 'The project does not want the snapshot',
+        title: 'Or turn it off (the config), and delete the file',
+        before: "schema: 'schema.graphql',",
+        after: "schema: 'schema.graphql',\nsnapshot: false,",
+      },
+    ],
+  },
+  NOGQL1341: {
+    topic: 'costs',
+    title: 'The config asks for an operations snapshot that is not there',
+    rule: 'Run `nogql codegen` and commit the file it writes',
+    explanation:
+      'The config names the operations snapshot (`snapshot: true` or a path), and the file is missing: deleted, or never ' +
+      'written. Without it the pull request\'s diff does not show what a change costs, and `nogql diff` has nothing to ' +
+      'compare the next change with. A config that does not name it keeps the snapshot only when the file exists.',
+    recipes: [
+      {
+        id: 'run-codegen',
+        when: 'The project keeps the snapshot',
+        title: 'Write it and commit it',
+        before: '$ git status\nnothing to commit',
+        after: '$ nogql codegen\nWrote nogql.operations.graphql',
+      },
+      {
+        id: 'turn-off',
+        when: 'The project does not want the snapshot',
+        title: 'Or turn it off (the config)',
+        before: "snapshot: true,",
+        after: "snapshot: false,",
       },
     ],
   },

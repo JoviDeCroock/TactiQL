@@ -30,7 +30,8 @@ function configSource(schema: string, deps: Record<string, string>): string {
   const runtime = deps.preact && !deps.react ? "  runtime: '@nogql/runtime/preact',\n" : '';
   // A signals package in the project: queries as signals, `api.live()`.
   const signals = SIGNALS_PACKAGES.some((name) => deps[name]) ? '  signals: true,\n' : '';
-  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}${signals}}`;
+  // The operations snapshot, committed: pull requests show what a change costs (`nogql diff`).
+  const body = `{\n  schema: '${schema}',\n  output: 'src/graphql.ts',\n${runtime}${signals}  snapshot: true,\n}`;
   // `defineConfig` only adds types; without the compiler installed a plain object works.
   return deps['@nogql/compiler']
     ? `import { defineConfig } from '@nogql/compiler';\n\nexport default defineConfig(${body});\n`
@@ -143,6 +144,11 @@ export async function initProject(context: Context, options: { agents: boolean }
       `Graphcache: cacheExchange({ ...graphcache, updates }) with graphcache from ${context.display(cache)} (written by codegen; ${context.display(client)} has it).`,
     ] : []),
     'Read data: const query = startQuery(); query.todos({ limit: 10 }) — imported from the generated module.',
+    ...(config.snapshot ? [
+      `${config.snapshot.explicit || existsSync(config.snapshot.file) ? '"nogql codegen" and the dev server write' : '"nogql codegen --snapshot" writes'} ` +
+        `${context.display(config.snapshot.file)}, the operations snapshot: every request the app sends, field by field, with where each field is read. ` +
+        'Commit it: pull requests then show what a change costs, "nogql check" fails when it is stale, and "nogql diff" says it in words against the base branch.',
+    ] : []),
     ...(views ? [
       `Render the app inside <QueryRoot> (${context.display(join(dirname(config.output), 'QueryRoot.tsx'))}): ` +
         `${preact ? '<Suspense> (from preact/compat)' : 'Suspense'} and an error boundary in one; a failed first load shows its error with a retry button.`,

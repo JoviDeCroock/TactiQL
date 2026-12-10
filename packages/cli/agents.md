@@ -347,8 +347,9 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Workflow
 
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done. 1: fix every `"severity": "error"` and run it again. 2: the command or
-   config is wrong (`--config`, `--cwd`).
+   app, not its root). Exit code 0: go on. 1: fix every `"severity": "error"` and run it again. 2: the command or
+   config is wrong (`--config`, `--cwd`). Then `nogql codegen` (the operations snapshot) and `nogql diff`: state its
+   cost lines (a new request, `per item of`, a mutation's response) in the summary of your work (`nogql agents costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
 3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
@@ -373,6 +374,7 @@ print [files|names...]     operations: [{ name, kind, id, file, document, variab
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
+diff [--base <ref>]        base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?, changes: [{ kind, field?, ... }] }], counts; --markdown, --fail-on <kinds>
 explain [code] | agents [topic] (--topics, --all) | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init
 ```
 

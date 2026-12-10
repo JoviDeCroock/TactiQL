@@ -242,6 +242,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     expect(readme).toContain(LIST_ITEM_COST.slice(LIST_ITEM_COST.indexOf('When the schema')));
   });
 
+  it("nogql agents costs shows the diff of the README's list cost and of a mutation's response as they are printed", () => {
+    const topic = readFileSync(join(here, '..', '..', 'cli', 'topics', 'costs.md'), 'utf8');
+    expect(topic).toContain(readFileSync(join(outputs, 'list-field-find.txt'), 'utf8'));
+    const shared = readFileSync(join(outputs, 'list-field-shared.txt'), 'utf8');
+    expect(topic).toContain(shared.slice(shared.indexOf('Add_addTodoMutation')));
+  });
+
   it('one read added is one line added, and the line under it that says where it is read', () => {
     const before = renderSnapshot(project({})).split('\n');
     const after = renderSnapshot(project(CASES[3]!.edit)).split('\n');

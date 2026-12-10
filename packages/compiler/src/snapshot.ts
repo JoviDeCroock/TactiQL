@@ -22,8 +22,8 @@
  * into the operation (a field's cost depends on where it lands, not on the fragment it was
  * written in), aliases left out unless two siblings need them, `__typename` left out.
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { relative } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, relative } from 'node:path';
 import {
   getNullableType,
   isListType,
@@ -37,6 +37,8 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Compiler, LinkedOperation } from './compiler.ts';
+import { configFileOf, type ResolvedConfig } from './config.ts';
+import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation } from './refetch-rule.ts';
 import { operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
@@ -90,11 +92,75 @@ export interface Snapshot {
   operations: SnapshotOperation[];
 }
 
-/** Whether the project keeps a snapshot: the config names it, or the file is there (`snapshot` not `false`). */
-export function snapshotFile(config: { snapshot?: { file: string; explicit: boolean } | undefined }): string | undefined {
+/** The project's snapshot file when it keeps one: the config names it, or the file is there (`snapshot` not `false`). */
+export function snapshotFile(config: Pick<ResolvedConfig, 'snapshot'>): string | undefined {
   const snapshot = config.snapshot;
   if (!snapshot) return undefined;
   return snapshot.explicit || existsSync(snapshot.file) ? snapshot.file : undefined;
+}
+
+/** The snapshot as `nogql codegen` writes it, and what the file holds (undefined: no file). */
+export interface SnapshotState {
+  file: string;
+  text: string;
+  current: string | undefined;
+}
+
+/** What the project's snapshot should be, and is; undefined when it keeps none (or `force`: the file it would be). */
+export function snapshotState(compiler: Compiler, operations: readonly LinkedOperation[], force = false): SnapshotState | undefined {
+  const file = force ? compiler.config.snapshot?.file : snapshotFile(compiler.config);
+  if (!file) return undefined;
+  return { file, text: renderSnapshot(snapshotOf(compiler, operations)), current: readSnapshot(file) };
+}
+
+/** Writes the snapshot when the file is not that already (so a watcher sees no change). Whether it wrote. */
+export function writeSnapshot(state: SnapshotState): boolean {
+  if (state.current === state.text) return false;
+  mkdirSync(dirname(state.file), { recursive: true });
+  writeFileSync(state.file, state.text);
+  state.current = state.text;
+  return true;
+}
+
+/**
+ * NOGQL1340 for a snapshot file that is not what the operations are, at the first line that
+ * differs, with the whole file as its fix; NOGQL1341 at the config for one it asks for that is
+ * not there.
+ */
+export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState, display: (file: string) => string = (file) => file): Diagnostic | undefined {
+  if (state.current === state.text) return undefined;
+  if (state.current === undefined) {
+    const file = configFileOf(config) ?? state.file;
+    return {
+      severity: 'error',
+      code: codes.snapshotMissing,
+      recipe: 'run-codegen',
+      message: `The config asks for the operations snapshot ${display(state.file)}, which is not there. Run "nogql codegen" and commit it.`,
+      file,
+      start: 0,
+      end: 0,
+      line: 1,
+      column: 1,
+    };
+  }
+  const was = state.current.split('\n');
+  const is = state.text.split('\n');
+  let line = 0;
+  while (line < was.length && was[line] === is[line]) line++;
+  const start = was.slice(0, line).reduce((sum, text) => sum + text.length + 1, 0);
+  return {
+    severity: 'error',
+    code: codes.snapshotStale,
+    recipe: 'run-codegen',
+    message: `${display(state.file)} is not what the operations are (from line ${line + 1}): the pull request's diff would not show what the app sends. ` +
+      'Run "nogql codegen" and commit it ("nogql diff" says what changed).',
+    file: state.file,
+    start: Math.min(start, state.current.length),
+    end: Math.min(start + (was[line]?.length ?? 0), state.current.length),
+    line: line + 1,
+    column: 1,
+    fix: { description: `Write ${display(state.file)} again`, edits: [{ file: state.file, start: 0, end: state.current.length, text: state.text }] },
+  };
 }
 
 /** The snapshot of these operations (those only tests start are left out, as in the manifest). */
