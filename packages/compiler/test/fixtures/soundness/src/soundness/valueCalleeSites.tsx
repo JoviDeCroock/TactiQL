@@ -32,3 +32,29 @@ export function AnyEither({ flag }: { flag: boolean }) {
   const show = flag ? showTyped : showAny;
   return <span>{show(todo)}</span>;
 }
+
+const First = createContext<Todo | null>(null);
+const Second = createContext<Todo | null>(null);
+function useFirst() {
+  return useContext(First)!;
+}
+function useSecond() {
+  return useContext(Second)!;
+}
+
+function ContextReader({ flag }: { flag: boolean }) {
+  const useTodo = flag ? useFirst : useSecond;
+  return <span>{useTodo().text}</span>;
+}
+
+/** A hook that is a value of two (contextPathsOf takes the checker's one): what is read is followed into each context's provider. */
+export function ContextEither({ flag }: { flag: boolean }) {
+  const query = startQuery();
+  return (
+    <First.Provider value={query.todos({ limit: 1 })[0]!}>
+      <Second.Provider value={query.viewer!.todos[0]!}>
+        <ContextReader flag={flag} />
+      </Second.Provider>
+    </First.Provider>
+  );
+}
