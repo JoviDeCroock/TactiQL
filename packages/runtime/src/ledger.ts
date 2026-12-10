@@ -42,7 +42,10 @@ interface Ledger {
   readonly sent: WeakMap<object, number>;
   /** The tick of this client's latest mutation event: a mutation sent or settled. */
   wrote: number;
-  /** The tick of the latest query of each key the client forwarded, whatever its policy: what urql has on its way when it has the key. */
+  /**
+   * The tick of the latest query of each key the client forwarded, whatever its policy, until
+   * a result of the key comes: what urql has on its way, with nothing of it in yet.
+   */
   readonly latest: Map<number, number>;
   /** The ticks of the `network-only` requests of each key on their way: each until its answer, all at the key's teardown. */
   readonly onItsWay: Map<number, Set<number>>;
@@ -168,6 +171,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     return withPromise(pipe(
       source,
       onPush((result) => {
+        if (!result.stale && result.operation.key === operation.key) ledger.latest.delete(operation.key);
         if ((result.hasNext && !ledger.partsEnded(operation.key)) || result.stale || result.operation.key !== operation.key || !networkAnswer(result) || ledger.counted.has(result)) return;
         ledger.counted.add(result);
         arrived(ledger, result);
@@ -189,14 +193,15 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
 
 /**
  * A `network-only` ask urql forwarded nothing for (it has the key on its way): forwarded all
- * the same when what urql has on its way, the latest query of the key it forwarded (a
- * `network-only` request, or a first load's `cache-first` miss), was sent before this
- * client's last write: its answer may not show the write.
+ * the same when what urql has on its way was sent before this client's last write, its answer
+ * may not show the write: a `network-only` request, or a query nothing of which is in yet (a
+ * first load's `cache-first` miss). A response in parts that started is left to finish.
  */
 function ensure(ledger: Ledger, operation: Operation): void {
   if (ledger.sent.has(idOf(operation))) return;
+  const newest = newestOnItsWay(ledger, operation.key);
   const latest = ledger.latest.get(operation.key);
-  if (latest !== undefined && latest < ledger.wrote) forward(ledger, operation);
+  if ((newest !== undefined && newest < ledger.wrote) || (latest !== undefined && latest < ledger.wrote)) forward(ledger, operation);
 }
 
 /**
