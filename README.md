@@ -3158,12 +3158,16 @@ import { computed, signal } from '@preact/signals-core';
 import { connect, defineQuery } from './graphql';
 
 export const token = signal<string | null>(null);
+/** The session's opaque id, set with the token at sign-in: the same one the server's api names. */
+export const sessionId = signal<string | undefined>(undefined);
 /**
  * A client per token: a new account starts with an empty cache. Made by connect(options),
- * so that <Hydrate> can restore what the server sent into it.
+ * so that <Hydrate> can restore what the server sent into it, for this session only.
  */
 export const session = computed(() =>
-  token.value ? connect({ url: '/graphql', fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client : null,
+  token.value
+    ? connect({ url: '/graphql', session: sessionId.value, fetchOptions: { headers: { authorization: `Bearer ${token.value}` } } }).client
+    : null,
 );
 export const api = connect(session);
 export const viewer = defineQuery((query) => query.viewer);
@@ -3442,12 +3446,16 @@ import { connect } from './graphql';
 
 /** The visitor's: their session becomes the token of every request the server makes for them. */
 export const getApi = cache(async () => {
-  const token = (await cookies()).get('session')?.value;
+  const jar = await cookies();
+  const token = jar.get('session')?.value;
   return connect({
     url: process.env.API_URL!,
     preferGetMethod: false,
     fetchOptions: { headers: token ? { authorization: `Bearer ${token}` } : {} },
     clientComponentsAsVisitor: true,
+    // The session's opaque id (random, kept with the session, never the token): the browser's
+    // client of this session is made with the same one (`connect({ url, session })`).
+    session: jar.get('session-id')?.value,
   });
 });
 
@@ -3457,6 +3465,12 @@ export const getServiceApi = cache(() =>
 );
 ```
 
+- **Name the session.** What `<Hydrate>` sends names the `session` it was rendered for, and the
+  browser restores it only into a client of that session (the browser's session client:
+  `connect({ url, session })`, see [Sign-in and sign-out](#sign-in-and-sign-out-connectsignal)). Without it, a payload
+  that first reaches the browser after a sign-in, a sign-out or another account cannot say
+  whose it is: it is not restored, and its readers ask again (in development a note says so,
+  with the line to write).
 - **Credentials stay on the server.** `connect(options)` hands every urql client option to
   the server's client (`url`, `fetch`, `fetchOptions`, an object or a function called per
   request, `preferGetMethod`, `requestPolicy`, `exchanges`, ...). The browser's client is
