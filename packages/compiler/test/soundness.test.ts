@@ -2799,6 +2799,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('takes the value of a tagged template as what its tag returns, and a tag typed any as a callee typed any (QA13 #7, #8)', async () => {
+    // Was (72b29a08): a tagged template's value was not followed: nested in another tag's substitution it selected only
+    // __typename, silently, and read on its own it was NOGQL1001. A generic tag returns its substitution, as `same(todo)` does.
+    for (const [name, value] of [['NestedTag', 'todo 1'], ['GenericTag', 'todo 1'], ['NestedCall', 'todo 1'], ['GenericDone', false]] as const) {
+      expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
+    }
+    expect(errors('taggedTemplateValues.ts')).toEqual([]);
+    // Was: silent, the tag's reads of the Todo not fetched.
+    expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 NOGQL1160', '13:10 NOGQL1160']);
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,

@@ -15470,6 +15470,8 @@ export class ModuleAnalysis {
       }
       case k.CallExpression:
         return this.resolveCall(node as Ast.CallExpression);
+      case k.TaggedTemplateExpression:
+        return this.resolveTagged(node as Ast.TaggedTemplateExpression);
       case k.NewExpression: {
         // A built-in container (`new Map(entries)`, `new Set(list)`) holds what it is given.
         const construct = node as Ast.NewExpression;
@@ -17189,24 +17191,57 @@ export class ModuleAnalysis {
     return this.mergeLost(found.fns.map((fn) => this.callResult(call, fn) ?? EMPTY));
   }
 
-  private callResult(call: Ast.CallExpression, fn: FnNode): Value | undefined {
+  private callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): Value | undefined {
     const summary = this.host.summaryFor(fn);
     if (!summary.length) return undefined;
     return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call, fn, [])));
   }
 
-  private fromReturned(returned: Returned, call: Ast.CallExpression, fn: FnNode, path: readonly string[]): Value {
+  /**
+   * What a tagged template evaluates to: what its tag returns, as a call's result (QA13 #7, #8: `tag\`${generic\`${todo}\`}\``
+   * selected only `__typename`): each function the tag may be, given the strings and then each substitution. A tag the
+   * compiler cannot follow to its functions returns what it cannot trace.
+   */
+  private resolveTagged(node: Ast.TaggedTemplateExpression): Value {
+    const found = this.functionsCalled(node.tag);
+    if (!found.unknown && !found.params.length && found.fns.length) {
+      const results = found.fns.map((fn) => this.callResult(node, this.implementationOf(fn) ?? fn));
+      if (results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+    }
+    if (!this.carriedAt(node).length && !this.typeHolds(this.typeAt(node))) return EMPTY;
+    return {
+      targets: EMPTY.targets,
+      why: `it is what the tag "${this.shortText(node.tag)}" returns, and the compiler follows what a tag returns only where it names its functions ` +
+        '(a function, a const, a property of a const object). Call it by its name, or read the fields before the tag',
+    };
+  }
+
+  /** A call's arguments; a tagged template's are its strings, then each substitution. */
+  private argumentsOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): readonly Ast.Node[] {
+    if (call.kind !== this.kind.TaggedTemplateExpression) return (call as Ast.CallExpression).arguments;
+    const template = (call as Ast.TaggedTemplateExpression).template;
+    const spans = template.kind === this.kind.TemplateExpression ? (template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : [];
+    return [template, ...spans];
+  }
+
+  /** What a call runs, as written: its callee, or a tagged template's tag. */
+  private calleeOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): Ast.Node {
+    return call.kind === this.kind.TaggedTemplateExpression ? (call as Ast.TaggedTemplateExpression).tag : (call as Ast.CallExpression).expression;
+  }
+
+  private fromReturned(returned: Returned, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, path: readonly string[]): Value {
     switch (returned.kind) {
       case 'opaque':
         return returned.lost ? { targets: EMPTY.targets, why: returned.why, lost: returned.lost } : { targets: EMPTY.targets, why: returned.why };
       case 'query': {
-        const consumer = this.consumerFragment(call, fn, path, returned.on);
+        // (A tag that returns data of its own query: only a call by name gets its consumer fragment.)
+        const consumer = call.kind === this.kind.CallExpression ? this.consumerFragment(call as Ast.CallExpression, fn, path, returned.on) : undefined;
         if (consumer && returned.whole) this.wholeResults.add(consumer);
         if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
         const name = this.functionName(fn) ?? 'the function';
         return {
           targets: EMPTY.targets,
-          why: `"${this.text(call.expression)}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
+          why: `"${this.text(this.calleeOf(call))}" may run "${name}" (or any function of its type), which returns data of its own query, and only calls the compiler can follow ` +
             `to it get their reads added to that query: call it by name (${name}(...)), through a const, a property of a const object, or a conditional`,
         };
       }
@@ -17225,11 +17260,11 @@ export class ModuleAnalysis {
         return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
       }
       case 'slot': {
-        const arg = call.arguments[returned.index];
+        const arg = this.argumentsOf(call)[returned.index];
         if (!arg || arg.kind === this.kind.SpreadElement) {
           return {
             targets: EMPTY.targets,
-            why: `"${this.text(call.expression)}" returns what is passed as its argument ${returned.index + 1}, and this call does not pass it`,
+            why: `"${this.text(this.calleeOf(call))}" returns what is passed as its argument ${returned.index + 1}, and this call does not pass it`,
           };
         }
         let value = this.resolve(arg);
@@ -25631,7 +25666,7 @@ export class ModuleAnalysis {
    * (NOGQL1160): typed any, that data cannot be followed back to the query, and the fields read from it are not fetched.
    * (Otherwise what the callee may read of the data is NOGQL1096's.)
    */
-  private checkUntypedCalls(calls: readonly CallLike[]): void {
+  private checkUntypedCalls(calls: readonly CallLike[], tags: readonly Ast.TaggedTemplateExpression[] = []): void {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     const holds = (node: Ast.Node) => this.carriedAt(node).length > 0 || this.typeHolds(this.withoutNullish(this.typeAt(node)));
@@ -25650,21 +25685,27 @@ export class ModuleAnalysis {
     const candidates = calls.filter((node) => (node.kind === k.CallExpression || node.kind === k.NewExpression) &&
       !!(node as Ast.CallExpression).arguments?.length && this.skipOuter((node as Ast.CallExpression).expression).kind !== k.SuperKeyword &&
       this.skipOuter((node as Ast.CallExpression).expression).kind !== k.ImportKeyword) as Ast.CallExpression[];
-    this.prefetchTypes(candidates.map((call) => this.skipOuter(call.expression)));
-    const untyped = candidates.filter((call) => !!(this.typeAt(this.skipOuter(call.expression)).flags & TypeFlags.Any));
-    this.prefetchTypes(untyped.flatMap((call) => call.arguments!.flatMap((argument) => {
+    // A tag typed any is a callee typed any: its substitutions are its arguments (QA13 #8).
+    const tagged = tags.filter((tag) => tag.template.kind === k.TemplateExpression);
+    this.prefetchTypes([...candidates.map((call) => this.skipOuter(call.expression)), ...tagged.map((tag) => this.skipOuter(tag.tag))]);
+    const untyped = [
+      ...candidates.filter((call) => !!(this.typeAt(this.skipOuter(call.expression)).flags & TypeFlags.Any)),
+      ...tagged.filter((tag) => !!(this.typeAt(this.skipOuter(tag.tag)).flags & TypeFlags.Any)),
+    ];
+    const argumentsOf = (call: Ast.CallExpression | Ast.TaggedTemplateExpression) => this.argumentsOf(call).slice(call.kind === k.TaggedTemplateExpression ? 1 : 0);
+    this.prefetchTypes(untyped.flatMap((call) => argumentsOf(call).flatMap((argument) => {
       const value = valueOf(argument);
       return this.isFunctionLiteral(value) ? this.returnsOf(value) : [value];
     })));
     for (const call of untyped) {
-      const callee = this.skipOuter(call.expression);
-      const input = call.arguments!.find(hands);
+      const callee = this.skipOuter(this.calleeOf(call));
+      const input = argumentsOf(call).find(hands);
       if (!input) continue;
       // What it returns, kept (not a statement of its own, not `void`), or a function it may hand the data to.
       let user = call.parent;
       while (user && (this.isWrapper(user) || user.kind === k.AwaitExpression)) user = user.parent;
       const used = !!user && user.kind !== k.ExpressionStatement && user.kind !== k.VoidExpression;
-      const back = used ? undefined : (call.arguments ?? []).find(takesAny);
+      const back = used ? undefined : argumentsOf(call).find(takesAny);
       if (!used && !back) continue;
       // (One already says the data is lost there: a cast of what comes back, see `checkErasures`.)
       const start = call.getStart(this.sourceFile);
@@ -25942,7 +25983,7 @@ export class ModuleAnalysis {
     this.sinkFlows(flows);
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
-    this.checkUntypedCalls(calls);
+    this.checkUntypedCalls(calls, tags);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);
