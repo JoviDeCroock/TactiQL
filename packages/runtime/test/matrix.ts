@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { pipe, subscribe } from 'wonka';
 import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';
 import { type View, gate, quiet, until } from './scenarios.ts';
-import { holdFailures } from '../src/bindings.ts';
+import { failureHoldsStarted, holdFailures } from '../src/bindings.ts';
 import { requestLog } from '../src/testing.ts';
 
 const query: OperationArtifact = {
@@ -549,10 +549,10 @@ export function matrixScenarios(view: View, bindings: any) {
       view.render(tree('first'));
       await until(() => expect(view.text()).toBe('error: ReviewQuery failed: offline'));
       expect(requests).toEqual(['A']);
-      // The failure hold (1000 ms; none here) is over. It counts from the task after the
-      // render pass that handed the failure out (bindings.ts `failedNow`), queued before this one.
+      // The failure hold (1000 ms; none here) is over once it has started: it counts from a
+      // task after the render pass that handed the failure out (bindings.ts `failedNow`).
       holdFailures(-1);
-      await wait(0);
+      await failureHoldsStarted();
       responses.A = healthy;
       view.render(tree('second'));
       await until(() => expect(view.text()).toBe('A:ok::false'));
@@ -777,14 +777,22 @@ export function matrixScenarios(view: View, bindings: any) {
         responses.A = networkError;
         holdFailures(40);
         let stalled = false;
+        const busy = (ms: number) => {
+          const end = performance.now() + ms;
+          while (performance.now() < end) {}
+        };
         function Slow({ id }: { id: string }) {
           try {
             return Screen({ id });
           } catch (error) {
             if (!stalled && error instanceof bindings.QueryError) {
               stalled = true;
-              const end = performance.now() + 100;
-              while (performance.now() < end) {}
+              // A render longer than the hold: React yields after it and goes on in a later task.
+              busy(100);
+              // A busy machine between the two: a task that runs after nogql's first timer and
+              // before React goes on takes longer than the hold too. The failure stays held
+              // until the render pass that got it ends, whatever the clock says.
+              setTimeout(() => busy(100), 0);
             }
             throw error;
           }

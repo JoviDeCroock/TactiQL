@@ -30,7 +30,7 @@ import { Later as PreactLater, Provider as PreactProvider, startQuery as preactS
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog, resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
-import { todoPage } from './later.ts';
+import { todoPage, todoPageAlone } from './later.ts';
 import { until } from './scenarios.ts';
 
 afterEach(resetHydration);
@@ -73,6 +73,23 @@ function TodoPage({ id }: { id: string }) {
   );
 }
 
+/** The page whose part a retry asks alone (`todoPageAlone`), its fallback a button that retries. */
+function TodoPageAlone({ id }: { id: string }) {
+  const data = startQuery(todoPageAlone, { id }) as Data;
+  return createElement(
+    'article',
+    null,
+    createElement('h1', null, `${data.todo.text};`),
+    createElement('span', null, `viewer ${data.viewer.name};`),
+    createElement(Later, {
+      pending: createElement('p', null, 'Loading comments…'),
+      fallback: (error: Error, retry: () => void) => createElement('button', { onClick: retry }, `failed: ${error.message}`),
+      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      children: createElement(Comments, { todo: data.todo }),
+    } as never),
+  );
+}
+
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
 const clientOf = (fetch: typeof globalThis.fetch, stream?: boolean): Client =>
   connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange], ...(stream ? { stream } : {}) }).client;
@@ -82,9 +99,9 @@ const boundary = (client: Client) =>
  * The page under `<Hydrate>` with nothing around it: the shell is the page with its first part.
  * `framed`: in `Frame`, a second reader of its query, under the `<Hydrate>` or above it.
  */
-const page_ = (client: Client, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false) => {
+const page_ = (client: Client, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false, Page = TodoPage) => {
   const hydrate = (children: ReactNode) => createElement(HydrateClient, { config, results, sentAt: Date.now() }, children);
-  const todo = createElement(TodoPage, { id: 't1' });
+  const todo = createElement(Page, { id: 't1' });
   const tree = framed === 'above' ? createElement(Frame, { id: 't1' }, hydrate(todo)) : hydrate(framed ? createElement(Frame, { id: 't1' }, todo) : todo);
   return createElement(Provider, { value: client }, tree);
 };
@@ -275,7 +292,7 @@ describe('on the server', () => {
 });
 
 /** What a streaming HTML pass sent, flush by flush, for the browser half. */
-const flushedPage: { flushes?: Flush[]; failed?: Flush[] } = {};
+const flushedPage: { flushes?: Flush[]; failed?: Flush[]; alone?: Flush[] } = {};
 /** What a server that streams but renders with `renderToString` sent: its HTML and payload. */
 const unstreamed: { html?: string; results?: HydrationPayload['results'] } = {};
 
@@ -399,6 +416,16 @@ describe('on a server that streams (connect({ stream: true }))', () => {
     expect(flushes[1]!.scripts[0]).toContain('the comments of t1 failed');
     expect(server.requests).toHaveLength(1);
     flushedPage.failed = flushes;
+  });
+
+  it("a part that fails on a page whose part a retry asks alone: the later flush holds the fallback, for the browser to retry (see below)", async () => {
+    const server = createDeferServer();
+    server.failComments = () => true;
+    const { flushes, done } = streamRequest(page_(clientOf(server.fetch, true), {}, false, TodoPageAlone));
+    await done;
+    expect(flushes.map((flush) => flush.html).join('')).toContain('the comments of t1 failed');
+    expect(server.requests).toHaveLength(1);
+    flushedPage.alone = flushes;
   });
 
   it('renderToString cannot stream: the page sends the first part and pending (the browser says so and asks, see below)', async () => {
@@ -714,7 +741,7 @@ describe('in the browser, from a server that streams', () => {
   });
 
   /** Hydrates the page in a container holding `html`, with what a server sent in `results`, counting the requests and React's errors. */
-  async function hydrate(html: string, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false) {
+  async function hydrate(html: string, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false, Page = TodoPage) {
     const server = createDeferServer();
     const container = document.createElement('div');
     container.innerHTML = html;
@@ -723,7 +750,7 @@ describe('in the browser, from a server that streams', () => {
     const caught: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
-      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results, framed), {
+      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results, framed, Page), {
         onRecoverableError: (error) => errors.push(error),
         onCaughtError: (error) => caught.push(error),
       });
@@ -845,6 +872,19 @@ describe('in the browser, from a server that streams', () => {
     expect(errors).toEqual([]);
     // Nothing was thrown to the <Later>: the HTML's fallback stays as it is.
     expect(caught).toEqual([]);
+    await unmount();
+  });
+
+  it("a part that failed on the server, retried in the browser after hydration: the part alone is asked, and the query keeps it", async () => {
+    const flushes = flushedPage.alone!;
+    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
+    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''), {}, false, TodoPageAlone);
+    expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/);
+    expect(server.requests).toEqual([]);
+    await React.act(async () => void (container.querySelector('button') as unknown as { click(): void }).click());
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    expect(server.requests).toEqual([{ operation: 'TodoPage_Comments_retry', variables: { key_id: 't1' } }]);
+    expect(errors).toEqual([]);
     await unmount();
   });
 

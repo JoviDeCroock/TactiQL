@@ -204,6 +204,58 @@ export function namedResultTypes(schema: SchemaModel, document: string, entities
 }
 
 /**
+ * Where a mutation's result holds the object an `insert` of a list of `type` is confirmed by
+ * (see `reconciled` in the runtime's optimistic.ts): the root field's value when it can be one,
+ * or a field of an unkeyed payload wrapper (`createThread { thread }`), by response keys. `when`
+ * is the condition under which the result has one, where each place can be null
+ * (`createThread.thread is not null`); none where one cannot be. A type held in a list, or not
+ * found, has no entry: the runtime asks the list again, as before.
+ */
+export function insertedAt(
+  schema: SchemaModel,
+  document: string,
+  types: readonly string[],
+  keyFieldsOf: (type: string) => readonly string[],
+): Record<string, { readonly paths: readonly (readonly string[])[]; readonly when?: string }> {
+  const { operation, collect } = selectionsOf(schema, document);
+  const out: Record<string, { paths: string[][]; when?: string }> = {};
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return out;
+  const related = (a: string, b: string) => a === b || schema.possibleTypes(a).includes(b) || schema.possibleTypes(b).includes(a);
+  for (const type of types) {
+    const paths: string[][] = [];
+    let nullable = true;
+    let unknown = false;
+    for (const [key, nodes] of collect([operation.selectionSet], schema.mutationType)) {
+      const field = schema.field(schema.mutationType, nodes[0]!.name.value);
+      if (!field) continue;
+      const named = getNamedType(field.type).name;
+      if (related(named, type)) {
+        if (isList(field.type)) unknown = true;
+        else {
+          paths.push([key]);
+          if (isNonNullType(field.type)) nullable = false;
+        }
+        continue;
+      }
+      // A payload wrapper: an object without key fields, whose fields hold the object.
+      if (schema.isAbstract(named) || keyFieldsOf(named).length) continue;
+      for (const [inner, below] of collect(nodes.map((node) => node.selectionSet), named)) {
+        const wrapped = schema.field(named, below[0]!.name.value);
+        if (!wrapped || !related(getNamedType(wrapped.type).name, type)) continue;
+        if (isList(wrapped.type)) unknown = true;
+        else {
+          paths.push([key, inner]);
+          if (isNonNullType(field.type) && isNonNullType(wrapped.type)) nullable = false;
+        }
+      }
+    }
+    if (unknown || !paths.length) continue;
+    out[type] = { paths, ...(nullable ? { when: `${paths.map((path) => path.join('.')).join(' or ')} is not null` } : {}) };
+  }
+  return out;
+}
+
+/**
  * The open and anchored places of a query's document. `keyFieldsOf` is how the runtime
  * identifies objects (the artifact's key fields); `refetch` the config's root fields by type.
  */
@@ -431,6 +483,9 @@ const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.s
 /** The condition on a type the result holds only where its data has one; the request log's `skipped` says `the result names no Member` otherwise. */
 const resultNames = (type: string) => `when the result names ${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
 
+/** The condition on a link to an object the result only names: asked where the query does not hold that one already. */
+const heldNames = (type: string) => `when the result names another ${type} than it holds`;
+
 /**
  * The rule by type, for each query that can hold a type of the mutation's result (urql's
  * document cache asks no other query again): what the run time decides when the query holds
@@ -472,7 +527,10 @@ export function afterMutation(
       }
       if (open?.list) why.push({ rule: `list of ${type}`, type, ...named });
       else if (open) {
-        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type, ...named });
+        // Links alone, to an object the result only names: the run time leaves them where the
+        // query already holds the object it names (no link moved; see `heldAlready` there).
+        const held = !open.filtered.size && onlyLinked(type, entity) ? { when: heldNames(type) } : named;
+        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type, ...held });
         for (const field of sorted(open.filtered)) why.push({ rule: `${field} may stop matching`, type, ...named });
       }
       if (open) continue;
@@ -633,6 +691,8 @@ export interface InsertTarget {
   readonly full?: number | true | undefined;
   /** At the end of a `{ previous }` feed the compiler cannot tell the paging of: asked unless it pages by cursor. */
   readonly appends?: 'unknown' | undefined;
+  /** Where the result can have no object to insert (`createThread.thread is not null`): the list is asked only when it has one (see `insertedAt`). */
+  readonly when?: string | undefined;
 }
 
 /** The request log's rule for an insert at the end of a `{ previous }` feed paged by cursor. */
@@ -696,6 +756,8 @@ export function insertTargets<Check extends {
   promised?: (check: Check) => boolean,
   /** An end insert into a `{ previous }` feed: whether that feed pages by cursor (asked nothing), undefined where the compiler cannot tell. */
   appendsTo?: (check: Check) => boolean | undefined,
+  /** Where the result can have no object to insert, by type (see `insertedAt`): `when` on the target. */
+  inserted: Readonly<Record<string, { readonly when?: string | undefined }>> = {},
 ): InsertTarget[] {
   const out = new Map<string, InsertTarget>();
   for (const check of checks) {
@@ -707,9 +769,11 @@ export function insertTargets<Check extends {
     const appends = check.event ? false : check.feed && check.previous && check.place === 'end' ? appendsTo?.(check) : false;
     const quiet = check.event ? { quiet: eventRule(check.place) } : promise ? { quiet: promisedRule(check.place) } : appends ? { quiet: appendedRule } : appends === undefined ? { appends: 'unknown' as const } : {};
     const full = promise && !check.feed && check.place !== 'start' && check.first !== undefined ? { full: check.first } : {};
+    // A result that can have null in place of the object (a create the server refused) inserts nothing then, and asks nothing.
+    const when = inserted[check.type]?.when;
     const target: InsertTarget = check.feed
-      ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...quiet }
-      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...quiet, ...full };
+      ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...quiet, ...(when ? { when } : {}) }
+      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...quiet, ...full, ...(when ? { when } : {}) };
     const id = `${target.list} ${target.key ?? ''} ${target.feeds?.join() ?? ''}`;
     // The same list twice: asked where either is.
     const before = out.get(id);
@@ -744,28 +808,34 @@ const rootKeysOf = (() => {
  */
 export function insertReasons(targets: readonly InsertTarget[], query: { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly document?: string | undefined }): { asked: 'yes' | 'may'; why: string }[] {
   const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
+  // A result that can have no object to insert (`createThread { thread: null, errors }`) inserts nothing and asks nothing.
+  const push = (target: InsertTarget, asked: 'yes' | 'may', why: string, when?: string) => {
+    const conditions = [when, target.when].filter(Boolean);
+    reasons.push({ asked: conditions.length ? 'may' : asked, why: conditions.length ? `${why} (when ${conditions.join(' and ')})` : why });
+  };
   for (const target of targets) {
     if (target.quiet !== undefined && target.full === undefined) continue;
     if (target.full !== undefined) {
       const bound = target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`;
       const holds = target.key !== undefined ? !!query.document && rootKeysOf(query.document).has(target.key) : !!query.places?.open.get(target.type)?.lists.has(target.list);
-      if (holds) reasons.push({ asked: 'may', why: `inserts into ${target.list} (when it shows ${bound})` });
+      if (holds) push(target, 'may', `inserts into ${target.list}`, `it shows ${bound}`);
       continue;
     }
     if (target.key !== undefined) {
-      if (query.document && rootKeysOf(query.document).has(target.key)) reasons.push({ asked: 'yes', why: `inserts into ${target.list}` });
+      if (query.document && rootKeysOf(query.document).has(target.key)) push(target, 'yes', `inserts into ${target.list}`);
     } else if (target.list === 'the feed') {
       // A feed the compiler follows to its startPages(): that one, no other.
       if (target.appends) {
         if (target.feeds ? target.feeds.includes(query.name) : query.pagedBy && query.typenames.includes(target.type)) {
-          reasons.push({ asked: 'may', why: `inserts into the feed (when ${target.feeds ? 'it pages by offset' : 'it is the feed the call inserts into, and pages by offset'}: by cursor the row is the newest and nothing is asked)` });
+          const conditions = [target.feeds ? 'it pages by offset' : 'it is the feed the call inserts into, and pages by offset', target.when].filter(Boolean);
+          reasons.push({ asked: 'may', why: `inserts into the feed (when ${conditions.join(' and ')}: by cursor the row is the newest and nothing is asked)` });
         }
       } else if (target.feeds) {
-        if (target.feeds.includes(query.name)) reasons.push({ asked: 'yes', why: 'inserts into the feed' });
-      } else if (query.pagedBy && query.typenames.includes(target.type)) reasons.push({ asked: 'may', why: `inserts into the feed (when it is the feed the call inserts into)` });
+        if (target.feeds.includes(query.name)) push(target, 'yes', 'inserts into the feed');
+      } else if (query.pagedBy && query.typenames.includes(target.type)) push(target, 'may', 'inserts into the feed', 'it is the feed the call inserts into');
     } else if (query.places?.open.get(target.type)?.lists.has(target.list)) {
       const parent = target.list.slice(0, target.list.lastIndexOf('.'));
-      reasons.push({ asked: 'may', why: `inserts into ${target.list} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call inserts into)` });
+      push(target, 'may', `inserts into ${target.list}`, `it holds the ${parent.includes(' | ') ? 'object' : parent} the call inserts into`);
     }
   }
   return reasons;
@@ -1006,13 +1076,15 @@ export function refetchLines(
       : `# after ${field}: refetch: [], so ${inserting ? 'the inserted list is asked to confirm the row; nothing else' : 'no query is asked again'}:`];
     for (const target of call.insertsInto) {
       const name = target.list;
-      if (target.appends) lines.push(`#   ${name}: ${unlessCursor}`);
+      // A result that can have null in place of the object asks nothing then (a create the server refused).
+      const when = target.when ? ` when ${target.when}` : '';
+      if (target.appends) lines.push(`#   ${name}: ${unlessCursor}${target.when ? `; only ${when.trim()}` : ''}`);
       else if (target.quiet === undefined) {
         lines.push(refetch.kind === 'false'
           ? `#   ${name}: asked again: the result has no ${target.type} to take the row's place (NOGQL1360)`
-          : `#   ${name}: asked again to confirm the row (refetch: false would leave it at insert.at)`);
+          : `#   ${name}: asked again to confirm the row${when} (refetch: false would leave it at insert.at)`);
       } else if (target.full === undefined) lines.push(`#   ${name}: not asked again: ${target.quiet}`);
-      else lines.push(`#   ${name}: asked when it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`} (the row at the end would not be in its answer), else not asked again: ${target.quiet}`);
+      else lines.push(`#   ${name}: asked when it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}${target.when ? ` and ${target.when}` : ''} (the row at the end would not be in its answer), else not asked again: ${target.quiet}`);
     }
     return lines;
   }

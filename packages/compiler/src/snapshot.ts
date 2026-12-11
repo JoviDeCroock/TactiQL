@@ -50,8 +50,14 @@ import { codes, type Diagnostic } from './diagnostics.ts';
 import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
+import { retryLine } from './later.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
+
+/** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
+const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
+/** A retry line of a part asked alone: its retry operation is sent, and persisted with the query. */
+const retriedAlone = (line: string) => /^<Later> \S+: a retry asks the part alone/.test(line);
 
 /**
  * What a reviewer is told about a field fetched for every item of a list because one item
@@ -104,6 +110,8 @@ export interface SnapshotOperation {
   after: string[];
   /** `startQuery(todo)`: how often it is asked, from where its object is handed (`asked once per item of todos that renders Details`). */
   asked?: string[];
+  /** A query with parts: what a `<Later>`'s retry of each asks (`<Later> X: a retry asks the part alone, ...`): its retry operation is persisted with it. */
+  retries?: string[];
 }
 
 export interface Snapshot {
@@ -288,6 +296,7 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
         signature: `${operation.kind} ${operation.name}${variables}`,
         fields,
         after,
+        ...(operation.retries?.length ? { retries: operation.retries.map(retryLine) } : {}),
       };
       sections?.set(part, section);
       return withAsked(section);
@@ -851,6 +860,7 @@ export function renderSnapshot(snapshot: Snapshot): string {
     lines.push('}');
     for (const after of operation.after) lines.push(`# after this mutation: ${after}`);
     for (const asked of operation.asked ?? []) lines.push(`# ${asked}`);
+    for (const retry of operation.retries ?? []) lines.push(`# ${retry}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -881,6 +891,11 @@ export function parseSnapshot(text: string): Snapshot {
     const asked = /^# (asked (?:once|\d+ times \([^)]*\)) per .*)$/.exec(line);
     if (asked) {
       (current.asked ??= []).push(asked[1]!);
+      continue;
+    }
+    const retry = /^# (<Later> \S+: a retry asks .*)$/.exec(line);
+    if (retry) {
+      (current.retries ??= []).push(retry[1]!);
       continue;
     }
     const provenance = /^\s*#@ (.*)$/.exec(line);
@@ -926,6 +941,7 @@ export const CHANGE_KINDS = [
   'shared',
   'conditional',
   'later',
+  'retry',
   'patched',
   'left-alone',
   'unpatch',
@@ -956,6 +972,8 @@ export interface Change {
   part?: string;
   /** `new-operation` and `asked`: how often a `startQuery(todo)` is asked (the snapshot's `# asked once per ...`). */
   asked?: string[];
+  /** `new-operation` and `retry`: what a `<Later>`'s retry of each part asks (the snapshot's `# <Later> ...` lines). */
+  retries?: string[];
 }
 
 export interface OperationDiff {
@@ -1029,7 +1047,9 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
   for (const operation of after.operations) {
     const previous = old.get(operation.name);
     if (!previous) {
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(operation.asked?.length ? { asked: operation.asked } : {}) }] });
+      // Its parts' retry operations are said on its line: requests of its own, persisted with it.
+      const alone = (operation.retries ?? []).filter(retriedAlone);
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(operation.asked?.length ? { asked: operation.asked } : {}), ...(alone.length ? { retries: alone } : {}) }] });
       continue;
     }
     // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
@@ -1165,6 +1185,19 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
   const askedBefore = (before.asked ?? []).join('; ');
   const askedAfter = (after.asked ?? []).join('; ');
   if (askedBefore !== askedAfter && askedAfter) changes.push({ kind: 'asked', asked: after.asked!, ...(askedBefore ? { before: askedBefore } : {}) });
+  // What a `<Later>`'s retry sends changed: a part asked another way, or a retry operation that
+  // came or went with its part (persisted with the query). A part that came or went and whose
+  // retry asks the whole query sends nothing new: its `later` change says it.
+  const retriesBefore = new Map((before.retries ?? []).map((line) => [retryLabel(line), line]));
+  const retriesAfter = new Set((after.retries ?? []).map(retryLabel));
+  for (const line of after.retries ?? []) {
+    const was = retriesBefore.get(retryLabel(line));
+    if (was === line || (!was && !retriedAlone(line))) continue;
+    changes.push({ kind: 'retry', retries: [line], ...(was ? { before: was } : {}) });
+  }
+  for (const [label, was] of retriesBefore) {
+    if (!retriesAfter.has(label) && retriedAlone(was)) changes.push({ kind: 'retry', retries: [`<Later> ${label}: no part now`], before: was });
+  }
   const was = outcome(before.after);
   const is = outcome(after.after);
   // The fields a call's `patch` writes that queries read, before and after: `patch writes Ticket.commentCount`.
@@ -1225,9 +1258,11 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 function headline(change: Change): string {
   switch (change.kind) {
     case 'new-operation':
-      return `new request: ${change.field}${change.asked ? `, ${change.asked.join('; ')}` : ''}`;
+      return `new request: ${change.field}${change.asked ? `, ${change.asked.join('; ')}` : ''}${change.retries ? `; ${change.retries.join('; ')}` : ''}`;
     case 'asked':
       return `~ ${change.asked!.join('; ')} now${change.before ? ` (was ${change.before})` : ''}`;
+    case 'retry':
+      return `~ ${change.retries!.join('; ')}${change.before ? ` (was: ${change.before.replace(/^<Later> \S+: /, '')})` : ''}`;
     case 'removed-operation':
       return `request removed: ${change.field}`;
     case 'list-field':

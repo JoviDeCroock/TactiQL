@@ -92,7 +92,10 @@ again, where its result patched it or its call's `refetch` left it alone: what `
 now writes Ticket.commentCount itself; CommentCountQuery is asked again after it`), `field`,
 `arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
 `later` (a field now in a part of the response, `<Later>`: `~ comments(first: 20) now arrives
-later, in part TodoPage_Comments`), `patched`, `left-alone` (a query a call's `refetch: false` or
+later, in part TodoPage_Comments`), `retry` (what a `<Later>`'s retry of a part asks: `~ <Later>
+TodoPage_Comments: a retry asks the part alone, by todo(id:): TodoPage_Comments_retry · id
+…`, or the whole query and why; a new query says it on its `new request` line, and the part's
+own operation is not a new request of its own), `patched`, `left-alone` (a query a call's `refetch: false` or
 `refetch: ['Type']` no longer asks), `unpatch` (a call that no longer writes a field),
 `removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
@@ -165,7 +168,7 @@ jobs:
       - run: npm ci
       - name: nogql diff
         run: |
-          npx nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
+          npx --no -- nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
           cat nogql-diff.md >> "$GITHUB_STEP_SUMMARY"
           { echo '<!-- nogql-diff -->'; cat nogql-diff.md; } > comment.md
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \

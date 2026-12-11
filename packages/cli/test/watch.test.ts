@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
@@ -44,7 +45,7 @@ function watching(name: string, json: boolean, options: readonly string[] = []) 
   return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
 }
 
-describe('nogql check --watch', { timeout: 240_000 }, () => {
+describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
   it('--json: one line per check, with what changed; the config followed; Ctrl-C exits with the last state', async () => {
     const watch = watching('json', true);
     try {

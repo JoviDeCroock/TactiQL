@@ -83,8 +83,15 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
  * module introduces: a dev server prints a note once, on the save that brings it, not again
  * on every rebuild while it stays (`nogql check` lists them all).
+ *
+ * `watchesEveryFile`: a file the module's `dependencies` do not name can change its output. A
+ * module that starts importing or calling one whose importers it searched (`depends.importersOf`:
+ * the keys its callers pass, the readers of a context), that starts writing a member it looked up
+ * by name (`depends.names`), or any module (`depends.anything`). A tool that compiles a module
+ * again only when one of its dependencies changes (webpack, Rspack, Next) compiles this one at
+ * every change, as it does a module with operations.
  */
-type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[] };
+type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -634,6 +641,7 @@ export class BuildSession {
       // Rspack) is given the modules importing those whose importers it searched too: one
       // of them becoming a server module, say, changes it (NOGQL1185).
       dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
+      ...(result.depends.anything || result.depends.importersOf.length || result.depends.names.length ? { watchesEveryFile: true as const } : {}),
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
       // Made for a dev server or a watched build only: a one-off build prints no notes. A cache
@@ -722,13 +730,19 @@ function isDirectory(file: string): boolean {
   }
 }
 
-/** What a module compiled to, diagnostics included (a warning is shown where the module is transformed). */
+/**
+ * What a build tool shows and keeps of a module's result: its code, and each diagnostic whole
+ * (a warning is shown where the module is transformed). A diagnostic's related locations name
+ * lines of other files, and its fix edits them: an edit there that moves them changes what the
+ * tool shows though the module's code stays the same. Whether it watches the project or every
+ * file is the tool's to act on (`watchesProject`, `watchesEveryFile`).
+ */
 function digestOf(result: SessionResult | undefined): string {
   if (!result) return '';
   const hash = createHash('sha256').update(result.code ?? '\0');
-  for (const diagnostic of result.diagnostics) {
-    hash.update(`\0${diagnostic.severity}:${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`);
-  }
+  for (const diagnostic of result.diagnostics) hash.update(`\0${JSON.stringify(diagnostic)}`);
+  if (result.watchesProject) hash.update('\0watches the project');
+  if (result.watchesEveryFile) hash.update('\0watches every file');
   return hash.digest('hex');
 }
 

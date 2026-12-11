@@ -9,14 +9,13 @@ Work in the package that renders the screen. Check its framework, bundler, schem
 
 When introducing NoGQL to an existing urql app, start with one screen that shares a typed child with another screen. Its field reads determine the fragment both parents fetch. Keep the existing client and exchanges. If the task calls for a fixed document shared with non-TypeScript clients, the app can keep using its existing urql operation.
 
-Build the packages into the app’s `vendor/nogql` directory using the [source installation instructions](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#setup). For React with Vite, install the resulting tarballs:
+For an npm app, follow the [source installation instructions](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#setup). From the app directory with a checkout at `../NoGQL`, run:
 
 ```sh
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc
+node ../NoGQL/scripts/install.mjs
 ```
 
-Preserve an existing compatible checker (TypeScript 7.1 or tsrs) and the project's package manager. In Preact, use `@urql/preact` in place of `urql` and set `runtime: '@nogql/runtime/preact'`. With Next.js App Router, install the `nogql-next.tgz` and `nogql-unplugin.tgz` tarballs alongside the compiler and CLI, wrap the existing Next config in `withNogql()`, and enable `serverComponents` in the NoGQL config. For App Router, continue with `npx nogql agents server-components`: fetch in a server component and hydrate interactive children that call hooks.
+Keep `vendor/nogql` with the lockfile. Preserve the app’s TypeScript and package manager. For other package managers use [manual installation](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#manual-installation). In Preact, check that the runtime is `@nogql/runtime/preact`. With Next.js App Router, wrap the existing Next config in `withNogql()` and enable `serverComponents` in the NoGQL config. For App Router, continue with `npx nogql agents server-components`: fetch in a server component and hydrate interactive children that call hooks.
 
 For a Vite app using React or Preact:
 

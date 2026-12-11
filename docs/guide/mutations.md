@@ -168,8 +168,9 @@ it: what `fn` reads of a mutation's result, and what the caller reads of `await 
 is selected, as when the mutation is called directly; so is a member of the result `fn` returns
 (`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
 read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350,
-also through a `const` holding the call, a function returning it, `?:` or `Promise.all([...])`;
-`.then`, `.catch`, `.finally` and `['then']` are the promise's own). `fn` may take schema data
+also through a `const` holding the call, a function returning it, `?:`, `Promise.all([...])`,
+`Promise.resolve(...)`, an array it was put in, or a ref or state typed as the promise; `.then`,
+`.catch`, `.finally`, `toString` and `['then']` are the promise's own). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
@@ -489,7 +490,10 @@ export function TodoLines({ limit }: { limit: number }) {
   where a refetch brought it in meanwhile. Then the list is asked again (the server may
   order it elsewhere, or leave it out), what `refetch` says or not, except with
   `refetch: false`; what it shows stays until that data is in. It is taken back when the
-  mutation fails. What is asked once it succeeds, by what the call says:
+  mutation fails, and when its result has `null` where that object would be (a create the
+  server refused: `{ thread: null, errors }`): nothing was inserted, and the list is not
+  asked again (`nogql print` says `when createThread.thread is not null`). What is asked
+  once it succeeds, by what the call says:
 
   | The call | The list it inserts into | The other queries its result touches |
   | --- | --- | --- |
@@ -632,30 +636,31 @@ updates them.
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
-  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | a list of its type as above; a link to it only when the reader does not hold that object already (one it holds: no link moved, in `skipped` as `holds the User the result names`); the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
   | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
   so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
   words (a type the result holds only through a link it may not have is `when the result
-  names a User`); in the todos
+  names a User`; a link to an object the result names by key only is `when the result names
+  another User than it holds`); in the todos
   example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
   pages):
 
   ```text
   # after toggleTodo, with urql's document cache (mounted queries):
-  #   AllTodosQuery: asked again when the result names a User: link to User from Query
-  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   useViewerQuery: asked again when the result names a User: link to User from Query
-  #   SearchQuery: asked again: list of Todo; when the result names a User: list of User
-  #   TeamQuery: asked again: list of Todo; when the result names a User: link to User from Todo
+  #   AllTodosQuery: asked again when the result names another User than it holds: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo (a feed whose stableUnder does not name author, text: asked when the result has an item the feed has not loaded, or its author or text is not what the feed shows)
+  #   useViewerQuery: asked again when the result names another User than it holds: link to User from Query
+  #   SearchQuery: asked again: list of Todo, list of User
+  #   TeamQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo
   #   details_todoDetailsQuery: asked again: list of Todo
-  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Comment, Query, Todo
+  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed without stableUnder: one naming author, status, text would leave it alone)
+  #   TodoListQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Comment, Query, Todo
   #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
   #   report_allTexts_pageQuery: asked again: list of Todo
-  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo (a feed without stableUnder: one naming author, status, text would leave it alone)
   # note, about a possible future rule where links in a result do not count as returned:
   #   AllTodosQuery: User only named by the result
   #   useViewerQuery: User only named by the result
