@@ -104,14 +104,10 @@ Where each goes:
 - `value` has key fields (`temporaryId()`) and every field the list's readers read, anywhere in the project
   (NOGQL1129 names the reader); `null` or `[]` for what it has none of yet, a list of literals for a list of
   objects. `at: 'start'` (default) or `'end'`; a feed shows `'end'` only once every page is loaded.
-- When the mutation succeeds, the returned object takes the value's place. Then, by what the call says:
-  - no `refetch`: the list is asked (to confirm the row), and the other queries the result touches;
-  - `refetch: []`: the list is asked (to confirm the row), nothing else;
-  - `refetch: false`: nothing is asked: the row stays at `at` until the list is next asked (in development its
-    next answer warns where the server put it elsewhere). The list is asked anyway where the mutation returns no
-    object of its type (NOGQL1360) or an `at: 'end'` list bounded by `first` shows all of it.
-  `nogql print` says which. Graphcache also asks the queries of a type it sees a new object of, whatever
-  `refetch` says. Reordering: patch a `position` field and sort what is shown.
+- On success the returned object takes the value's place, then (`nogql print` says which; Graphcache also asks for new objects):
+  no `refetch`: the list is asked (to confirm the row), and the other queries the result touches;
+  `refetch: []`: the list is asked (to confirm the row), nothing else;
+  `refetch: false`: nothing: the row stays at `at` until the list is next asked (asked anyway: NOGQL1360, a full `first` list). Reorder: patch a `position`.
 
 ## Server actions
 
