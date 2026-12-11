@@ -431,6 +431,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
     payload(operation, payload) {
+      // What a server's render sent (hydration.ts): no request of this tab, so no entry's parts.
+      if (payload.sent) return;
       const tag = tagOf(operation);
       const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
       if (!entry) return;
