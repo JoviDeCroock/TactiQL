@@ -193,3 +193,7 @@ GraphQL.
 | `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](later.md#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](later.md#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](setup.md#persisted-operations)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](testing.md#testing)) |
+
+---
+
+Next: [The CLI and coding agents](cli.md) · [All guides](README.md)

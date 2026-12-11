@@ -169,6 +169,9 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 
 There is no `loadPrevious` yet.
 
+A feed polls with `startPages(page, next, { pollInterval })`: every loaded page is asked
+again on each tick, as described in [Polling](queries.md#polling).
+
 ### A list that belongs to something
 
 Given schema data first, `startPages()` reads the list from it. The page function is
@@ -270,3 +273,7 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
+
+---
+
+Next: [Definitions, preloading and signals](definitions.md) · [All guides](README.md)

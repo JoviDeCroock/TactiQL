@@ -830,3 +830,7 @@ export function Checklist() {
 
 `LineText` reads `text`, so the query selects it for the todos; the unsent lines have it
 because their type says so.
+
+---
+
+Next: [Lists and pagination](pagination.md) · [All guides](README.md)

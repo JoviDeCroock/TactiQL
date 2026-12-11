@@ -286,3 +286,7 @@ expect(log.sent).toEqual([
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
 | `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+
+---
+
+Next: [Costs and data flow](costs.md) · [All guides](README.md)

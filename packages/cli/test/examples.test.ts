@@ -44,7 +44,8 @@ function checkLinks(base: string, readme: string) {
     const file = join(base, link.path);
     expect(existsSync(file), `${link.path} does not exist`).toBe(true);
     if (link.from === undefined) continue;
-    const lines = readFileSync(file, 'utf8').split('\n').length;
+    // A file ending in a newline has no line after it.
+    const lines = readFileSync(file, 'utf8').replace(/\n$/, '').split('\n').length;
     expect(link.from, `${link.path}#L${link.from}-L${link.to}`).toBeLessThanOrEqual(link.to!);
     expect(link.to!, `${link.path}#L${link.from}-L${link.to}: the file has ${lines} lines`).toBeLessThanOrEqual(lines);
   }

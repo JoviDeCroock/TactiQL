@@ -243,3 +243,7 @@ it('sends both requests together and shows the header before the slow part', asy
   await act(async () => root.unmount());
 });
 ```
+
+---
+
+Next: [Server rendering](server.md) · [All guides](README.md)

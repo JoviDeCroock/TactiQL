@@ -399,3 +399,7 @@ export function App() {
   ask the new client.
 
 Feeds (`startPages()`) as signals come next.
+
+---
+
+Next: [Parts that come later](later.md) · [All guides](README.md)

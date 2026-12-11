@@ -347,3 +347,7 @@ The client must send ids for this: set `stripDocuments: 'production'`, or keep t
 documents and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`).
 `persistedOperations` is read when the server starts: deploy the server with the manifest
 of the client build it serves, and restart it when that manifest changes.
+
+---
+
+Next: [Reading data](queries.md) · [All guides](README.md)

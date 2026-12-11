@@ -320,3 +320,7 @@ given only its object's key fields is not noted: it fetches nothing the guard wo
 
 A computed key is the same kind of cost: `todo[k]` with `k: keyof Todo` selects every field the key
 can name, a list or an object whole (NOGQL1343, a warning). Type the key as the fields it reads.
+
+---
+
+Next: [Adopting NoGQL](adopting.md) · [All guides](README.md)

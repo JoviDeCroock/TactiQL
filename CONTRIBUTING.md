@@ -1,7 +1,7 @@
 # Contributing
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm test                               # type check, then every test
 pnpm --filter nogql-example-todos dev   # an example app
 ```

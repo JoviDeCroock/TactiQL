@@ -55,7 +55,7 @@ import type { SelectionSet, SpreadNode } from './ir.ts';
 
 /**
  * What a reviewer is told about a field fetched for every item of a list because one item
- * was picked out of it, and the way out. The guide's "Costs to know" (docs/guide/costs.md) says the same.
+ * was picked out of it, and the way out. The guide's "Costs to know" (docs/guide/queries.md) says the same.
  */
 export const LIST_ITEM_COST =
   'the object comes out of the list, so each item may be the one. ' +

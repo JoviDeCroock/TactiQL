@@ -11,10 +11,10 @@ Run everything from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build                                 # tsc -b; CLI, plugin and example tests run the built packages
-pnpm test:changed                          # while working: the tests your change can break (--list says why)
+pnpm build                                 # tsc -b; needed before a single CLI, plugin, example or runtime file
+pnpm test:changed                          # while working: builds, runs what your change can break (--list says why)
 pnpm test                                  # before a merge: type check, then every test
-pnpm exec vitest run <file> -t '<name>'    # one file or one test
+pnpm exec vitest run <file> -t '<name>'    # one file or one test (after pnpm build)
 pnpm test:compiler                         # compiler only, no build needed
 pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
 ```
@@ -27,7 +27,8 @@ pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see b
   (`analyze.ts`, ~27k lines), linking into documents (`link.ts`), diagnostics with their fix
   recipes (`diagnostics.ts`, the `registry`), the operations snapshot (`snapshot.ts`).
 - `packages/runtime/src/`: runs compiled operations on urql (`react.ts`, `preact.ts`,
-  `signals.ts`, `hydrate*.ts`, `testing.ts` for the fixture client).
+  `signals.ts`; server rendering in `react-server.ts`, `hydrate*.ts`, `hydration.ts`; the fixture
+  client in `testing.ts`).
 - `packages/cli/`: the `nogql` command (`src/`), and `agents.md` plus `topics/`, the guide that
   `nogql agents` prints for agents working in an app.
 - `packages/{vite-plugin,unplugin,next}`: the compiler in bundlers.
@@ -39,17 +40,18 @@ pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see b
 The compiler must never fetch less than the code reads without saying so. A read it cannot
 follow is a diagnostic (`NOGQL1xxx`) with a fix, never a field that is silently missing at run
 time. Treat any change that makes a read untracked as a correctness bug, not an optimization.
-`packages/compiler/SOUNDNESS.md` lists every place `analyze.ts` takes a call's function from
-the checker, and `test/soundnessSites.test.ts` holds that table to the code: a new site needs a
-row and a fixture.
+[`packages/compiler/SOUNDNESS.md`](packages/compiler/SOUNDNESS.md) lists every place
+`analyze.ts` takes a call's function from the checker, and
+`packages/compiler/test/soundnessSites.test.ts` holds that table to the code: a new site, also one
+in a method that already has a row, changes the table's counts and needs a fixture that reaches it.
 
 ## Tests
 
 - A red test means the code is wrong. Limits are ten times a test's quiet time
   (`vitest.shared.ts`); timing tests count round trips or CPU time. A test that fails only under
   load is a bug in the test: make it count instead of raising its limit.
-- A new test's limit is `compileLimit(seconds alone on a quiet machine)` from `vitest.shared.ts`,
-  not a number of its own.
+- A new test's limit is `compileLimit(seconds alone on a quiet machine)` from `vitest.shared.ts`
+  (ten times that, at least 60 s), not a number of its own.
 - New soundness fixtures go in `packages/compiler/test/fixtures/soundness/src/soundness/`, not in
   the shared app (`fixtures/app`), which every CLI and whole-project test compiles.
 - Tests under `examples/next` must also pass `next build`'s type check, not only `tsc`.
@@ -62,16 +64,27 @@ row and a fixture.
 ## Docs are tests
 
 - Every `ts`/`tsx` block in `README.md`, `docs/guide/*.md`, `packages/cli/agents.md` and
-  `packages/cli/topics/*.md` is compiled (`packages/cli/test/snippets.test.ts`). Start a block
-  with its file name (`// src/TodoList.tsx`); mark partial code ```` ```tsx fragment ```` and a
-  sample that must fail ```` ```tsx error NOGQL1010 ````. A `graphql` block must equal what
-  `nogql print` prints for its section.
+  `packages/cli/topics/*.md` is compiled (`packages/cli/test/snippets.test.ts`): the blocks under
+  one `## ` heading are one project on the todos example's schema. Start a block with its file
+  name (`// src/TodoList.tsx`); mark partial code ```` ```tsx fragment ```` and a sample that
+  must fail ```` ```tsx error NOGQL1010 ````. A `graphql` block must equal what `nogql print`
+  prints for its section.
+- Two sections are mirrored and must stay equal: Patterns in `docs/guide/queries.md` and
+  `packages/cli/agents.md`; "A part that may come later" in `docs/guide/later.md` and
+  `packages/cli/topics/later-parts.md`.
 - `docs/guide/errors.md` must list every code in the registry. A new diagnostic needs a registry
   entry with its recipes (compiled by `packages/compiler/test/recipes.test.ts`) and a row there.
 - Other tests read specific passages: the `<Later>` example in `docs/guide/later.md`, the request
-  reasons table in `docs/guide/testing.md`, the cost diff in `docs/guide/costs.md`, the example
-  links in `docs/guide/examples.md`. Edit those passages together with their code.
-- After editing docs, run `pnpm exec vitest run packages/cli/test/snippets.test.ts`.
+  reasons table in `docs/guide/testing.md`, the cost diff in `docs/guide/costs.md` and its bullet
+  in `docs/guide/queries.md`, the example links in `docs/guide/examples.md`. Edit those passages
+  together with their code.
+- A new guide file needs a row in `docs/guide/README.md` and in the README's table, and a place
+  in the chain of "Next:" lines that end each file (`packages/cli/test/guide-links.test.ts`, which
+  also checks every link, anchor and line range).
+- After editing docs, run `pnpm test:changed`: it selects every test that reads the file you changed.
+- `docs/` is public: the guide in `docs/guide/` and the site in `docs/src/` are written for app
+  developers. No paths into `packages/*/src` or `packages/*/test`, test names, review notes or
+  commit hashes there (`guide-links.test.ts` checks the paths); point at `examples/` instead.
 
 ## Writing
 
@@ -83,6 +96,5 @@ map; detail belongs in `docs/guide/`.
 
 - Commit messages: `<area>: <what is now true>`, e.g. `compiler: a lookup of members by name
   depends on the modules it found again`. Commit in small steps.
-- `origin` is a SHA-256 repository, and other sessions push to `main` concurrently:
-  `git fetch && git rebase origin/main` before every push, and check `git log main..origin/main`
-  for overlapping work.
+- Other sessions push to `main` concurrently: `git fetch && git rebase origin/main` before every
+  push, and check `git log main..origin/main` for overlapping work.

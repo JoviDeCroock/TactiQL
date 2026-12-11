@@ -192,3 +192,7 @@ nogql is built to be driven by an agent that edits code, runs a command and fixe
 - `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
 - The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`; then `nogql codegen` and `nogql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
+
+---
+
+Next: [Errors and how to fix them](errors.md) · [All guides](README.md)

@@ -45,8 +45,8 @@ then follows every read:
    response key. Keep local state next to the data (`{ ...todo, editing: true }`).
 
 If the compiler cannot tell which query a read belongs to, that is a compile error,
-never a field that is missing at runtime. Every error is listed
-[below](errors.md#what-is-an-error-and-how-to-fix-it) with its fix.
+never a field that is missing at runtime. Every error is listed in
+[Errors and how to fix them](errors.md#what-is-an-error-and-how-to-fix-it) with its fix.
 
 In development, the runtime also wraps the data it hands out: reading a field that
 is not in the response throws (naming the operation, the field and the path) instead
@@ -1074,3 +1074,7 @@ export function Authors() {
 `errorsOf` takes what `startQuery()` or `startPages()` returned, like `refetch`
 (NOGQL1066). On a query started without `partial: true` it is an error (NOGQL1100): such a
 query never shows data that came with errors, so there are none to read.
+
+---
+
+Next: [Mutations, subscriptions and the cache](mutations.md) · [All guides](README.md)

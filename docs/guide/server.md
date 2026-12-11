@@ -14,8 +14,7 @@ Preact has no server components and no `<Hydrate>` yet. A Preact app renders on 
 with urql's `ssrExchange`: render with `renderToStringAsync` of `preact-render-to-string`
 (it waits for every `startQuery()`), send `ssr.extractData()` with the HTML, and `hydrate()`
 in the browser with a client whose `ssrExchange({ isClient: true, initialState })` restores it.
-The first render uses the restored data without a request, whatever the policy says
-(`packages/runtime/test/query-edges.test.ts`, "preact server rendering"). Live queries read
+The first render uses the restored data without a request, whatever the policy says. Live queries read
 it too: `await api.preload(definition, arg)` before rendering on the server.
 
 ```tsx
@@ -406,3 +405,7 @@ Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's re
 | Next.js's development validation of a page (after the response) | Its HTML pass sends nothing; what the payload holds renders. | — |
 
 A render type a later Next.js adds counts as a prerender (refused) until nogql knows it.
+
+---
+
+Next: [Testing and debugging](testing.md) · [All guides](README.md)

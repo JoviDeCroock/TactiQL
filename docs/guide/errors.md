@@ -1,6 +1,6 @@
 # Errors and how to fix them
 
-Every diagnostic code with its fix. `nogql explain <code>` prints the full recipe.
+Every diagnostic code the compiler reports, with its fix.
 
 ## What is an error, and how to fix it
 
@@ -116,3 +116,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
 | NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, pass the same values, or move one to its own query |
+
+---
+
+Next: [Examples](examples.md) · [All guides](README.md)
