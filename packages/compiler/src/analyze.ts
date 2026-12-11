@@ -5325,9 +5325,30 @@ export class ModuleAnalysis {
       // `api.query()` computes its variables when the call runs, before the callback reads
       // them. A read of its result after the call is as any other read after a query started.
       result = this.checkHoist(expression, meta) && (this.inAdhocCallback(expression, meta) || !this.writtenAfter(expression, meta, rule));
+      // A guard is evaluated twice: in the call that starts the query and where the code tests it. A getter may
+      // answer the second time otherwise and the code read a field the request left out: such a guard is not
+      // written into the call, and what it guards is fetched whatever it answers (QA13 #16). A signal's
+      // `value` is state, the same in one render.
+      if (result && rule === 'guard' && this.readsGetter(expression)) result = false;
       this.hoistable.set(cacheKey, result);
     }
     return result;
+  }
+
+  /** Whether an expression reads a property through a getter (`get open() { ... }`), other than a signal's value. */
+  private readsGetter(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if (node.kind === k.PropertyAccessExpression && !this.signalRead(node)) {
+        const symbol = this.symbolAt((node as Ast.PropertyAccessExpression).name);
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.GetAccessor) found = true;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
   }
 
   /**
@@ -5882,6 +5903,14 @@ export class ModuleAnalysis {
    * `throughFunctions` is set only array callbacks are seen through; undefined when
    * the walk cannot reach that function.
    */
+  /**
+   * Whether a node holds the call that starts the query (`meta.callStart`): a branch that does
+   * was taken when the query started, so what guards it is no condition of the query.
+   */
+  private heldAtStart(meta: OperationMeta): (node: Ast.Node) => boolean {
+    return (node) => node.getStart(this.sourceFile) <= meta.callStart && meta.callStart < node.end;
+  }
+
   private guardsOnPath(
     access: Ast.Node,
     operation: OperationIR,
@@ -5920,8 +5949,13 @@ export class ModuleAnalysis {
 
     let child = access;
     let node = access.parent;
+    // A guard whose branch holds the call that starts the query held when it started: the query is no
+    // more conditional on it than on anything else before it. Written into the call as a variable, its
+    // expression would run a second time (a getter may answer otherwise: QA13 #16).
+    const held = this.heldAtStart(meta);
     for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !throughFunctions) return undefined;
+      if (held(child)) continue;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -5944,6 +5978,8 @@ export class ModuleAnalysis {
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
           const conditional = statement as Ast.IfStatement;
+          // One that left before the call that starts the query, in this block: it did not leave, the query started.
+          if (statement.end <= meta.callStart && held(node)) continue;
           if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
           // Exits that ran before the query started did not stop it from starting.
           else if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = statement;
@@ -6106,8 +6142,8 @@ export class ModuleAnalysis {
    * assumed not to be handed where a type is declared). `mode`: `before`, the statements run before the value, where
    * a `throw` or an `if` that exits is a guard (see `guardsOnPath`); `body`, a function's code, its parameters'
    * defaults and patterns included; `value`, the hoisted value, where a call is a signal's read and a property of
-   * null is `mayThrow`'s. Calls, getters and setters are followed in `before` and `body` (`callMayThrow`), as is a read
-   * of what `!` says is there (`readOfMissing`).
+   * null is `mayThrow`'s. Calls are followed in `before` and `body` (`callMayThrow`), as is a read of what `!` says is
+   * there (`readOfMissing`); getters and setters in all three, a hoisted value's too (QA13 #16), but a signal's `value`.
    */
   private codeMayThrow(roots: readonly Ast.Node[], mode: 'before' | 'body' | 'value'): Throwing {
     const k = this.kind;
@@ -6164,7 +6200,9 @@ export class ModuleAnalysis {
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.PropertyAccessExpression:
-          if (calls) follow(this.accessorMayThrow(node as Ast.PropertyAccessExpression));
+          // A hoisted value runs the getters it reads where the query starts, maybe where its code would not
+          // run them (a signal's `value` is the signal's state, as in `checkHoist`).
+          if (calls || !this.signalRead(node)) follow(this.accessorMayThrow(node as Ast.PropertyAccessExpression));
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.ElementAccessExpression: {
@@ -11089,8 +11127,11 @@ export class ModuleAnalysis {
     };
     let child = site;
     let node = site.parent;
+    // A guard whose branch holds the call that starts the query held when it started (see `guardsOnPath`).
+    const held = this.heldAtStart(meta);
     for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
+      if (held(child)) continue;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);

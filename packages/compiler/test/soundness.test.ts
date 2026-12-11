@@ -1146,6 +1146,44 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
+  it('a guard that ran before the call that starts the query is no condition of it: read once, what follows selected (QA13 #16)', async () => {
+    const { operations } = compile('guardHeldAtStart.ts');
+    // No $open: the call is made only when the guard held.
+    expect(operations.map((operation) => operation.variables.map((variable) => variable.name))).toEqual([['id', 'keyed'], ['id', 'keyed'], [], [], ['open'], ['first'], ['ready', 'first']]);
+    // A getter that says yes once, then no: the source reads it once and goes on to read text.
+    const settings = () => {
+      let reads = 0;
+      return { get open() { return ++reads === 1; }, get reads() { return reads; } };
+    };
+    for (const fn of ['usePreviousGuard', 'useTernaryGuard']) {
+      const once = settings();
+      const result = await run('guardHeldAtStart.ts', fn, { __typename: 'Todo', id: '1' }, once);
+      expect([fn, result.value, once.reads]).toEqual([fn, 'todo 1', 1]);
+    }
+    const plain = settings();
+    expect([(await run('guardHeldAtStart.ts', 'usePlainGuard', plain)).value, plain.reads]).toEqual(['todo 1', 1]);
+    // A guard after the call runs twice, there and where the code tests it. A getter the compiler sees is no
+    // variable: no, then yes, is read once and answers no.
+    const flips = () => {
+      let reads = 0;
+      return { get open() { return ++reads > 1; }, get reads() { return reads; } };
+    };
+    const toggle = flips();
+    const getter = await run('guardHeldAtStart.ts', 'useGetterAfterStart', toggle);
+    expect([getter.value, toggle.reads, getter.sent]).toEqual([null, 1, [{ operation: 'guardHeldAtStart_useGetterAfterStartQuery', variables: {} }]]);
+    // One typed as a property is a variable: when it answers otherwise the second time, the development check throws at the read.
+    await expect(run('guardHeldAtStart.ts', 'usePropertyAfterStart', flips())).rejects.toThrow(/was started with \$open = false. The condition around this read most likely changed/);
+    // A value passed for a field argument is copied into the call. A getter that may throw runs there only where the
+    // code runs it: under a guard that held when the query started, as written, read once; under a later one, behind it.
+    const ready = flips();
+    const page = { first: 5 };
+    const held = await run('guardHeldAtStart.ts', 'usePassedUnderHeldGuard', { get ready() { return !ready.open; }, page });
+    expect([held.value, ready.reads, held.sent]).toEqual([5, 1, [{ operation: 'guardHeldAtStart_usePassedUnderHeldGuardQuery', variables: { first: 5 } }]]);
+    const throwing = { get first(): number { throw new Error('no page'); } };
+    const later = await run('guardHeldAtStart.ts', 'usePassedUnderLaterGuard', { ready: false, page: throwing });
+    expect([later.value, later.sent]).toEqual([0, [{ operation: 'guardHeldAtStart_usePassedUnderLaterGuardQuery', variables: { ready: false } }]]);
+  });
+
   it('startQuery(holder.todo) evaluates the object once, as the source does: a getter read twice would throw (QA12 #9)', async () => {
     let reads = 0;
     const holder = (id: string, order?: string[]) => ({
