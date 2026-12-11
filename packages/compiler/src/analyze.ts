@@ -3083,9 +3083,12 @@ export class ModuleAnalysis {
     const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
     if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base)) return [];
-    // Props types come from the project; skip the long tail of library types.
+    // Props types come from the project; skip the long tail of library types. A mapped type
+    // of a library over the project's (`Readonly<Props>`, the props of a class component) is
+    // declared in the library and has the project's properties: those are looked at.
     const symbol = base.getSymbol();
-    if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
+    const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
+    if (!mapped && symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
     const properties = this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
     const types = this.facts.typesOfSymbols(properties);

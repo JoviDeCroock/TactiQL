@@ -1300,6 +1300,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('againCoverageErrors.ts')).toEqual(['6:21 NOGQL1348', '10:21 NOGQL1348']);
   });
 
+  it('reports data typed by a library\'s mapped type over the project\'s (Readonly, Pick, Partial, Required, Omit) handed to a function that reads it', () => {
+    // Readonly, Pick, Partial, Required and Omit were silent: the type is declared by the
+    // library, whose types were not looked into. The others were reported already.
+    expect(errors('readonlyPropsErrors.tsx')).toEqual([
+      '16:10 NOGQL1001', '38:17 NOGQL1007', '43:17 NOGQL1007', '48:17 NOGQL1007', '53:17 NOGQL1007', '53:34 NOGQL1007', '53:52 NOGQL1007',
+      '53:69 NOGQL1007', '53:86 NOGQL1007', '53:102 NOGQL1001', '53:129 NOGQL1001', '53:144 NOGQL1007',
+    ]);
+  });
+
   it('startQuery(item) of a union whose members all implement Node asks node(id:) with a fragment per member, and runs (QA12)', async () => {
     const { operations } = compile('againUnion.ts');
     expect(operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim())).toEqual([
