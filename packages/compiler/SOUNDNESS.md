@@ -152,7 +152,8 @@ kind of type, and what the types cannot answer is a diagnostic:
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
-is followed to its literal in this module or another. A value it cannot open (a parameter, a prop,
+is followed to its literal in this module or another (`importedRegistry`), where no module changes
+what it holds (the host's `listWriter`). A value it cannot open (a parameter, a prop,
 a call's result) is read by its type against the declared one: a union of literals at a key
 position names each field; a string there (`accessorKey` of a `ColumnDef<Todo>[]` handed in) is
 NOGQL1013 at that value, naming the member that holds it. Another module's list whose items may
@@ -391,7 +392,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
-| `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or another (`import { columns } from './columns'`) |
+| `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |

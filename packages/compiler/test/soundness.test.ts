@@ -3011,8 +3011,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // read any field. Columns of another module are followed (TableImported selects done); NOGQL1055 there is
     // `registryHandedOut`'s, for the functions an item of another module's list may hold.
     expect(errors('libraryKeysErrors.ts')).toEqual(
-      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352']);
-    expect(exported('libraryKeysErrors.ts')).toHaveLength(7);
+      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352',
+        // Columns some code adds to are read by type (NOGQL1013), and NOGQL1001 says the list is filled where it is handed on.
+        '62:60 NOGQL1013', '62:60 NOGQL1001']);
+    expect(exported('libraryKeysErrors.ts')).toHaveLength(9);
     expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
       .toMatch(/\bdone\b/);
     expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 NOGQL1352']);

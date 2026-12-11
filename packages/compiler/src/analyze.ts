@@ -25817,10 +25817,14 @@ export class ModuleAnalysis {
         return;
       }
       if (value.kind === k.Identifier) {
-        // A const, of this module or another (`import { columns } from './columns'`): its value as written.
+        // A const, of this module or another (`import { columns } from './columns'`, see `importedRegistry`): its value as
+        // written, where no module changes what it holds (the host's `listWriter`); else what its type says, below.
         const declaration = this.declarationOf(value);
-        const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
-          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        const variable = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+          ? declaration as Ast.VariableDeclaration : undefined;
+        const initializer = !variable ? undefined
+          : variable.getSourceFile().fileName === this.file ? (this.host.listWriter(variable) ? undefined : variable.initializer)
+          : this.importedRegistry(variable);
         if (initializer && !visited.has(keyOf(initializer))) {
           visited.add(keyOf(initializer));
           walk(initializer, type, keyed, mapped, path, depth + 1);

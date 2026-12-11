@@ -50,3 +50,15 @@ export function TrackedHolder() {
   track(payload);
   return todo.id;
 }
+
+// Columns some code adds to: what they hold is not all in their literal, so their keys are read by type.
+const growing: ColumnDef<Todo>[] = [{ accessorKey: 'text' }];
+export function addColumn(key: string) {
+  growing.push({ accessorKey: key });
+}
+
+export function TableGrowing() {
+  const todos = startQuery().todos({ limit: 2 });
+  const table = useReactTable({ data: [...todos], columns: growing, getCoreRowModel: getCoreRowModel() });
+  return table.getRowModel().rows.map((row) => row.id);
+}
