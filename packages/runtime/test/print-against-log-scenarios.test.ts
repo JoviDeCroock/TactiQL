@@ -13,8 +13,10 @@
  * decides: print says on what) is either, a failed call asks nothing. Every request a mutation
  * causes has a `cause.rule`; with urql's document cache, in print's words, and a query print
  * names that is not asked is in the mutation's `skipped`. A feed asked again is asked for every
- * page it has loaded. With Graphcache, print's verdict is the call's own (its `refetch`,
- * `remove`, `insert`) and Graphcache's own asks (see `verdicts`).
+ * page it has loaded. With Graphcache the app is compiled as a project on Graphcache is
+ * (`graphcache: true`), and print's verdict is its rule (a query that holds an object of the
+ * result and reads a field the result does not carry: `reads Todo.text`, in the log's words too),
+ * the call's own (its `refetch`, `remove`, `insert`) and Graphcache's own asks (see `verdicts`).
  */
 import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,7 +28,7 @@ import { buildSchema, printSchema } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, mutationAsks, resolveConfig, type LinkedOperation, type MutationAsk } from '../../compiler/src/index.ts';
+import { Compiler, mutationAsks, resolveConfig, type AfterMutation, type LinkedOperation, type MutationAsk, type MutationCache } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
 import { createServer, optimisticSDL } from './optimistic.ts';
@@ -50,13 +52,20 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 type Backend = 'tsrs' | 'typescript';
 
-/** The fixture compiled by one backend: its operations, and (with `out`) its modules written as an app's build would. */
-async function compile(backend: Backend, out?: string) {
-  const root = join(scratch, backend);
+type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] };
+
+/**
+ * The fixture compiled by one backend: its operations, the rule after each mutation as print has
+ * it (by the mutation's name), and (with `out`) its modules written as an app's build would.
+ * `graphcache`: compiled as a project on Graphcache.
+ */
+async function compile(backend: Backend, out?: string, graphcache = false) {
+  const root = join(scratch, `${backend}${graphcache ? '-graphcache' : ''}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
   cpSync(fixture, root, { recursive: true });
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, signals: true });
+  // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, signals: true, graphcache });
   const started = performance.now();
   const compiler = await Compiler.create(config);
   try {
@@ -73,7 +82,9 @@ async function compile(backend: Backend, out?: string) {
         writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
       }
     }
-    return { diagnostics: result.diagnostics, operations: result.operations, ms: performance.now() - started };
+    const queries = queriesOf(result.operations);
+    const rules = new Map<string, Rule>(result.operations.filter((each) => each.kind === 'mutation').map((each) => [each.name, compiler.afterMutation(each, queries)] as const));
+    return { diagnostics: result.diagnostics, operations: result.operations, rules, ms: performance.now() - started };
   } finally {
     compiler.close();
   }
@@ -82,16 +93,16 @@ async function compile(backend: Backend, out?: string) {
 const queriesOf = (linked: readonly LinkedOperation[]) => linked.filter((operation) => operation.kind === 'query');
 
 /**
- * Print's verdict per query (`asks` of `nogql print --json`). With Graphcache, the call's own
- * asks (its `refetch`, `remove`, `insert`) and Graphcache's own: it asks every query that can
- * hold a type again itself when the result has an object of it the cache has not seen (9.0.3:
- * `addTodo`'s new todo, `assign`'s new author), whatever `refetch` says. Which objects are new
- * only the cache knows: "may".
+ * Print's verdict per query (`asks` of `nogql print --json`), by the project's rule (`rule`). With
+ * Graphcache, beside its rule and the call's own asks (its `refetch`, `remove`, `insert`),
+ * Graphcache's own: it asks every query that can hold a type again itself when the result has an
+ * object of it the cache has not seen (9.0.3: `addTodo`'s new todo, `assign`'s new author),
+ * whatever `refetch` says. Which objects are new only the cache knows: "may".
  */
-function verdicts(operation: LinkedOperation, queries: readonly LinkedOperation[], cache: Cache): MutationAsk[] {
-  if (cache === 'document') return mutationAsks(operation, queries);
-  const own = mutationAsks({ ...operation, entities: undefined, typenames: [], directResultTypes: undefined }, queries);
-  return own.map((verdict) => {
+function verdicts(operation: LinkedOperation, queries: readonly LinkedOperation[], cache: Cache, rule: Rule | undefined): MutationAsk[] {
+  const said = mutationAsks(operation, queries, [], rule);
+  if (cache === 'document') return said;
+  return said.map((verdict) => {
     const held = (queries.find((query) => query.name === verdict.query)?.typenames ?? []).filter((type) => operation.typenames.includes(type));
     return held.length && verdict.asked === 'no'
       ? { ...verdict, asked: 'may' as const, why: [`it can hold ${held.join(', ')} (Graphcache's own: when the result has one it has not seen)`] }
@@ -127,30 +138,35 @@ const operationOf = (operations: readonly LinkedOperation[], call: string) => {
   return found;
 };
 
-const out = join(scratch, 'app');
-const tsrs = await compile('tsrs', out);
-const typescript = await compile('typescript');
-const operations = tsrs.operations;
-const queries = queriesOf(operations);
-const load = async <T,>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
-const { Todos } = await load<{ Todos: () => string }>('Todos.ts');
-const { Detail } = await load<{ Detail: (props: { id: string }) => string }>('Detail.ts');
-const { Feed } = await load<{ Feed: (props: { out: Record<string, unknown> }) => string }>('Feed.ts');
-const { Calls } = await load<{ Calls: (props: { out: Record<string, unknown> }) => string }>('calls.ts');
-/**
- * The live query (`export const current = connect(client).live(...)` in `live.ts`) made anew
- * for a client: the compiled module, its `client` import the one given.
- */
-let made = 0;
-async function liveFor(client: unknown) {
-  const name = `live-${++made}.ts`;
-  (globalThis as { nogqlClient?: unknown }).nogqlClient = client;
-  const code = readFileSync(join(out, 'live.ts'), 'utf8');
-  expect(code).toContain("import { client } from './client';");
-  writeFileSync(join(out, name), code.replace("import { client } from './client';", 'const client = (globalThis as { nogqlClient?: never }).nogqlClient!;'));
-  const module = await load<{ current: { dispose(): void }; shown: () => string }>(name);
-  return { dispose: () => module.current.dispose(), text: module.shown };
+/** The app a compile wrote to `out`: its operations, rules and components. */
+async function app(compiled: Awaited<ReturnType<typeof compile>>, out: string) {
+  const load = async <T,>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
+  const { Todos } = await load<{ Todos: () => string }>('Todos.ts');
+  const { Detail } = await load<{ Detail: (props: { id: string }) => string }>('Detail.ts');
+  const { Feed } = await load<{ Feed: (props: { out: Record<string, unknown> }) => string }>('Feed.ts');
+  const { Calls } = await load<{ Calls: (props: { out: Record<string, unknown> }) => string }>('calls.ts');
+  /**
+   * The live query (`export const current = connect(client).live(...)` in `live.ts`) made anew
+   * for a client: the compiled module, its `client` import the one given.
+   */
+  let made = 0;
+  async function liveFor(client: unknown) {
+    const name = `live-${++made}.ts`;
+    (globalThis as { nogqlClient?: unknown }).nogqlClient = client;
+    const code = readFileSync(join(out, 'live.ts'), 'utf8');
+    expect(code).toContain("import { client } from './client';");
+    writeFileSync(join(out, name), code.replace("import { client } from './client';", 'const client = (globalThis as { nogqlClient?: never }).nogqlClient!;'));
+    const module = await load<{ current: { dispose(): void }; shown: () => string }>(name);
+    return { dispose: () => module.current.dispose(), text: module.shown };
+  }
+  return { ...compiled, queries: queriesOf(compiled.operations), Todos, Detail, Feed, Calls, liveFor };
 }
+
+const tsrs = await compile('tsrs', join(scratch, 'app'));
+const typescript = await compile('typescript');
+const onGraphcache = await compile('tsrs', join(scratch, 'app-graphcache'), true);
+const apps = { document: await app(tsrs, join(scratch, 'app')), Graphcache: await app(onGraphcache, join(scratch, 'app-graphcache')) };
+const operations = tsrs.operations;
 
 /** With `NOGQL_PRINT_TABLE=<file>`, the tables and the compile times go to that file. */
 const report = (text: string) => {
@@ -164,6 +180,7 @@ describe('nogql print <mutation> against the request log: optimistic values, ins
   it('compiles the fixture against the schema of the server it runs on, the same by either backend', () => {
     expect(tsrs.diagnostics).toEqual([]);
     expect(typescript.diagnostics).toEqual([]);
+    expect(onGraphcache.diagnostics).toEqual([]);
     const strip = (sdl: string) => printSchema(buildSchema(sdl));
     expect(strip(readFileSync(join(fixture, 'schema.graphql'), 'utf8'))).toBe(strip(optimisticSDL));
     for (const scenario of scenarios) {
@@ -177,9 +194,10 @@ describe('nogql print <mutation> against the request log: optimistic values, ins
     it(`[${cache}] every scenario: print's yes is asked, no is not, may is either; each ask says why`, async () => {
       const table: string[] = ['| scenario | query | print says | request log says | agree |', '| --- | --- | --- | --- | --- |'];
       const disagreements: string[] = [];
+      const { operations, queries, rules, Todos, Detail, Feed, Calls, liveFor } = apps[cache];
       for (const scenario of scenarios) {
         const operation = operationOf(operations, scenario.call);
-        const said = verdicts(operation, queries, cache);
+        const said = verdicts(operation, queries, cache, rules.get(operation.name));
         const server = createServer();
         const client = server.client(cache === 'Graphcache' ? graphcache() : cacheExchange, afterCacheExchange());
         const calls: Record<string, unknown> = {};
@@ -228,8 +246,15 @@ describe('nogql print <mutation> against the request log: optimistic values, ins
             if (!agree) disagreements.push(`${scenario.name} › ${verdict.query}: print "${printed}", runtime "${ran}"`);
             // A feed asked again is asked for both pages it has.
             if (pages.has(verdict.query) && pages.get(verdict.query)! < 2) disagreements.push(`${scenario.name} › ${verdict.query}: asked for ${pages.get(verdict.query)} of its 2 pages`);
-            if (cache !== 'document' || scenario.fails) continue;
-            const base = (words: string) => words.replace(/ \(.*\)$/, '');
+            if (scenario.fails) continue;
+            const base = (words: string) => words.replace(/ \(.*\)$/, '').replace(/\(.*$/, '');
+            // With Graphcache, the rule's own asks (`reads Todo.text`) in print's words; Graphcache's own have none of print's.
+            if (cache !== 'document') {
+              for (const rule of new Set(ruledBy.get(verdict.query))) {
+                if (rule.startsWith('reads ') && !verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${scenario.name} › ${verdict.query}: the log says "${rule}", print "${verdict.why.join('; ')}"`);
+              }
+              continue;
+            }
             if (was) {
               for (const rule of new Set(ruledBy.get(verdict.query))) {
                 if (!verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${scenario.name} › ${verdict.query}: the log says "${rule}", print "${verdict.why.join('; ')}"`);

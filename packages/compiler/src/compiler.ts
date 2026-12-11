@@ -38,7 +38,7 @@ import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { abstractResultTypes, afterMutation, carriedFields, compactPlaces, selectedOn, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -879,7 +879,7 @@ export class Compiler implements AnalysisHost {
     this.lastCarried = undefined;
     const refetch = operation.refetch?.kind ?? 'none';
     if (operation.operation !== 'mutation' || this.config.mutationResults !== 'shared' || !this.config.keyFields.length ||
-      (refetch !== 'none' && refetch !== 'unknown') || (this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return link(undefined);
+      (refetch !== 'none' && refetch !== 'unknown') || this.graphcache()) return link(undefined);
     const first = link(new Map());
     if (first.problems.length) return first;
     const entities = mergeEntities(first.entities, operation.entities);
@@ -897,6 +897,31 @@ export class Compiler implements AnalysisHost {
     const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
       namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields);
     return new Map([...carriedFields(rows, itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
+  }
+
+  /** Whether the project runs on Graphcache: the config says so, or its package depends on it. */
+  graphcache(): boolean {
+    return !!(this.config.graphcache ?? dependsOnGraphcache(this.config.root));
+  }
+
+  /**
+   * What each of these queries does after the mutation, by the rule of the project's cache:
+   * urql's document cache (`afterMutation`) or Graphcache (`afterMutationGraphcache`). What
+   * `nogql print`, the snapshot and the request log's checks say.
+   */
+  afterMutation(operation: LinkedOperation, queries: readonly LinkedOperation[]): { readonly cache: MutationCache; readonly rows: AfterMutation[] } {
+    if (this.graphcache()) {
+      const byName = new Map(queries.map((query) => [query.name, query]));
+      const selections = (name: string, type: string) => {
+        const query = byName.get(name);
+        return query ? selectionsOn(this.schema, query.document, type, (each) => this.identityOf(each)) : undefined;
+      };
+      return { cache: 'graphcache', rows: afterMutationGraphcache(operation.entities, operation.typenames, queries, operation.directResultTypes ?? [], operation.abstractResultTypes ?? [], selections) };
+    }
+    return {
+      cache: 'document',
+      rows: afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, this.itemFields(queries)),
+    };
   }
 
   /** What each of these queries selects on objects of a type, as a feed's items (see `selectedOn`), by the query's name. */

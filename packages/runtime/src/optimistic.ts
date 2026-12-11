@@ -62,7 +62,7 @@ import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
-import { decidable, decide, decideChanged, hasPlaces, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -523,6 +523,8 @@ interface Rule {
    * names no Member`), as `nogql print` says when they are asked.
    */
   readonly absent?: ReadonlyMap<number, string> | undefined;
+  /** The result the verdicts are of: Graphcache's ask goes by it (see `heldStale`). */
+  readonly result?: Result | undefined;
 }
 
 /**
@@ -549,6 +551,31 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, why);
   }
   if (!allow) return;
+  // A normalized cache (Graphcache) keeps the old value of what the result does not carry: a
+  // query that holds an object of the result and reads such a field of it is asked, where the
+  // cache did not ask it already (urql's document cache asks each, see `decide`).
+  if (rule.result) {
+    const asking = new Set<number>();
+    for (const view of store.views) {
+      if (!hasPlaces(view.places) || !view.typenames?.some((typename) => types.has(typename))) continue;
+      const shown = [...view.shown()];
+      let words: string | undefined;
+      const stale: number[] = [];
+      for (const [key, data] of shown) {
+        if (asking.has(key) || buffered.has(key) || store.dropped.has(key) || rule.verdicts.get(key)?.ask === false) continue;
+        const found = heldStale(rule.result, data);
+        if (found) (words ??= found, stale.push(key));
+      }
+      if (!words) continue;
+      // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
+      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key)) : stale;
+      const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
+      for (const key of keys) {
+        asking.add(key);
+        if (!(why ? because(why, () => view.reexecute(key)) : view.reexecute(key))) asking.delete(key);
+      }
+    }
+  }
   for (const key of [...store.dropped]) {
     if (buffered.has(key) || rule.verdicts.get(key)?.ask === false) continue;
     const views = [...store.views].filter((view) => [...view.shown()].some(([shown]) => shown === key));
@@ -2872,7 +2899,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const missing = artifact.typenames?.filter((typename) => artifact.entities?.[typename]?.keys.length && view.typenames?.includes(typename)) ?? [];
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
-  return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
+  return { verdicts, ops: new Set(store.buffer), why: currentReason(), result, ...(absent.size ? { absent } : {}) };
 }
 
 /** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */

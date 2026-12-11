@@ -408,6 +408,47 @@ describe('what a mutation result carries for other queries', () => {
   });
 });
 
+// With Graphcache the result carries what any query reads, and a query that holds an object of
+// the result and selects a field the result does not carry (here: at a union the code does not
+// narrow) is asked again: Graphcache keeps the old value of that field.
+describe('what is asked again after a mutation with Graphcache', () => {
+  const scenarios = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'print-scenarios');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    operations = compiler.check().operations;
+  }, compileLimit(2));
+  afterAll(() => compiler?.close());
+
+  const after = (call: string) => {
+    const linked = operations.find((operation) => operation.kind === 'mutation' && operation.name.startsWith(`calls_${call}_`))!;
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    const { cache, rows } = compiler.afterMutation(linked, queries);
+    return afterMutationLines(call, rows, 0, cache).filter((line) => /# after|DetailQuery|TodosQuery|narrow/.test(line));
+  };
+
+  it('updates from the result each query that holds the todo when the result carries what it reads', () => {
+    expect(after('plain')).toEqual([
+      '# after plain, with Graphcache (mounted queries):',
+      '#   DetailQuery: updated from the result',
+      '#   TodosQuery: updated from the result',
+    ]);
+  });
+
+  it('asks again each query that holds the todo when the code does not narrow the union, and says how to have it updated', () => {
+    expect(after('unnarrowed')).toEqual([
+      '# after unnarrowed, with Graphcache (mounted queries):',
+      '#   DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done, reads Todo.text',
+      '#   TodosQuery: asked again when it holds the todo: reads Todo.done, reads Todo.text',
+      '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
+      "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+      "#   TodosQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+      "#   calls_CallsQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+    ]);
+  });
+});
+
 // A field the patch writes that the result also carries: only the data says whether its reader is
 // asked again (the patched object may be the one the result returns).
 describe("a patch's field the result carries", () => {

@@ -191,6 +191,35 @@ export function decide(result: Result, given: Places, typenames: readonly string
 }
 
 /**
+ * Graphcache's ask (see `ruled` in optimistic.ts). A normalized cache writes what the result
+ * carries of an object into every query that holds it, and keeps the old value of each field it
+ * does not carry. A query that holds an object of the result (as `decide` counts one), wherever
+ * (a list's item too), and shows a field of it the result does not carry, or one the patch never
+ * writes, is asked again: the rule's words as `nogql print` has them (`reads Todo.text`,
+ * `reads Todo.comments[]`, `reads Todo.timeline(…)`), or undefined. `data` is what the query
+ * shows. A link the result moves the cache follows itself: it asks a query whose new object
+ * lacks a field the query reads.
+ */
+export function heldStale(result: Result, data: unknown): string | undefined {
+  let words: string | undefined;
+  findIn(data, (value) => {
+    const key = result.keyOf(value);
+    const object = key === undefined ? undefined : result.objects.get(key);
+    if (key === undefined || !object || !countsAsReturned(object) || (object.fields.size === 0 && !result.direct.has(key))) return false;
+    for (const [name, shown] of Object.entries(value)) {
+      if (name === '__typename' || Object.hasOwn(object.keys, name) || object.fields.has(name)) continue;
+      // The compiler aliases a field read with arguments (`timeline_63f06fd0`).
+      const field = fieldOfKey(name);
+      const entry = field !== name ? `${field}(…)` : Array.isArray(shown) && shown.some((item) => isObject(item) || Array.isArray(item)) ? `${name}[]` : name;
+      words = `reads ${object.typename}.${entry}`;
+      return true;
+    }
+    return false;
+  });
+  return words;
+}
+
+/**
  * An object of the result the query holds: what of it the query reads that the patch does
  * not show (the rule's words), or undefined. The one walk of the rule: what the query reads
  * of the object's type (`reads`, every place of the query at once), over what the result

@@ -542,11 +542,13 @@ updates them.
   - With Graphcache in the project (the package depends on `@urql/exchange-graphcache`, or
     `graphcache: true`), in a subscription's event, and for a call with its own `refetch`:
     what any query in the project reads of the type. There the result is what updates the
-    other screens.
+    other screens. Graphcache keeps the old value of a field the result does not carry, so a
+    mounted query that holds an object of the result and shows such a field is asked again
+    (`nogql print`: `asked again when it holds the todo: reads Todo.text`).
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
-    object the result names, of a type the code did not narrow to, is asked again; `nogql
-    print` says which narrowing would update it instead.
+    object the result names, of a type the code did not narrow to, is asked again, with
+    either cache; `nogql print` says which narrowing would update it instead.
   - A field two of those types return differently (`author: User` and `author: User!`)
     cannot share a name in GraphQL, so it is left out where it would be added for other
     queries. `mutationResults: 'own'` in the config selects only what the code reads.
