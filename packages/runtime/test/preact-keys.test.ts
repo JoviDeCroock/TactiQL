@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../../compiler/src/index.ts';
 import { cleanUp, project, type Project } from './live-build.ts';
 import { until } from './scenarios.ts';
@@ -93,7 +94,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
   let compiled: Project;
   beforeAll(async () => {
     compiled = await project('keys', backend, FILES);
-  }, 1_800_000);
+  }, compileLimit(10));
   afterAll(() => compiled?.close());
 
   it('compiles without a diagnostic, the later sites under keys of their own', () => {

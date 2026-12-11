@@ -9,7 +9,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 
 const { Component, h, options, render } = await import('preact');
-const { Suspense, memo } = await import('preact/compat');
+const { Suspense, memo, lazy } = await import('preact/compat');
 const bindings = await import('../src/preact.ts');
 
 class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
@@ -58,4 +58,4 @@ const view: View = {
   },
 };
 
-describe('<Later> (Preact)', () => laterScenarios(view, bindings, memo));
+describe('<Later> (Preact)', () => laterScenarios(view, bindings, memo, lazy as never));

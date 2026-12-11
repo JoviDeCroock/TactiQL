@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, diffSnapshots, formatDiff, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'again');
@@ -22,7 +23,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler.close());
 
   const transform = (name: string) => compiler.transform(module(name))!;
@@ -119,11 +120,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(added.operations.find((operation) => operation.name === 'feed_AuthorQuery')!.changes[0]).toMatchObject({ kind: 'new-operation', asked: author.asked });
   });
 
-  it('sends the key of the object an expression gives: (primary ?? secondary).id, also for startPages (QA10 #5)', () => {
+  it('sends the key of the object an expression gives, the expression evaluated once; also for startPages (QA10 #5)', () => {
     const result = transform('either');
     expect(result.diagnostics).toEqual([]);
-    expect(result.code).toContain('{ id: (primary ?? secondary).id, keyed: !$nogqlIsTemporaryKey((primary ?? secondary).id) }, ["node_ddac779b"], ["id"], primary ?? secondary)');
-    expect(result.code).toContain('{ id: (open ? a : b).id, keyed: !$nogqlIsTemporaryKey((open ? a : b).id) }');
+    // An expression is evaluated once, as written (QA12 #9): its keys are read off the binding it is handed in.
+    expect(result.code).toContain('const more = (($nogql_object, ...$nogql_rest) => $nogqlAgain(startQuery, $nogql_either_CoalescedQuery, ' +
+      '{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(primary ?? secondary);');
+    expect(result.code).toContain('{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(open ? a : b);');
     expect(result.code).toContain('{ id: (todo!).id, keyed: !$nogqlIsTemporaryKey((todo!).id) }');
     expect(result.code).toContain('{ id: (todo).id, keyed: !$nogqlIsTemporaryKey((todo).id) }');
     expect(result.code).toContain('[{ id: (owner ?? fallback).id, after: $nogql_param }, $nogql_param]');
@@ -171,7 +174,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the c
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'board' } }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler.close());
 
   it('asks the board by the field the config names', () => {

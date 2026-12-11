@@ -20,6 +20,7 @@ import { Compiler, fixtureOf, loadConfig, writeSchemaModule } from '@nogql/compi
 import nogql from '@nogql/vite-plugin';
 import { build, type PluginOption } from 'vite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const examples = join(here, '..', '..');
@@ -213,7 +214,7 @@ beforeAll(async () => {
   `;
   const results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: examples, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }));
   for (const [name, list] of Object.entries(results)) rendered.set(name, list as never);
-}, 300_000);
+}, compileLimit(9));
 
 afterAll(() => {
   for (const project of projects) rmSync(project.dir, { recursive: true, force: true });

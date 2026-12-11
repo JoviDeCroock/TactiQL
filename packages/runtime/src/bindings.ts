@@ -52,8 +52,8 @@ import {
 } from './client.ts';
 import { isRestored } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, partsMissing, place } from './parts.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { followParts, pageError, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -571,6 +571,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     again = false,
     /** The operation's artifact when it has parts (see parts.ts), in the browser. */
     parts?: OperationArtifact,
+    /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic.ts). */
+    places?: OperationArtifact,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
     const cached = readCached(client, query, variables, context);
@@ -615,7 +617,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
             // way: the answer may be older than that result, and the call site is no view yet
             // (it registers as it commits), so no overlay waits for newer data. The network
             // is asked once more before anything shows it, as `api.fetch` does.
-            if (!result.error && result.data != null && optimism.patches(client) !== patches && optimism.outdated(client, key, context.additionalTypenames, result.data)) {
+            if (!result.error && result.data != null && optimism.patches(client) !== patches && optimism.outdated(client, key, context.additionalTypenames, result.data, places)) {
               const newer = await because({ reason: 'stale', cause: { name: 'patch' } }, () =>
                 completeResult(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only'));
               if (newer) {
@@ -664,13 +666,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * network, a patch of one of its types came after a render first waited for it, and it is
    * older than that patch. Asked once: the renewed answer stands for it from then on.
    */
-  const renewing = (client: Client, key: number, result: OperationResult, context: Partial<OperationContext>): boolean => {
+  const renewing = (client: Client, key: number, result: OperationResult, context: Partial<OperationContext>, places?: OperationArtifact): boolean => {
     const entry = renewed.get(client)?.get(key);
     if (entry && entry.from === result.data) return true;
     const asked = firstLoads.get(client)?.get(key);
     firstLoads.get(client)?.delete(key);
     return asked !== undefined && !result.error && fromNetwork(result) && optimism.patches(client) !== asked &&
-      optimism.outdated(client, key, context.additionalTypenames, result.data);
+      optimism.outdated(client, key, context.additionalTypenames, result.data, places);
   };
 
   /**
@@ -704,9 +706,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
    * Starts the request for a held call site's new variables without suspending, and renders
    * the call site again once it is in (see `held` in `query`).
    */
-  const load = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, site: QuerySite) => {
+  const load = (client: Client, query: DocumentInput, variables: Record<string, unknown>, key: number, context: Partial<OperationContext>, site: QuerySite, artifact?: OperationArtifact) => {
     try {
-      awaitResult(client, query, variables, key, context);
+      awaitResult(client, query, variables, key, context, false, undefined, artifact);
     } catch (thrown) {
       if (!(thrown instanceof Promise)) throw thrown;
       void thrown.then(site.update, site.update);
@@ -1252,6 +1254,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
     const own = (failed: { error?: CombinedError | undefined }) => (parts ? pageError(failed.error) : failed.error);
     const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
+    /** Errors under a part: its `<Later>`'s on a first load, a failure of any later answer (see below). */
+    const partsFailed = (failed: { error?: CombinedError | undefined }) => !!failed.error?.graphQLErrors.some(isPartError);
     let good: Snapshot;
     let stale = false;
     const snapshot = (from: { error?: CombinedError | undefined; hasNext?: boolean }, data: object): Snapshot => ({
@@ -1276,7 +1280,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // new arguments with `keepPrevious` and a server's render show what they bring once complete.
     const inParts = result.operation?.key === key && !!result.hasNext;
     const firstPart = inParts && parts && result.operation!.context.meta?.cacheOutcome !== 'hit' && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
-    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result)) && (!inParts || firstPart);
+    // Graphcache reads a response in parts that ended without a part as `partial` (the part's
+    // fields missing): all of it that comes, an answer (its <Later> says the part did not arrive).
+    const ended = !!parts && cachePartial(result) && result.operation?.key === key && partsEnded(client, key);
+    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result) || ended) && (!inParts || firstPart);
     if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,
@@ -1294,7 +1301,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // `keepPrevious`: the data of the previous variables stays while urql's hook loads
         // these. It has the same shape (no condition differs), so the reads find their fields.
         // A held call site has no hook loading them: it sends the request itself.
-        if (held) because(why, () => load(client, query, variables, key, context, site));
+        if (held) because(why, () => load(client, query, variables, key, context, site, artifact));
         good = previous;
         stale = true;
       } else {
@@ -1305,7 +1312,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
         const awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined));
+          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact));
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);
@@ -1313,15 +1320,18 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         }
         good = snapshot(awaitedResult, data);
       }
-    } else if (own(result) && had && (result.data == null || !partial || result.data === had.data)) {
+    } else if ((own(result) || (parts && !had?.open && partsFailed(result))) && had && (result.data == null || !partial || result.data === had.data)) {
       // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
-      // on screen; with `partial`, only one without data does.
+      // on screen; with `partial`, only one without data does. A part that failed fails a
+      // refresh too (a refetch, a poll, a re-ask): the part on screen came complete, and an
+      // answer never replaces it with less. Its `<Later>` falls back only for a part that was
+      // never in: on a first load, while what is on screen is still that response's (`open`).
       good = had;
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.
       thrown(client, key, result);
       throw queryError(artifact, query, own(result) ?? result.error!);
-    } else if (!had && renewing(client, key, result as OperationResult, context)) {
+    } else if (!had && renewing(client, key, result as OperationResult, context, artifact)) {
       // A first load answered with data from before a mutation that settled meanwhile.
       // With `keepPrevious`, the previous variables' data stays on screen while it is asked
       // again: the call site renders once the renewed answer is in, and never falls back.
@@ -1425,7 +1435,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its
       // loop guard can drop that ask).
       const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => {});
-      place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined);
+      place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined, good);
     }
     const state = stale || good.errors.length ? { errors: good.errors, stale } : NOT_STALE;
     handed.set(value as object, state);

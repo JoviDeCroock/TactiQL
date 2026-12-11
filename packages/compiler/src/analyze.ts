@@ -853,6 +853,11 @@ interface KeyedMeta {
   path?: NestedPath | null;
   /** The fragments the object is data of (a component's parameter): where it is spread is where it is asked from. */
   fragments?: string[];
+  /**
+   * The name the compiled call binds the object to when it is not a plain name (`holder.todo`, a getter): the
+   * source evaluates it once, and so does the compiled call, its key variables read off the binding (QA12 #9).
+   */
+  once?: string;
 }
 
 /** A `startQuery(todo)` of a module: the operation it starts, the function it is in, the fragments of the object. */
@@ -3874,35 +3879,119 @@ export class ModuleAnalysis {
 
   /**
    * NOGQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
-   * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select.
+   * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select. The promise
+   * is followed where it goes in the module (QA12 #4): a `const` holding it, a function returning it and its calls,
+   * either side of `?:`, `??`, `||`, `&&`, `Promise.all([...])` and its kin, which are promises too. `await` and
+   * an argument of another call (`use(promise)`) end it; `.then`, `.catch`, `.finally` are the promise's own, also
+   * written `['then']` (QA12 #5). A `let` set again later may hold the promise or what replaced it: said, a warning.
    */
   private checkPromiseMember(call: Ast.CallExpression): void {
+    this.followPromise(call, call, undefined, 0, new Set());
+  }
+
+  private followPromise(promise: Ast.Node, call: Ast.CallExpression, holder: string | undefined, depth: number, seen: Set<string>): void {
     const k = this.kind;
-    let node: Ast.Node = call;
+    const key = keyOf(promise);
+    if (depth > 8 || seen.has(key)) return;
+    seen.add(key);
+    let node: Ast.Node = promise;
     while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression ||
       node.parent.kind === k.AsExpression || node.parent.kind === k.SatisfiesExpression)) node = node.parent;
     const parent = node.parent;
-    let members: { name: string; at: Ast.Node }[] = [];
-    if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === node) {
+    if (!parent) return;
+    const next = (to: Ast.Node, through?: string) => this.followPromise(to, call, through ?? holder, depth + 1, seen);
+    // Either side of a choice: what the expression may give.
+    if (parent.kind === k.ConditionalExpression && !same((parent as Ast.ConditionalExpression).condition, node)) return next(parent);
+    if (parent.kind === k.BinaryExpression) {
+      const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
+      if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) return next(parent);
+      return;
+    }
+    // `Promise.all([call])` and its kin: a promise of a list of results.
+    if (parent.kind === k.ArrayLiteralExpression && parent.parent?.kind === k.CallExpression &&
+        /^Promise\.(all|allSettled|race|any)$/.test(this.text((parent.parent as Ast.CallExpression).expression).replace(/\s+/g, ''))) {
+      return next(parent.parent, this.text(parent.parent as Ast.Node));
+    }
+    const members: { name: string; at: Ast.Node }[] = [];
+    if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
       const name = (parent as Ast.PropertyAccessExpression).name;
-      members = [{ name: this.nameOfProperty(name) ?? this.text(name), at: parent }];
-    } else if (parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === node) {
-      members = [{ name: this.text((parent as Ast.ElementAccessExpression).argumentExpression), at: parent }];
-    } else if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer === node &&
-      (parent as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern) {
-      members = ((parent as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements.map((element) => ({
-        name: this.text((element.propertyName ?? element.name) as Ast.Node),
-        at: element,
-      }));
+      members.push({ name: this.nameOfProperty(name) ?? this.text(name), at: parent });
+    } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
+      const argument = this.skipOuter((parent as Ast.ElementAccessExpression).argumentExpression);
+      const literal = argument.kind === k.StringLiteral || argument.kind === k.NoSubstitutionTemplateLiteral;
+      members.push({ name: literal ? (argument as Ast.StringLiteral).text : this.text(argument), at: parent });
+    } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
+      const declaration = parent as Ast.VariableDeclaration;
+      if (declaration.name.kind === k.ObjectBindingPattern) {
+        for (const element of (declaration.name as Ast.ObjectBindingPattern).elements) {
+          const name = (element.propertyName ?? element.name) as Ast.Node;
+          members.push({ name: name.kind === k.StringLiteral ? (name as Ast.StringLiteral).text : this.text(name), at: element });
+        }
+      } else if (declaration.name.kind === k.ArrayBindingPattern) {
+        (declaration.name as Ast.ArrayBindingPattern).elements.forEach((element, index) => {
+          if ((element as Ast.Node).kind !== k.OmittedExpression) members.push({ name: String(index), at: element });
+        });
+      } else if (declaration.name.kind === k.Identifier) {
+        // A name holding it: each place it is read. A `let` set again may hold something else there.
+        const name = declaration.name as Ast.Identifier;
+        const again = this.reassigned(declaration);
+        const settled = again === undefined || (Array.isArray(again) && !again.length);
+        for (const use of this.usesOf(name)) {
+          if (settled) next(use, name.text);
+          else this.followMaybePromise(use, call, name.text);
+        }
+      }
+    } else if (parent.kind === k.ReturnStatement || (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node))) {
+      // Returned: each call of the function in the module gives the promise (an async function's, a promise of it, the same).
+      const fn = parent.kind === k.ArrowFunction ? parent : this.functionOf(parent);
+      const name = fn && this.ownNameNode(fn);
+      if (name) {
+        for (const use of this.usesOf(name)) {
+          const user = use.parent;
+          if (user?.kind === k.CallExpression && same((user as Ast.CallExpression).expression, use)) next(user, `${name.text}()`);
+        }
+      }
     }
     for (const member of members) {
       if (member.name === 'then' || member.name === 'catch' || member.name === 'finally') continue;
       const callText = `${this.text(call.expression)}(...)`;
+      const off = !holder ? `the promise ${callText} returns`
+        : /^Promise\./.test(holder) ? `"${holder}", a promise of what ${callText} resolves to` : `"${holder}", the promise ${callText} returns`;
+      const awaited = holder ?? callText;
+      const access = /^[A-Za-z_$][\w$]*$/.test(member.name) ? `.${member.name}` : `[${/^\d+$/.test(member.name) ? member.name : JSON.stringify(member.name)}]`;
       this.report('error', codes.mutationPromiseMember, member.at,
-        `"${member.name}" is read off the promise ${callText} returns (a mutation's call is sent and resolves later), not off its result: it is undefined, ` +
-        `whatever the mutation selects. Await the call first, (await ${callText}).${member.name}, or take it in .then((result) => result.${member.name}).`,
+        `"${member.name}" is read off ${off} (a mutation's call is sent and resolves later), not off its result: it is undefined, ` +
+        `whatever the mutation selects. Await it first, (await ${awaited})${access}, or take it in .then((result) => result${access}).`,
         { recipe: 'await-first' });
     }
+  }
+
+  /** A read of a `let` that held a mutation's promise and is set again: the compiler cannot tell which it holds there (see `followPromise`). */
+  private followMaybePromise(use: Ast.Node, call: Ast.CallExpression, name: string): void {
+    const k = this.kind;
+    const parent = use.parent;
+    const member = parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, use)
+      ? this.text((parent as Ast.PropertyAccessExpression).name)
+      : parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, use)
+        ? this.text((parent as Ast.ElementAccessExpression).argumentExpression).replace(/^(['"`])(.*)\1$/, '$2')
+        : undefined;
+    if (member === undefined || member === 'then' || member === 'catch' || member === 'finally') return;
+    const callText = `${this.text(call.expression)}(...)`;
+    this.report('warning', codes.mutationPromiseMember, parent!,
+      `"${member}" is read off "${name}", which holds the promise ${callText} returns or what it is set to later: the compiler cannot tell which ` +
+      `here, and off the promise it is undefined, whatever the mutation selects. Await the call where it is made (let ${name} = await ${callText}), ` +
+      `or read it in .then((result) => result.${member}).`, { recipe: 'await-first' });
+  }
+
+  /** The name node a function is declared by: its own, or the variable it initializes. */
+  private ownNameNode(fn: Ast.Node): Ast.Identifier | undefined {
+    const k = this.kind;
+    if ((fn.kind === k.FunctionDeclaration || fn.kind === k.FunctionExpression) && (fn as Ast.FunctionDeclaration).name) return (fn as Ast.FunctionDeclaration).name;
+    let holder: Ast.Node = fn;
+    while (holder.parent && (holder.parent.kind === k.ParenthesizedExpression || holder.parent.kind === k.AsExpression ||
+      holder.parent.kind === k.SatisfiesExpression)) holder = holder.parent;
+    const declaration = holder.parent?.kind === k.VariableDeclaration ? (holder.parent as Ast.VariableDeclaration) : undefined;
+    return declaration?.name.kind === k.Identifier ? (declaration.name as Ast.Identifier) : undefined;
   }
 
   /** The name a function has of its own (a declaration's, or the variable it initializes); undefined for a callback. */
@@ -4199,7 +4288,9 @@ export class ModuleAnalysis {
       return undefined;
     }
     // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
-    const sourceText = this.memberBase(source, this.hoistText(source));
+    // Anything but a plain name is evaluated once, as the source does: the key variables read the object's binding (see `queryEdit`).
+    if (this.skipOuter(source).kind !== this.kind.Identifier) keyed.once ??= this.binding('$nogql_object');
+    const sourceText = keyed.once ?? this.memberBase(source, this.hoistText(source));
     const byKey = (name: string, via: string): NestedPath | undefined => {
       const field = this.schema.field(queryType, name)!;
       const keys = field.args.map((arg) => arg.name);
@@ -26227,10 +26318,15 @@ export class ModuleAnalysis {
       if (!path) return [];
       const object = `{ ${variables.map((variable) => `${variable.name}: ${variable.expr}`).join(', ')} }`;
       const callee = this.sourceFile.text.slice(meta.call.expression.getStart(this.sourceFile), meta.call.expression.end);
+      const again = `${this.binding(AGAIN_BINDING)}(${callee}, ${binding}, ${object}, ${JSON.stringify(path.path)}, ${JSON.stringify(path.keys)}, `;
+      // `startQuery(holder.todo, options)`: the object and the options are evaluated once, in their order, as written,
+      // and handed to a function that reads the keys off the object's binding: `((o, ...rest) => $again(..., { id: o.id }, ..., o, ...rest))(holder.todo, options)`.
+      const once = meta.keyed.once;
+      const rest = once && this.binding('$nogql_rest');
       return [{
         start: meta.call.getStart(this.sourceFile),
         end: meta.keyed.source.getStart(this.sourceFile),
-        text: `${this.binding(AGAIN_BINDING)}(${callee}, ${binding}, ${object}, ${JSON.stringify(path.path)}, ${JSON.stringify(path.keys)}, `,
+        text: once ? `((${once}, ...${rest}) => ${again}${once}, ...${rest}))(` : again,
       }];
     }
     const paramName = this.binding(PAGE_PARAM);

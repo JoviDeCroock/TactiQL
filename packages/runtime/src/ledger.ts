@@ -19,10 +19,16 @@
  *    (`answerSince`), and what a refetch resolves with is an answer to such a request
  *    (`answeredSince`).
  *
+ * Requests on their way are kept one by one (by tick), not by key: an older request's answer
+ * that comes first leaves the newer one on its way, and shareable. A patch (optimistic.ts)
+ * takes a tick of this ledger too (`stamp`), so "sent after the patch" is asked of the same clock.
+ *
  * Installed by `tagRequests` before it wraps the client: its wrappers are the inner ones.
  */
 import { makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
 import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+
+declare const process: { env: { NODE_ENV?: string } };
 
 interface Waiting {
   /** What the answer's request must have been sent after. */
@@ -36,8 +42,22 @@ interface Ledger {
   readonly sent: WeakMap<object, number>;
   /** The tick of this client's latest mutation event: a mutation sent or settled. */
   wrote: number;
-  /** The tick of the latest `network-only` request of each key, until a network answer of the key or its teardown. */
-  readonly onItsWay: Map<number, number>;
+  /**
+   * The tick of the latest query of each key the client forwarded, whatever its policy, until
+   * a result of the key comes: what urql has on its way, with nothing of it in yet.
+   */
+  readonly latest: Map<number, number>;
+  /** The ticks of the `network-only` requests of each key on their way: each until its answer, all at the key's teardown. */
+  readonly onItsWay: Map<number, Set<number>>;
+  /** How many times each operation (by tag) was forwarded, and how many network answers came out with it (see `arrived`). */
+  readonly forwards: WeakMap<object, number>;
+  readonly answered: WeakMap<object, number>;
+  /** The answers counted: every reader of the key gets the same object. */
+  readonly counted: WeakSet<OperationResult>;
+  /** Whether `afterCacheExchange()` is on the client (it tells which request each answer answers). */
+  readonly observes: () => boolean;
+  /** Development: the cache handed an answer out under another request's operation (said once). */
+  told: boolean;
   /** What waits for an answer of a key to a request sent after its `since` (see `answerSince`). */
   readonly waiting: Map<number, Set<Waiting>>;
   /** With `afterCacheExchange()`: per key, the tick of the newest network answer it passed to the cache. */
@@ -79,6 +99,13 @@ export interface LedgerOf {
   onItsWay(key: number): boolean;
 }
 
+/** The newest tick of the key's requests on their way, `undefined` when none is. */
+function newestOnItsWay(ledger: Ledger, key: number): number | undefined {
+  let newest: number | undefined;
+  for (const tick of ledger.onItsWay.get(key) ?? []) if (newest === undefined || tick > newest) newest = tick;
+  return newest;
+}
+
 /** As urql's `withPromise` makes a source: with `toPromise`, `then` and `subscribe`. */
 function withPromise(source: Source<OperationResult>): ReturnType<Client['executeRequestOperation']> {
   const out = ((sink: Parameters<Source<OperationResult>>[0]) => source(sink)) as unknown as Record<string, unknown>;
@@ -88,28 +115,45 @@ function withPromise(source: Source<OperationResult>): ReturnType<Client['execut
   return out as unknown as ReturnType<Client['executeRequestOperation']>;
 }
 
+/** What `keepLedger` is told of the client by `tagRequests`. */
+export interface LedgerOptions {
+  /** Whether `afterCacheExchange()` is on the client (it tells which request each answer answers). */
+  readonly observes?: () => boolean;
+  /** Whether the key's response in parts ended on the network while its results still say `hasNext`. */
+  readonly partsEnded?: (key: number) => boolean;
+}
+
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
-export function keepLedger(client: Client, partsEnded: (key: number) => boolean = () => false): LedgerOf {
+export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = { onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key) };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
-    tick: 0, sent: new WeakMap(), wrote: 0, onItsWay: new Map(), waiting: new Map(), passed: new Map(),
+    tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), waiting: new Map(), passed: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded,
+    forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
   ledgers.set(client, ledger);
   // What the client forwards to its exchanges, in order (urql forwards nothing of a key it has on its way).
   pipe(client.operations$, subscribe((operation: Operation) => {
     if (operation.kind === 'teardown') {
+      ledger.latest.delete(operation.key);
       ledger.onItsWay.delete(operation.key);
-      settle(ledger, operation.key, undefined);
+      settle(ledger, operation.key, undefined, undefined);
       return;
     }
     const tick = ++ledger.tick;
-    ledger.sent.set(idOf(operation), tick);
+    const id = idOf(operation);
+    ledger.sent.set(id, tick);
+    ledger.forwards.set(id, (ledger.forwards.get(id) ?? 0) + 1);
     if (operation.kind === 'mutation') ledger.wrote = tick;
-    else if (operation.kind === 'query' && operation.context.requestPolicy === 'network-only') ledger.onItsWay.set(operation.key, tick);
+    else if (operation.kind === 'query') ledger.latest.set(operation.key, tick);
+    if (operation.kind === 'query' && operation.context.requestPolicy === 'network-only') {
+      const ways = ledger.onItsWay.get(operation.key);
+      if (ways) ways.add(tick);
+      else ledger.onItsWay.set(operation.key, new Set([tick]));
+    }
   }));
   client.executeRequestOperation = ((operation: Operation) => {
     const source = execute.call(client, operation) as unknown as Source<OperationResult>;
@@ -127,9 +171,10 @@ export function keepLedger(client: Client, partsEnded: (key: number) => boolean 
     return withPromise(pipe(
       source,
       onPush((result) => {
-        if ((result.hasNext && !ledger.partsEnded(operation.key)) || result.stale || result.operation.key !== operation.key || !networkAnswer(result)) return;
-        ledger.onItsWay.delete(operation.key);
-        settle(ledger, operation.key, result);
+        if (!result.stale && result.operation.key === operation.key) ledger.latest.delete(operation.key);
+        if ((result.hasNext && !ledger.partsEnded(operation.key)) || result.stale || result.operation.key !== operation.key || !networkAnswer(result) || ledger.counted.has(result)) return;
+        ledger.counted.add(result);
+        arrived(ledger, result);
       }),
       // urql dispatches as the source starts: by the next microtask it forwarded the ask, or not.
       onStart(() => {
@@ -138,6 +183,10 @@ export function keepLedger(client: Client, partsEnded: (key: number) => boolean 
     ));
   }) as Client['executeRequestOperation'];
   client.reexecuteOperation = (operation: Operation) => {
+    // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
+    if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
+      ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+    }
     ledger.reexecute(operation);
     // urql dispatches what it queued a microtask later (queued first, so it runs before this);
     // a mutation whose result is passing has settled by then.
@@ -146,14 +195,30 @@ export function keepLedger(client: Client, partsEnded: (key: number) => boolean 
   return view;
 }
 
+/** Whether urql holds a key whose response ended (see `heldWhen`). */
+let held: (client: Client, key: number) => boolean = () => false;
+
+/**
+ * Tells the ledger which keys urql holds although nothing of them is on its way: their latest
+ * result says `hasNext` once their response ended (Graphcache's read lacking a part that failed
+ * or was cut, see parts.ts). urql drops every ask of such a key that is not `network-only`, the
+ * cache's own after a write to it included: the ledger lets urql go of it first, as `forward` does.
+ */
+export function heldWhen(predicate: (client: Client, key: number) => boolean): void {
+  held = predicate;
+}
+
 /**
  * A `network-only` ask urql forwarded nothing for (it has the key on its way): forwarded all
- * the same when the request on its way was sent before this client's last write.
+ * the same when what urql has on its way was sent before this client's last write, its answer
+ * may not show the write: a `network-only` request, or a query nothing of which is in yet (a
+ * first load's `cache-first` miss). A response in parts that started is left to finish.
  */
 function ensure(ledger: Ledger, operation: Operation): void {
   if (ledger.sent.has(idOf(operation))) return;
-  const tick = ledger.onItsWay.get(operation.key);
-  if (tick !== undefined && tick < ledger.wrote) forward(ledger, operation);
+  const newest = newestOnItsWay(ledger, operation.key);
+  const latest = ledger.latest.get(operation.key);
+  if ((newest !== undefined && newest < ledger.wrote) || (latest !== undefined && latest < ledger.wrote)) forward(ledger, operation);
 }
 
 /**
@@ -174,22 +239,95 @@ function forward(ledger: Ledger, operation: Operation): void {
  * included, is dropped. urql lets a key go when it is asked for it with another policy while
  * it holds it, and forwards nothing for that ask: the next ask is forwarded. Only for a key
  * urql holds (its latest result says `hasNext`): otherwise that ask would be forwarded.
+ *
+ * Nothing of the key is on its way then (parts.ts lets go only of a response that streams
+ * nothing more): the ledger forgets its requests of the key, as at a teardown, and what
+ * waited for one of them asks itself.
  */
 export function letGo(client: Client, operation: Operation): void {
   const ledger = ledgers.get(client);
-  const reexecute = ledger ? ledger.reexecute : (each: Operation) => client.reexecuteOperation(each);
-  reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+  if (!ledger) return void client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+  ledger.latest.delete(operation.key);
+  ledger.onItsWay.delete(operation.key);
+  settle(ledger, operation.key, undefined, undefined);
+  ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
 }
 
-/** A network answer of the key came, or urql let go of the key (`undefined`): what waits for it hears. */
-function settle(ledger: Ledger, key: number, result: OperationResult | undefined): void {
+/**
+ * A network answer of a query came out of the exchanges (once per answer): the request it
+ * answers is no longer on its way, and what waits for the key hears.
+ *
+ * Which request that is: as `afterCacheExchange()` passed it, else as its operation says. A
+ * normalized cache (Graphcache) hands every answer out with the latest operation it saw for
+ * the key: without the exchange, an answer that comes out with an operation more often than
+ * that operation was forwarded answers another request, which nothing here can name. The
+ * oldest on its way is counted as answered then (one answer per request), and the
+ * operation's tick stays what the answer is taken for: two requests of a key on their way
+ * at once and no exchange, an older answer that comes first is taken for the newer one's
+ * (see `rewritten`). A response in parts whose stream ended answers with a result that still
+ * says `hasNext`, which `afterCacheExchange()` does not pass as an answer: it answers its own
+ * request, as its operation says.
+ */
+function arrived(ledger: Ledger, result: OperationResult): void {
+  const { key } = result.operation;
+  const id = idOf(result.operation);
+  const tick = result.hasNext ? ledger.sent.get(id) : answerTick(ledger, result);
+  const ways = ledger.onItsWay.get(key);
+  const answers = (ledger.answered.get(id) ?? 0) + 1;
+  ledger.answered.set(id, answers);
+  const again = answers > (ledger.forwards.get(id) ?? 0);
+  if (tick !== undefined && ways?.has(tick)) answeredOne(ledger, key, tick);
+  else if (ways && again && !ledger.observes()) answeredOne(ledger, key, Math.min(...ways));
+  if (again && !ledger.observes()) rewritten(ledger, result);
+  settle(ledger, key, result, tick);
+}
+
+/** The request of the key sent at `tick` is not on its way any more. */
+function answeredOne(ledger: Ledger, key: number, tick: number): void {
+  const ways = ledger.onItsWay.get(key);
+  ways?.delete(tick);
+  if (ways && !ways.size) ledger.onItsWay.delete(key);
+}
+
+/**
+ * Development: an answer came out of the cache with the operation of a request answered
+ * already, and the client lists no `afterCacheExchange()`. Said once per client.
+ */
+function rewritten(ledger: Ledger, result: OperationResult): void {
+  if (process.env.NODE_ENV === 'production' || ledger.told) return;
+  ledger.told = true;
+  console.warn(
+    `nogql: an answer of ${operationName(result.operation)} came out of the cache under the operation of a request answered ` +
+      'already: a normalized cache (Graphcache) hands every answer out as the latest request of its query and variables, so ' +
+      'with two of them on their way at once, nothing after the cache can tell which request an answer is for. An answer from ' +
+      'before a mutation can then show as if from after it, let go of its optimistic value and settle a refetch() with ' +
+      "pre-mutation data. nogql tells them apart where it sees what the cache forwards: add afterCacheExchange() from '@nogql/runtime' " +
+      'right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] (connect(options) ' +
+      'does it by itself).',
+  );
+}
+
+/** The operation's name, for people. */
+function operationName(operation: Operation): string {
+  const definition = operation.query.definitions.find((node) => node.kind === 'OperationDefinition') as { name?: { value: string } } | undefined;
+  return definition?.name?.value ?? 'a query';
+}
+
+/**
+ * A network answer of the key came (to the request sent at `tick`), or urql let go of the key
+ * (`undefined`): what waits for it hears. What waits for an answer to a request sent after
+ * its `since` hears an older one only when nothing sent after `since` is on its way any more:
+ * it is told there is none (`undefined`), and asks itself.
+ */
+function settle(ledger: Ledger, key: number, result: OperationResult | undefined, tick: number | undefined): void {
   const waiting = ledger.waiting.get(key);
   if (!waiting) return;
-  const tick = result && answerTick(ledger, result);
+  const newest = newestOnItsWay(ledger, key);
   for (const each of [...waiting]) {
-    if (result && tick !== undefined && tick <= each.since) continue;
+    const older = !!result && tick !== undefined && tick <= each.since;
+    if (older && newest !== undefined && newest > each.since) continue;
     waiting.delete(each);
-    each.resolve(result);
+    each.resolve(older ? undefined : result);
   }
   if (!waiting.size) ledger.waiting.delete(key);
 }
@@ -209,6 +347,12 @@ export function now(client: Client): number {
   return ledgers.get(client)?.tick ?? 0;
 }
 
+/** A new tick, for an event that is no request: a patch (optimistic.ts). Requests sent after it have later ticks. */
+export function stamp(client: Client): number {
+  const ledger = ledgers.get(client);
+  return ledger ? ++ledger.tick : 0;
+}
+
 /**
  * The predicate: whether a network answer is to a request sent after `since` (a tick,
  * `lastWrite` when a caller started). An answer whose request is not known (sent before
@@ -223,14 +367,14 @@ export function answeredSince(client: Client, result: OperationResult, since: nu
 
 /**
  * The answer of the key's `network-only` request on its way, when one is that was sent after
- * this client's last write: what `refetch` takes instead of sending another. `undefined`
- * (now) when none is; as the promise's value when urql let go of the key before an answer.
+ * `since` (this client's last write, or a patch's tick): what `refetch` takes instead of
+ * sending another. `undefined` (now) when none is; as the promise's value when urql let go of
+ * the key before an answer, or when every such request was answered by an older answer.
  */
-export function answerSince(client: Client, key: number): Promise<OperationResult | undefined> | undefined {
+export function answerSince(client: Client, key: number, since = lastWrite(client)): Promise<OperationResult | undefined> | undefined {
   const ledger = ledgers.get(client);
-  const tick = ledger?.onItsWay.get(key);
-  if (!ledger || tick === undefined || tick < ledger.wrote) return undefined;
-  const since = ledger.wrote;
+  const newest = ledger && newestOnItsWay(ledger, key);
+  if (!ledger || newest === undefined || newest < since) return undefined;
   return new Promise((resolve) => {
     let waiting = ledger.waiting.get(key);
     if (!waiting) ledger.waiting.set(key, (waiting = new Set()));
@@ -253,8 +397,8 @@ export function passedSince(client: Client, key: number, since: number): boolean
 /** Whether a `network-only` request of the key sent after this client's last write is on its way. */
 export function onItsWaySince(client: Client, key: number): boolean {
   const ledger = ledgers.get(client);
-  const tick = ledger?.onItsWay.get(key);
-  return !!ledger && tick !== undefined && tick >= ledger.wrote;
+  const newest = ledger && newestOnItsWay(ledger, key);
+  return !!ledger && newest !== undefined && newest >= ledger.wrote;
 }
 
 /** Hears of each answer `superseded` drops: the operation it answered, and the tick of the newer answer. */
@@ -272,15 +416,30 @@ export function onSuperseded(client: Client, listener: (operation: Operation, by
  */
 export function superseded(client: Client, result: OperationResult): boolean {
   const ledger = ledgers.get(client);
-  if (!ledger || result.hasNext || !networkAnswer(result)) return false;
+  if (!ledger || !networkAnswer(result)) return false;
   const { key } = result.operation;
   const tick = ledger.sent.get(idOf(result.operation));
   if (tick === undefined) return false;
   const newest = ledger.passed.get(key);
   if (newest !== undefined && tick < newest) {
-    for (const listener of ledger.superseded) listener(result.operation, newest);
+    // A response in parts: every payload of it is dropped, its first one too (a cache would store
+    // it over the newer answer); the log hears of it once, and it is answered with its last one.
+    const id = idOf(result.operation);
+    if (!droppedParts.has(id)) for (const listener of ledger.superseded) listener(result.operation, newest);
+    if (result.hasNext) {
+      droppedParts.add(id);
+      return true;
+    }
+    droppedParts.delete(id);
+    // Answered all the same, by what shows nowhere: what waited for this request alone asks itself.
+    answeredOne(ledger, key, tick);
+    settle(ledger, key, result, Number.NEGATIVE_INFINITY);
     return true;
   }
+  // A payload of a response in parts passes as its first did (its tick is not older than its own).
   ledger.passed.set(key, tick);
   return false;
 }
+
+/** The responses in parts `superseded` drops, by request, until their last payload. */
+const droppedParts = new WeakSet<object>();

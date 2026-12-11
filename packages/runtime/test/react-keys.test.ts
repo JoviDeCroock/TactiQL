@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { Window } from 'happy-dom';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, fixturesOf, generateGraphcacheModule, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
 import { app, cleanCompiled, compileFixtures } from './compiled.ts';
 import { until } from './scenarios.ts';
@@ -119,7 +120,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     ]);
     module = await import(/* @vite-ignore */ join(out, 'Faces.tsx'));
     compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
-  }, 600_000);
+  }, compileLimit(10));
   afterAll(() => compiler?.close());
 
   it('shows each size a site asks for, on a fixture written with field functions', async () => {

@@ -64,6 +64,14 @@ function overlaysChange(client: Client): Promise<void> {
   return wait;
 }
 
+/** The view library's hooks `again` keeps the object its call site showed last with. */
+export interface AgainHooks {
+  useState<S>(initial: () => S): readonly [S, unknown];
+  useLayoutEffect(effect: () => void): void;
+}
+
+const isKeeping = (options: unknown): boolean => typeof options === 'object' && options !== null && !!(options as { keepPrevious?: unknown }).keepPrevious;
+
 /** The compiled form of `startQuery(object, options?)`, with this view library's client. */
 export type Again = <T>(
   start: (artifact: unknown, variables: unknown, options?: unknown) => unknown,
@@ -80,7 +88,7 @@ export type Again = <T>(
  * (`start`, the bindings' `startQuery`, always: it is a hook, as is reading the client) and returns the
  * object at `path` in what it returns; `keys` are the source's key fields by name.
  */
-export function createAgain(useClient: (entry: string) => Client): Again {
+export function createAgain(useClient: (entry: string) => Client, hooks: AgainHooks): Again {
   return <T>(
     start: (artifact: unknown, variables: unknown, options?: unknown) => unknown,
     artifact: { readonly name: string },
@@ -91,7 +99,14 @@ export function createAgain(useClient: (entry: string) => Client): Again {
     options?: unknown,
   ): T => {
     const client = useClient('startQuery');
-    const root = options === undefined ? start(artifact, variables) : start(artifact, variables, options);
+    // `keepPrevious` keeps the previous data of the same object only: handed another object, the
+    // component waits for it (or shows what the cache has of it), as without the option. One
+    // object's data never shows under another (the previous arguments' are another object's).
+    const identity = JSON.stringify(keys.map((name) => source[name]));
+    const committed = hooks.useState(() => ({ identity }))[0];
+    hooks.useLayoutEffect(() => void (committed.identity = identity));
+    const kept = isKeeping(options) && committed.identity !== identity ? { ...(options as object), keepPrevious: false } : options;
+    const root = kept === undefined ? start(artifact, variables) : start(artifact, variables, kept);
     if (keys.some((key) => isTemporaryKey(source[key]))) throw overlaysChange(client);
     let value: unknown = root;
     for (const key of path) {

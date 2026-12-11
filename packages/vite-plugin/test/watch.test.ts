@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +39,7 @@ interface Watcher {
   close(): Promise<void>;
 }
 
-describe('vite build --watch', { timeout: 180_000 }, () => {
+describe('vite build --watch', { timeout: compileLimit(7) }, () => {
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
     /** When each build started and ended. */

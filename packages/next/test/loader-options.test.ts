@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@nogql/compiler';
 import { withNogql } from '../src/index.ts';
 import nogqlLoader, { optionsVariable, sessionCount, type LoaderOptions } from '../src/loader.ts';
@@ -62,7 +63,7 @@ function ruleOptions(root: string, options: { snapshot?: boolean }): LoaderOptio
   return Object.values(rules)[0]!.loaders[0]!.options;
 }
 
-describe("Turbopack's loader, called with options of an earlier config", { timeout: 120_000 }, () => {
+describe("Turbopack's loader, called with options of an earlier config", { timeout: compileLimit(2) }, () => {
   it("runs with withNogql's current options and one session, whichever options a call carries", async () => {
     const root = project('current');
     const start = vi.spyOn(BuildSession.prototype, 'start');
