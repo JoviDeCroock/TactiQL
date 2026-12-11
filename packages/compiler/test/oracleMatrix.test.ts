@@ -8,7 +8,9 @@
  * reached the ways the QA rounds found one at a time (`componentCells`). And the same containers holding callbacks that
  * write the object they are run with, reached the same ways (`writeCells`): refused. And code of each kind that may throw
  * run before a value that may, in the cell, a function, a parameter's default or a ring (`throwCells`): refused, and the
- * same kinds on what they cannot throw on: compiled. Compiled in one project per backend under
+ * same kinds on what they cannot throw on: compiled. A mutation's promise held and read each way (`promiseCells`): read
+ * off the promise it is refused, read of its result selected (QA12 #4, #5). The object `startQuery(object)` asks again,
+ * written each way, a union's too (`againCells`). Compiled in one project per backend under
  * test/.scratch, about fifteen seconds each.
  */
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
-import { cells, componentCells, componentModules, quiet, throughCells, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
+import { againCells, cells, componentCells, componentModules, promiseCells, quiet, throughCells, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'soundness');
@@ -32,7 +34,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     for (const name of readdirSync(join(fixture, 'src'))) if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(untypedModules)) writeFileSync(join(root, 'src', name), text);
     for (const [name, text] of Object.entries(componentModules)) writeFileSync(join(root, 'src', 'cells', name), text);
-    const all = [...cells(), ...throughCells(), ...componentCells(), ...writeCells(), ...throwCells()];
+    const promises = promiseCells();
+    const all = [...cells(), ...throughCells(), ...componentCells(), ...writeCells(), ...throwCells(), ...promises, ...againCells()];
     const fileOf = (cell: (typeof all)[number]) => join(root, 'src', 'cells', `${cell.name}.${cell.extension ?? 'ts'}`);
     for (const cell of all) writeFileSync(fileOf(cell), cell.source);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
@@ -43,6 +46,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     const refusedQuiet: string[] = [];
     let named = 0;
     let followed = 0;
+    // A mutation's promise: what is read off it is refused (NOGQL1350), what is read of its result is selected.
+    const promiseWrong: string[] = [];
     try {
       for (const cell of all) {
         const result = compiler.transform(fileOf(cell))!;
@@ -52,6 +57,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
         const form = /^through_([a-zA-Z]+)_/.exec(cell.name)?.[1];
         const reason = form && { anyTyped: 'is a value of type any', unresolved: 'does not resolve', noExport: 'has no export', untypedPackage: 'declared without types', untypedNamespace: 'declared without types' }[form];
         const untyped = errors.filter((error) => error.code === 'NOGQL1160');
+        const promise = promises.find((each) => each.name === cell.name);
+        if (promise && (promise.awaited ? errors.length > 0 : !errors.some((error) => error.code === 'NOGQL1350'))) {
+          promiseWrong.push(`${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no NOGQL1350'}`);
+        }
         if (reason && untyped.length) {
           if (untyped.every((error) => error.message.includes(reason))) named++;
           else unnamed.push(cell.name);
@@ -83,15 +92,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     expect(unrefused).toEqual([]);
     expect(unthrown).toEqual([]);
     expect(refusedQuiet).toEqual([]);
+    expect(promiseWrong).toEqual([]);
     expect(named).toBe(65);
-    // 710 cells of containers × ways, 75 of data through a function typed any, 497 of components (seven readers: a
-    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)): 625 followed, the rest refused.
+    // 710 cells of containers × ways (with the way `tagged`, QA12 #1), 75 of data through a function typed any, 497 of
+    // components (seven readers: a function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)), 56 of a
+    // mutation's promise (seven holders × eight reads, five of them awaited), 13 of the object startQuery(object) asks
+    // again (three of a prop holder: { todo: Todo } it cannot trace, refused): 670 followed, the rest refused.
     // Fewer followed is a new false error somewhere.
-    // And 710 of writers (`writeCells`), each refused.
-    // (Was 1908 and 612: the way `tagged`, QA12 #1, adds 42 cells of containers × ways, 13 followed and 29 refused, and 42 writers.)
-    // And 96 of code before a value that may throw (`throwCells`, QA12 #2, #3): 12 kinds that may throw × 4 places, each
-    // refused, and 12 that cannot × 4 places, each compiled. (Was 1992.)
-    expect(all.length).toBe(2088);
-    expect(followed).toBeGreaterThanOrEqual(625);
+    // And 710 of writers (`writeCells`), each refused, and 96 of code before a value that may throw (`throwCells`, QA12
+    // #2, #3): 12 kinds that may throw × 4 places, each refused, and 12 that cannot × 4 places, each compiled.
+    // (Was 2088 and 625 on one side, 1309 and 657 on the other, against main's 1240 and 612: each side's dimensions added.)
+    expect(all.length).toBe(2157);
+    expect(followed).toBeGreaterThanOrEqual(670);
   }, 120_000);
 });

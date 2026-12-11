@@ -378,3 +378,80 @@ export function componentCells(): Cell[] {
     }));
   });
 }
+
+/**
+ * A mutation's promise (QA12 #4, #5): how it is held (`holders`: the call itself, a const, a function returning it, either
+ * side of a conditional, a type assertion, `Promise.all([...])`) × how its result is read (`promiseReads`). Awaited, in
+ * `.then` or `['then']`, the result's `author { name }` is selected; read off the promise itself it is undefined at run
+ * time, so NOGQL1350 refuses it. No cell may compile with neither.
+ */
+export const promised: Kind = { name: 'promise', a: '', b: '', fn: '', use: (v) => v, expect: [/\bauthor\b[^}]*\bname\b/] };
+
+export function promiseCells(): (Cell & { awaited: boolean })[] {
+  const holders = [
+    { name: 'call', promise: 'mutation.addTodo({ text })' },
+    { name: 'const', defs: 'const pending = mutation.addTodo({ text });', promise: 'pending' },
+    { name: 'returned', defs: 'const send = () => mutation.addTodo({ text });', promise: 'send()' },
+    { name: 'returnedBlock', defs: 'function send() {\n    return mutation.addTodo({ text });\n  }', promise: 'send()' },
+    { name: 'conditional', promise: "(flag ? mutation.addTodo({ text }) : mutation.addTodo({ text: 'other' }))" },
+    { name: 'asserted', promise: '(mutation.addTodo({ text }) as Promise<Todo>)' },
+    { name: 'all', promise: 'Promise.all([mutation.addTodo({ text })])', index: '[0]!' },
+  ];
+  const reads = [
+    { name: 'member', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}.author?.name;` },
+    { name: 'bracket', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}['author']?.name;` },
+    { name: 'pattern', awaited: false, body: (p: string, i: string) => i ? `// @ts-expect-error: read off the promise\n  const [{ author }] = ${p};\n  return author?.name;` : `// @ts-expect-error: read off the promise\n  const { author } = ${p};\n  return author?.name;` },
+    { name: 'awaited', awaited: true, body: (p: string, i: string) => `return (await ${p})${i}.author?.name;` },
+    { name: 'separate', awaited: true, body: (p: string, i: string) => `const result = await ${p};\n  return result${i}.author?.name;` },
+    { name: 'awaitedPattern', awaited: true, body: (p: string, i: string) => i ? `const [{ author }] = await ${p};\n  return author?.name;` : `const { author } = await ${p};\n  return author?.name;` },
+    { name: 'then', awaited: true, body: (p: string, i: string) => `return ${p}.then((result) => result${i}.author?.name);` },
+    { name: 'bracketThen', awaited: true, body: (p: string, i: string) => `return ${p}['then']((result) => result${i}.author?.name);` },
+  ];
+  return holders.flatMap((holder) => reads.map((read) => ({
+    name: `promise_${holder.name}_${read.name}`,
+    kind: promised,
+    awaited: read.awaited,
+    source: "import { startMutation, type Todo } from '../graphql';\n\n" +
+      `export async function Cell(flag: boolean, text: string) {\n  const mutation = startMutation();\n  ${holder.defs ? `${holder.defs}\n  ` : ''}${read.body(holder.promise, holder.index ?? '')}\n}\n`,
+  })));
+}
+
+/**
+ * The object `startQuery(object)` asks again (QA12 #9 and the union question), written each way a component may hold it: a
+ * prop, a member, an element, in parentheses, asserted, either side of `?:` and `??`; and a union whose members all
+ * implement Node. The query it makes selects what is read of the result, or the compiler refuses.
+ */
+export const asked: Kind = { name: 'again', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+
+export function againCells(): Cell[] {
+  const forms = [
+    { name: 'prop', object: 'todo' },
+    { name: 'member', object: 'holder.todo' },
+    { name: 'element', object: "holder['todo']" },
+    { name: 'heldMember', defs: 'const held = { todo };', object: 'held.todo' },
+    { name: 'heldElement', defs: 'const held = { todo };', object: "held['todo']" },
+    { name: 'heldConditional', defs: 'const held = { todo };', object: '(flag ? todo : held.todo)' },
+    { name: 'list', object: 'todos[0]!' },
+    { name: 'parenthesized', object: '(todo)' },
+    { name: 'asserted', object: '(todo as Todo)' },
+    { name: 'nonNull', object: 'other!' },
+    { name: 'conditional', object: '(flag ? todo : holder.todo)' },
+    { name: 'nullish', object: '(other ?? todo)' },
+  ];
+  const props = '{ todo, todos, other, holder, flag }: { todo: Todo; todos: Todo[]; other: Todo | null; holder: { todo: Todo }; flag: boolean }';
+  const cells: Cell[] = forms.map((form: { name: string; object: string; defs?: string }) => ({
+    name: `again_${form.name}`,
+    kind: asked,
+    extension: 'tsx',
+    source: "import { startQuery, type Todo } from '../graphql';\n\n" +
+      `export function Cell(${props}) {\n  ${form.defs ? `${form.defs}\n  ` : ''}const more = startQuery(${form.object});\n  return <span>{more.text}{String(more.done)}</span>;\n}\n`,
+  }));
+  cells.push({
+    name: 'again_union',
+    kind: { ...asked, expect: [/on Todo[^}]*\btext\b/, /on User[^}]*\bname\b/] },
+    extension: 'tsx',
+    source: "import { startQuery, type SearchResult } from '../graphql';\n\n" +
+      "export function Cell({ item }: { item: SearchResult }) {\n  const more = startQuery(item);\n  return <span>{more.__typename === 'Todo' ? more.text : more.name}</span>;\n}\n",
+  });
+  return cells;
+}

@@ -1163,6 +1163,35 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
   });
 
+  it('startQuery(item) of a union whose members all implement Node asks node(id:) with a fragment per member, and runs (QA12)', async () => {
+    const { operations } = compile('againUnion.ts');
+    expect(operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim())).toEqual([
+      'query againUnion_useLabelQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename ' +
+      '... on SearchResult { __typename ... on Todo { __typename id text } ... on User { __typename id name } } } }',
+    ]);
+    const user = await run('againUnion.ts', 'useLabel', { __typename: 'User', id: 'u2' });
+    expect([user.value, user.sent]).toEqual(['user 2', [{ operation: 'againUnion_useLabelQuery', variables: { id: 'u2', keyed: true } }]]);
+    expect((await run('againUnion.ts', 'useLabel', { __typename: 'Todo', id: '1' })).value).toBe('todo 1');
+  });
+
+  it('startQuery(object): an interface, a hook, two in one component, a <Later> inside, rows given by a spread (QA12)', () => {
+    const result = compile('againShapes.tsx');
+    expect(failures(result.diagnostics)).toEqual([]);
+    const doc = (name: string) => result.operations.find((operation) => operation.name === `againShapes_${name}`)!.document.replace(/\s+/g, ' ');
+    expect(doc('InterfaceDetailsQuery')).toContain('node(id: $id) @include(if: $keyed) { __typename id }');
+    // Two in one component: a query each, each selecting what is read of its own.
+    expect(doc('CompareQuery')).toContain('... on Todo { __typename id text }');
+    expect(doc('CompareQuery2')).toContain('... on Todo { __typename done id }');
+    expect(doc('SpreadQuery')).toContain('...againShapes_TodoDetails_todo');
+    expect(doc('useFreshQuery')).toContain('@defer(label: "againShapes_TodoDetails_Title")');
+    expect(doc('ListQuery')).toContain('...againShapes_TodoDetails_todo');
+    const notes = compilerOf('againShapes.tsx').notes(result.operations).filter(({ code }) => code === 'NOGQL1349');
+    expect(notes.map(({ message }) => message)).toEqual([
+      expect.stringContaining('<TodoDetails {...{ todo }} /> renders TodoDetails for every item of todos'),
+      expect.stringContaining('<TodoDetails todo={todo} /> renders TodoDetails for every item of todos'),
+    ]);
+  });
+
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
     expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
       expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),

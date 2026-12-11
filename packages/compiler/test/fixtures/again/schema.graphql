@@ -5,6 +5,7 @@ type Query {
   board(name: String!): Board
   stats: Stats!
   todoPages(first: Int!, after: String): TodoConnection!
+  pinned: [Pinned!]!
 }
 interface Node { id: ID! }
 type TodoConnection { edges: [TodoEdge!]!, pageInfo: PageInfo! }
@@ -23,5 +24,6 @@ type Todo implements Node {
 type Comment implements Node { id: ID!, body: String! }
 type User implements Node { id: ID!, name: String!, todoPages(first: Int!, after: String): TodoConnection! }
 type Board { name: String!, title: String! }
+union Pinned = Todo | Board
 type Stats { count: Int! }
 type Mutation { toggleTodo(id: ID!): Todo! }
