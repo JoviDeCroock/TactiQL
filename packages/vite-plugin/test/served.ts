@@ -604,6 +604,8 @@ export interface Live {
    * `StepOptions.unreported`); a tool that is only told (esbuild's `rebuild()`) is not told.
    */
   hide?(files: readonly string[]): void;
+  /** How many changes its watcher reported so far, for a tool that watches. */
+  reports?(): number;
   /** After an edit of these files (from the root): builds again, for a tool that is told to (esbuild's `rebuild()`). */
   after?(files: readonly string[]): Promise<void>;
   close(): Promise<void>;
@@ -630,7 +632,7 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
-  const step = async (label: string, options: StepOptions = {}) => {
+  const step = async (label: string, options: StepOptions = {}, reportsBefore?: number) => {
     const keepsLast = !!options.keepsLast;
     let lines = await settle(check(keepsLast, options.only));
     // And it stays so: a build that was still to come serves the same.
@@ -644,19 +646,22 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
       if (last && !options.same && digestOfCold(now) === digestOfCold(last)) lines.push('(the step changes nothing a cold build compiles)');
       last = now;
     }
-    if (lines.length) failures.push(`${scenario.name} / ${label}:\n    ${lines.join('\n    ')}`);
+    // How many changes the watcher reported: whether two saves landed in one poll round.
+    const reports = reportsBefore === undefined || !live.reports ? '' : ` (the watcher reported ${live.reports() - reportsBefore} changes)`;
+    if (lines.length) failures.push(`${scenario.name} / ${label}${reports}:\n    ${lines.join('\n    ')}`);
   };
   await step('(start)');
   for (const [label, apply, options] of scenario.steps) {
     await live.ready?.();
     if (options?.unreported) live.hide?.(options.unreported.map((file) => join(root, file)));
+    const reportsBefore = live.reports?.();
     const before = stamps(root);
     await apply(root);
     const after = stamps(root);
     // The tool is not told of an unreported step: what it serves is not compared.
     if (options?.unreported) continue;
     await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
-    await step(label, options);
+    await step(label, options, reportsBefore);
   }
   return failures;
 }
@@ -743,6 +748,11 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // The watchers poll every 100 ms (watching.ts): the two saves, 3 or 8 ms apart, mostly land
+    // in one poll round, and the watcher reports one change, of the second text; now and then
+    // a round falls between them, and it reports two, the first of which can start a compile
+    // of the first text. Either way what is served must end as the second. A failure says how
+    // many changes the watcher reported, so which of the two it was.
     name: 'two saves a few milliseconds apart',
     steps: Array.from({ length: 4 }, (_, n) => [`Avatar reads user.email, then ${n % 2 ? 'user.handle' : 'user.bio'} ${n % 2 ? 3 : 8} ms later`, async (root: string) => {
       write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));

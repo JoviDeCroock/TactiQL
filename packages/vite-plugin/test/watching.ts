@@ -10,8 +10,12 @@
 import { readdirSync, utimesSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
-/** How often a watcher looks at the files, in ms. */
-export const POLL = 50;
+/**
+ * How often a watcher looks at the files, in ms. More than 50: Vite's chokidar drops a change
+ * of a file within 50 ms of its last one, and polls 50 ms apart came 48 ms apart now and then,
+ * the second of two saves never reported (Rollup's chokidar replays such a change).
+ */
+export const POLL = 100;
 
 /** Vite's dev server (`server.watch`), and Vitest's through it. */
 export const viteWatch = { usePolling: true, interval: POLL };
