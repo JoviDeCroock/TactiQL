@@ -987,7 +987,7 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   ```
   # after setStatus, with urql's document cache (mounted queries):
   #   BellMenuQuery: asked again: link to Ticket from Notification
-  #   TicketPageQuery: updated from the result (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)
+  #   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee or Ticket.customer to another object than it has, carrying less of it than the query reads)
   #   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)
   #   QueueQuery: asked again: list of Ticket
   ```

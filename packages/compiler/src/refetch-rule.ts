@@ -423,9 +423,11 @@ export interface AfterMutation {
    */
   readonly onlyLinked?: readonly string[];
   /**
-   * Patched: links of the objects it holds that the result can move to an object it carries
-   * only the key of (`Ticket.assignee`, when the result selects `assignee { id }`): the run
-   * time asks again when it does.
+   * Patched: links of the objects it holds that the result can set, over another object or
+   * over null, to an object it carries less of than the query reads there (`Ticket.assignee`,
+   * when the result selects `assignee { id }`): the run time asks again when it does.
+   * (Set to the object the query already has there, or over null to one the result carries
+   * whole, the patch shows it.)
    */
   readonly unlessMoved?: readonly string[];
   /**
@@ -548,7 +550,7 @@ export function afterMutation(
       }
     }
     if (!why.length) {
-      // A link the result moves to an object it has only the key of shows nothing of that object.
+      // A link the result sets to an object it carries less of than the query reads there shows what it lacks.
       const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(type, entity) ? [] : [...(places.links.get(type) ?? [])]
         .filter(([field, targets]) => entity.fields.includes(field) && targets.some((target) => {
           const read = places.reads.get(target);
@@ -753,7 +755,7 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
   const lines = [`# after ${field}, with ${cache === 'graphcache' ? 'Graphcache' : "urql's document cache"} (mounted queries):`];
   for (const row of rows) {
     if (row.outcome === 'patched') {
-      const unless = row.unlessMoved ? ` (asked again when the result moves ${row.unlessMoved.join(' or ')} to an object it has only the key of)` : '';
+      const unless = row.unlessMoved ? ` (asked again when the result sets ${row.unlessMoved.join(' or ')} to another object than it has, carrying less of it than the query reads)` : '';
       lines.push(`#   ${row.query}: updated from the result${unless}`);
       continue;
     }
@@ -1090,7 +1092,7 @@ export function mutationAsks(
             why: why.when ? `${why.rule} (${why.when})` : feed ? `${why.rule} (${feed.text})` : why.rule,
           }))
         // In the request log's words (`Ticket.assignee changed`).
-        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result moves it to an object it has only the key of)` }))
+        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result sets it to another object than it has, carrying less of it than the query reads)` }))
       : byType && !rows.length && query.typenames.some((type) => call.typenames.includes(type))
         ? [{ asked: 'yes' as const, why: `it can hold ${query.typenames.filter((type) => call.typenames.includes(type)).join(', ')}` }]
         : [];

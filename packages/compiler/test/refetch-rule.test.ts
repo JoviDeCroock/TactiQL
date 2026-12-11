@@ -105,7 +105,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       [
         "# after setStatus, with urql's document cache (mounted queries):",
         "#   BellMenuQuery: asked again: link to Ticket from Notification",
-        "#   TicketPageQuery: updated from the result (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
+        "#   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee or Ticket.customer to another object than it has, carrying less of it than the query reads)",
         "#   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)",
         "#   ViewerBadgeQuery: asked again when the result names another Member than it holds: link to Member from Query",
         "#   places_QueueQuery: asked again: list of Ticket",
@@ -383,7 +383,7 @@ describe('what a mutation result carries for other queries', () => {
   it('carries what the query holding the todo by its id reads, not what a list reads: the list is asked again all the same', () => {
     expect(carried('plain')).toEqual(['author', 'done', 'text']);
     expect(after('plain')).toEqual([
-      '#   DetailQuery: updated from the result (asked again when the result moves Todo.author to an object it has only the key of)',
+      '#   DetailQuery: updated from the result (asked again when the result sets Todo.author to another object than it has, carrying less of it than the query reads)',
       '#   TodosQuery: asked again: list of Todo',
     ]);
   });
@@ -391,7 +391,7 @@ describe('what a mutation result carries for other queries', () => {
   it('carries it at a union where the code narrows to the todo', () => {
     expect(carried('narrowed')).toEqual(['author', 'done']);
     expect(after('narrowed')).toEqual([
-      '#   DetailQuery: updated from the result (asked again when the result moves Todo.author to an object it has only the key of)',
+      '#   DetailQuery: updated from the result (asked again when the result sets Todo.author to another object than it has, carrying less of it than the query reads)',
       '#   TodosQuery: asked again when the result names a Todo: list of Todo',
     ]);
   });

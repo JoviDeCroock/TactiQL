@@ -15,7 +15,7 @@ reached through by key, is asked again by itself. Ask before guessing:
 $ nogql print setStatus
 # after setStatus, with urql's document cache (mounted queries):
 #   BellMenuQuery: asked again: link to Ticket from Notification
-#   TicketPageQuery: updated from the result (asked again when the result moves Ticket.assignee to an object it has only the key of)
+#   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee to another object than it has, carrying less of it than the query reads)
 #   QueueQuery: asked again: list of Ticket
 ```
 

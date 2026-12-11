@@ -103,7 +103,7 @@ alone, on a mutation that returns an object | calls_CallsQuery: no
 beside optimistic | CommentCountQuery: no
 beside optimistic | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
 beside optimistic | OpenCountQuery: yes (patch writes Query.openCount)
-beside optimistic | TicketQuery: may (Ticket.assignee changed (when the result moves it to an object it has only the key of))
+beside optimistic | TicketQuery: may (Ticket.assignee changed (when the result sets it to another object than it has, carrying less of it than the query reads))
 beside optimistic | TicketsQuery: yes (list of Ticket)
 beside optimistic | calls_CallsQuery: no
 beside insert | CommentCountQuery: yes (patch writes Ticket.commentCount)
@@ -115,19 +115,19 @@ beside insert | calls_CallsQuery: no
 beside remove | CommentCountQuery: may (Ticket removed (when it holds the ticket the call removes))
 beside remove | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket); Ticket removed (when it holds the ticket the call removes))
 beside remove | OpenCountQuery: yes (patch writes Query.openCount)
-beside remove | TicketQuery: may (Ticket.assignee changed (when the result moves it to an object it has only the key of); Ticket removed (when it holds the ticket the call removes))
+beside remove | TicketQuery: may (Ticket.assignee changed (when the result sets it to another object than it has, carrying less of it than the query reads); Ticket removed (when it holds the ticket the call removes))
 beside remove | TicketsQuery: yes (list of Ticket)
 beside remove | calls_CallsQuery: may (Ticket removed (when it holds the ticket the call removes))
 on a mutation that returns a list | CommentCountQuery: no
 on a mutation that returns a list | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
 on a mutation that returns a list | OpenCountQuery: yes (patch writes Query.openCount)
-on a mutation that returns a list | TicketQuery: may (Ticket.assignee changed (when the result moves it to an object it has only the key of))
+on a mutation that returns a list | TicketQuery: may (Ticket.assignee changed (when the result sets it to another object than it has, carrying less of it than the query reads))
 on a mutation that returns a list | TicketsQuery: yes (list of Ticket)
 on a mutation that returns a list | calls_CallsQuery: no
 on a mutation that returns a payload wrapper | CommentCountQuery: no
 on a mutation that returns a payload wrapper | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
 on a mutation that returns a payload wrapper | OpenCountQuery: yes (patch writes Query.openCount)
-on a mutation that returns a payload wrapper | TicketQuery: may (Ticket.assignee changed (when the result moves it to an object it has only the key of))
+on a mutation that returns a payload wrapper | TicketQuery: may (Ticket.assignee changed (when the result sets it to another object than it has, carrying less of it than the query reads))
 on a mutation that returns a payload wrapper | TicketsQuery: yes (list of Ticket)
 on a mutation that returns a payload wrapper | calls_CallsQuery: no
 on a mutation that returns a scalar | CommentCountQuery: no
@@ -139,7 +139,7 @@ on a mutation that returns a scalar | calls_CallsQuery: no
 where the result carries the field | CommentCountQuery: may (not when the patched Ticket is the one the result returns: the result carries commentCount, and its value shows; another Ticket is asked)
 where the result carries the field | CommentsQuery: may (reads Ticket.comments[] (when it holds the ticket))
 where the result carries the field | OpenCountQuery: no
-where the result carries the field | TicketQuery: may (Ticket.assignee changed (when the result moves it to an object it has only the key of))
+where the result carries the field | TicketQuery: may (Ticket.assignee changed (when the result sets it to another object than it has, carrying less of it than the query reads))
 where the result carries the field | TicketsQuery: yes (list of Ticket)
 where the result carries the field | calls_CallsQuery: no
 with refetch: false | CommentCountQuery: no
