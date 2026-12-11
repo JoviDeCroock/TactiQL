@@ -147,6 +147,8 @@ interface Logged {
   credentials: boolean;
   /** The member it was sent as, if any. */
   member?: string;
+  /** For an answer in parts (`@defer`): the payloads sent so far. */
+  payloads?: number;
 }
 
 /**
@@ -1068,6 +1070,233 @@ export default function MixedPage() {
   return <Hydrate api={getApi()} url="/graphql"><h1 id="label">{label()}</h1><Island /></Hydrate>;
 }
 `,
+  // startQuery(todo) in a row: a server component's list, each row (a client component) asking for more of its todo.
+  'again/queries.ts': `import { defineQuery } from '../../../graphql';
+
+/** A few todos, for rows that each ask for more of theirs (startQuery(todo)). */
+export const againTodos = defineQuery((query) => query.todos({ limit: 3 }));
+`,
+  'again/Row.tsx': `'use client';
+import { startQuery, type Todo } from '../../../graphql';
+
+/** A row handed a todo: it asks for more of it, by its key, in a request of its own (the comments: the example server can hold them). */
+export function Row({ todo }: { todo: Todo }) {
+  const more = startQuery(todo);
+  return <li id={\`row-\${todo.id}\`}>{todo.text} by {more.author.name}: {more.comments({ first: 1 }).map((comment) => comment.body).join()}</li>;
+}
+`,
+  'again/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { Row } from './Row';
+import { againTodos } from './queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function AgainPage() {
+  const api = getApi();
+  const todos = await api.fetch(againTodos);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <ul id="rows">{todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>
+    </Hydrate>
+  );
+}
+`,
+  'again/start/page.tsx': `import Link from 'next/link';
+
+export default function AgainStart() {
+  return <main><Link id="to-again" href="/e2e/again" prefetch={false}>rows</Link></main>;
+}
+`,
+  // <Later> (a response in parts, @defer): the example server holds the comments on PATCH /graphql?hold.
+  'later/queries.ts': `import { defineQuery } from '../../../graphql';
+
+/** One todo; what the page and its components read of it, the comments in a part (<Later>). */
+export const laterTodo = defineQuery((query, id: string) => query.todo({ id }));
+
+/** The same for a client component's page: a definition of its own, so the operations differ. */
+export const laterLive = defineQuery((query, id: string) => query.todo({ id }));
+
+/** The todo with its comments, awaited inside <Suspense>: a page that streams without <Later>. */
+export const slowTodo = defineQuery((query, id: string) => query.todo({ id }));
+`,
+  'later/Comments.tsx': `import type { Todo } from '../../../graphql';
+
+/** The slow part: the todo's comments (the example server holds them on PATCH /graphql?hold). */
+export function Comments({ todo, name }: { todo: Todo; name: string }) {
+  return <ul id={name}>{todo.comments({ first: 5 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+`,
+  'later/server/page.tsx': `import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { Comments } from '../Comments';
+import { laterTodo } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function LaterServerPage() {
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </main>
+  );
+}
+`,
+  'later/Live.tsx': `'use client';
+import { Later, startQuery } from '../../../graphql';
+import { Comments } from './Comments';
+import { laterLive } from './queries';
+
+/** A client component's query whose comments come in a part. */
+export function Live({ id, name }: { id: string; name: string }) {
+  const todo = startQuery(laterLive, id);
+  if (!todo) return null;
+  return (
+    <section>
+      <h1 id={\`\${name}-title\`}>{todo.text}</h1>
+      <Later pending={<p id={\`\${name}-pending\`}>Loading comments…</p>} fallback={<p id={\`\${name}-failed\`}>Could not load the comments.</p>}>
+        <Comments todo={todo} name={\`\${name}-comments\`} />
+      </Later>
+    </section>
+  );
+}
+`,
+  // The server preloads the client component's query: <Hydrate> sends its result, in the HTML and in a navigation's payload.
+  'later/client/page.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../../api';
+import { Live } from '../Live';
+import { laterLive } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default function LaterClientPage() {
+  const api = getApi();
+  void api.preload(laterLive, 't1');
+  return (
+    <main>
+      <p id="shell">Shell</p>
+      <Suspense fallback={<p id="client-loading">Loading</p>}>
+        <Hydrate api={api} url="/graphql"><Live id="t1" name="client" /></Hydrate>
+      </Suspense>
+    </main>
+  );
+}
+`,
+  // Without a preload: the HTML pass asks for the client component, and the browser on a navigation.
+  'later/browser/page.tsx': `import { Suspense } from 'react';
+import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../../api';
+import { Live } from '../Live';
+
+export const dynamic = 'force-dynamic';
+
+export default function LaterBrowserPage() {
+  return (
+    <main>
+      <p id="shell">Shell</p>
+      <Suspense fallback={<p id="browser-loading">Loading</p>}>
+        <Hydrate api={getApi()} url="/graphql"><Live id="t1" name="browser" /></Hydrate>
+      </Suspense>
+    </main>
+  );
+}
+`,
+  // A page that streams today (<Suspense> around a held fetch): the harness of the streamed <Later> tests (streamedLoad).
+  'later/suspended/page.tsx': `import { Suspense } from 'react';
+import { getApi } from '../../../../api';
+import { Comments } from '../Comments';
+import { slowTodo } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+async function Slow() {
+  const todo = await getApi().fetch(slowTodo, 't1');
+  return todo && <Comments todo={todo} name="slow-comments" />;
+}
+
+export default function LaterSuspended() {
+  return <main><p id="shell">Shell</p><Suspense fallback={<p id="slow-loading">Loading</p>}><Slow /></Suspense></main>;
+}
+`,
+  'later/start/page.tsx': `import Link from 'next/link';
+
+export default function LaterStart() {
+  return (
+    <main>
+      <Link id="to-later-server" href="/e2e/later/server" prefetch={false}>server</Link>
+      <Link id="to-later-client" href="/e2e/later/client" prefetch={false}>client</Link>
+      <Link id="to-later-browser" href="/e2e/later/browser" prefetch={false}>browser</Link>
+    </main>
+  );
+}
+`,
+  'later-cached/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { connection } from 'next/server';
+import { getApi } from '../../../api';
+import { Later } from '../../../graphql';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await getApi().fetch(laterTodo, id);
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+/** After connection(): the cache fills at a request, not at the build (no GraphQL server listens then). */
+async function Dynamic() {
+  await connection();
+  return <Cached id="t1" />;
+}
+
+export default function LaterCached() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Dynamic /></Suspense></main>;
+}
+`,
+  'later-private/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { getApi } from '../../../api';
+import { Later } from '../../../graphql';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+export const prefetch = 'partial';
+
+async function Private() {
+  'use cache: private';
+  cacheLife({ stale: 60 });
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+export default function LaterPrivate() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Private /></Suspense></main>;
+}
+`,
 };
 /**
  * The routes of the Cache Components builds besides the fixtures' (\`*.cc.tsx\`, see \`env\`):
@@ -1076,7 +1305,7 @@ export default function MixedPage() {
  */
 const CACHE_COMPONENTS_ROUTES: Record<string, string> = {
   'src/app/layout.cc.tsx': "export { default, metadata } from './layout';\n",
-  'src/app/graphql/route.cc.ts': "export { DELETE, GET, POST } from './route';\n",
+  'src/app/graphql/route.cc.ts': "export { DELETE, GET, PATCH, POST } from './route';\n",
 };
 
 for (const path of [FIXTURES_DIR, ...Object.keys(CACHE_COMPONENTS_ROUTES)]) if (!GENERATED.includes(path)) throw new Error(`${path} is not in GENERATED`);
@@ -1093,6 +1322,8 @@ beforeAll(writeFixtures);
 
 /** GraphQL requests the browser (happy-dom) sent, by operation name. */
 const browserRequests: string[] = [];
+/** The documents a tab is given instead of asking for them, by URL, once (see streamedLoad). */
+const documents = new Map<string, string>();
 
 function newBrowser(): Browser {
   return new Browser({
@@ -1101,7 +1332,17 @@ function newBrowser(): Browser {
       suppressInsecureJavaScriptEnvironmentWarning: true,
       fetch: {
         interceptor: {
-          async beforeAsyncRequest({ request }) {
+          async beforeAsyncRequest({ request, window }) {
+            // happy-dom (20.14.6) gives the tab Node's stream.Transform as TransformStream: a
+            // response in parts (@defer), which the runtime reads through a TransformStream,
+            // gets the web one, as a browser has it.
+            if ((window.TransformStream as unknown) !== TransformStream) Object.assign(window, { TransformStream });
+            // A document streamedLoad has the first of: what the server sent so far.
+            const document = request.method === 'GET' ? documents.get(request.url) : undefined;
+            if (document !== undefined) {
+              documents.delete(request.url);
+              return new window.Response(document, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            }
             if (new URL(request.url).pathname !== '/graphql' || request.method !== 'POST') return;
             try {
               const body = (await request.clone().json()) as unknown as { operationName?: string; documentId?: string; query?: string };
@@ -1670,6 +1911,459 @@ async function visit(server: Server, path: string): Promise<{ status: number; ht
   return { status: response.status, html, document: entry && (entry.query ?? manifest[entry.documentId!]) };
 }
 
+/** The example server holds the todos' comments (what a `<Later>` of the fixtures defers) until `releaseParts`. */
+const holdParts = (server: Server) => fetch(`${server.url}/graphql?hold`, { method: 'PATCH' });
+const releaseParts = (server: Server) => fetch(`${server.url}/graphql?release`, { method: 'PATCH' });
+
+/** A response's text as it streams in: `text()` so far, `done` with all of it. */
+function streaming(url: string, init?: RequestInit): { text(): string; done: Promise<string> } {
+  let text = '';
+  const done = (async () => {
+    const response = await fetch(url, init);
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) text += decoder.decode(chunk, { stream: true });
+    return text;
+  })();
+  // A test that failed before it awaited the rest leaves it: the server's stop cuts it.
+  done.catch(() => {});
+  return { text: () => text, done };
+}
+
+/**
+ * The pages of `<Later>` (see FIXTURES): a server component's `api.fetch`; a client component's
+ * `startQuery()` under `<Hydrate>` that the server preloads (asked by the server); the same
+ * without the preload (asked by the HTML pass, and by the browser on a navigation).
+ */
+const LATER_PAGES = [
+  { path: '/e2e/later/server', link: '#to-later-server', operation: 'queries_laterTodoQuery', title: 'title', comments: 'comments', pending: 'pending', failed: 'failed', by: 'server' },
+  { path: '/e2e/later/client', link: '#to-later-client', operation: 'queries_laterLiveQuery', title: 'client-title', comments: 'client-comments', pending: 'client-pending', failed: 'client-failed', by: 'server' },
+  { path: '/e2e/later/browser', link: '#to-later-browser', operation: 'queries_laterLiveQuery', title: 'browser-title', comments: 'browser-comments', pending: 'browser-pending', failed: 'browser-failed', by: 'html' },
+] as const;
+const COMMENTS = 'Looks goodShip it';
+
+/** The example server answers a document with `@defer` in parts: multipart/mixed, the first payload, then the part. */
+async function answersInParts(server: Server): Promise<void> {
+  const response = await fetch(`${server.url}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'multipart/mixed' },
+    body: JSON.stringify({ query: 'query e2e_parts { todo(id: "t1") { text ... @defer(label: "comments") { comments(first: 1) { body } } } }' }),
+  });
+  expect(response.headers.get('content-type')).toMatch(/^multipart\/mixed; boundary="-"/);
+  const body = await response.text();
+  expect(body.match(/Content-Type: application\/json/g)).toHaveLength(2);
+  expect(body.indexOf('"hasNext":true')).toBeLessThan(body.indexOf('Looks good'));
+  expect(body).toMatch(/"hasNext":false[^]*\r\n-----\r\n$/);
+}
+
+/**
+ * Each `<Later>` page's HTML streams the first part before the part arrives: the comments held,
+ * the title and the pending fallback are in the HTML within ten times the page's complete render
+ * (warm), counted from the first payload the server sent.
+ */
+async function streamsTheFirstPartFirst(server: Server): Promise<void> {
+  const streamed: Record<string, string> = {};
+  for (const later of LATER_PAGES) {
+    await (await fetch(server.url + later.path)).text();
+    const started = Date.now();
+    expect(await (await fetch(server.url + later.path)).text(), later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
+    const quiet = Date.now() - started;
+    await clear(server);
+    await holdParts(server);
+    let page: ReturnType<typeof streaming> | undefined;
+    try {
+      page = streaming(server.url + later.path);
+      await untilProgress(async () => (await log(server)).some((entry) => entry.operation === later.operation && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+      const sent = Date.now();
+      try {
+        await until(() => page!.text().includes(`id="${later.title}"`), Math.max(10 * quiet, 2_000));
+        streamed[later.path] = page.text().includes(`id="${later.pending}"`) && !page.text().includes('Looks good') ? 'first part, then the part' : `the first part without its pending fallback: ${page.text().slice(-300)}`;
+      } catch {
+        streamed[later.path] = `nothing of the first part ${Date.now() - sent}ms after it was sent (complete, the page takes ${quiet}ms)`;
+      }
+    } finally {
+      await releaseParts(server);
+    }
+    expect(await page.done, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
+  }
+  expect(streamed).toEqual(Object.fromEntries(LATER_PAGES.map((later) => [later.path, 'first part, then the part'])));
+}
+
+/**
+ * Each `<Later>` page's HTML, once the stream has finished, has the part and no pending
+ * fallback, asking once (the server component, or the HTML pass), and the script `<Hydrate>`
+ * sends has the part for the browser; its Flight payload (what a soft navigation fetches) has the
+ * part too. (Development's client does not run in happy-dom: Turbopack's chunks need
+ * `document.currentScript`. `hydratesLater` runs the browser on next start.)
+ */
+async function laterInPayloads(server: Server): Promise<void> {
+  await answersInParts(server);
+  for (const later of LATER_PAGES) {
+    await clear(server);
+    const html = await (await fetch(server.url + later.path)).text();
+    expect(html, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li><li>Ship it</li></ul>`);
+    expect(html, later.path).not.toContain(`id="${later.pending}"`);
+    if (later.by === 'html') expect(html, later.path).toMatch(/Looks good[^<]*<\/script>|<script>[^<]*Looks good/);
+    expect((await log(server)).map((entry) => [entry.operation, entry.credentials, entry.payloads]), later.path).toEqual([[later.operation, later.by === 'server', 2]]);
+    await clear(server);
+    const flight = await (await fetch(`${server.url}${later.path}?_rsc=e2e`, { headers: { RSC: '1' } })).text();
+    expect(flight, later.path).toMatch(/^\d+:/m);
+    // Without a preload the client component's query is not in it: the browser asks (see hydratesLater).
+    if (later.by === 'server') expect(flight, later.path).toContain('Looks good');
+    else expect(flight, later.path).not.toContain('Looks good');
+    expect(names(await log(server)), later.path).toEqual(later.by === 'server' ? [later.operation] : []);
+  }
+}
+
+/**
+ * Each `<Later>` page once the stream has finished: the HTML has the part, the browser hydrates
+ * it without a request and without an error. A soft navigation renders the part from the
+ * server's payload, the browser asking nothing; without a preload the browser asks, and shows
+ * the first part, then the part.
+ */
+async function hydratesLater(server: Server, browser: Browser): Promise<void> {
+  await answersInParts(server);
+  for (const later of LATER_PAGES) {
+    const { page, requests } = await load(server, browser, later.path, (page) => isHydrated($(page, `#${later.comments}`)));
+    expect(text(page, `#${later.comments}`), later.path).toBe(COMMENTS);
+    expect($(page, `#${later.pending}`), later.path).toBeNull();
+    expect(requests, later.path).toEqual({ server: later.by === 'server' ? [later.operation] : [], html: later.by === 'html' ? [later.operation] : [], browser: [] });
+    expect(page.virtualConsolePrinter.readAsString(), later.path).not.toMatch(/error|hydrat/i);
+    await page.close();
+  }
+  for (const later of LATER_PAGES) {
+    const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, later.link)));
+    await clear(server);
+    browserRequests.length = 0;
+    // Without a preload the browser asks: a first load in the browser, the part held, shows the
+    // first part and the pending fallback, then the part.
+    const browserAsks = later.by === 'html';
+    if (browserAsks) await holdParts(server);
+    try {
+      click(page, later.link);
+      if (browserAsks) {
+        await until(() => $(page, `#${later.title}`) !== null && $(page, `#${later.pending}`) !== null, 15_000, () => `${later.link}: ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+        expect($(page, `#${later.comments}`), later.link).toBeNull();
+      }
+    } finally {
+      await releaseParts(server);
+    }
+    await until(() => text(page, `#${later.comments}`) === COMMENTS, 15_000, () => `${later.link}: ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(browserRequests, later.link).toEqual(browserAsks ? [later.operation] : []);
+    expect(names(await log(server)), later.link).toEqual([later.operation]);
+    expect(page.virtualConsolePrinter.readAsString(), later.link).not.toMatch(/error|hydrat/i);
+    await page.close();
+  }
+}
+
+/** Next's router state tree for a route under /e2e, as it sends it with a request for a payload. */
+function routerTree(...segments: string[]): string {
+  let tree: unknown[] = ['__PAGE__', {}];
+  for (const segment of [...segments].reverse()) tree = [segment, { children: tree }];
+  return encodeURIComponent(JSON.stringify(['', { children: ['e2e', { children: tree }] }, null, 'refetch']));
+}
+
+/**
+ * What Next's prefetches of a `<Later>` page hold. The prefetch of a dynamic route (`<Link>`'s
+ * default, `next-router-prefetch: 1`) renders only up to its loading boundary: it asks nothing
+ * and holds nothing of the data. A full prefetch (`prefetch={true}`) is the navigation's request
+ * made ahead: it ends once the part came, and holds it.
+ */
+async function prefetchesLater(server: Server): Promise<void> {
+  const later = LATER_PAGES[0];
+  const headers = { rsc: '1', 'next-router-state-tree': routerTree('later', 'server') };
+  await clear(server);
+  const partial = await (await fetch(server.url + later.path, { headers: { ...headers, 'next-router-prefetch': '1' } })).text();
+  expect(partial).toMatch(/^\d+:/m);
+  expect(partial).not.toContain('Looks good');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(await log(server)).toEqual([]);
+  await holdParts(server);
+  let full: ReturnType<typeof streaming> | undefined;
+  try {
+    full = streaming(server.url + later.path, { headers });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === later.operation && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  expect(await full.done).toContain('Looks good');
+  expect(names(await log(server))).toEqual([later.operation]);
+}
+
+/**
+ * Cache Components around a fetch in parts. A shared `'use cache'` stores the complete result:
+ * the part held, the entry waits for it, and another visitor's request is answered from the
+ * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
+ * `'use cache: private'` waits for the part and holds it.
+ */
+async function cachesLater(server: Server): Promise<void> {
+  const html = (path: string, member: string) => fetch(server.url + path, { headers: { cookie: `member=${member}` } }).then((response) => response.text());
+  // The shared cache: filled while the part is held, then a request it answers.
+  await clear(server);
+  await holdParts(server);
+  let filled: Promise<string> | undefined;
+  try {
+    filled = html('/e2e/later-cached', 'alice');
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  expect(await filled).toContain('<ul id="comments"><li>Looks good</li><li>Ship it</li></ul>');
+  await clear(server);
+  await holdParts(server);
+  try {
+    // Another visitor, the part held: the entry answers, whole.
+    const cached = await html('/e2e/later-cached', 'bob');
+    expect(cached).toContain('<ul id="comments"><li>Looks good</li><li>Ship it</li></ul>');
+    expect(cached).not.toContain('id="pending"');
+    expect(await log(server)).toEqual([]);
+  } finally {
+    await releaseParts(server);
+  }
+  // The private cache in a runtime prefetch, the part held: the prefetch ends once it came, and holds it.
+  await clear(server);
+  await holdParts(server);
+  let prefetched: ReturnType<typeof streaming> | undefined;
+  try {
+    prefetched = streaming(`${server.url}/e2e/later-private`, { headers: { rsc: '1', 'next-router-state-tree': routerTree('later-private'), 'next-router-prefetch': '2' } });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  const body = await prefetched.done;
+  expect(body).toMatch(/^\d+:/m);
+  expect(body).toContain('Looks good');
+  expect(names(await log(server))).toEqual(['queries_laterTodoQuery']);
+}
+
+/**
+ * `startQuery(todo)` in each row of a server component's list (`/e2e/again`): the HTML pass asks
+ * once per row, all at once (the rows' requests all reach the server while the first is held),
+ * and the HTML has each row's answer. With `browser`: the browser hydrates the rows from what
+ * `<Hydrate>` sent, without a request; a soft navigation, whose payload has the list but not the
+ * rows' queries (the HTML pass made them), asks once per row in the browser.
+ */
+async function rowsAskAgain(server: Server, browser?: Browser): Promise<void> {
+  const ROWS = 3;
+  await (await fetch(`${server.url}/e2e/again`)).text();
+  await clear(server);
+  await holdParts(server);
+  let page: ReturnType<typeof streaming> | undefined;
+  try {
+    page = streaming(`${server.url}/e2e/again`);
+    await untilProgress(async () => names(await log(server)).filter((name) => name === 'RowQuery').length === ROWS, server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  const html = await page.done;
+  expect(html.match(/<li id="row-t\d+">[^<]+<!-- --> by <!-- -->[A-Z][a-z]+<!-- -->: <!-- -->Looks good<\/li>/g)).toHaveLength(ROWS);
+  const entries = await log(server);
+  expect(entries.map((entry) => [entry.operation, entry.credentials])).toEqual([['queries_againTodosQuery', true], ...Array.from({ length: ROWS }, () => ['RowQuery', false])]);
+  expect(new Set(entries.slice(1).map((entry) => entry.variables.id)).size).toBe(ROWS);
+  if (!browser) return;
+  const { page: hydrated, requests } = await load(server, browser, '/e2e/again', (page) => isHydrated($(page, '#row-t1')));
+  expect(requests.browser).toEqual([]);
+  expect(text(hydrated, '#row-t1')).toMatch(/ by [A-Z][a-z]+: Looks good$/);
+  expect(hydrated.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await hydrated.close();
+  const { page: start } = await load(server, browser, '/e2e/again/start', (page) => isHydrated($(page, '#to-again')));
+  await clear(server);
+  browserRequests.length = 0;
+  click(start, '#to-again');
+  await until(() => (text(start, '#rows') ?? '').split('Looks good').length === ROWS + 1, 15_000, () => `${browserRequests} ${start.virtualConsolePrinter.readAsString()}`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(browserRequests).toEqual(Array.from({ length: ROWS }, () => 'RowQuery'));
+  expect(start.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await start.close();
+}
+
+/** How long a page takes once its data is in (compiled, warm): ten times it bounds the wait for a first part. */
+async function quietOf(url: string, init?: RequestInit): Promise<number> {
+  await (await fetch(url, init)).text();
+  const started = Date.now();
+  await (await fetch(url, init)).text();
+  return Math.max(10 * (Date.now() - started), 2_000);
+}
+
+/** Appends HTML a server streamed after the document to a tab's body, running its scripts as a parser does. */
+function appendStreamed(page: BrowserPage, html: string): void {
+  type Node = { nodeName: string; textContent: string | null; attributes: Iterable<{ name: string; value: string }> };
+  const document = page.mainFrame.document as unknown as {
+    createElement(name: string): Node & { innerHTML: string; content: { childNodes: Iterable<Node> }; setAttribute(name: string, value: string): void };
+    body: { appendChild(node: unknown): void };
+  };
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  for (const node of [...template.content.childNodes]) {
+    if (node.nodeName !== 'SCRIPT') {
+      document.body.appendChild(node);
+      continue;
+    }
+    const script = document.createElement('script');
+    for (const { name, value } of node.attributes) script.setAttribute(name, value);
+    script.textContent = node.textContent;
+    document.body.appendChild(script);
+  }
+}
+
+/**
+ * Run first in a document streamedLoad gives a tab: the document stays `loading`, and its
+ * DOMContentLoaded waits for `__e2eLoaded()`, as a browser's waits for the end of a streamed
+ * document (Next closes the page's initial payload on it).
+ */
+const LOADING = `<script>(function () {
+  var document = window.document, loaded = false, waiting = [], add = document.addEventListener.bind(document);
+  Object.defineProperty(document, 'readyState', { configurable: true, get: function () { return loaded ? 'complete' : 'loading'; } });
+  document.addEventListener = function (type, listener, options) {
+    if (type === 'DOMContentLoaded' && !loaded) return void waiting.push(listener);
+    return add(type, listener, options);
+  };
+  window.__e2eLoaded = function () {
+    loaded = true;
+    waiting.splice(0).forEach(function (listener) { listener.call(document, new Event('DOMContentLoaded')); });
+  };
+})();</script>`;
+
+/**
+ * Loads a page in happy-dom as a browser does when the server streams it: what the server sent
+ * until `shell(html)` holds is the document, which hydrates first (happy-dom parses a document
+ * only once it is whole, and fires DOMContentLoaded then: LOADING holds it back); `rest` appends
+ * what the server sends after, as it ends, running its scripts (React's that complete a
+ * boundary, Next's that feed the payload), then the document is loaded.
+ */
+async function streamedLoad(browser: Browser, url: string, { shell, hydrated, timeout }: { shell: (html: string) => boolean; hydrated: (page: BrowserPage) => boolean; timeout: number }): Promise<{ page: BrowserPage; rest: Promise<void> }> {
+  const response = streaming(url);
+  await until(() => shell(response.text()), timeout, () => `${url}: no shell ${timeout}ms on; the HTML so far ends with: ${response.text().slice(-500)}`);
+  const first = response.text();
+  if (!first.includes('<head>')) throw new Error(`${url}: no <head> in ${first.slice(0, 300)}`);
+  documents.set(url, first.replace('<head>', `<head>${LOADING}`));
+  const page = browser.newPage();
+  await page.goto(url);
+  await until(() => hydrated(page), 20_000, () => `${url}: not hydrated. ${page.virtualConsolePrinter.readAsString()}`);
+  const rest = response.done.then((html) => {
+    appendStreamed(page, html.slice(first.length));
+    (page.mainFrame.window as unknown as { __e2eLoaded(): void }).__e2eLoaded();
+  });
+  return { page, rest };
+}
+
+/** The harness: a page that streams today (`<Suspense>` around a held fetch) hydrates its shell, then the rest as it comes, asking nothing in the browser. */
+async function streamedLoadWorks(server: Server, browser: Browser): Promise<void> {
+  const url = `${server.url}/e2e/later/suspended`;
+  await (await fetch(url)).text();
+  await clear(server);
+  browserRequests.length = 0;
+  await holdParts(server);
+  let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
+  try {
+    loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="slow-loading"'), hydrated: (page) => isHydrated($(page, '#shell')), timeout: await quietOf(`${server.url}/e2e/later/start`) });
+    expect($(loaded.page, '#slow-comments')).toBeNull();
+  } finally {
+    await releaseParts(server);
+  }
+  await loaded.rest;
+  const page = loaded.page;
+  await until(() => text(page, '#slow-comments') === COMMENTS && isHydrated($(page, '#slow-comments')), 15_000, () => `${text(page, 'main')} ${page.virtualConsolePrinter.readAsString()}`);
+  expect(browserRequests).toEqual([]);
+  expect(page.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await page.close();
+}
+
+/**
+ * Each `<Later>` page streamed, its shell hydrated before the part's HTML arrived (a slow part):
+ * the first part and the pending fallback show and hydrate, then the part, the browser asking
+ * nothing.
+ */
+async function slowPartHydrates(server: Server, browser: Browser): Promise<void> {
+  for (const later of LATER_PAGES) {
+    const url = server.url + later.path;
+    const timeout = await quietOf(url);
+    await clear(server);
+    browserRequests.length = 0;
+    await holdParts(server);
+    let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
+    try {
+      loaded = await streamedLoad(browser, url, { shell: (html) => html.includes(`id="${later.pending}"`), hydrated: (page) => isHydrated($(page, `#${later.title}`)), timeout });
+      expect($(loaded.page, `#${later.comments}`), later.path).toBeNull();
+    } finally {
+      await releaseParts(server);
+    }
+    await loaded.rest;
+    const page = loaded.page;
+    await until(() => text(page, `#${later.comments}`) === COMMENTS && isHydrated($(page, `#${later.comments}`)), 15_000, () => `${later.path}: ${text(page, 'main')} ${page.virtualConsolePrinter.readAsString()}`);
+    expect($(page, `#${later.pending}`), later.path).toBeNull();
+    expect(browserRequests, later.path).toEqual([]);
+    expect(page.virtualConsolePrinter.readAsString(), later.path).not.toMatch(/error|hydrat/i);
+    await page.close();
+  }
+}
+
+/** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
+async function navigationStreams(server: Server): Promise<void> {
+  const streamed: Record<string, string> = {};
+  const pages = LATER_PAGES.filter((later) => later.by === 'server');
+  for (const later of pages) {
+    const url = server.url + later.path;
+    const init = { headers: { rsc: '1', 'next-router-state-tree': routerTree(...later.path.split('/').slice(2)) } };
+    const timeout = await quietOf(url, init);
+    await clear(server);
+    await holdParts(server);
+    let flight: ReturnType<typeof streaming> | undefined;
+    try {
+      flight = streaming(url, init);
+      await untilProgress(async () => (await log(server)).some((entry) => entry.operation === later.operation && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+      try {
+        await until(() => flight!.text().includes('Write the compiler'), timeout);
+        streamed[later.path] = flight.text().includes('Looks good') ? 'the part with the first part' : 'first part, then the part';
+      } catch {
+        streamed[later.path] = `nothing of the first part ${timeout}ms after it was sent`;
+      }
+    } finally {
+      await releaseParts(server);
+    }
+    expect(await flight.done, later.path).toContain('Looks good');
+  }
+  expect(streamed).toEqual(Object.fromEntries(pages.map((later) => [later.path, 'first part, then the part'])));
+}
+
+/** The example server fails the todos' comments (a part) until `releaseParts`. */
+const failParts = (server: Server) => fetch(`${server.url}/graphql?fail`, { method: 'PATCH' });
+
+/**
+ * A part that fails: each `<Later>` page's HTML shows its fallback, not the comments, asked once;
+ * with `browser`, the page hydrates with the fallback, asking nothing.
+ */
+async function failedPartShows(server: Server, browser?: Browser): Promise<void> {
+  const shown: Record<string, string> = {};
+  await failParts(server);
+  try {
+    for (const later of LATER_PAGES) {
+      await clear(server);
+      const response = await fetch(server.url + later.path);
+      const html = await response.text();
+      const asked = names(await log(server));
+      if (!html.includes(`id="${later.failed}"`) || html.includes('Looks good') || asked.join() !== later.operation) {
+        const what = [html.includes('__next_error__') && 'the error page', html.includes(`id="${later.failed}"`) && 'the fallback', /id="\w+-loading"/.test(html) && 'the Suspense fallback', html.includes(`id="${later.title}"`) && 'the title'];
+        shown[later.path] = `${response.status}: ${what.filter(Boolean).join(', ') || 'none of the page'}; asked ${asked.join() || 'nothing'}`;
+        continue;
+      }
+      if (browser) {
+        const { page, requests } = await load(server, browser, later.path, (page) => isHydrated($(page, `#${later.failed}`)));
+        const after = requests.browser.length ? `, then the browser asked ${requests.browser.join()}` : $(page, `#${later.failed}`) ? '' : ', gone after hydration';
+        await page.close();
+        if (after) {
+          shown[later.path] = `the fallback${after}`;
+          continue;
+        }
+      }
+      shown[later.path] = 'the fallback';
+    }
+  } finally {
+    await releaseParts(server);
+  }
+  expect(shown).toEqual(Object.fromEntries(LATER_PAGES.map((later) => [later.path, 'the fallback'])));
+}
+
 // A test that timed out leaves its server running, and `next dev` refuses a second server in
 // the same directory: stop it before the next test starts.
 afterEach(async () => {
@@ -1760,6 +2454,16 @@ describe('the operations snapshot the example commits', () => {
 });
 
 /** A module every route imports (through the definitions it holds). */
+describe('notes on the fixtures', () => {
+  // For the compiler: keyedNotes (guard-notes.ts) skips the operation of a definition, and a
+  // server component's list always comes from one (api.fetch(definition)), so the request per
+  // row in /e2e/again is noted nowhere: not by nogql check, not in the operations snapshot.
+  it.fails('NOGQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
+    const check = spawnSync(process.execPath, [nogqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
+    expect(check.stdout + check.stderr).toContain('NOGQL1349');
+  });
+});
+
 const QUERIES = 'src/queries.ts';
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
@@ -1780,7 +2484,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, viewer_me.
+      'RowQuery',
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's and later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
       'actions_addKept_addTodoMutation',
@@ -1788,10 +2493,14 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
       'e2e_nested_page_Later_toggleTodoMutation',
+      'queries_againTodosQuery',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
+      'queries_laterLiveQuery',
+      'queries_laterTodoQuery',
       'queries_searchForQuery',
       'queries_slowOpenTodosQuery',
+      'queries_slowTodoQuery',
       'queries_todoByIdQuery',
       'viewer_meQuery',
     ]);
@@ -1812,6 +2521,43 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it("puts nothing of the server's connect() options in any page, HTML or Flight", async () => {
     await nothingOfTheServersOptions(server);
+  });
+
+  // The HTML waits for the complete result: the rule until server streaming lands (AR-1 builds it; later-rules.md, "On the server").
+  // AR-1's acceptance test, with the other expected failures of '<Later> streamed'.
+  it.fails('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+    await streamsTheFirstPartFirst(server);
+  });
+
+  it('<Later>: once the stream has finished, the browser hydrates the part without a request or an error; a soft navigation renders it from the payload, or without a preload the browser asks and shows the part when it comes', async () => {
+    await laterInPayloads(server);
+    await hydratesLater(server, browser);
+  });
+
+  it('<Later>: a prefetch of a dynamic route holds nothing of the data; a full prefetch ends once the part came, and holds it', async () => {
+    await prefetchesLater(server);
+  });
+
+  it('a page that streams (<Suspense> around a held fetch) hydrates its shell before the rest arrives, then the rest, asking nothing (the harness of the streamed <Later> tests)', async () => {
+    await streamedLoadWorks(server, browser);
+  });
+
+  // The rule until server streaming lands (see above): AR-1's acceptance tests.
+  it.fails('<Later> streamed: the shell hydrates before the part\'s HTML arrived (a slow part), then the part, the browser asking nothing', async () => {
+    await slowPartHydrates(server, browser);
+  });
+
+  it.fails('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
+    await navigationStreams(server);
+  });
+
+  // A server's result whose part failed is a failed result: the page is the error page. AR-1's, with server streaming.
+  it.fails('<Later>: a part that fails shows the <Later> fallback in the HTML and after hydration, asking nothing in the browser', async () => {
+    await failedPartShows(server, browser);
+  });
+
+  it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once; the browser hydrates without a request, and asks once per row after a soft navigation', async () => {
+    await rowsAskAgain(server, browser);
   });
 
   it('serves two users at once each their own data; a route rendered once and served from the cache holds no credentials', async () => {
@@ -2272,6 +3018,17 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     }
   });
 
+  it("<Later> under Cache Components: a shared 'use cache' around a fetch in parts stores the complete result, never half, and a second visitor gets it whole; a runtime prefetch of a 'use cache: private' holds the part", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    try {
+      await cachesLater(server);
+      expect(server.output()).not.toMatch(/nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("'use cache: private' around a flagged <Hydrate> renders each visitor as themselves, asking once; a shared 'use cache' around a fetch as the visitor is refused", async () => {
     await cacheComponentsBuild(bundler);
     const server = await serve('start', bundler, distDir);
@@ -2335,6 +3092,53 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
       }
       expect(server.output()).not.toMatch(/in two requests|nogql:/);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  // The HTML waits for the complete result: the rule until server streaming lands (AR-1 builds it; later-rules.md, "On the server").
+  // AR-1's acceptance test, with the other expected failures of '<Later> streamed'.
+  it.fails('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await streamsTheFirstPartFirst(server);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await rowsAskAgain(server);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it.fails('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await navigationStreams(server);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it.fails('<Later>: a part that fails shows the <Later> fallback in the HTML', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await failedPartShows(server);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('<Later>: once the stream has finished, the HTML and a navigation\'s payload have the part, asked once', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await laterInPayloads(server);
     } finally {
       await server.stop();
     }
