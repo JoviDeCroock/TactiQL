@@ -44,7 +44,9 @@ const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What the page shows, on the server and in the browser: the todo `id` (none: the reader is gone), under the page's own Suspense. */
 const pageTree = (client: import('@urql/core').Client, id: string | undefined) =>
-  under(client, [id ? createElement(Suspense, { key: 'page', fallback: 'loading page;' }, createElement(TodoPage, { id })) : null, createElement(Mutator, { key: 'mutator' })]);
+  under(client, [id ? createElement(Suspense, { key: 'page', fallback: 'loading page;' }, createElement(TodoPage, { id, options: reading.options })) : null, createElement(Mutator, { key: 'mutator' })]);
+/** The options of the page's `startQuery` in the browser (a server renders without: a poll is the browser's). */
+const reading: { options?: object } = {};
 
 describe.each(caches)('between the first part and the rest, on %s', (_cache, exchanges) => {
   let React: typeof import('react');
@@ -272,6 +274,41 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
       asked: expect.arrayContaining(['RenameTodoMutation']),
     });
     expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length).toBeLessThanOrEqual(1);
+  });
+
+  it('a refetch() answered in the window with newer data, then the rest (older): the newer data stays, nothing more is asked', async () => {
+    const { server, container, restCame, loaded } = await hydrateShell();
+    server.todos[0]!.text = 'newer';
+    server.todos[0]!.comments = [{ id: 'c9', body: 'newest' }];
+    let settled = 'waiting';
+    await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));
+    await until(() => expect(settled).toBe('resolved'));
+    await until(() => expect(container.textContent).toBe('newer;viewer me;newest'));
+    const from = seen.texts.length;
+    await restCame();
+    await loaded();
+    await quiet();
+    expect({ text: container.textContent, shownSince: [...new Set(seen.texts.slice(from))], requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;newest', shownSince: expect.not.arrayContaining(['first']), requests: ['TodoPageQuery {"id":"t1"}'] });
+  });
+
+  it('a poll in the window: its answer shows complete, the rest (older) takes nothing back, and only polls were asked', async () => {
+    reading.options = { pollInterval: 40 };
+    try {
+      const { server, container, restCame, loaded } = await hydrateShell();
+      server.todos[0]!.text = 'polled';
+      await until(() => expect(container.textContent).toBe('polled;viewer me;hello'));
+      const polls = server.requests.length;
+      const from = seen.texts.length;
+      await restCame();
+      await loaded();
+      await quiet(100);
+      expect({ text: container.textContent, first: seen.texts.slice(from).filter((text) => text.startsWith('first')), said: 0 }).toEqual({ text: 'polled;viewer me;hello', first: [], said: 0 });
+      // The rest asked nothing by itself: what came since are polls, at most one per interval.
+      expect(server.requests.length - polls).toBeLessThanOrEqual(4);
+      expect(new Set(sentTo(server))).toEqual(new Set(['TodoPageQuery {"id":"t1"}']));
+    } finally {
+      reading.options = undefined;
+    }
   });
 
   it('a refetch() answered in the window, then a rest whose part failed: the refetch\'s data and its part stay, no fallback, nothing more is asked', async () => {

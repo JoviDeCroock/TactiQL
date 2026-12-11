@@ -202,6 +202,21 @@ describe('a server that streams', () => {
     expect(browser).toEqual({ text: second === 't1' ? 'first;viewer me;hello|first;viewer me;hello' : 'first;viewer me;hello|second;viewer me;hiyo', requests: [], errors: [], said: [] });
   });
 
+  it.each([['streams', true], ['does not stream', false]] as const)('a part that fails on a server that %s: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one', async (_what, stream) => {
+    const upstream = createDeferServer();
+    upstream.failComments = () => true;
+    const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
+    const server = await asServer(async () => {
+      const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream }).client));
+      await done;
+      return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
+    });
+    const html = text(server.flushes.map((flush) => flush.html).join(''));
+    expect.soft({ html: html.replace('Loading comments…', ''), errors: server.errors, requests: upstream.requests.length }).toEqual({ html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/), errors: [], requests: 1 });
+    const browser = await hydrateWhole(server.flushes, tree);
+    expect(browser).toEqual({ text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/), requests: [], errors: [], said: [] });
+  });
+
   it('the page request is aborted while a part is awaited: the upstream request is aborted too', async () => {
     const upstream = createDeferServer();
     upstream.hold = () => new Promise(() => {});
