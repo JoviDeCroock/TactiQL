@@ -35,6 +35,11 @@ export interface Places {
   readonly reads?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A feed's pages: the arguments down to its list (see `stays`). */
   readonly pagedBy?: readonly string[] | undefined;
+  /**
+   * What the query selects under its nullable links, by path (the artifact's `nullable`): where
+   * it has `null`, the patch builds the result's object to it (see `apply` in optimistic.ts).
+   */
+  readonly nullable?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** A feed's pages, decided each: what every loaded page shows, and the fields its author says do not move an item (`stableUnder`). */
@@ -131,24 +136,27 @@ export function decide(result: Result, given: Places, typenames: readonly string
   }
   let held = 0;
   let verdict: Verdict | undefined;
-  const visit = (value: unknown, depth: number): void => {
+  const members = membersIn(places.nullable);
+  // `path`: where the value is, as the query's shapes name it (by member below an interface or union).
+  const visit = (value: unknown, depth: number, path: string): void => {
     if (verdict || depth > 64) return;
     if (Array.isArray(value)) {
-      for (const item of value) visit(item, depth + 1);
+      for (const item of value) visit(item, depth + 1, path);
       return;
     }
     if (!isObject(value)) return;
+    const here = members.has(path) && typeof value.__typename === 'string' ? `${path}|${value.__typename}` : path;
     const key = result.keyOf(value);
     const object = key === undefined ? undefined : result.objects.get(key);
     if (key !== undefined && object && countsAsReturned(object) && (object.fields.size > 0 || result.direct.has(key))) {
       held++;
-      const rule = check(result, object, value, places);
+      const rule = check(result, object, value, places, 0, here);
       if (rule) verdict = { ask: true, rule };
       if (verdict) return;
     }
-    for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1);
+    for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1, at(here, name));
   };
-  visit(data, 0);
+  visit(data, 0, '');
   return verdict ?? named ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
 }
 
@@ -162,7 +170,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
  * (a member of another type, or one where it had none, has nothing to build on: the patch
  * keeps what was there and the query is asked).
  */
-function check(result: Result, object: ResultObject, shown: Record<string, unknown>, places: Places, depth = 0): string | undefined {
+function check(result: Result, object: ResultObject, shown: Record<string, unknown>, places: Places, depth = 0, path?: string): string | undefined {
   const type = object.typename;
   const reads = places.reads?.[type];
   // Held somewhere the lists do not say: it cannot be told what the query reads of it.
@@ -182,10 +190,63 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
     // The same object: decided where the query holds it.
     if (isObject(now) && result.keyOf(now) === ref) continue;
     const target = result.objects.get(ref);
-    const moved = !!target && depth < 16 && isObject(now) && now.__typename === target.typename && !check(result, target, now, places, depth + 1);
+    const where = path === undefined ? undefined : at(path, name);
+    // Set where the query has null: the patch builds the object to what the query selects there,
+    // when the result carries all of it (the query's shape at that place, `nullable`).
+    if (now === null && target && where !== undefined && builds(result, target, places.nullable?.[where], depth)) continue;
+    const moved = !!target && depth < 16 && isObject(now) && now.__typename === target.typename && !check(result, target, now, places, depth + 1, where === undefined ? undefined : members(places, where, now));
     if (!moved) return `${type}.${name} changed`;
   }
   return undefined;
+}
+
+const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+
+/** A shape by member of an interface or union (`{ '|User': { ... } }`). */
+const byMember = (shape: Readonly<Record<string, unknown>>): boolean => {
+  const keys = Object.keys(shape);
+  return keys.length > 0 && keys.every((key) => key.startsWith('|'));
+};
+
+/** Where the query's shapes go on by member (`path|Type`): an item or a link of an interface or union. */
+const memberPaths = new WeakMap<object, ReadonlySet<string>>();
+export function membersIn(shapes: Readonly<Record<string, unknown>> | undefined): ReadonlySet<string> {
+  if (!shapes) return new Set();
+  let found = memberPaths.get(shapes);
+  if (found) return found;
+  const paths = new Set<string>();
+  for (const [path, shape] of Object.entries(shapes)) {
+    for (let bar = path.indexOf('|'); bar !== -1; bar = path.indexOf('|', bar + 1)) paths.add(path.slice(0, bar));
+    if (isObject(shape) && byMember(shape)) paths.add(path);
+  }
+  memberPaths.set(shapes, (found = paths));
+  return found;
+}
+
+/** The shapes' path of an object at `path`: by its member where the shapes go on by member. */
+const members = (places: Places, path: string, object: Record<string, unknown>): string =>
+  membersIn(places.nullable).has(path) && typeof object.__typename === 'string' ? `${path}|${object.__typename}` : path;
+
+/**
+ * Whether the patch builds the result's object to the query's shape where the query has null:
+ * the result carries every field the shape has (an object below: null, or one it builds too).
+ * No shape: the patch keeps the null, and the query is asked.
+ */
+function builds(result: Result, object: ResultObject, shape: unknown, depth: number): boolean {
+  if (!isObject(shape) || depth >= 16) return false;
+  const template = byMember(shape) ? shape[`|${object.typename}`] : shape;
+  if (!isObject(template)) return false;
+  for (const [name, below] of Object.entries(template)) {
+    if (name === '__typename' || Object.hasOwn(object.keys, name)) continue;
+    if (!object.fields.has(name)) return false;
+    const written = object.fields.get(name);
+    if (!isObject(below)) continue;
+    if (written === null) continue;
+    const ref = result.refOf(written);
+    const target = ref === undefined ? undefined : result.objects.get(ref);
+    if (!target || !builds(result, target, below, depth + 1)) return false;
+  }
+  return true;
 }
 
 /**

@@ -29,7 +29,7 @@ export const optimisticSDL = `
   }
   type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
-  type Team { id: ID! size: Int! }
+  type Team { id: ID! size: Int! lead: User }
   union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
@@ -44,6 +44,7 @@ export const optimisticSDL = `
     deleteTodo(id: ID!): Boolean!
     addTodo(text: String!): Todo!
     relate(id: ID!, to: ID): Todo
+    lead(team: ID!, user: ID): Team
     setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
@@ -159,6 +160,12 @@ export function createServer() {
       const todo = find(id);
       if (todo) todo.related = to ? { __typename: 'User', id: to, name: 'confirmed' } : null;
       return todo && note(todo);
+    },
+    // A team's lead: the mention with that id, its lead set (null to unset).
+    lead: ({ team, user }: { team: string; user?: string | null }) => {
+      const found = server.mentions.find((mention) => mention.__typename === 'Team' && mention.id === team);
+      if (found) found.lead = user ? { id: user, name: 'confirmed' } : null;
+      return found ?? null;
     },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
@@ -1552,6 +1559,128 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
   // an object ran, and came back after it, with null data when it had the same field with
   // other arguments: such an answer is asked again once no mutation runs, and shows meanwhile
   // as loading, not as a failure. `refetch: false`: only that request brings the data.
+  // docs/guide/mutations.md: a nested object written where a query has `null` shows there when it
+  // has every field that query selects on it. Here the null is below an interface or union, where
+  // the query's shapes go on by member: an item of a list of a union (a feed of mixed items,
+  // `mentions|Team.lead`) and a link to a union (`todo.related|Team.lead`). The artifacts carry
+  // what the compiler writes for these documents (`open`, `reads`, `nullable`).
+  describe('a link set where the query has null, below an interface or union', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const mentionLeads: OperationArtifact = {
+      ...query('LeadsQuery', 'query LeadsQuery { mentions(first: 10) { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } }'),
+      typenames: ['Team', 'User'],
+      open: ['[Team]', '[User]'],
+      nullable: {
+        'mentions|Team': { __typename: 0, id: 0, size: 0, lead: { __typename: 0, id: 0, name: 0 } },
+        'mentions|Team.lead': { __typename: 0, id: 0, name: 0 },
+        'mentions|User': { __typename: 0, id: 0, name: 0 },
+      },
+    };
+    const relatedLead: OperationArtifact = {
+      ...query('RelatedLeadQuery', 'query RelatedLeadQuery { todo(id: "t1") { __typename id related { __typename ... on User { id name } ... on Team { id size lead { __typename id name } } } } }'),
+      typenames: ['Team', 'Todo', 'User'],
+      reads: { Team: ['lead', 'size'], Todo: ['related'], User: ['name'] },
+      nullable: {
+        'todo.related': { '|Team': { __typename: 0, id: 0, size: 0, lead: { __typename: 0, id: 0, name: 0 } }, '|User': { __typename: 0, id: 0, name: 0 } },
+        'todo.related|Team.lead': { __typename: 0, id: 0, name: 0 },
+      },
+    };
+    const lead: OperationArtifact = {
+      ...mutation('LeadMutation', 'mutation LeadMutation($team: ID!, $user: ID) { lead(team: $team, user: $user) { __typename id size lead { __typename id name } } }'),
+      optimistic: { keys: { Team: ['id'] }, fields: { lead: { keys: { User: ['id'] } } } },
+      typenames: ['Team', 'User'],
+      entities: { Team: { keys: ['id'], fields: ['lead', 'size'] }, User: { keys: ['id'], fields: ['name'] } },
+    };
+    type Team = { __typename: string; size?: number; lead?: { name: string } | null };
+    const ledBy = (team: Team) => (team.__typename === 'Team' ? `team of ${team.size} led by ${team.lead?.name ?? '-'}` : '');
+    function Leads() {
+      const { mentions } = startQuery(mentionLeads) as unknown as { mentions: Team[] };
+      return h('p', null, mentions.map(ledBy).join(' '));
+    }
+    function RelatedLead() {
+      const { todo } = startQuery(relatedLead) as unknown as { todo: { related: Team } };
+      return h('p', null, ledBy(todo.related));
+    }
+    const team = () => ({ __typename: 'Team', id: 'g1', size: 3, lead: null });
+    const places = [
+      ['an item of a list of a union', h(Leads, { key: 'leads' }), (server: ReturnType<typeof createServer>) => void (server.mentions = [team()])],
+      ['a link to a union', h(RelatedLead, { key: 'related' }), (server: ReturnType<typeof createServer>) => void (server.mentions = [(server.todos[0]!.related = team())])],
+    ] as const;
+    for (const [cacheName, exchange] of caches) {
+      for (const [place, view, fill] of places) {
+        it(`${cacheName}, ${place}: an optimistic value's link shows at once`, async () => {
+          const server = createServer();
+          fill(server);
+          const answer = gate();
+          server.hold = ({ operation }) => (operation === 'LeadMutation' ? answer.promise : undefined);
+          start(server.client(exchange()), view, h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('team of 3 led by -'));
+          const done = seen.mutate(lead, 'lead', { team: 'g1', user: 'u1' }, { optimistic: { id: 'g1', lead: { id: 'u1', name: 'optimistic' } } });
+          try {
+            await until(() => expect(text()).toBe('team of 3 led by optimistic'));
+          } finally {
+            answer.release();
+            await done;
+          }
+          await until(() => expect(text()).toBe('team of 3 led by confirmed'));
+        });
+
+        it(`${cacheName}, ${place}: the result's link shows with refetch: false, and nothing is asked again`, async () => {
+          const server = createServer();
+          fill(server);
+          start(server.client(exchange()), view, h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('team of 3 led by -'));
+          const from = server.requests.length;
+          await seen.mutate(lead, 'lead', { team: 'g1', user: 'u1' }, { refetch: false });
+          await until(() => expect(text()).toBe('team of 3 led by confirmed'));
+          await sleep(30);
+          expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['LeadMutation']);
+        });
+      }
+
+      // Not below a union: the query's shape is known before any overlay (a view that rendered
+      // before the mutation passed its shapes to nothing), and the result alone writes the link.
+      it(`${cacheName}, a link of an object: the result's link set over null shows with refetch: false`, async () => {
+        const server = createServer();
+        const authorQuery: OperationArtifact = {
+          ...query('AuthorQuery', 'query AuthorQuery { todo(id: "t1") { __typename id author { __typename id name } } }'),
+          typenames: ['Todo', 'User'],
+          reads: { Todo: ['author'], User: ['name'] },
+          nullable: { 'todo.author': { __typename: 0, id: 0, name: 0 } },
+        };
+        const assign: OperationArtifact = {
+          ...mutation('AssignMutation', 'mutation AssignMutation($id: ID!, $author: ID) { assign(id: $id, author: $author) { __typename id author { __typename id name } } }'),
+          typenames: ['Todo', 'User'],
+          entities: { Todo: { keys: ['id'], fields: ['author'] }, User: { keys: ['id'], fields: ['name'] } },
+        };
+        function Author() {
+          return h('p', null, startQuery(authorQuery).todo!.author?.name ?? 'unassigned');
+        }
+        start(server.client(exchange()), h(Author, { key: 'author' }), h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe('unassigned'));
+        const from = server.requests.length;
+        await seen.mutate(assign, 'assign', { id: 't1', author: 'u1' }, { refetch: false });
+        await until(() => expect(text()).toBe('confirmed'));
+        await sleep(30);
+        expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['AssignMutation']);
+      });
+
+      // The refetch rule: the result carries every field the query selects where it had null, so
+      // the patch shows what a request would bring (a list of Team is asked again by its own rule).
+      it(`${cacheName}, a link to a union: the result's link set over null is patched, not asked again`, async () => {
+        const server = createServer();
+        places[1][2](server);
+        start(server.client(exchange()), places[1][1], h(Mutator, { key: 'mutator' }));
+        await until(() => expect(text()).toBe('team of 3 led by -'));
+        const from = server.requests.length;
+        await seen.mutate(lead, 'lead', { team: 'g1', user: 'u1' });
+        await until(() => expect(text()).toBe('team of 3 led by confirmed'));
+        await sleep(30);
+        expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['LeadMutation']);
+      });
+    }
+  });
+
   describe('a query sent while a mutation runs', () => {
     const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
     const strict = (tree: unknown) => (view.StrictMode ? h(view.StrictMode, null, tree) : tree);
