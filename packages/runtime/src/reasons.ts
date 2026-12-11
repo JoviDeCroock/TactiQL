@@ -124,6 +124,8 @@ interface Tagging {
   next: number;
   /** Mutations whose result passed in this task: the refetches the cache asks for now are theirs. */
   settled: { id: number; name: string; types: Set<string> }[];
+  /** Per query key read now: its latest data, whose types urql's document cache asks it again by. */
+  holds: Map<number, unknown>;
   /** `requestLog`: told of each operation tagged and each result. */
   listeners: Set<Listener>;
   /** Tags started with `cache-and-network`, which asks the network again by itself. */
@@ -222,7 +224,7 @@ export function tagRequests(client: Client): void {
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
-    next: 0, settled: [], listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
+    next: 0, settled: [], holds: new Map(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false,
@@ -591,8 +593,13 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
     return;
   }
   if (own.reason !== 'cache') return;
-  const types: readonly string[] = operation.context.additionalTypenames ?? [];
-  const matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
+  let types: readonly string[] = operation.context.additionalTypenames ?? [];
+  let matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
+  // urql's document cache asks a query again (`network-only`) by the types of its data too.
+  if (!matching.length && operation.context.requestPolicy === 'network-only') {
+    types = [...typenamesIn(state.holds.get(operation.key))];
+    matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
+  }
   if (matching.length !== 1) return;
   const mutation = matching[0]!;
   own.reason = 'mutation';
@@ -660,6 +667,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     if (answering && !result.stale) state.answered.add(answering);
     const { key } = result.operation;
     if (operation.kind === 'mutation' && !result.hasNext) state.mutating.delete(tagOf(operation)?.id ?? -1);
+    if (result.operation.kind === 'query' && result.data != null) state.holds.set(key, result.data);
     if (!result.stale && (!result.hasNext || state.partsEnded.has(key)) && result.operation.kind === 'query' && answersNetwork(result)) {
       state.sending.delete(key);
       // The answer of an ask for a dropped one (Graphcache hands it to the newest operation of the
@@ -756,6 +764,7 @@ function leaves(state: Tagging, key: number): void {
   const left = (state.reading.get(key) ?? 1) - 1;
   if (left > 0) return void state.reading.set(key, left);
   state.reading.delete(key);
+  state.holds.delete(key);
   if (state.refreshing.delete(key)) state.owed.add(key);
 }
 
