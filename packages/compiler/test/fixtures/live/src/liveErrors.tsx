@@ -41,11 +41,16 @@ export const converted = api.live(errorQuery, String(selected.peek()));
 export const objected = api.live(objectQuery, { id: selected.value });
 export const fromData = api.live(errorQuery, derived.data.value?.id ?? '1');
 
-// A signal's value passed on as a field argument: only what a reader reads directly is computed where the live query runs.
+// A value of the reader's own passed on as a field argument: the live query cannot compute it where it runs.
 function firstComments(todo: Todo, count: number) {
   return todo.comments({ first: count }).length;
 }
-export function passedOn() {
+export function passedOn(extra: number) {
   const shown = derived.data.value;
-  return shown ? firstComments(shown, selected.value.length) : null;
+  return shown ? firstComments(shown, extra) : null;
+}
+// The live query's own data passed on as a field argument: a query cannot depend on its own result.
+export function passedOwn() {
+  const shown = derived.data.value;
+  return shown ? firstComments(shown, derived.data.value?.tags.length ?? 0) : null;
 }

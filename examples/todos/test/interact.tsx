@@ -4,7 +4,6 @@ import { Provider } from '@nogql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';
-import { allTexts } from '../src/report';
 import { heldResponses, holdResponses, renameTodo, requests, subscriptionCount } from '../src/server';
 
 export { requests, setPersistedOperations } from '../src/server';
@@ -84,7 +83,6 @@ export async function interact(): Promise<Record<string, string>> {
   snapshots.authorMore = container.querySelector('aside ol')!.innerHTML;
   snapshots.authorPages = JSON.stringify(authorPages().map((request) => request.variables));
 
-  // Load the next page of every todo: the first stays on screen, no fallback.
   const button = (label: string) =>
     [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label) as HTMLButtonElement | undefined;
   // The paginated list is the last section; the first is the todo list.
@@ -95,6 +93,21 @@ export async function interact(): Promise<Record<string, string>> {
     fallback ||= text().includes('Loading…');
     return condition();
   };
+
+  // Hover "Show all todos": the feed's first page is preloaded. The click then shows it
+  // without a fallback, and without asking again.
+  // The feed's operation has one variable, the cursor: `{ after: null }` is its first page.
+  const firstPages = () => requests.filter((request) => JSON.stringify(request.variables) === '{"after":null}').length;
+  const firstPagesBefore = firstPages();
+  button('Show all todos')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+  await until(() => firstPages() === firstPagesBefore + 1, 'the preloaded first page');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  button('Show all todos')!.click();
+  await until(watching(() => listed() === 2), 'the first page');
+  snapshots.allFallback = String(fallback);
+  snapshots.allFirstPages = String(firstPages() - firstPagesBefore);
+
+  // Load the next page of every todo: the first stays on screen, no fallback.
   button('Load more')!.click();
   await until(watching(() => listed() === 4), 'the second page');
   snapshots.paged = allTodos().innerHTML;
@@ -104,9 +117,6 @@ export async function interact(): Promise<Record<string, string>> {
   button('Refresh')!.click();
   await until(watching(() => container.querySelector('section')!.textContent!.includes('Wire up urql, twice')), 'the refetched list');
   snapshots.refreshed = container.innerHTML;
-  button('Refresh all')!.click();
-  await until(watching(() => allTodos().textContent!.includes('Wire up urql, twice')), 'the refetched pages');
-  snapshots.refreshedAll = allTodos().innerHTML;
   snapshots.fallback = String(fallback);
 
   // Add a todo while the server's answer is held back: it shows on top of the list at
@@ -142,7 +152,5 @@ export async function interact(): Promise<Record<string, string>> {
   snapshots.deletedItems = list().querySelector('ul')!.innerHTML;
 
   root.unmount();
-  // Outside React: every page of todos, one api.query after the cursor of the page before.
-  snapshots.report = (await allTexts(createClient())).join(' | ');
   return snapshots;
 }

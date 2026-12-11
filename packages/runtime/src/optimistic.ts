@@ -57,6 +57,7 @@
  */
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
 import { onPush, pipe, subscribe, type Source } from 'wonka';
+import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
@@ -115,10 +116,11 @@ class Ref {
  * query shows it from its own objects of the list, where it has every one of them.
  */
 class Refs {
-  readonly entities: readonly string[];
+  /** Each item's entity key, `null` for an item that is `null` (a list of nullable items): it keeps its place. */
+  readonly entities: readonly (string | null)[];
   /** The key fields of the items' typenames. */
   readonly typenames: Readonly<Record<string, readonly string[]>>;
-  constructor(entities: readonly string[], typenames: Readonly<Record<string, readonly string[]>>) {
+  constructor(entities: readonly (string | null)[], typenames: Readonly<Record<string, readonly string[]>>) {
     this.entities = entities;
     this.typenames = typenames;
   }
@@ -139,6 +141,11 @@ interface Inserted {
   readonly parent: string | null | undefined;
   /** The parent's typename and key fields: how to recognize it in data. */
   readonly parentType: { readonly typename: string; readonly keys: readonly string[] } | undefined;
+  /**
+   * A list a definition handed out whose object has no key fields: the query key whose data
+   * shows it, and the path to the object the list is a field of (see `listPlaceOf`).
+   */
+  readonly place?: Place | undefined;
   readonly key: string | undefined;
   /**
    * The values the read in `into` gave the variables of its arguments, by variable name
@@ -178,6 +185,12 @@ interface Inserted {
   readonly value: Record<string, unknown>;
   readonly entity: string;
   readonly at: 'start' | 'end';
+  /**
+   * `at: 'end'` into a `{ previous }` feed that pages by cursors (see `FeedInfo.appends`): an
+   * item appended at the end the feed opened with changes none of its pages but that one, and
+   * the server's object takes the value's place there. Its pages are not asked again.
+   */
+  readonly quiet: boolean;
   /** Into a feed: the page it showed in when the overlays last changed (see `feedsMoved`). */
   page?: number | undefined;
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
@@ -405,7 +418,7 @@ interface Store {
   /** Mutations started and not settled, and what waits until none is (see `emptyAnswer`). */
   mutations: number;
   idle: (() => void)[];
-  /** Query keys a request went to the network for while a mutation ran, until an answer with data (see `emptyAnswer`). */
+  /** Query keys a request went to the network for while a mutation ran, until an answer with data or a teardown (see `emptyAnswer`). */
   readonly during: Set<number>;
   /** Query keys whose empty answer is asked again: until that request is sent, and then until it answers. */
   readonly reasked: Map<number, 'waiting' | 'sent'>;
@@ -610,6 +623,7 @@ function storeOf(client: Client): Store {
       dropped: new Set(),
     };
     stores.set(client, store);
+    observeOperations(store);
     const made = store;
     // A key torn down: urql let go of its requests still on their way (see `mark`). One whose
     // response came may have reached the cache, and is counted when the cache hands it out.
@@ -622,6 +636,45 @@ function storeOf(client: Client): Store {
     }));
   }
   return store;
+}
+
+/**
+ * What urql dispatches, for `emptyAnswer`. A mutation the app sends past nogql
+ * (`client.mutation`) runs too: Graphcache answers the queries sent meanwhile as it does
+ * during one of nogql's. Counted from when urql dispatches it until its results end (after
+ * its result, or when the app lets go of it: urql tears no mutation down). nogql's own are
+ * counted by `start` (their context says so). A query torn down was not sent during one any more.
+ */
+function observeOperations(store: Store): void {
+  const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.nogqlMutation;
+  const running = new Map<number, number>();
+  pipe(store.client.operations$, subscribe((operation: Operation) => {
+    // A request urql lets go of answers nothing any more (it drops the answer): it was sent
+    // while a mutation ran, the next one of the key may not be (see `emptyAnswer`). An empty
+    // answer asked again stays asked: a reader that suspends lets go of the key and
+    // subscribes again before the ask goes out (React's Suspense).
+    if (operation.kind === 'teardown') store.during.delete(operation.key);
+    if (!raw(operation)) return;
+    track(store);
+    store.mutations++;
+    running.set(operation.key, (running.get(operation.key) ?? 0) + 1);
+  }));
+  listen(store.client, {
+    ended: (operation) => {
+      const left = raw(operation) ? (running.get(operation.key) ?? 0) - 1 : -1;
+      if (left < 0) return;
+      if (left) running.set(operation.key, left);
+      else running.delete(operation.key);
+      settled(store);
+    },
+  });
+}
+
+/** A mutation settled: what waited until none runs asks now, after its result passed the exchanges. */
+function settled(store: Store): void {
+  if (--store.mutations || !store.idle.length) return;
+  const waiting = store.idle.splice(0);
+  setTimeout(() => waiting.forEach((ask) => ask()), 0);
 }
 
 /**
@@ -842,16 +895,18 @@ function collect(literal: unknown, source: unknown, shape: OptimisticShape, out:
     const value = source[name];
     const items = shape.lists?.[name];
     if (items) {
-      // References: each object's key; an object without them (or not an object) and the list is not written.
+      // References: each object's key, and `null` where the list holds one (it keeps its place);
+      // an object without its key fields (or not an object) and the list is not written.
       const types = Object.keys(items);
       const entities = Array.isArray(value) ? value.map((item) => {
+        if (item === null) return null;
         if (!isObject(item)) return undefined;
         const typename = typeof item.__typename === 'string' ? item.__typename : types.length === 1 ? types[0]! : undefined;
         const keys = typename === undefined ? undefined : items[typename];
         const values = keys?.map((key) => item[key]);
         return values && !values.some((each) => each === undefined || each === null) ? entityKey(typename!, values) : undefined;
       }) : [undefined];
-      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as string[], items));
+      if (!entities.includes(undefined)) entity.fields.set(name, new Refs(entities as (string | null)[], items));
       continue;
     }
     if (nested && isObject(literal[name]) && isObject(value)) {
@@ -1053,7 +1108,7 @@ function apply(
   };
 
   // Where in the data a pass is, for an insert into a list known by its place (see `placeOf`).
-  const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined);
+  const placed = merged.scoped.length > 0 || merged.inserts.some((inserted) => inserted.feed !== undefined || inserted.place !== undefined);
   // A `patch` of the root: the top of the data is that object.
   let root: string | undefined;
   for (const [entityKey, entity] of merged.entities) if (isRoot(entity)) root = entityKey;
@@ -1179,6 +1234,9 @@ function apply(
         if (!target) continue;
         name = listIn(target, object, own, path, trail);
         if (name === undefined) continue;
+      } else if (inserted.place) {
+        if (key !== inserted.place.key || !trail || !sameTrail(trail, inserted.place.path)) continue;
+        name = inserted.key!;
       } else if ((inserted.parent === null ? !path : own !== undefined && own === inserted.parent) && sameVariables(inserted, variables)) {
         name = inserted.key!;
       } else continue;
@@ -1369,9 +1427,10 @@ function apply(
       const key = isObject(item) ? entityOf(item, typenames) : undefined;
       if (key !== undefined) byKey.set(key, item);
     }
-    if (!field.entities.every((key) => byKey.has(key))) return undefined;
+    if (!field.entities.every((key) => key === null || byKey.has(key))) return undefined;
     used.push(field);
-    const out = field.entities.map((key, index) => visit(byKey.get(key), path, trail && [...trail, index]));
+    // A `null` item is shown where the written list has it.
+    const out = field.entities.map((key, index) => (key === null ? null : visit(byKey.get(key), path, trail && [...trail, index])));
     return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
   };
 
@@ -1439,8 +1498,22 @@ function apply(
  */
 function pageOf(inserted: Inserted): number | undefined {
   const feed = destinationOf(inserted.client, inserted.feed, inserted.origin);
-  if (!feed) return inserted.at === 'end' ? undefined : inserted.origin?.first;
-  return inserted.at === 'end' ? (feed.hasMore ? undefined : feed.keys.at(-1)) : feed.keys[0];
+  if (!feed) return inserted.at === nearEnd(!!inserted.origin?.backward) ? inserted.origin?.first : undefined;
+  return insertPage(feed, inserted.at);
+}
+
+/** The end of a feed's list its page one holds: the start, or for a `{ previous }` feed (a chat opened at its newest message) the end. */
+const nearEnd = (backward: boolean): 'start' | 'end' => (backward ? 'end' : 'start');
+
+/**
+ * The page an insert at `at` shows in, by its key: page one at the end of the list it holds
+ * (at once: that end is loaded by definition), the last page loaded at the other end once
+ * nothing is left to load there (`hasMore`, or a `{ previous }` feed's `hasPrevious`, false).
+ * Where in the page it goes is `at`'s: its start or its end.
+ */
+export function insertPage(feed: Pick<FeedInfo, 'keys' | 'hasMore' | 'backward'>, at: 'start' | 'end'): number | undefined {
+  if (at === nearEnd(!!feed.backward)) return feed.keys[0];
+  return feed.hasMore ? undefined : feed.keys.at(-1);
 }
 
 /**
@@ -1469,6 +1542,8 @@ function destinationOf(client: Client, feed: unknown, origin: FeedOrigin | undef
 /** What an insert into a feed keeps of the list the feed showed when the mutation was called. */
 interface FeedOrigin {
   readonly first: number;
+  /** A `{ previous }` feed: its page one holds the list's end (see `insertPage`). */
+  readonly backward: boolean;
   readonly within: string | undefined;
   readonly list: string | undefined;
   /** Page one handed over by the parent: the parent's object (`null`: the root), as an entity key, or its place. */
@@ -1481,7 +1556,7 @@ type GivenTarget =
 
 /** The list a feed shows, as an insert's destination: decided when the mutation is called. */
 function originOf(feed: FeedInfo): FeedOrigin {
-  return { first: feed.keys[0]!, within: feed.within, list: feed.list, given: feed.given && givenTarget(feed.given) };
+  return { first: feed.keys[0]!, backward: !!feed.backward, within: feed.within, list: feed.list, given: feed.given && givenTarget(feed.given) };
 }
 
 /** Page one handed over by a parent with key fields (or the root): its object as an entity key. */
@@ -1602,7 +1677,8 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
     if ('place' in target) return target.place.key === key;
     parent = target.parent;
     name = target.key;
-  } else if (!sameVariables(inserted, store.variables.get(key))) return false;
+  } else if (inserted.place) return inserted.place.key === key;
+  else if (!sameVariables(inserted, store.variables.get(key))) return false;
   if (!isObject(data) || name === undefined) return false;
   if (parent === null) return name in data;
   const search = (value: unknown): boolean => {
@@ -2485,6 +2561,47 @@ export function placeOf(client: Client, object: unknown): Place | undefined {
   return undefined;
 }
 
+/** Whether a path in data is the one a place names. */
+const sameTrail = (trail: readonly (string | number)[], path: readonly (string | number)[]) =>
+  trail.length === path.length && trail.every((step, index) => step === path[index]);
+
+/**
+ * Where a list a definition handed out shows (`insert: { into: timeline }`, timeline =
+ * `startQuery(timelineQuery, id)`), found by identity in what the mounted views show (as
+ * received, or as last patched): the object it is a field of, its response key, the query
+ * key and path to that object, and the values the field's argument variables have in that
+ * query (a list read with other values is another list). Undefined when nothing shows it:
+ * a fallback the code made (`?? []`), or a view that is gone.
+ */
+function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: string; place: Place; variables: Record<string, string> | undefined } | undefined {
+  const target = unguarded(list);
+  if (typeof target !== 'object' || target === null) return undefined;
+  for (const view of store.views) {
+    for (const [key, data] of view.shown()) {
+      const patched = typeof data === 'object' && data !== null ? memos.get(data)?.value : undefined;
+      const shown = [data, ...(patched !== undefined && patched !== data ? [patched] : [])];
+      for (const each of shown) {
+        const path = pathTo(each, target, []);
+        const name = path?.at(-1);
+        if (!path || typeof name !== 'string') continue;
+        const at = path.slice(0, -1);
+        const parent = at.reduce<unknown>((value, step) => (isObject(value) || Array.isArray(value) ? (value as Record<string, unknown>)[step] : undefined), each);
+        const asked = store.variables.get(key);
+        const names = new Set<string>();
+        const collect = (node: ValueNode) => {
+          if (node.kind === 'Variable' && node.name) names.add(node.name.value);
+          for (const item of node.values ?? []) collect(item);
+          for (const field of node.fields ?? []) collect(field.value);
+        };
+        for (const field of asked?.document ? fieldsNamed(asked.document).get(name) ?? [] : []) for (const argument of field.arguments ?? []) collect(argument.value);
+        const variables = names.size ? Object.fromEntries([...names].map((variable) => [variable, stringifyVariables(asked?.variables?.[variable])])) : undefined;
+        return { parent, key: name, place: { key, path: at }, variables };
+      }
+    }
+  }
+  return undefined;
+}
+
 /** The response keys and list indexes from data to an object in it, found by identity. */
 export function pathIn(data: unknown, object: unknown): (string | number)[] | undefined {
   return typeof object === 'object' && object !== null ? pathTo(data, object, []) : undefined;
@@ -2501,8 +2618,17 @@ function pathTo(value: unknown, target: object, at: (string | number)[]): (strin
 }
 /** What `startPages()` knows of the feed behind a `Pages` object, as its call site shows it now. */
 export interface FeedInfo {
+  /** Its pages' keys in load order: page one first. */
   readonly keys: readonly number[];
   readonly hasMore: boolean;
+  /** A `{ previous }` feed: `hasMore` is `hasPrevious`, and page one holds the list's end. */
+  readonly backward?: boolean;
+  /**
+   * A `{ previous }` feed whose pages chain by cursors (page one's parameter is no number): an
+   * item appended at its end moves no boundary of an earlier page. With offsets it does (each
+   * earlier page's offset counts from the end), so those are asked again as for any insert.
+   */
+  readonly appends?: boolean;
   readonly within?: string;
   readonly list?: string;
   readonly given?: GivenPage;
@@ -2604,15 +2730,22 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     const at = insert!.at === 'end' ? 'end' : 'start';
     const found = keyOf(value, artifact.entities, into.type);
     const feed = 'feed' in into ? into.feed : undefined;
-    const parent = feed !== undefined ? undefined : into.parent === null ? null : keyOf(into.parent, artifact.entities);
+    // `into: timeline`, a list a definition handed out: where it shows now, found by identity.
+    const listed = 'list' in into ? listPlaceOf(store, into.list) : undefined;
+    const parent = feed !== undefined ? undefined
+      : listed ? (listed.place.path.length ? keyOf(listed.parent, artifact.entities) : null)
+      : into.parent === null ? null : keyOf(into.parent, artifact.entities);
     const shows = feed !== undefined ? feedOf(feed) : undefined;
-    if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined)) {
+    // Its object without key fields: the list at its place.
+    const place = listed && parent === undefined ? listed.place : undefined;
+    if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined || place)) {
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
         parentType: parent ? { typename: parent.typename, keys: Object.keys(parent.keys) } : undefined,
-        key: typeof into.key === 'string' ? into.key : undefined,
-        variables: variablesOf(into),
+        place,
+        key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined,
+        variables: listed ? listed.variables : variablesOf(into),
         argumentValues: argumentValuesOf(into),
         feed,
         client: store.client,
@@ -2623,7 +2756,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         value,
         entity: found.key,
         at,
-        page: shows && (at === 'end' ? (shows.hasMore ? undefined : shows.keys.at(-1)) : shows.keys[0]),
+        quiet: at === 'end' && !!shows?.appends,
+        page: shows && insertPage(shows, at),
       });
     }
   }
@@ -2649,8 +2783,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // `refetch` list the queries of its types, with `false` nothing; a list an object
     // was inserted into is asked again in any case.
     asks: (key) => {
-      if (overlay.skips?.has(key)) return false;
-      if (refetch === undefined || inserts.length) return true;
+      if (overlay.skips?.has(key) || appendedTo(overlay, key)) return false;
+      if (refetch === undefined || inserts.some((inserted) => !inserted.quiet)) return true;
       if (!refetch) return false;
       for (const view of store.views) {
         if (view.typenames?.some((typename) => refetch.includes(typename)) && [...view.shown()].some(([shown]) => shown === key)) return true;
@@ -2690,6 +2824,11 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
+      // A page of a `{ previous }` feed the item was appended to the end of: what it shows is the patch.
+      if (overlay && appendedTo(overlay, key)) {
+        verdicts.set(key, { ask: false, rule: APPENDED });
+        continue;
+      }
       if (!hasPlaces(view.places)) {
         unruled.add(key);
         verdicts.delete(key);
@@ -2710,6 +2849,23 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
+}
+
+/** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */
+function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
+  const verdicts = new Map<number, Verdict>();
+  for (const view of store.views) {
+    for (const [key] of view.shown()) if (appendedTo(overlay, key)) verdicts.set(key, { ask: false, rule: APPENDED });
+  }
+  return verdicts;
+}
+
+/** The request log's words for a page of a `{ previous }` feed an item was appended to (see `Inserted.quiet`). */
+const APPENDED = "appended at the end of a { previous } feed";
+
+/** Whether the key is a page of a `{ previous }` feed an insert of the overlay appended to (see `Inserted.quiet`). */
+function appendedTo(overlay: Overlay, key: number): boolean {
+  return overlay.inserts.some((inserted) => inserted.quiet && !!destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key));
 }
 
 /**
@@ -2768,8 +2924,10 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   store.mutations++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
   const ruled = request.refetch === undefined && !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  // An append to a `{ previous }` feed (see `Inserted.quiet`): the cache's refetches of its pages are left out.
+  const appending = overlay.inserts.some((inserted) => inserted.quiet);
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
-  const filtering = request.refetch !== undefined || ruled || store.dropped.size > 0;
+  const filtering = request.refetch !== undefined || ruled || appending || store.dropped.size > 0;
   if (filtering) {
     store.filtering++;
     instrument(store);
@@ -2789,11 +2947,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   let done = false;
   const settle = () => {
     done = true;
-    if (!--store.mutations && store.idle.length) {
-      // After the result passed the exchanges: what waited for it asks now.
-      const waiting = store.idle.splice(0);
-      setTimeout(() => waiting.forEach((ask) => ask()), 0);
-    }
+    settled(store);
     if (!filtering) return;
     store.filtering--;
     // The cache's refetches this result asked for wait in the buffer, until the next microtask.
@@ -2806,11 +2960,12 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
-        (store.dropped.size ? { verdicts: new Map(), ops: new Set(store.buffer), why: currentReason() } : undefined);
+        (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);
       // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
       // only where the cache asked it (urql's document cache), not with Graphcache.
       const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
-      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (overlay.inserts.length && !asked.has(key)) ? [] : [key])));
+      const inserting = overlay.inserts.some((inserted) => !inserted.quiet);
+      if (rule) overlay.skips = new Set([...rule.verdicts].flatMap(([key, verdict]) => (verdict.ask || (inserting && !asked.has(key)) ? [] : [key])));
       claim(store, typenamesIn(data), request.refetch === undefined, rule,
         request.refetch === undefined ? undefined : { refetch: request.refetch, why: currentReason() });
       settle();

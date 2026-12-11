@@ -140,7 +140,7 @@ for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `tod
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
 lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
-(`into`: a list read from a query or a feed, no derived array, no call in its arguments; `value`: every field the list's
+(`into`: a list read from a query, a feed, or a definition's list as `startQuery`/`api.live` handed it out; no derived array, no call in its arguments; `value`: every field the list's
 items read, `null`/`[]` for none yet, or NOGQL1129 names the reader). Mistakes: `{ ...todo, status }`, a value in a variable
 (NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
 arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
@@ -217,7 +217,7 @@ export function InboxPage() {
   };
   const rows = feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <InboxRow key={todo.id} todo={todo} onToggle={toggle} />);
   const filter = <button onClick={() => setStatus(status ? null : 'OPEN')}>{status ? 'All' : 'Open only'}</button>;
-  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>{feed.error ? 'Retry' : 'More'}</button>;
+  const more = (feed.hasMore || feed.error) && <button disabled={feed.loading} onClick={() => (feed.error ? feed.retry() : feed.loadMore())}>{feed.error ? 'Retry' : 'More'}</button>;
   return <div>{filter}<ul>{rows}</ul>{more}</div>;
 }
 ```
@@ -236,11 +236,11 @@ the next parameter, or `null`/`undefined` for none. Ask for one more than shown 
 first: 10, after })`, then `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`. Not with
 Graphcache's `relayPagination()`. A list of something takes it first, `startPages(author, (author, after:
 string | null = null) => author.todoPages({ first: 10, after }), next)`: page one rides in `author`'s query (and
-its preload), later pages read `author` again by `node(id:)`, config `refetch` or `refetchFrom`. `loadMore()`
+its preload); later pages read `author` by `node(id:)`, config `refetch` or the path your query took to it, else NOGQL1165 shows the `refetchFrom` to write. `loadMore()`
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
-refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place.
+refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place. A chat (opens at its end): `{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }` with `last`/`before`; pages in list order, `hasPrevious`/`loadPrevious()` (no `loadMore()`); insert with `at: 'end'` (NOGQL1296): no refetch.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 
@@ -314,12 +314,12 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 ```
 
 `connect(client)` also has `fetch(def, arg, { signal })` (rejects on any error, or abort), `watch(def, arg, listener)`, `query((query) =>
-...)` (an operation per call), `mutation.field()`, `subscription.field()` (`for await`). Mistakes: a second definition or a component's own `startQuery()`
-repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092);
-`api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` (NOGQL1096); `const { fetch } = api` (NOGQL1120).
+...)` (an operation per call), `mutation.field()`, `subscription.field()` (`for await`). A list: `const feed = definePages(page, next)`, read with
+`startPages(feed, arg)` or `for await (const page of api.pages(feed, arg))`, not `startQuery()`/`fetch()` (NOGQL1150). Mistakes: a second definition or a component's own `startQuery()`
+repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092); `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` of the whole object (NOGQL1351: name the fields); `const { fetch } = api` (NOGQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
 function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
-data: NOGQL1149); tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
+data: NOGQL1149); Vite hot updates dispose a module's previous live queries; tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
 getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
 the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
 **Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
@@ -346,7 +346,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Workflow
 
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it).
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes`.
    1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `nogql
    codegen` and `nogql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
@@ -359,7 +359,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
 6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
    a component given data on `mock<Todo>({ ... })` (NOGQL1110: fields with arguments need it); `nogql print --fixture <Name>` prints
-   either, a list, Map or record prop as what it is. Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`. More: `nogql agents testing`.
+   either, a list, Map or record prop as what it is, a live query it reads as one `mockLive()` (each member of an object, what children read of it themselves too). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`. More: `nogql agents testing`.
 
 ## Commands
 
@@ -367,7 +367,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics; --fix: fixed; --watch: a line per change, + changed
+check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics, notes (strings, not in diagnostics: no snapshot kept, an old guide in AGENTS.md or CLAUDE.md); --fix: fixed; --watch: a line per change, + changed
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen

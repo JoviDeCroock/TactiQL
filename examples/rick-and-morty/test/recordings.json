@@ -1,5 +1,5 @@
 {
- "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":1}": {
+ "queries_characterListPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":1}": {
   "data": {
    "characters_3a58ea56": {
     "__typename": "Characters",
@@ -173,7 +173,7 @@
    }
   }
  },
- "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":2}": {
+ "queries_characterListPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"\"},\"page\":2}": {
   "data": {
    "characters_3a58ea56": {
     "__typename": "Characters",
@@ -347,7 +347,7 @@
    }
   }
  },
- "CharacterList_feedPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"Dead\"},\"page\":1}": {
+ "queries_characterListPagesQuery {\"filter\":{\"name\":\"\",\"species\":\"\",\"status\":\"Dead\"},\"page\":1}": {
   "data": {
    "characters_3a58ea56": {
     "__typename": "Characters",

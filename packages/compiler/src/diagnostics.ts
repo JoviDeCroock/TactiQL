@@ -112,6 +112,8 @@ export const codes = {
   insertArguments: 'NOGQL1128',
   insertValue: 'NOGQL1129',
   insertFeedUnchecked: 'NOGQL1276',
+  pagesBothWays: 'NOGQL1295',
+  insertAt: 'NOGQL1296',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -122,6 +124,7 @@ export const codes = {
   liveOption: 'NOGQL1147',
   liveHandoff: 'NOGQL1148',
   liveOwnResult: 'NOGQL1149',
+  feedDefinitionUse: 'NOGQL1150',
   hookInServerComponent: 'NOGQL1185',
   connectPerProcess: 'NOGQL1186',
   visitorWithoutVisitor: 'NOGQL1270',
@@ -154,6 +157,7 @@ export const codes = {
   keyedNotHere: 'NOGQL1348',
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
+  wholeRead: 'NOGQL1351',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -929,10 +933,10 @@ const entries = {
       },
       {
         id: 'read-in-reader',
-        when: 'A reader of a live query passes a value that is not one of its own parameters',
-        title: 'Read the field in the reader with the value as its argument, or pass a literal',
-        before: '<Avatar user={user} size={size} />',
-        after: 'user.avatar({ size })',
+        when: 'A reader of a live query passes on a value only the reader knows',
+        title: 'Keep the value in a module-level signal, which the live query follows, or pass a literal',
+        before: 'function Header({ size }: { size: number }) {\n  return <Avatar user={me.data.value!} size={size} />;\n}',
+        after: 'export const size = signal(24);\nfunction Header() {\n  return <Avatar user={me.data.value!} size={size.value} />;\n}',
       },
       {
         id: 'definition-argument',
@@ -1728,7 +1732,8 @@ const entries = {
       'An optimistic value changes objects on screen, found by their key fields. A list of objects in it is taken when it is ' +
       'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
       '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
-      'on screen, and each query shows the list from its own objects. A list with an object that is not in it is an insert: ' +
+      'on screen, and each query shows the list from its own objects, found by their key fields (a `null` item keeps its ' +
+      'place; objects without key fields cannot be found, and such a list cannot be written). A list with an object that is not in it is an insert: ' +
       '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
       "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
@@ -1759,6 +1764,13 @@ const entries = {
         title: "Or leave the list out: it shows what the mutation returns",
         before: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, labels: [] } })",
         after: "mutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text } })",
+      },
+      {
+        id: 'keyless',
+        when: 'The list is written from the list itself, and its objects have no key fields',
+        title: "Objects without key fields cannot be found in each query's list: leave the list out",
+        before: "mutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: todo.steps.toReversed() } })",
+        after: "mutation.reorderSteps({ id: todo.id })",
       },
     ],
   },
@@ -1948,29 +1960,30 @@ const entries = {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
-      'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime. When nothing else reads a ' +
+      'The compiler selects the fields code reads. postMessage(), console.log() and other functions that take any value ' +
+      'read every field the object has at runtime (JSON.stringify() and Response.json() are NOGQL1351, ' +
+      'an error whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
         id: 'send-fields',
-        when: 'Data is serialized or copied whole, and nothing reads its fields',
+        when: 'Data is logged or handed on whole, and nothing reads its fields',
         title: 'Send the fields you mean',
-        before: 'return Response.json(startQuery().todos({ limit: 3 }));',
-        after: 'return Response.json(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
+        before: 'console.log(startQuery().todos({ limit: 3 }));',
+        after: 'console.log(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {
         id: 'pass-typed',
-        when: 'The data is handed to a function that serializes it',
+        when: 'The data is handed to a function that takes any value',
         title: 'Pass it where it is typed with the fields it needs',
-        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(JSON.stringify(todo))}>Send</button>;\n}',
-        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(JSON.stringify(todo));\n}\n' +
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(todo)}>Send</button>;\n}',
+        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(todo);\n}\n' +
           'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
-        setup: 'declare function send(body: string): void;\n{{recipe}}',
+        setup: 'declare function send(body: unknown): void;\n{{recipe}}',
         reads: ['Todo.text'],
       },
     ],
@@ -2238,9 +2251,11 @@ const entries = {
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
       'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
-      '`query.todos()`, `project.issues({ first: 10 })`) or a feed from `startPages`, inside an object literal written in ' +
-      'the call. An array made in code (`todos.filter(...)`, `feed.pages.flatMap(...)`) is in no query, so it cannot be ' +
-      'found again, and a parent object without key fields cannot be found either.',
+      '`query.todos()`, `project.issues({ first: 10 })`), a feed from `startPages`, or a list a definition returns as ' +
+      '`startQuery()` or `api.live()` handed it out (`timeline`, `data.messages`, `current.data.value`; the runtime finds ' +
+      'where it shows), inside an object literal written in the call. An array made in code (`todos.filter(...)`, ' +
+      '`feed.pages.flatMap(...)`, `list ?? []` written there) is in no query, so it cannot be found again, and a parent ' +
+      'object without key fields cannot be found either.',
     recipes: [
       {
         id: 'literal',
@@ -2396,6 +2411,49 @@ const entries = {
         title: 'Keep the entry 30 seconds or more',
         before: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 10 });",
         after: "async function Member() {\n  'use cache: private';\n  cacheLife({ stale: 30 });",
+      },
+    ],
+  },
+  NOGQL1295: {
+    title: 'A feed is given both { next } and { previous }',
+    topic: 'pagination',
+    rule: 'A feed pages one way: { next } or { previous }',
+    explanation:
+      'startPages() and definePages() take, after the page function, the function that gives the parameter of the page after a ' +
+      'page (`next`, or `{ next }`), or of the page before one (`{ previous }`, a list read from its end: a chat, a log). A feed ' +
+      'that loads both ways around an entry in the middle is not built yet: start two feeds from that entry\'s cursor instead.',
+    recipes: [
+      {
+        id: 'one-direction',
+        title: 'Keep one direction; for both, start a second feed from the same cursor',
+        before: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), {\n' +
+          '  next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n' +
+          '  previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n})',
+        after: 'startPages((query, after: string | null = null) => query.todoPages({ first: 10, after }), {\n' +
+          '  next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),\n})',
+        setup: 'export function Feed() {\n  const feed = {{recipe}};\n  return <p>{feed.pages.length}</p>;\n}',
+        reads: ['PageInfo.endCursor'],
+      },
+    ],
+  },
+  NOGQL1296: {
+    title: 'An insert into a feed read from its end does not say which end',
+    topic: 'mutations',
+    rule: "Insert into a { previous } feed with at: 'end' (a new item) or at: 'start'",
+    explanation:
+      'A feed started with { previous } is read from its end (a chat, a log): its start is the oldest item loaded and its ' +
+      'end the newest. A message sent belongs at the end, an item found before the oldest at the start, and a default ' +
+      "would put one of them in the wrong place without a word, so the insert names it. at: 'end' shows the item at once, " +
+      'after the newest, and with cursors asks the feed nothing again: the pages before it keep their boundaries. ' +
+      "at: 'start' shows it once hasPrevious is false.",
+    recipes: [
+      {
+        id: 'name-end',
+        title: "Name the end: at: 'end' for a new item",
+        before: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text } } })",
+        after: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } })",
+        setup: 'export function Chat() {\n  const mutation = startMutation();\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    { previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null) },\n  );\n  const send = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}\n    <li><button onClick={() => send(\'hi\')}>Send</button></li></ul>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
@@ -2692,6 +2750,34 @@ const entries = {
       },
     ],
   },
+  NOGQL1150: {
+    title: 'A feed definition is run for one result, or a definition read page by page',
+    rule: 'Read a feed definition with startPages(), api.pages(), api.preload() or api.live(), and a definition of one result with the others',
+    explanation:
+      'definePages() defines a list read page by page: startPages(definition, arg) reads it in a component, api.pages() in a ' +
+      'loop, api.preload() its first page and api.live() as signals. startQuery(), api.fetch() and api.watch() run a definition ' +
+      'of defineQuery() for one result, and its callback has no next page. Each takes the kind it reads.',
+    recipes: [
+      {
+        id: 'start-pages',
+        when: 'A component runs a feed definition with startQuery()',
+        title: 'Read a feed definition page by page',
+        before: 'const feed = startQuery(todoFeed, filter);',
+        after: 'const feed = startPages(todoFeed, filter);',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export function Feed({ filter }: { filter: Status | null }) {\n  {{recipe}}\n  return <p>{feed.loading ? "Loading" : "Loaded"}</p>;\n}',
+      },
+      {
+        id: 'pages-loop',
+        when: 'Code outside components runs a feed definition with api.fetch() or api.watch()',
+        title: 'Read every page outside components',
+        before: 'const page = await api.fetch(todoFeed, filter);',
+        after: 'for await (const page of api.pages(todoFeed, filter)) {\n  for (const edge of page.edges) console.log(edge.node.text);\n}',
+        setup: "const todoFeed = definePages((query, after: string | null = null, status: Status | null = null) => query.todoPages({ first: 10, after, status }), " + NEXT + ');\n' +
+          'export async function load(client: Client, filter: Status | null) {\n  const api = connect(client);\n  {{recipe}}\n}',
+      },
+    ],
+  },
   NOGQL1185: {
     title: 'A hook in a server component',
     topic: 'server-components',
@@ -2881,7 +2967,11 @@ const entries = {
     explanation:
       'With startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next), the first page is part of the ' +
       "parent's query and later pages are read through a query of their own, which reads the entity again by its key: node(id:) " +
-      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives.',
+      'when the type implements Node, the Query field the config names for the type, or the refetchFrom the call gives. Without ' +
+      "any of them, later pages replay the path each parent's query took to the entity, with the values its request was sent " +
+      'with: plain fields from the root, nullable ones too, with literal arguments or variables of the parent, and a type condition ' +
+      'only on the entity itself. A parent that reaches it through a list, under @include or @skip, or under an earlier type ' +
+      'condition has no path to replay: the error names that step.',
     recipes: [
       {
         id: 'config-refetch',
@@ -2898,7 +2988,8 @@ const entries = {
         after: 'const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), ' + NEXT + ', {\n' +
           '  refetchFrom: (query) => query.board({ name: board.name }),\n});',
         setup: 'export function Lists({ board }: { board: Board }) {\n  {{recipe}}\n  return <p>{feed.pages.length}</p>;\n}\n' +
-          "export function Page() {\n  const board = startQuery().board({ name: 'home' });\n  return board && <Lists board={board} />;\n}",
+          // Through a list: no path to replay (one by a root field with literal arguments has one).
+          'export function Page() {\n  return <>{startQuery().boards.map((board) => <Lists key={board.name} board={board} />)}</>;\n}',
         reads: ['Board.todoPages', 'Board.name'],
       },
     ],
@@ -3528,6 +3619,38 @@ const entries = {
         after: 'const author = (await mutation.addTodo({ text })).author;',
         setup: "export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n  return author?.name;\n}",
         reads: ['User.name'],
+      },
+    ],
+  },
+  NOGQL1351: {
+    title: 'Schema data is handed whole to a function that reads every field',
+    rule: 'Name the fields it gets',
+    explanation:
+      'The compiler selects the fields code reads by name. JSON.stringify(), Response.json(), ' +
+      'Object.keys(), Object.values(), Object.entries() and for...in read or list every field the object has at runtime, ' +
+      'and "every field" is no selection: fields take arguments, and objects refer back to each other. Handed schema data, ' +
+      'they get only what other code happens to read. So the compiler refuses it, whatever else reads the data: name the ' +
+      'fields the function gets. structuredClone() and Object.assign() into an object made there are copies the compiler ' +
+      'follows to where they are read; Object.assign() into any other object is refused too. console.log() prints what the ' +
+      'query fetched and stays quiet.',
+    recipes: [
+      {
+        id: 'name-the-fields',
+        when: 'The data is serialized or copied whole',
+        title: 'Name the fields it gets',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify(todo);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify({ id: todo.id, text: todo.text });",
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'read-fields-by-name',
+        when: 'Its keys or entries are listed',
+        title: 'Read the fields by name',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && Object.entries(todo).map(([key, value]) => `${key}: ${value}`);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },

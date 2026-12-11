@@ -607,7 +607,7 @@ export function InboxPage() {
   };
   const rows = feed.pages.flatMap((page) => page.slice(0, 10)).map((todo) => <InboxRow key={todo.id} todo={todo} onToggle={toggle} />);
   const filter = <button onClick={() => setStatus(status ? null : 'OPEN')}>{status ? 'All' : 'Open only'}</button>;
-  const more = feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>{feed.error ? 'Retry' : 'More'}</button>;
+  const more = (feed.hasMore || feed.error) && <button disabled={feed.loading} onClick={() => (feed.error ? feed.retry() : feed.loadMore())}>{feed.error ? 'Retry' : 'More'}</button>;
   return <div>{filter}<ul>{rows}</ul>{more}</div>;
 }
 ```
@@ -631,8 +631,8 @@ exactly 20 shows a "More" that loads nothing: ask for one more, show 10. Cursors
 |---|---|
 | first page | suspends; its error goes to the `QueryBoundary`, and its retry asks again |
 | `loadMore()` | sets `loading`; resolves when the page is in or failed (or one before it failed), never rejects; calls while loading share it |
-| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`: call `loadMore()` again to retry (a response with neither data nor errors is a failure too, asked again only then) |
-| `error` clears | when `loadMore()` or `refetch(feed)` is called |
+| a page fails | `error` is set, `pages` stay, `hasMore` stays `true`; `error.during` says what the feed was doing, as the request log names it (`page` for `loadMore()`, `poll`, or why the cache or the feed asked a page again); `retry()` does that again (a response with neither data nor errors is a failure too, asked again only then) |
+| `error` clears | when `retry()`, `loadMore()` or `refetch(feed)` is called (a `refetch(feed)` that fails rejects instead of setting it) |
 | `refetch(feed)` | reloads from the first page while `pages` stay; rejects when a page fails |
 | a mutation returns a `Todo` | each page refetches; the list changes once all agree |
 | an argument changes | the list starts over from its first page, which suspends; with `keepPrevious`, the pages stay until it is in |
@@ -863,8 +863,9 @@ once. It starts over when the variables change and stops when the component unmo
 every loaded page again, as after a mutation: the list stays on screen until they are in,
 and pages that overlap show each object once. A tick while `loadMore()`, a refresh or a
 page's request is running is skipped. A poll that fails keeps the list and sets
-`feed.error`; the next tick asks again, and clears the error when it gets the pages. The
-request log tags its requests `refetch` with cause `poll`.
+`feed.error` (`during: 'poll'`); the next tick asks again, and clears the error when it gets
+the pages, and `feed.retry()` refreshes once now (cause `retry`), the ticks going on at their
+pace. The request log tags its requests `refetch` with cause `poll`.
 
 ### Keeping data on screen
 
@@ -912,8 +913,9 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   urql sends a request each time something subscribes to one. A `'cache-first'` call site
   then holds what its own request brought instead of letting urql's hook subscribe again:
   a mount sends one request, readers of that request mounted meanwhile share it, and
-  `refetch`, polling and later answers reach every one of them. Once none shows it, the
-  next mount asks again, as a client without a cache does. Server-rendered data is read
+  `refetch`, polling and later answers reach every one of them. A feed's page one, which
+  the render's request brought, is held the same way: its first load is one request. Once
+  none shows it, the next mount asks again, as a client without a cache does. Server-rendered data is read
   once, by the render that hydrates. nogql knows a client has a cache exchange from the
   first answer from the network (urql's document cache and Graphcache mark what they pass
   on) or by asking it for a request it cannot have (`cache-only`, which a cache answers at
@@ -928,7 +930,7 @@ import { refetch, startQuery } from './graphql';
 export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   const query = startQuery({ requestPolicy: 'cache-and-network' });
   const todos = query.todos({ limit: 5 });
-  const refresh = () => refetch(query).then(onRefreshed, (error: Error) => alert(error.message));
+  const refresh = () => refetch(query).then(onRefreshed, () => alert('The inbox could not refresh. Try again in a moment.'));
   return (
     <section>
       <button onClick={refresh}>Refresh</button>
@@ -1007,7 +1009,7 @@ function Inbox() {
 
 export function InboxScreen() {
   return (
-    <QueryBoundary pending={<p>Loading…</p>} fallback={(error, retry) => <p>{error.message} <button onClick={retry}>Try again</button></p>}>
+    <QueryBoundary pending={<p>Loading…</p>} fallback={(_error, retry) => <p>The inbox could not load. <button onClick={retry}>Try again</button></p>}>
       <Inbox />
     </QueryBoundary>
   );
@@ -1041,8 +1043,19 @@ export function InboxScreen() {
   operation and the failing path (`Inbox_InboxQuery failed at todos.0.text: …`), the
   operation as `operation` and every error as `errors`. `QueryError` is exported by
   `@nogql/runtime/react` and `/preact`.
+- **What to show a user.** `error.message` is written for developers: it names the operation
+  and the path (a query's), or starts with `[GraphQL]` or `[Network]` (urql's, on a mutation's
+  `CombinedError`). Show a text of the app's own with `retry`, as above, and take what you show
+  from the error's fields: a `QueryError` (a first load, a part of `<Later>` that failed, `refetch`) has
+  `errors`, each `{ message, path, extensions }` with the server's own message and `path` in
+  field names, `operation`, and `networkError` when the request itself failed (no `errors`
+  then). A mutation rejects with urql's `CombinedError`: `graphQLErrors[i].message` is the
+  server's message, `networkError` the failed request. The boundary also catches errors that
+  are not a query's (a bug in a component) and a part that never arrived (a plain `Error`):
+  `error instanceof QueryError` tells them apart.
 - Later failures (a refetch, a page after the first, new data after a mutation) never
-  throw: the data stays, `refetch` rejects, a feed sets `error`.
+  throw: the data stays, `refetch` rejects, a feed sets `error`: a `FeedError` (a
+  `QueryError` with `during`, what the feed was doing), which `feed.retry()` does again.
 
 ### Partial data
 

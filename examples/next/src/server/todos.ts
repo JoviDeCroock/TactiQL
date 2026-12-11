@@ -162,7 +162,9 @@ export interface Whole {
 
 /**
  * Answers one GraphQL request: its text, or an id of the manifest the build wrote (production
- * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary.
+ * builds send ids only). Queries named `...slow...` take a while, for a streamed Suspense boundary,
+ * and so does a request whose variables say "slow" (a todo added as "Slow reply"), for what shows
+ * while a mutation runs.
  * A document with `@defer` is answered in parts (`Incremental`), the rest in one piece.
  */
 export async function execute(body: Body, authorization: string | null = null): Promise<Whole | Incremental> {
@@ -176,7 +178,7 @@ export async function execute(body: Body, authorization: string | null = null): 
   const member = memberOf(authorization)?.name;
   if (member !== undefined) entry.member = member;
   state.log.push(entry);
-  if (/slow/i.test(operation)) await new Promise((resolve) => setTimeout(resolve, 300));
+  if (/slow/i.test(operation) || /slow/i.test(JSON.stringify(body.variables ?? {}))) await new Promise((resolve) => setTimeout(resolve, 300));
   let document: DocumentNode;
   try {
     document = parse(source);

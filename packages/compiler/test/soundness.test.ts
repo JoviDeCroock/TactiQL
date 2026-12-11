@@ -436,7 +436,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     };
     // Every page, one after another, as the runtime loads them.
     type Page = (query: unknown, param: unknown) => unknown;
-    const startPages = (artifact: Artifact, variablesOf: (param: unknown) => [Record<string, unknown>, unknown], ...rest: unknown[]) => {
+    type FeedDefinition = { artifact: Artifact; variables: (param: unknown, arg: unknown) => [Record<string, unknown>, unknown]; read: (query: unknown, param: unknown, arg: unknown) => unknown; next: Page; pages: true };
+    const startPages = (given: Artifact | FeedDefinition, defined: ((param: unknown) => [Record<string, unknown>, unknown]) | unknown, ...more: unknown[]) => {
+      // A feed definition (`startPages(todoFeed, arg)`): its functions, with the argument.
+      const definition = 'pages' in given ? given : undefined;
+      const artifact = definition ? definition.artifact : given as Artifact;
+      const variablesOf = definition ? (param: unknown) => definition.variables(param, defined) : defined as (param: unknown) => [Record<string, unknown>, unknown];
+      const rest = definition ? [(query: unknown, param: unknown) => definition.read(query, param, defined), definition.next] : more;
       // A list whose first page comes with its parent (`startPages(user, page, next)`): page
       // one is read from the parent's data; later pages from the entity read again.
       const feed = artifact.feed;
@@ -2930,6 +2936,83 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('takes the value of a tagged template as what its tag returns, and a tag typed any as a callee typed any (QA13 #7, #8)', async () => {
+    // Was (72b29a08): a tagged template's value was not followed: nested in another tag's substitution it selected only
+    // __typename, silently, and read on its own it was NOGQL1001. A generic tag returns its substitution, as `same(todo)` does.
+    for (const [name, value] of [['NestedTag', 'todo 1'], ['GenericTag', 'todo 1'], ['NestedCall', 'todo 1'], ['GenericDone', false]] as const) {
+      expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
+    }
+    expect(errors('taggedTemplateValues.ts')).toEqual([]);
+    // Was: silent, the tag's reads of the Todo not fetched.
+    expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 NOGQL1160', '13:10 NOGQL1160']);
+  });
+
+  it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
+    // Was (72b29a08): silent for Reflected, Called, Applied, ReflectedAny, Spread and Rest (and Held reported only at `todo`):
+    // the callee's reads were not fetched. One error per function; QA13's controls (Member to AnyCall) as before.
+    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+    expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
+      '8:50 NOGQL1007', '13:40 NOGQL1007', '18:41 NOGQL1007', '23:20 NOGQL1160', '28:29 NOGQL1007', '34:24 NOGQL1007', '39:37 NOGQL1007',
+      '44:34 NOGQL1007', '49:34 NOGQL1007', '54:37 NOGQL1007', '59:33 NOGQL1007', '65:29 NOGQL1160', '70:29 NOGQL1007', '75:20 NOGQL1160',
+    ]);
+    expect(exported('opaqueHandoffErrors.ts')).toHaveLength(14);
+  });
+
+  it('refuses schema data handed whole to a function that reads or lists every field (QA13 #10)', () => {
+    // Was (66fe9fc7): each compiled, the query selecting `id` only, so the string, keys or response held whatever other code
+    // happened to read. Now NOGQL1351 asks for the fields by name, in the literal that holds the data where one does.
+    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+    expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
+      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} NOGQL1351`));
+    expect(exported('wholeReadErrors.ts')).toHaveLength(10);
+    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it.
+    expect(errors('wholeReadImported.ts')).toEqual([]);
+    const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
+    expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
+    expect(said(45)).toContain('JSON.stringify({ item: { id: todo.id, text: todo.text } })');
+    // A copy (structuredClone(), Object.assign() into an object made there) is followed where it is read, and so are the
+    // values of a literal listed; console.log(), an interpolation, named fields and a local JSON stay quiet.
+    expect(errors('wholeReadQuiet.ts')).toEqual([]);
+    const document = (name: string) => compile('wholeReadQuiet.ts').operations.find((operation) => operation.name === `wholeReadQuiet_${name}Query`)?.document;
+    expect([document('Assigned'), document('Cloned')]).toEqual([expect.stringContaining('text'), expect.stringContaining('text')]);
+    expect(document('ValuesOfBox')).toContain('done');
+  });
+
+  it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
+    // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
+    // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
+    // `== undefined` runs where `undefined` is a parameter), whose error the code throws first. SubclassSpread was refused.
+    expect(errors('throwingAccessorReads.ts')).toEqual(
+      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} NOGQL1015`));
+    expect(exported('throwingAccessorReads.ts')).toHaveLength(8);
+    // A plain property, a getter that does not throw, a class's getter under a spread, the global `undefined`, `in` on
+    // an object, ordinary operators, and an index getter added with Object.defineProperty (outside the model): hoisted.
+    expect(errors('throwingAccessorQuiet.ts')).toEqual([]);
+    const quiet = compile('throwingAccessorQuiet.ts').operations;
+    expect(quiet).toHaveLength(7);
+    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
+  });
+
+  it('runs a parameter\'s default where the call leaves its argument out or may pass undefined, not wherever it is called (QA13 #5)', () => {
+    // Was (88e34511): AlwaysGiven refused, as `second`'s default was taken to run on each call of `second`, also
+    // `first`'s, which passes the argument. Leaving it out (OmittedAndGiven, a getter's, a tag's call), passing what may
+    // be undefined, or a spread that may be short runs it: refused, as before.
+    expect(errors('throwingDefaults.ts')).toEqual(['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} NOGQL1015`));
+    const document = (name: string) => compile('throwingDefaults.ts').operations.find((operation) => operation.name === `throwingDefaults_${name}Query`)?.document;
+    expect([document('AlwaysGiven'), document('TaggedGiven')]).toEqual([expect.stringContaining('$limit'), expect.stringContaining('$limit')]);
+  });
+
+  it('takes React\'s and Preact\'s own hooks that do not suspend not to throw, and walks what they run during the call (QA13 #6)', () => {
+    // Was (88e34511): each of libraryHooks.tsx refused, a hook taken as a library function that may throw.
+    expect(errors('libraryHooks.tsx')).toEqual([]);
+    const quiet = compile('libraryHooks.tsx').operations;
+    expect(quiet).toHaveLength(4);
+    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
+    // What useMemo or useState runs may throw; so may use(), a project's hook, a global one declared without code.
+    expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} NOGQL1015`));
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
@@ -3881,6 +3964,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     } finally {
       provided = undefined;
     }
+  });
+
+  it('fetches what a reader of a feed definition reads, page by page, and checks each page\'s arguments', async () => {
+    const first = await run('feedDefinitions.ts', 'DefinedFeed', true, false);
+    expect(first.value).toEqual({ items: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
+    // The viewer with the first page only: the condition on the page parameter is computed for each page.
+    expect(first.sent.map((sent) => sent.operation)).toEqual(['feedDefinitions_todoFeedPagesQuery', 'feedDefinitions_todoFeedPagesQuery']);
+    expect(first.sent.map((sent) => sent.variables.after ?? null)).toEqual([null, '2']);
+    expect(Object.values(first.sent[0]!.variables).filter((value) => typeof value === 'boolean')).toContain(true);
+    expect(Object.values(first.sent[1]!.variables).filter((value) => typeof value === 'boolean')).not.toContain(true);
+    expect((await run('feedDefinitions.ts', 'DefinedFeed', false, true)).value).toEqual({ items: [false, true, false], viewer: null, authors: ['user 1', 'user 2', 'user 3'] });
   });
 
   it('fetches what is read through the pages of startPages(), page by page', async () => {

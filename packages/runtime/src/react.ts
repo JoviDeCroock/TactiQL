@@ -8,11 +8,12 @@ import { laterStatus, onPartsChange, partsSettled, retryParts, type LaterPart } 
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
-export { connect, defineQuery } from './client.ts';
+export { connect, defineQuery, definePages } from './client.ts';
 export { temporaryId } from './index.ts';
+export { FeedError, QueryError } from './errors.ts';
+export type { FeedFailure } from './errors.ts';
 export { isTemporaryKey } from './again.ts';
 import { againTarget, createAgain } from './again.ts';
-export { QueryError } from './errors.ts';
 export { HydrateNow as Hydrate, type HydrateProps } from './hydrate.ts';
 export type {
   AcceptOptions,
@@ -30,6 +31,7 @@ export type {
   MutationOptions,
   OperationArtifact,
   Pages,
+  PreviousPages,
   PagesOptions,
   QueryErrorEntry,
   QueryOptions,

@@ -31,6 +31,7 @@ describe('optimistic updates (React)', () => {
       h: createElement as never,
       Suspense,
       StrictMode,
+      react: true,
       Boundary,
       render(tree) {
         if (!root) {

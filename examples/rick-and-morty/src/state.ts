@@ -12,7 +12,7 @@ function parse(hash: string): Route {
 export const route = signal(parse(window.location.hash));
 window.addEventListener('hashchange', () => (route.value = parse(window.location.hash)));
 
-/** The filters of the character list. Components read them and pass the values down as props. */
+/** The filters of the character list: the inputs set them, and `characterFilter` in queries.ts follows them. */
 export const filters = {
   name: signal(''),
   status: signal(''),

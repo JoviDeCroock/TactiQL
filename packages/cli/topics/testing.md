@@ -87,7 +87,7 @@ line. `log.sent`: the lines of what went to the network; `log.lines`: every entr
 | `arguments` | its variables changed (`cause.variables`) |
 | `call` | `api.fetch`, `api.query`, `api.preload`, a mutation |
 | `mutation` | a mutation's answer (`cause.rule`: `list of Todo`, `link to Todo`, `reads Todo.comments`); the mutation's own entry lists in `skipped` the queries its result patched |
-| `page`, `consistency` | `loadMore()`; a feed keeping its pages one list |
+| `page`, `consistency` | `loadMore()` or `loadPrevious()` (`cause.direction` `'previous'`); a feed keeping its pages one list |
 | `refetch`, `stale`, `client`, `subscription`, `cache` | `refetch()`/poll; older data; a `connect(signal)` switch; an event's `refetch`; urql's cache |
 
 `nogql print <mutation>` says before running anything which mounted queries a mutation patches and which it

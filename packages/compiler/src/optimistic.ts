@@ -718,6 +718,17 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
         continue;
       }
       ok = false;
+      const keyless = items.filter((item) => !itemKeys[item]!.length);
+      if (base && keyless.length) {
+        // Written from the list itself, of objects nothing tells apart: by position, another query's
+        // list of them (another page, another filter) would take the wrong objects.
+        host.report(codes.optimisticList, entry.property,
+          `"${name}" is a list of ${named.name}, and ${keyless.join(', ')} has no key fields: each query shows a list written from ` +
+          'the list itself from its own objects, found by their key fields, and these cannot be found (by position, a query ' +
+          'holding other objects of the list would show the wrong ones). Give the type key fields (keyFields in the config), ' +
+          'or leave it out: the list shows what the mutation returns.', 'keyless');
+        continue;
+      }
       const keyValue = written.get(keys[types[0]!]?.[0] ?? 'id')?.value;
       const owner = keyValue && host.skipOuter(keyValue).kind === k.PropertyAccessExpression
         ? host.text((host.skipOuter(keyValue) as Ast.PropertyAccessExpression).expression)
@@ -826,12 +837,6 @@ function pathShape(
 }
 
 /**
- * The list `name` an expression is written from, keeping only some of its objects or putting
- * them in another order: `x.name.filter(...)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`,
- * `[...x.name]`, and `.sort(...)` or `.reverse()` of such a copy (never of the list itself, which
- * is query data). The access `x.name`, or undefined for anything else.
- */
-/**
  * The recipe of NOGQL1074 for a list of objects written as it is: an object made there is one to insert, an empty list
  * one to leave out (it shows what the mutation returns), anything else copies of objects to write from the list itself.
  */
@@ -844,6 +849,12 @@ function listRecipe(host: OptimisticHost, value: Ast.Node): 'from-the-list' | 'i
   return elements.some((element) => host.skipOuter(element).kind === k.ObjectLiteralExpression) ? 'insert' : 'from-the-list';
 }
 
+/**
+ * The list `name` an expression is written from, keeping only some of its objects or putting
+ * them in another order: `x.name.filter(...)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`,
+ * `[...x.name]`, and `.sort(...)` or `.reverse()` of such a copy (never of the list itself, which
+ * is query data). The access `x.name`, or undefined for anything else.
+ */
 function fromList(host: OptimisticHost, value: Ast.Node, name: string): Ast.Node | undefined {
   const k = host.kind;
   let node = host.skipOuter(value);
@@ -1037,6 +1048,8 @@ export interface ListOptionsHost extends OptimisticHost {
   carried(type: Sync.Type): readonly string[];
   /** Whether a value of the type is what `startPages()` returned. */
   isFeed(type: Sync.Type): boolean;
+  /** Whether `type` is a feed read from its end (`{ previous }`: `PreviousPages`, `LivePreviousFeed`). */
+  isPreviousFeed(type: Sync.Type): boolean;
   /** The argument value a literal or a constant expression always is; undefined for anything else. */
   constantArgument(node: Ast.Node, type: GraphQLInputType): ArgValue | undefined;
   /** The response key a read of a field with these arguments gets. */
@@ -1062,6 +1075,12 @@ export interface ListOptionsHost extends OptimisticHost {
   firstCall(node: Ast.Node): Ast.Node | undefined;
   /** Where a feed comes from, asked once the module is resolved. */
   feedOrigin(node: Ast.Node): () => FeedOrigin;
+  /**
+   * A list a definition returns (`timeline`, of `const timeline = startQuery(timelineQuery, id)`;
+   * `data.messages`; `live.data.value`): where it lands in each operation that fetches it, as the
+   * module of the definition and the consumer fragment spread there. Undefined for anything else.
+   */
+  definitionLists(node: Ast.Node): readonly { file: string; spread: string }[] | undefined;
   /** Where query data comes from, asked once the module is resolved. */
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
@@ -1204,7 +1223,9 @@ function abstractOf(host: OptimisticHost, types: readonly string[]): string | un
 
 const LIST_HELP =
   'Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), ' +
-  'of the query root (into: query.todos({ limit: 10 })), or what startPages() returned (into: feed)';
+  'of the query root (into: query.todos({ limit: 10 })), what startPages() returned (into: feed), or a list a definition ' +
+  'returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline, where ' +
+  'timeline = startQuery(timelineQuery, id); into: data.messages; into: current.data.value)';
 
 /**
  * What `startPages()` returned, named by `insert.into` or `remove.from`: rewritten into what
@@ -1258,6 +1279,14 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     // A feed: the runtime finds the list in its first or last page.
     element = feedTarget(host, into, where, 'insert');
     if (!element) return;
+    if (host.isPreviousFeed(host.typeAt(target)) && !propertyOf(host, node, 'at')) {
+      // Its start is the oldest item loaded, its end the newest: no default fits both a message sent and one found.
+      host.report(codes.insertAt, into,
+        `"${host.text(into)}" is a feed read from its end ({ previous }), so the insert of ${where} names the end it goes to: ` +
+        `at: 'end' for a new item (a message sent shows at once, after the newest, and asks the feed nothing again), or ` +
+        `at: 'start' for one before the oldest (it shows once hasPrevious is false).`, 'name-end');
+      return;
+    }
     const source = into.getSourceFile();
     check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
   } else {
@@ -1275,9 +1304,28 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     const parents = receiver ? host.direct(host.typeAt(receiver)) : [];
     const definition = name === undefined ? undefined : parents.length ? host.schema.field(parents[0]!, name) : undefined;
     if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
-      host.report(codes.insertTarget, into,
-        `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it (a list made in the ` +
-        `code, like feed.pages.flatMap(...) or a filtered copy, is in no query). ${LIST_HELP}.`, 'derived');
+      // A list a definition returns, as it was handed out: the runtime finds where it shows.
+      const lists = host.definitionLists(target);
+      if (!lists) {
+        host.report(codes.insertTarget, into,
+          `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it: it is not read ` +
+          `from query data where it is named, and no definition returns it as it is (a list made in the code, like ` +
+          `feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). ${LIST_HELP}.`, 'derived');
+        return;
+      }
+      const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
+      const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
+      element = connection?.node ?? (carried.length === 1 && isCompositeType(host.schema.schema.getType(carried[0]!)) ? carried[0] : undefined);
+      if (!element) {
+        host.report(codes.insertTarget, into,
+          `"${host.text(into)}" is not one list of objects of one type (it holds ${carried.join(' | ') || 'no schema type'}), so ${where} cannot insert into it. ${LIST_HELP}.`, 'derived');
+        return;
+      }
+      host.edit(host.start(target), host.start(target), '{ list: ');
+      host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
+      if (!value) return;
+      const written = insertValue(host, value, element, where, entities);
+      if (written) host.insertCheck({ where, into: host.text(into), field: '', type: element, parents: [], definition: lists, values: written });
       return;
     }
     const named = getNamedType(definition.type);

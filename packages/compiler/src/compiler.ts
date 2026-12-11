@@ -139,9 +139,21 @@ export interface LinkedOperation {
    * or the Query field from the config's `refetch`), and the query or fragment the
    * first page is selected in.
    */
-  feed?: { type: string; via: string; parent: string } | undefined;
+  feed?: { type: string; via: string; parent: string; path?: string | undefined } | undefined;
+  /**
+   * The pages operation of a nested feed whose entity has no key lookup: never sent, and
+   * left out of the manifest; each parent sends later pages by its own route (`routes`).
+   */
+  derived?: true | undefined;
+  /** The routes of the nested feeds without a key lookup whose page one this query selects. */
+  routes?: readonly LinkedRoute[] | undefined;
   /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
   pagedBy?: readonly string[] | undefined;
+  /**
+   * A feed read from its end (`{ previous }`): its pages operation asks page one (the newest
+   * entries) and then the page before the first loaded. A feed without it reads forward.
+   */
+  direction?: 'previous' | undefined;
   /**
    * A feed's pages operation: its `startPages(..., { stableUnder })` as written, `none` without
    * it; unset where the compiler cannot read it. `nogql print` asks a feed without it as any list.
@@ -158,6 +170,31 @@ export interface LinkedOperation {
    */
   leftOut?: readonly { name: string; file: string }[] | undefined;
   diagnostics: readonly Diagnostic[];
+}
+
+/**
+ * Where a query selects page one of a nested feed whose entity has no key lookup, and the
+ * pages operation that reads later pages by the same path (see `derivedRoutes` in link.ts).
+ */
+export interface LinkedRoute {
+  /** The feed's own pages operation. */
+  feed: string;
+  /** Response keys from the root to the entity. */
+  path: readonly string[];
+  pages: LinkedOperation;
+  operation: OperationIR;
+  /** Variables of `pages` the path reads, by the parent's variable whose value they take. */
+  bind: Readonly<Record<string, string>>;
+}
+
+/** The operations of a list that are sent: a derived feed's stub is not, its routes' pages are. */
+export function sentOperations(operations: readonly LinkedOperation[]): LinkedOperation[] {
+  const out = new Set<LinkedOperation>();
+  for (const operation of operations) {
+    if (!operation.derived) out.add(operation);
+    for (const route of operation.routes ?? []) out.add(route.pages);
+  }
+  return [...out];
 }
 
 export interface TransformResult {
@@ -237,6 +274,14 @@ export interface TransformOptions {
    * `stripsDocuments` in `build.ts`).
    */
   stripDocuments?: boolean;
+  /**
+   * A dev server with Vite's hot updates: a module whose module-level `const`s hold live
+   * queries (`export const todo = api.live(...)`) disposes them when a hot update runs it
+   * again (through `import.meta.hot.data`) or drops it (`import.meta.hot.prune`), so the
+   * replaced module's queries stop requesting and the new module's take over. The Vite
+   * plugin turns it on in `serve`.
+   */
+  hot?: boolean;
 }
 
 /**
@@ -844,6 +889,33 @@ export class Compiler implements AnalysisHost {
    * Returns the diagnostics and the modules of the readers, which the mutation's module now
    * depends on.
    */
+  /**
+   * Where a definition's result lands in its module's operations: the field whose selection
+   * spreads the consumer fragment (`file#name`), its response key and the type it is a field of.
+   */
+  private definitionListField(file: string, spread: string): { field: string; key: string; parent: string } | undefined {
+    const search = (set: SelectionSet): { field: string; key: string; parent: string } | undefined => {
+      for (const field of set.fields.values()) {
+        if (!field.set) continue;
+        if (field.set.spreads.has(spread) || [...field.set.inline.values()].some((inline) => inline.spreads.has(spread))) {
+          return { field: field.name, key: field.key, parent: set.type };
+        }
+        const deeper = search(field.set);
+        if (deeper) return deeper;
+      }
+      for (const inline of set.inline.values()) {
+        const deeper = search(inline);
+        if (deeper) return deeper;
+      }
+      return undefined;
+    };
+    for (const operation of this.analyze(file)?.operations ?? []) {
+      const found = search(operation.set);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   private insertDiagnostics(operation: OperationIR): { diagnostics: Diagnostic[]; readers: string[] } {
     const diagnostics: Diagnostic[] = [];
     const readers = new Set<string>();
@@ -913,6 +985,18 @@ export class Compiler implements AnalysisHost {
             `the compiler cannot follow the feed to its startPages() past ${feeds.lost}. A field the items read that the value lacks is not reported, ` +
             `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
           diagnostics.push(diagnostic);
+        }
+      } else if (check.definition) {
+        // A list a definition returns: the field its result lands at in the definition's operation, and every read of it.
+        for (const list of check.definition) {
+          readers.add(list.file);
+          const found = this.definitionListField(list.file, list.spread);
+          if (!found) continue;
+          for (const read of this.readsOf(found.field)) {
+            if (read.field.key !== found.key || !read.field.set || !applies(read.owner.type, found.parent)) continue;
+            sources.push({ set: read.field.set, root: read.root, path: read.path });
+            listType = read.field.set.type;
+          }
         }
       } else if (check.key !== undefined) {
         for (const read of this.readsOf(check.field)) {
@@ -2938,6 +3022,16 @@ export class Compiler implements AnalysisHost {
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
     if (cached) return cached;
+    if (operation.derived) {
+      // Never sent: each parent's route has a pages operation of its own.
+      const stub: LinkedOperation = {
+        name: operation.name, kind: operation.operation, file: operation.file, document: '', sent: '', persistedDocument: '', id: '',
+        variables: operation.variables, dependencies: [], fragments: [], typenames: [], guards: [], derived: true, diagnostics: [],
+        feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
+      };
+      this.links.set(operation, stub);
+      return stub;
+    }
 
     const owner = this.analysisOf(operation.file)!;
     const linking = this.linking;
@@ -3125,10 +3219,11 @@ export class Compiler implements AnalysisHost {
       // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.
       ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
       annotated: result.annotated,
-      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent },
-      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isPages(operation)
+      feed: operation.feed && { type: operation.feed.type, via: operation.feed.via, parent: operation.feed.parent, path: operation.route?.path },
+      pagedBy: operation.operation === 'query' && !result.problems.length && owner.isFeed(operation)
         ? pagedArguments(result.document, pageLists(this.schema, result.document, (type) => this.identityOf(type)))
         : undefined,
+      ...(operation.operation === 'query' && owner.isPreviousFeed(operation) ? { direction: 'previous' as const } : {}),
       ...(() => {
         const stable = operation.operation === 'query' && owner.isPages(operation) ? owner.stableUnderOf(operation) : undefined;
         return stable === undefined || stable === 'unknown' ? {} : { stableUnder: stable };
@@ -3139,10 +3234,67 @@ export class Compiler implements AnalysisHost {
     };
     if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
+    if (result.routes.length) {
+      linked.routes = result.routes.map((route) => ({ feed: route.feed.name, path: route.path, pages: this.link(route.pages), operation: route.pages, bind: route.bind }));
+      for (const route of linked.routes) diagnostics.push(...route.pages.diagnostics);
+    }
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
     // What a guard the query cannot keep covers (NOGQL1342) is made when asked (`notes`), from the linked document.
     if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
+  }
+
+  /** The artifact compiled code holds for an operation (`{ kind, name, id, document, ... }`). */
+  private artifact(operation: OperationIR, linked: LinkedOperation, options: { strip: boolean; verify: boolean; pages: boolean }): Record<string, unknown> {
+    if (linked.derived) {
+      // Its pages are sent by the route each parent's result notes on the entity (see `routes`).
+      return { kind: linked.kind, name: linked.name, feed: { path: [], keys: operation.feed?.keys ?? [], type: operation.feed?.type, via: 'path' } };
+    }
+    const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
+    if (!options.strip) artifact.document = linked.sent;
+    if (linked.typenames.length) artifact.typenames = linked.typenames;
+    // What is asked again after a mutation: the places it can hold each keyed type.
+    if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
+    if (options.verify) {
+      const bound = this.linkBindings.get(linked);
+      const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
+        (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
+      const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized, contexts);
+      if (info) artifact.verify = info;
+    }
+    if (operation.optimistic) artifact.optimistic = operation.optimistic;
+    if (operation.patch) artifact.patch = operation.patch;
+    // A nested feed's pages operation: how the runtime finds the entity in its data.
+    if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
+    if (linked.entities) artifact.entities = linked.entities;
+    if (linked.kind === 'query') {
+      const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
+      if (nullable) artifact.nullable = nullable;
+      if (linked.skip) artifact.skip = linked.skip;
+      // A feed's pages: the key fields of the objects they can contain, which a feed shows once each.
+      if (options.pages) {
+        const keys = Object.fromEntries(linked.typenames.map((type) => [type, this.identityOf(type)] as const).filter(([, names]) => names.length));
+        if (Object.keys(keys).length) artifact.keys = keys;
+        // Where its lists are, for a page function whose value does not hold them as the data has them.
+        const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
+        if (lists.length) artifact.lists = lists;
+        // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
+        if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
+      }
+      if (linked.guards.length) artifact.guards = linked.guards;
+      // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
+      if (linked.parts?.length) artifact.parts = linked.parts;
+    }
+    // Later pages of nested feeds without a key lookup, by the path this query took to their entity.
+    if (linked.routes?.length) {
+      artifact.routes = linked.routes.map((route) => ({
+        feed: route.feed,
+        path: route.path,
+        bind: route.bind,
+        pages: this.artifact(route.operation, route.pages, { ...options, pages: true }),
+      }));
+    }
+    return artifact;
   }
 
   /**
@@ -3194,14 +3346,16 @@ export class Compiler implements AnalysisHost {
     this.recordKeyPlan(analysis);
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
-    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !analysis.laterSites.length) {
-      return done({ code: undefined, map: undefined, operations, diagnostics });
+    // Live queries a hot update disposes with the module (see `TransformOptions.hot`).
+    const lives = options.hot ? analysis.moduleLives() : [];
+    if (!operations.length && !analysis.edits.length && !imports.length && !snapshots.length && !keyed && !lives.length && !analysis.laterSites.length) {
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     // Code with errors is not rewritten: its edits may not even be well-formed (a field
     // call nested in another field call's arguments), and the diagnostics are what matter.
     if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      return done({ code: undefined, map: undefined, operations, diagnostics });
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     const strip = options.stripDocuments ?? this.config.persisted?.stripDocuments === true;
@@ -3210,41 +3364,7 @@ export class Compiler implements AnalysisHost {
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
-      const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
-      if (!strip) artifact.document = linked.sent;
-      if (linked.typenames.length) artifact.typenames = linked.typenames;
-      // What is asked again after a mutation: the places it can hold each keyed type.
-      if (linked.places) Object.assign(artifact, compactPlaces(linked.places));
-      if (verify) {
-        const bound = this.linkBindings.get(linked);
-        const contexts = Object.fromEntries(linked.variables.flatMap((variable) =>
-          (variable.ambient?.contexts.length ? [[variable.name, [...variable.ambient.contexts]] as const] : [])));
-        const info = verifyInfo(linked.document, bound?.bindings ?? new Map(), bound?.specialized, contexts);
-        if (info) artifact.verify = info;
-      }
-      if (operation.optimistic) artifact.optimistic = operation.optimistic;
-      if (operation.patch) artifact.patch = operation.patch;
-      // A nested feed's pages operation: how the runtime finds the entity in its data.
-      if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
-      if (linked.entities) artifact.entities = linked.entities;
-      if (linked.kind === 'query') {
-        const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
-        if (nullable) artifact.nullable = nullable;
-        if (linked.skip) artifact.skip = linked.skip;
-        // A feed's pages: the key fields of the objects they can contain, which a feed shows once each.
-        if (analysis.isPages(operation)) {
-          const keys = Object.fromEntries(linked.typenames.map((type) => [type, this.identityOf(type)] as const).filter(([, names]) => names.length));
-          if (Object.keys(keys).length) artifact.keys = keys;
-          // Where its lists are, for a page function whose value does not hold them as the data has them.
-          const lists = pageLists(this.schema, linked.document, (type) => this.identityOf(type));
-          if (lists.length) artifact.lists = lists;
-          // What its membership depends on as far as the compiler can know: never stable at run time (`stableUnder`).
-          if (linked.pagedBy?.length) artifact.pagedBy = linked.pagedBy;
-        }
-        if (linked.guards.length) artifact.guards = linked.guards;
-        // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
-        if (linked.parts?.length) artifact.parts = linked.parts;
-      }
+      const artifact = this.artifact(operation, linked, { strip, verify, pages: analysis.isFeed(operation) });
       declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
     }
     // Ambient values are computed here with this module's names for what they read.
@@ -3280,7 +3400,7 @@ export class Compiler implements AnalysisHost {
       diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
         'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
         'variable (const result = ...;) and use the variable instead.'));
-      return done({ code: undefined, map: undefined, operations, diagnostics });
+      return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
 
     if (declarations) {
@@ -3288,11 +3408,19 @@ export class Compiler implements AnalysisHost {
       const { at, before, after } = analysis.insertion;
       output.appendRight(at, before + declarations + after);
     }
+    if (lives.length) {
+      // Vite calls `dispose` only on the module that accepts an update; a module it runs again
+      // on the way there (the one of a definition whose reader changed) gets no call. Its
+      // `hot.data` is kept for every run: each run disposes the live queries of the one before.
+      const stop = '?.forEach((live) => live.dispose())';
+      output.append(`\nif (import.meta.hot) { import.meta.hot.data.nogqlLive${stop}; import.meta.hot.data.nogqlLive = [${lives.join(', ')}]; ` +
+        `import.meta.hot.prune((data) => data.nogqlLive${stop}); }\n`);
+    }
 
     return done({
       code: output.toString(),
       map: output.generateMap({ hires: true, source: analysis.file, includeContent: true }),
-      operations,
+      operations: sentOperations(operations),
       diagnostics,
     });
   }
@@ -3675,6 +3803,8 @@ export class Compiler implements AnalysisHost {
         const linked = this.link(operation);
         diagnostics.push(...linked.diagnostics);
         operations.push(linked);
+        // A route's pages operation, by its own name (\`nogql print\`), once however many parents share it.
+        for (const route of linked.routes ?? []) if (!operations.includes(route.pages)) operations.push(route.pages);
         if (files) queue.push(...linked.dependencies);
       }
     }
@@ -3686,7 +3816,7 @@ export class Compiler implements AnalysisHost {
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations) };
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(sentOperations(operations)) };
   }
 
   /** The operation each linked query was linked from, for its notes. */

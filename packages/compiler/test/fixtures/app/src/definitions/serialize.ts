@@ -14,3 +14,7 @@ export async function handler(client: Client): Promise<Response> {
 export async function report(client: Client): Promise<string> {
   return JSON.stringify(await connect(client).fetch(todo, 'y'));
 }
+
+export async function logged(client: Client): Promise<void> {
+  console.log(await connect(client).fetch(todo, 'z'));
+}

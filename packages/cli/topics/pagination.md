@@ -74,7 +74,8 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - Costs: one request per page; with urql's document cache a mutation returning a type the pages contain
   refetches every loaded page (`nogql print <mutation>` says which queries it asks again).
 - Adding or removing an item: `insert: { into: feed, value }`, `remove: { from: feed, value }` or `remove: todo`
-  (`nogql agents mutations`). There is no `loadPrevious` yet.
+  (`nogql agents mutations`).
+- A chat: `{ previous }` for `next` with `last`/`before`, `loadPrevious()`; an insert names its end (`at`, NOGQL1296).
 
 ## A list that belongs to something
 

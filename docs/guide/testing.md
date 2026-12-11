@@ -73,6 +73,8 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
   settles. `throw mockClient.networkError()` fails the whole request. A subscription field
   is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+  An event may be a function of the subscription's arguments, as `nogql print --fixture` prints
+  it for a field that takes some: `yield ({ listId }) => ({ ... })`.
   One that throws, at once or between events, is an error at that field and ends it; when
   its events end, so does the subscription (`for await` finishes); when the subscription
   ends first, its iterator is closed (`return()`), also while it waits for an event.
@@ -84,6 +86,29 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - `requestLog(client)` ([Why did it fetch?](#why-did-it-fetch)) on it lists what a click
   sends and why: the mutation, then what the cache asks again
   (`query TodoQuery (mutation: toggleTodo) after 1`); count requests by `outcome: 'network'`.
+- The fixture answers what a mutation asks again too (its refetch, the list an `insert` went
+  into), so it models the server: a fixture whose list stays as it was answers that refetch
+  without the mutation, and the screen loses the optimistic row once the mutation settles.
+  Keep one list behind every field and let the mutation's field change it:
+
+```ts
+// src/todoFixture.ts
+import type { Status } from './graphql';
+import { defineFixture } from './graphql.testing';
+
+const todos = [{ id: 't1', text: 'Write', status: 'OPEN' as Status }];
+// One list behind every field: the mutation changes it, so the refetch it causes reads the change.
+export const fixture = defineFixture({
+  query: { todos: () => todos },
+  mutation: {
+    addTodo: ({ text }) => {
+      const todo = { id: `t${todos.length + 1}`, text, status: 'OPEN' as Status };
+      todos.unshift(todo);
+      return todo;
+    },
+  },
+});
+```
 
 A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
@@ -210,7 +235,10 @@ the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` 
 undone: by the function it returns, `restoreLive()`, or when the test that called it
 finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
 Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
-prints that call, with what the component and the children it hands the data to read.
+prints that call, with what the component and the children it hands the data to read, and
+what the components it renders read of the same live query themselves (the header names
+them). A definition that returns an object gets a mock of each member:
+`mockLive(dashboard, { todo: mock<Todo>({ text: 'text' }), me: mock<User>({ name: 'name' }) })`.
 
 ### With Vitest
 
@@ -253,8 +281,9 @@ An entry means nogql started an operation, not that an HTTP request was sent. A 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
-answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
-was aborted), and `superseded` when it went to the network and its answer came after the
+answer arrives, `cancelled` when urql let go of it, or of every request of its query and
+variables, before any answer (a request it sent was aborted; an exchange that sends it on
+regardless turns it into `network` once the answer comes), and `superseded` when it went to the network and its answer came after the
 answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
 to the network (a superseded one too), in order, what the cache answered and what urql let
@@ -286,7 +315,7 @@ expect(log.sent).toEqual([
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
-| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `page` | `loadMore()`, or `loadPrevious()` of a `{ previous }` feed (the feed; `cause.param` is the page parameter, `cause.direction` is `'previous'` for an earlier page, printed `page (page: previous)`) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
 | `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |

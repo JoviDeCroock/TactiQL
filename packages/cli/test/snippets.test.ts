@@ -34,7 +34,9 @@ afterAll(() => {
  * What the samples need beyond the example's schema: the subscription sample in the
  * guide subscribes to the todos of one list, the optimistic samples call a mutation
  * that returns a payload wrapper and one that returns a scalar, and the patch samples write
- * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's).
+ * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
+ * and the pagination samples read the list of a board, which has no id, and a chat's
+ * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`).
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
@@ -48,7 +50,19 @@ function snippetSchema(): string {
   if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount')) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
-  return `${extended}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n`;
+  // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
+  const boards = extended.replace('  viewer: User!\n', '  viewer: User!\n  board(name: String!): Board\n');
+  if (boards === extended) throw new Error('The example schema changed: update snippetSchema()');
+  // A chat: its messages are read from their end.
+  const chat = boards
+    .replace('  viewer: User!\n', '  viewer: User!\n  messages(channel: ID!, last: Int!, before: String): MessageConnection!\n')
+    .replace('type Mutation {\n', 'type Mutation {\n  sendMessage(channel: ID!, text: String!): Message!\n')
+    .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
+  if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
+  return `${chat}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+    'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
+    'type Message {\n  id: ID!\n  text: String!\n}\ntype MessageEdge {\n  cursor: String!\n  node: Message!\n}\n' +
+    'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n';
 }
 
 interface Snippets {

@@ -44,6 +44,46 @@ export interface CompiledDefinition {
 }
 
 /**
+ * What `definePages((query, after = null, arg) => ..., next)` compiles to: the operation of
+ * one page, its variables for a page parameter and an argument, the page function and the
+ * second function, read by every way of reading the feed (`startPages(definition, arg)`,
+ * `api.preload`, `api.pages`, `api.live`).
+ */
+export interface CompiledFeedDefinition {
+  readonly artifact: OperationArtifact;
+  /** How many arguments the definition takes after the page parameter: 0 or 1. */
+  readonly arity: 0 | 1;
+  /** A page's variables for its parameter (`undefined`: the first page) and the argument, and the parameter with its default applied. */
+  readonly variables: (param: unknown, arg: unknown) => readonly [Record<string, unknown>, unknown];
+  /** The page function, compiled: what one page is, read from the response data. */
+  readonly read: (query: unknown, param: unknown, arg: unknown) => unknown;
+  /** The parameter of the page after a page; `null` or `undefined` when there is none. Absent for a `{ previous }` feed. */
+  readonly next?: ((page: unknown, param: unknown) => unknown) | undefined;
+  /**
+   * `definePages(page, { previous })`: the parameter of the page before a page, for a feed read
+   * toward the start of its list. Its pages are handed out in list order (see `PreviousPages`).
+   */
+  readonly previous?: ((page: unknown, param: unknown) => unknown) | undefined;
+  readonly pages: true;
+}
+
+/** Whether a value is a compiled feed definition (`definePages()`). */
+export function isFeedDefinition(value: unknown): value is CompiledFeedDefinition {
+  const feed = value as unknown as CompiledFeedDefinition;
+  return isDefinition(value) && feed.pages === true && (typeof feed.next === 'function' || typeof feed.previous === 'function');
+}
+
+/** A feed definition's chain function (`next`, or `previous`) and whether it reads toward the list's start. */
+export function chainOfDefinition(compiled: CompiledFeedDefinition): { next: (page: unknown, param: unknown) => unknown; backward: boolean } {
+  return compiled.previous ? { next: compiled.previous, backward: true } : { next: compiled.next!, backward: false };
+}
+
+/** The variables of a definition's first request for an argument: a feed definition's first page. */
+export function firstVariables(compiled: CompiledDefinition | CompiledFeedDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
+  return isFeedDefinition(compiled) ? compiled.variables(undefined, arg) : (compiled as CompiledDefinition).variables(arg);
+}
+
+/**
  * Whether a query sends nothing for these variables: every root field is selected under
  * conditions, and none of them holds.
  */
@@ -65,6 +105,7 @@ export function isDefinition(value: unknown): value is CompiledDefinition {
 }
 
 function definition(value: unknown, entry: string): CompiledDefinition {
+  if (isFeedDefinition(value)) throw feedMisuse(entry);
   if (isDefinition(value)) return value;
   throw new Error(
     `nogql: ${entry}() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ` +
@@ -72,9 +113,32 @@ function definition(value: unknown, entry: string): CompiledDefinition {
   );
 }
 
+/** What running a feed definition for one result throws (the compiler reports it first: NOGQL1150). */
+export function feedMisuse(entry: string): Error {
+  return new Error(
+    `nogql: ${entry}() runs a definition for one result, and was given a feed definition (definePages()), which is read page by page: ` +
+      'startPages(definition, arg) in a component, api.pages(definition, arg) in a loop, api.preload(definition, arg) for its first page.',
+  );
+}
+
+/** A feed definition, or the error that says what the call takes. */
+function feedDefinition(value: unknown, entry: string): CompiledFeedDefinition {
+  if (isFeedDefinition(value)) return value;
+  throw new Error(
+    `nogql: ${entry}() takes a feed definition, export const name = definePages((query, after = null, arg) => ..., next), and was given ` +
+      `${isDefinition(value) ? 'a definition of one result (defineQuery()): run it with api.fetch(definition, arg)' : 'something else'}. ` +
+      'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+  );
+}
+
 /** The runtime behind the generated `defineQuery`: source code never reaches it once compiled. */
 export function defineQuery(): never {
   return notCompiled('defineQuery');
+}
+
+/** The runtime behind the generated `definePages`: source code never reaches it once compiled. */
+export function definePages(): never {
+  return notCompiled('definePages');
 }
 
 /** The options of `api.fetch()` and `api.query()`. */
@@ -126,6 +190,8 @@ export interface Api {
   preload(definition: unknown, ...rest: unknown[]): Promise<void>;
   fetch(definition: unknown, ...rest: unknown[]): Promise<unknown>;
   query(artifact: unknown, variables?: unknown, read?: unknown, options?: FetchOptions): Promise<unknown>;
+  /** The pages of a feed definition, one request each, for `for await`. */
+  pages(definition: unknown, ...rest: unknown[]): AsyncIterable<unknown>;
   watch(definition: unknown, ...rest: unknown[]): Watching;
   /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
   accept(result: unknown, options?: AcceptOptions): void;
@@ -822,7 +888,7 @@ export function mutationExecutor(client: Client): Mutate {
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
     // types in the result's data are enough, and a failure changed nothing.
-    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, options?.context));
+    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, nogqlMutation: true }));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);
     /**
@@ -988,7 +1054,7 @@ function subscriptionStream(client: Client): Subscribe {
 }
 
 /** `[arg, rest...]` of a call that takes the definition's argument only when it has one. */
-function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: unknown, after: unknown] {
+function split(definition: CompiledDefinition | CompiledFeedDefinition, rest: readonly unknown[]): [arg: unknown, after: unknown] {
   return definition.arity ? [rest[0], rest[1]] : [undefined, rest[0]];
 }
 
@@ -1006,7 +1072,7 @@ export function connect(client: Client | ConnectOptions): Api {
   if (api) return api;
   tagRequests(client);
 
-  const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined) => {
+  const run = async (artifact: OperationArtifact, variables: Record<string, unknown>, options: FetchOptions | undefined, reason: 'call' | 'page' = 'call') => {
     refuseInSharedCache(client, artifact.name);
     const signal = signalOf(options);
     if (signal?.aborted) throw abortReason(signal);
@@ -1023,7 +1089,7 @@ export function connect(client: Client | ConnectOptions): Api {
     const inParts = !!artifact.parts?.length && streams(client);
     if (inParts) followParts(client);
     const first = inParts ? firstPartResult : firstResult;
-    let result = carried(client, await first(because({ reason: 'call', cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal, (answer) => answeredSince(client, answer, since)));
+    let result = carried(client, await first(because({ reason, cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal, (answer) => answeredSince(client, answer, since)));
     optimism.fetched(client, key, result);
     // Requested before a mutation (or event) that changed one of its types settled, or
     // answered with an older request's response (a normalized cache hands it to the latest
@@ -1052,14 +1118,14 @@ export function connect(client: Client | ConnectOptions): Api {
 
     preload(value, ...rest) {
       notWhileRendering('preload()', 'or in a route loader: api.preload(definition, arg)');
-      const compiled = definition(value, 'preload');
+      const compiled = isFeedDefinition(value) ? value : definition(value, 'preload');
       refuseInSharedCache(client, compiled.artifact.name);
       const [arg, options] = split(compiled, rest) as [unknown, PreloadOptions | undefined];
       const signal = options?.signal;
       if (signal?.aborted) return Promise.reject(abortReason(signal));
       let variables: Record<string, unknown>;
       try {
-        [variables] = compiled.variables(compiled.arity ? arg : undefined);
+        [variables] = firstVariables(compiled, compiled.arity ? arg : undefined);
       } catch {
         // The definition's default threw: there is nothing to send. The render that runs
         // it throws the same error to its boundary; a route loader must not throw instead.
@@ -1127,6 +1193,30 @@ export function connect(client: Client | ConnectOptions): Api {
       // handed to its read: a later call changing those bindings does not reach this one.
       const [values, captured] = (variables as CompiledDefinition['variables'])(undefined);
       return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, values, options), captured);
+    },
+
+    pages(value, ...rest) {
+      const compiled = feedDefinition(value, 'pages');
+      const [arg, options] = split(compiled, rest) as [unknown, FetchOptions | undefined];
+      const signal = signalOf(options);
+      // One request per page, each when the loop asks for it: leaving the loop (break, return,
+      // a throw) requests nothing more, and nothing stays subscribed (see `firstResult`).
+      const iterate = async function* (): AsyncGenerator<unknown, void, undefined> {
+        let param: unknown;
+        for (let index = 0; ; index++) {
+          const [variables, resolved] = compiled.variables(param, arg);
+          // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
+          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
+          const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
+          yield page;
+          if (signal?.aborted) throw abortReason(signal);
+          // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.
+          const after = chainOfDefinition(compiled).next(page, resolved);
+          if (after == null) return;
+          param = after;
+        }
+      };
+      return iterate();
     },
 
     watch(value, ...rest) {

@@ -4,6 +4,7 @@
  */
 import { CombinedError, type DocumentInput } from '@urql/core';
 import type { OperationArtifact, QueryErrorEntry } from './index.ts';
+import type { RequestReason } from './reasons.ts';
 
 interface SelectionNode {
   kind: string;
@@ -104,4 +105,38 @@ export function queryError(artifact: OperationArtifact, document: DocumentInput 
   let known = wrapped.get(error);
   if (!known) wrapped.set(error, (known = new QueryError(artifact, document, error)));
   return known;
+}
+
+/**
+ * What a feed was doing when a request of its failed: the reason the request was sent with,
+ * as the request log names it (`page` for `loadMore()`, `refetch` for `refetch(feed)`,
+ * `consistency`, `mutation`, `cache` or `stale` for a page the feed or the cache asked
+ * again), and `poll` for `pollInterval`'s refresh (its reason is `refetch`, its cause `poll`).
+ */
+export type FeedFailure = RequestReason | 'poll';
+
+/**
+ * `feed.error`: the `QueryError` of the request that failed, and what the feed was doing
+ * (`during`), which `feed.retry()` does again.
+ */
+export class FeedError extends QueryError {
+  readonly during: FeedFailure;
+
+  constructor(artifact: OperationArtifact, document: DocumentInput | undefined, error: CombinedError, during: FeedFailure) {
+    super(artifact, document, error);
+    this.name = 'FeedError';
+    this.during = during;
+  }
+}
+
+const feedErrors = new WeakMap<CombinedError, Map<FeedFailure, FeedError>>();
+
+/** The `FeedError` for a failure during something: the same one each time, so a render sees one error. */
+export function feedError(artifact: OperationArtifact, document: DocumentInput | undefined, error: CombinedError, during: FeedFailure): FeedError {
+  if (error instanceof FeedError && error.during === during) return error;
+  let known = feedErrors.get(error);
+  if (!known) feedErrors.set(error, (known = new Map()));
+  let made = known.get(during);
+  if (!made) known.set(during, (made = new FeedError(artifact, document, error, during)));
+  return made;
 }
