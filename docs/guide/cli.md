@@ -188,6 +188,9 @@ src/TodoItem.tsx:5:57: user.name
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.name
 ```
 
+`console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
+where a read lands, ask `nogql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (NOGQL1351).
+
 ## Working with coding agents
 
 Install the [NoGQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](../../skills/nogql-setup/SKILL.md) when connecting an API, [queries](../../skills/nogql-query/SKILL.md) or [mutations](../../skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/nogql-server/SKILL.md), [testing](../../skills/nogql-test/SKILL.md), and [diagnostic](../../skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.

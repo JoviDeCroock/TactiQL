@@ -4362,14 +4362,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(diagnostics[1]!.message).toContain('or make the definition return an object');
     });
 
-    it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and leaves code out of sight to NOGQL1096', () => {
+    it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and not a library function typed any', () => {
       const { diagnostics } = compiler.transform(file('definitions/anyErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toEqual([
         '10:15 error NOGQL1160',
         '16:27 error NOGQL1160',
         '20:18 error NOGQL1160',
         '24:25 error NOGQL1160',
-        '36:45 warning NOGQL1096',
+        // JSON.stringify() reads every field: NOGQL1351 (QA13 #10), where it was NOGQL1096, a warning, as nothing else reads it.
+        '36:45 error NOGQL1351',
         '5:16 error NOGQL1160',
       ]);
       const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
@@ -4568,19 +4569,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
     });
 
-    it('warns when data whose fields nothing reads is serialized', () => {
+    it('warns when data whose fields nothing reads is logged, and refuses it handed whole to a function that reads every field', () => {
       const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
-      // Logging data that is read anyway (read.map) stays quiet.
-      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`)).toMatchInlineSnapshot(`
+      // Logging data that is read anyway (read.map) stays quiet. Response.json() and JSON.stringify() read every field the
+      // object has, whatever else reads it: NOGQL1351 (QA13 #10), where they were NOGQL1096 warnings.
+      expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
         [
+          "11:24 error NOGQL1351",
+          "15:25 error NOGQL1351",
+          "19:15 warning NOGQL1096",
           "7:15 warning NOGQL1096",
-          "11:32 warning NOGQL1096",
-          "15:25 warning NOGQL1096",
         ]
       `);
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 11)!.message).toContain('Name the fields: Response.json({ todo: { id: one.id, text: one.text } }).');
       // A definition's data: other readers decide what is sent, so the message does not claim only keys are.
-      expect(diagnostics.at(-1)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'y')", and code that serializes or copies it (JSON.stringify) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: (await connect(client).fetch(todo, 'y')).text }, or pass it where it is typed with the fields it needs."`);
-      expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 19)!.message).toMatchInlineSnapshot(`"Nothing here reads a field of "await connect(client).fetch(todo, 'z')", and code that serializes or copies it (console.log) reads none the compiler can see: what is sent depends on what the other readers of the definition "todo" read (only its key fields when none reads one). Send the fields you mean, { text: (await connect(client).fetch(todo, 'z')).text }, or pass it where it is typed with the fields it needs."`);
+      expect(diagnostics.find((diagnostic) => diagnostic.line === 7)!.message).toMatchInlineSnapshot(`"Nothing is read from "all", so only its key fields are fetched: code that serializes or copies it (console.log) reads no field the compiler can see. Send the fields you mean, all.map((item) => ({ text: item.text })), or pass it where it is typed with the fields it needs."`);
     });
 
     it('sends the same document for every runner, and a reader that reads nothing new changes nothing', async () => {

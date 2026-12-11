@@ -154,6 +154,7 @@ export const codes = {
   keyedNotHere: 'NOGQL1348',
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
+  wholeRead: 'NOGQL1351',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1948,29 +1949,30 @@ const entries = {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
-      'The compiler selects the fields code reads. JSON.stringify(), Response.json(), postMessage() and console.log() take ' +
-      'any value and read every field the object has at runtime. When nothing else reads a ' +
+      'The compiler selects the fields code reads. postMessage(), console.log() and other functions that take any value ' +
+      'read every field the object has at runtime (JSON.stringify() and Response.json() are NOGQL1351, ' +
+      'an error whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
     recipes: [
       {
         id: 'send-fields',
-        when: 'Data is serialized or copied whole, and nothing reads its fields',
+        when: 'Data is logged or handed on whole, and nothing reads its fields',
         title: 'Send the fields you mean',
-        before: 'return Response.json(startQuery().todos({ limit: 3 }));',
-        after: 'return Response.json(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
+        before: 'console.log(startQuery().todos({ limit: 3 }));',
+        after: 'console.log(startQuery().todos({ limit: 3 }).map((todo) => ({ text: todo.text })));',
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {
         id: 'pass-typed',
-        when: 'The data is handed to a function that serializes it',
+        when: 'The data is handed to a function that takes any value',
         title: 'Pass it where it is typed with the fields it needs',
-        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(JSON.stringify(todo))}>Send</button>;\n}',
-        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(JSON.stringify(todo));\n}\n' +
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(todo)}>Send</button>;\n}',
+        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(todo);\n}\n' +
           'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
-        setup: 'declare function send(body: string): void;\n{{recipe}}',
+        setup: 'declare function send(body: unknown): void;\n{{recipe}}',
         reads: ['Todo.text'],
       },
     ],
@@ -3524,6 +3526,38 @@ const entries = {
         after: 'const author = (await mutation.addTodo({ text })).author;',
         setup: "export async function add(text: string) {\n  const mutation = startMutation();\n  {{recipe}}\n  return author?.name;\n}",
         reads: ['User.name'],
+      },
+    ],
+  },
+  NOGQL1351: {
+    title: 'Schema data is handed whole to a function that reads every field',
+    rule: 'Name the fields it gets',
+    explanation:
+      'The compiler selects the fields code reads by name. JSON.stringify(), Response.json(), ' +
+      'Object.keys(), Object.values(), Object.entries() and for...in read or list every field the object has at runtime, ' +
+      'and "every field" is no selection: fields take arguments, and objects refer back to each other. Handed schema data, ' +
+      'they get only what other code happens to read. So the compiler refuses it, whatever else reads the data: name the ' +
+      'fields the function gets. structuredClone() and Object.assign() into an object made there are copies the compiler ' +
+      'follows to where they are read; Object.assign() into any other object is refused too. console.log() prints what the ' +
+      'query fetched and stays quiet.',
+    recipes: [
+      {
+        id: 'name-the-fields',
+        when: 'The data is serialized or copied whole',
+        title: 'Name the fields it gets',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify(todo);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify({ id: todo.id, text: todo.text });",
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'read-fields-by-name',
+        when: 'Its keys or entries are listed',
+        title: 'Read the fields by name',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && Object.entries(todo).map(([key, value]) => `${key}: ${value}`);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
+        setup: 'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
     ],
   },
