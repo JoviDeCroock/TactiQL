@@ -488,6 +488,10 @@ function released(failed: Moment): boolean {
  * the pass went on, however long the machine took between the two (a busy CPU, a slow
  * device). Started at the first timer, a gap longer than the hold let go of a failure the
  * boundary had not shown yet, and the rest of the pass sent the request again.
+ *
+ * Its limit: the second is counted from the first slice after the hand-out, not from the
+ * last. A pass that yields again and again, with gaps adding up past the hold before the
+ * boundary shows the error, can still send the request once more.
  */
 function failedNow(): Moment {
   const failed: Moment = { moment, at: Infinity };

@@ -1030,7 +1030,8 @@ export function InboxScreen() {
   finished (a reset or remount done by code alone). Another component's render or commit
   never lets it go. That second starts once the pass
   is over, so a render slower than a second does not send the request again before the
-  boundary shows the error.
+  boundary shows the error. A pass that React interrupts again and again, with pauses that
+  add up to more than a second before the boundary shows, can still send it once more.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
   result with errors (the `null` a failed field bubbled up to) and not its errors, so the
   runtime gives them back to what Graphcache answers later, on every mount and to every
