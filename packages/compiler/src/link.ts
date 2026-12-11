@@ -28,11 +28,13 @@ import {
   parse,
   parseType,
   typeFromAST,
+  TypeInfo,
   validate,
   visit,
+  visitWithTypeInfo,
+  GraphQLError,
   type ASTNode,
   type DocumentNode,
-  type GraphQLError,
   type GraphQLInputType,
   type GraphQLOutputType,
   type GraphQLSchema,
@@ -215,6 +217,28 @@ export interface LinkProblem {
 export type DocumentOrigin = { definition: string; path: string[] } | { definition: string; variable: string };
 
 /** The fields and variables a validation error points at, by where they are in the document. */
+const lackingBySchema = new WeakMap<GraphQLSchema, Map<string, string[]>>();
+
+/** Per `Interface.field`, the object types the schema says implement the interface that lack the field. */
+function lackingFields(schema: GraphQLSchema): Map<string, string[]> {
+  let lacking = lackingBySchema.get(schema);
+  if (lacking) return lacking;
+  lacking = new Map();
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!isInterfaceType(type) || type.name.startsWith('__')) continue;
+    for (const implementation of schema.getPossibleTypes(type)) {
+      const own = implementation.getFields();
+      for (const field of Object.keys(type.getFields())) {
+        if (own[field]) continue;
+        const key = `${type.name}.${field}`;
+        lacking.set(key, [...lacking.get(key) ?? [], implementation.name].sort());
+      }
+    }
+  }
+  lackingBySchema.set(schema, lacking);
+  return lacking;
+}
+
 export function originsOf(document: DocumentNode, error: GraphQLError): DocumentOrigin[] {
   const nodes = new Set<ASTNode>(error.nodes ?? []);
   if (!nodes.size) return [];
@@ -1751,9 +1775,36 @@ class OperationLink {
         const origins = originsOf(parsed, error);
         if (origins.length && !problem.origins) problem.origins = origins;
       }
+      this.incomplete(parsed);
     } catch (cause) {
       this.problem(codes.invalidDocument, `The query built for ${name}${label} could not be parsed: ${(cause as Error).message}`, undefined, { recipe: 'report-bug' });
     }
+  }
+
+  /**
+   * A field of an interface the document selects that a type the schema says implements the interface does not
+   * have (graphql-js calls such a schema invalid, and NoGQL compiles against it as it is): the server's answer for
+   * that type has no such field, so it is an error at the read (NOGQL2007), naming the types and the field.
+   */
+  private incomplete(document: DocumentNode): void {
+    const lacking = lackingFields(this.host.schema);
+    if (!lacking.size) return;
+    const info = new TypeInfo(this.host.schema);
+    visit(document, visitWithTypeInfo(info, {
+      Field: (node) => {
+        const parent = info.getParentType();
+        const types = parent && isInterfaceType(parent) ? lacking.get(`${parent.name}.${node.name.value}`) : undefined;
+        if (!types) return;
+        const field = `${parent!.name}.${node.name.value}`;
+        const which = types.length === 1 ? types[0]! : `${types.slice(0, -1).join(', ')} and ${types.at(-1)}`;
+        const problem = this.problem(codes.incompleteImplementation,
+          `${field}, which ${which} ${types.length === 1 ? 'does' : 'do'} not have, though the schema says ${types.length === 1 ? 'it implements' : 'they implement'} ${parent!.name}: ` +
+          `the server's answer for ${types.length === 1 ? `a ${which}` : 'those types'} has no ${node.name.value}.`,
+          undefined, { recipe: 'narrow-to-types' });
+        const origins = originsOf(document, new GraphQLError(problem.message, { nodes: [node] }));
+        if (origins.length && !problem.origins) problem.origins = origins;
+      },
+    }));
   }
 
   /** A file as messages name it (see `LinkHost.relative`). */

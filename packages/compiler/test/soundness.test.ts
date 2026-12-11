@@ -2172,6 +2172,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
   });
 
+  it('names the untyped factory and its import in the module that made the component', () => {
+    const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({ code: 'NOGQL1055', recipe: 'render-typed-component' });
+    expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
+  });
+
+  it('follows a renderer in an object whose other function returns a member of that same object', async () => {
+    // Following the return of options.defaults used to ask where options was passed again, until the stack overflowed.
+    const { value, sent } = await run('selfReferencingOptions.ts', 'List');
+    expect(value).toEqual(['todo 1']);
+    expect(sent[0]!.variables).toEqual({ limit: 1 });
+  });
+
   it('reports a read of a list or object of functions changed through an item, a loop, a callback, a copy or what holds it, naming where', () => {
     // Another module (registryItemPlugin.ts) changes each one, the module that declares one, the
     // module that reads one, and a function its own local list: a read is only followed when
@@ -2977,6 +2991,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const document = (name: string) => compile('wholeReadQuiet.ts').operations.find((operation) => operation.name === `wholeReadQuiet_${name}Query`)?.document;
     expect([document('Assigned'), document('Cloned')]).toEqual([expect.stringContaining('text'), expect.stringContaining('text')]);
     expect(document('ValuesOfBox')).toContain('done');
+    // A list's own keys are its indices: Object.values(), Object.entries() and for...in of a list hand out its items,
+    // whose reads are followed (was NOGQL1351, twice, in the review's fill4_C).
+    expect(document('ValuesOfList')).toMatch(/\bdone\s+text\b/);
   });
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
