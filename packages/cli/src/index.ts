@@ -844,6 +844,8 @@ async function run(
         // The topics of the agents' guide these files use, and a guide another version wrote.
         const topics = compiler.topics(files);
         const stale = staleGuide(context.config.root);
+        // Object types the operations select without a key, once, where Graphcache stores objects by theirs.
+        const keyless = compiler.keylessNote(result.operations);
         const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
           `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
         const time = Math.round(performance.now() - context.started);
@@ -852,7 +854,7 @@ async function run(
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note || unkept ? { notes: [note, unkept].filter(Boolean) } : {}),
+            ...(note || unkept || keyless ? { notes: [note, unkept, keyless].filter(Boolean) } : {}),
             diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -879,6 +881,7 @@ async function run(
           }
           if (note) context.log(`Note: ${note}`);
           if (unkept) context.log(`Note: ${unkept}`);
+          if (keyless) context.log(`Note: ${keyless}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
           if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }

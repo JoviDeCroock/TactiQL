@@ -299,7 +299,7 @@ export interface $Api {
   live<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;
   live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;
   /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
-  accept(result: unknown, options?: { refetch?: readonly string[]; keyFields?: readonly string[] }): void;
+  accept(result: unknown, options?: { refetch?: readonly string[]; keyFields?: readonly string[]; keys?: Readonly<Record<string, readonly string[] | null>> }): void;
 }
 export type Api = $Api;
 

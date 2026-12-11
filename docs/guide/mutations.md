@@ -512,6 +512,18 @@ Every operation selects `id` (the `keyFields` config) on each object that has on
 a normalized cache such as Graphcache can identify objects and a mutation's result
 updates them.
 
+- **Under an interface or a union**, each type it can be gets its key, whichever types the
+  code narrows to: an `author` that is an `Actor` (no `id` of its own) selects `... on Node
+  { id }`, so an author that is a `Bot` comes back with its key, not only a `User`. The types
+  that share an interface declaring the key get one fragment on it; the others one each.
+- **A type keyed by something else** goes in the config's `keys`: `keys: { Repository:
+  ['nameWithOwner'] }` (scalar fields of the type), or `null` for a type without a key,
+  which Graphcache keeps inside the object that holds it and `startQuery(object)` cannot read
+  again (NOGQL1348). Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
+  `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
+  with Graphcache, `nogql check` notes once the types the operations select that have no key
+  and no entry in `keys`, until each has one.
+
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
   feed, with any urql cache. For that, a mutation or subscription selects on each keyed
@@ -633,7 +645,7 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
 - `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
   newer: older ones ignore it, NOGQL1250) matches fragments by it instead of guessing, and
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
-- `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
+- `keys`: what nogql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
   parent rather than warning "Invalid key"), and a function for a type keyed by anything
   else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
@@ -641,7 +653,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
   Graphcache and nogql's own matching of results, optimistic values and feed items take the
   same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
-  defaults. Your own `keys` entries go after the spread and win.
+  defaults, except for the types the config's `keys` names. Your own `keys` entries go after
+  the spread and win.
 - `graphcache: 'schema'` also adds `schema`, urql's minified introspection of the whole
   schema (`/*#__PURE__*/ JSON.parse('…')`): Graphcache then answers a query from what it has
   of it, partial results (shown with `partial: true`; a first load still waits for the
