@@ -1224,6 +1224,48 @@ export default function LaterSuspended() {
   return <main><p id="shell">Shell</p><Suspense fallback={<p id="slow-loading">Loading</p>}><Slow /></Suspense></main>;
 }
 `,
+  // QA13: the reader of a streamed <Later> gone and back, and router.refresh(), before its part came.
+  'later/Window.tsx': `'use client';
+import { Suspense, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Live } from './Live';
+
+/** The reader of the query, which a button takes away and puts back; another refreshes the route. */
+export function Window() {
+  const [shown, setShown] = useState(true);
+  const router = useRouter();
+  return (
+    <>
+      <button id="toggle" onClick={() => setShown(!shown)}>toggle</button>
+      <button id="refresh" onClick={() => router.refresh()}>refresh</button>
+      {shown ? <Suspense fallback={<p id="window-loading">Loading</p>}><Live id="t1" name="window" /></Suspense> : <p id="hidden">hidden</p>}
+    </>
+  );
+}
+`,
+  'later/window-client/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../../api';
+import { Window } from '../Window';
+import { laterLive } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default function LaterWindowClientPage() {
+  const api = getApi();
+  void api.preload(laterLive, 't1');
+  return <main><p id="shell">Shell</p><Hydrate api={api} url="/graphql"><Window /></Hydrate></main>;
+}
+`,
+  'later/window-browser/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../../api';
+import { Window } from '../Window';
+
+export const dynamic = 'force-dynamic';
+
+export default function LaterWindowBrowserPage() {
+  return <main><p id="shell">Shell</p><Hydrate api={getApi()} url="/graphql"><Window /></Hydrate></main>;
+}
+`,
   'later/start/page.tsx': `import Link from 'next/link';
 
 export default function LaterStart() {
@@ -2317,6 +2359,58 @@ async function slowPartHydrates(server: Server, browser: Browser): Promise<void>
   }
 }
 
+/**
+ * QA13: before the part of a streamed `<Later>` page came (its shell hydrated), the reader of the
+ * query unmounts and mounts again, or the route is refreshed: what the page shows meanwhile and
+ * who asked what, with the server's preload (`<Hydrate>`'s payload) and without (the HTML pass).
+ */
+async function windowOfLater(server: Server, browser: Browser): Promise<void> {
+  const QUERY = 'queries_laterLiveQuery';
+  const seen: Record<string, unknown> = {};
+  for (const [by, path] of [['preload', '/e2e/later/window-client'], ['html pass', '/e2e/later/window-browser']] as const) {
+    for (const act of ['toggle', 'refresh'] as const) {
+      const url = server.url + path;
+      const timeout = await quietOf(url);
+      await clear(server);
+      browserRequests.length = 0;
+      await holdParts(server);
+      let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
+      let during: unknown;
+      try {
+        loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="window-pending"'), hydrated: (page) => isHydrated($(page, '#window-title')), timeout });
+        const page = loaded.page;
+        if (act === 'toggle') {
+          click(page, '#toggle');
+          await until(() => $(page, '#hidden') !== null, 5_000, () => `${path}: the reader did not go. ${page.virtualConsolePrinter.readAsString()}`);
+          click(page, '#toggle');
+          await until(() => $(page, '#hidden') === null, 5_000, () => `${path}: the reader did not come back. ${page.virtualConsolePrinter.readAsString()}`);
+        } else click(page, '#refresh');
+        // Nothing to wait for: what the page shows and who asked, a moment on, the part still held.
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        during = { shows: [$(page, '#window-title') && 'title', $(page, '#window-pending') && 'pending', $(page, '#window-loading') && 'the Suspense fallback', $(page, '#window-comments') && 'comments'].filter(Boolean).join(', '), browser: [...browserRequests], server: names(await log(server)) };
+      } finally {
+        await releaseParts(server);
+      }
+      await loaded.rest;
+      const page = loaded.page;
+      await until(() => text(page, '#window-comments') === COMMENTS, 15_000, () => `${path}, ${act}: ${text(page, 'main')} ${browserRequests} ${page.virtualConsolePrinter.readAsString()}`);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      seen[`${by}, ${act}`] = { during, after: { pending: $(page, '#window-pending') !== null, browser: [...browserRequests], server: names(await log(server)), console: (/error|hydrat/i.exec(page.virtualConsolePrinter.readAsString()) ?? [''])[0] } };
+      await page.close();
+    }
+  }
+  const once = { shows: 'title, pending', browser: [], server: [QUERY] };
+  const done = { pending: false, browser: [], server: [QUERY], console: '' };
+  expect(seen).toEqual({
+    'preload, toggle': { during: once, after: done },
+    // A refresh renders the server components again: their preload asks again.
+    'preload, refresh': { during: { ...once, server: [QUERY, QUERY] }, after: { ...done, server: [QUERY, QUERY] } },
+    'html pass, toggle': { during: once, after: done },
+    // No HTML pass on a refresh, and no server component asks.
+    'html pass, refresh': { during: once, after: done },
+  });
+}
+
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
@@ -2562,6 +2656,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   // The shell hydrates from the first part; the part follows with its rest, nothing asked in the browser.
   it('<Later> streamed: the shell hydrates before the part\'s HTML arrived (a slow part), then the part, the browser asking nothing', async () => {
     await slowPartHydrates(server, browser);
+  });
+
+  it('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
+    await windowOfLater(server, browser);
   });
 
   it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
