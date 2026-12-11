@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlEsbuild from '../src/esbuild.ts';
 import { nogql } from '../src/index.ts';
 import nogqlRollup from '../src/rollup.ts';
@@ -32,7 +33,7 @@ const manifest = (root: string) => readFileSync(join(root, 'persisted-operations
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the persisted manifest', () => {
-  it('is the same file from nogql persist, Rollup, esbuild and webpack', { timeout: 240_000 }, async () => {
+  it('is the same file from nogql persist, Rollup, esbuild and webpack', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('manifest', 'typescript');
     // A module no bundle imports: its operation is the project's too.
     write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");

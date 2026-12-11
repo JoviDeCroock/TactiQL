@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlEsbuild from '../src/esbuild.ts';
 import { nogql } from '../src/index.ts';
 import nogqlRollup from '../src/rollup.ts';
@@ -64,7 +65,7 @@ const typescript: RollupPlugin = {
 };
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
-describe('the operations snapshot in watch mode', { timeout: 180_000 }, () => {
+describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, () => {
   it("esbuild: a context's rebuilds write it when it changes, and only then", async () => {
     const root = project('esbuild');
     const context = await esbuild.context({
