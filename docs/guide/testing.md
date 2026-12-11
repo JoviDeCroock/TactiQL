@@ -73,6 +73,8 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
   settles. `throw mockClient.networkError()` fails the whole request. A subscription field
   is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+  An event may be a function of the subscription's arguments, as `nogql print --fixture` prints
+  it for a field that takes some: `yield ({ listId }) => ({ ... })`.
   One that throws, at once or between events, is an error at that field and ends it; when
   its events end, so does the subscription (`for await` finishes); when the subscription
   ends first, its iterator is closed (`return()`), also while it waits for an event.
@@ -84,6 +86,29 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - `requestLog(client)` ([Why did it fetch?](#why-did-it-fetch)) on it lists what a click
   sends and why: the mutation, then what the cache asks again
   (`query TodoQuery (mutation: toggleTodo) after 1`); count requests by `outcome: 'network'`.
+- The fixture answers what a mutation asks again too (its refetch, the list an `insert` went
+  into), so it models the server: a fixture whose list stays as it was answers that refetch
+  without the mutation, and the screen loses the optimistic row once the mutation settles.
+  Keep one list behind every field and let the mutation's field change it:
+
+```ts
+// src/todoFixture.ts
+import type { Status } from './graphql';
+import { defineFixture } from './graphql.testing';
+
+const todos = [{ id: 't1', text: 'Write', status: 'OPEN' as Status }];
+// One list behind every field: the mutation changes it, so the refetch it causes reads the change.
+export const fixture = defineFixture({
+  query: { todos: () => todos },
+  mutation: {
+    addTodo: ({ text }) => {
+      const todo = { id: `t${todos.length + 1}`, text, status: 'OPEN' as Status };
+      todos.unshift(todo);
+      return todo;
+    },
+  },
+});
+```
 
 A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
