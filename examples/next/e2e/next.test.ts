@@ -1423,7 +1423,11 @@ async function freePort(): Promise<number> {
 function env(distDir: string, { plain = false }: { plain?: boolean } = {}): NodeJS.ProcessEnv {
   const { NODE_ENV: _, NOGQL_E2E: __, ...rest } = process.env;
   const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
-  return { ...rest, ...cacheComponents, ...(plain ? {} : { NOGQL_E2E: '1' }), NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  // NOGQL_E2E makes next dev's compiles poll (next.config.ts); WATCHPACK_POLLING its route
+  // watcher, which takes no options from the config: on macOS's file events a route added while
+  // it ran answered 404 for 30 s with other processes writing many files.
+  const polling = plain ? {} : { NOGQL_E2E: '1', WATCHPACK_POLLING: '500' };
+  return { ...rest, ...cacheComponents, ...polling, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
