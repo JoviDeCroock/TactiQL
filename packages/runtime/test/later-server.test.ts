@@ -1163,24 +1163,62 @@ describe('in the browser, between the first part and the rest of a server that s
     leave = undefined;
   });
 
-  async function hydrateShell(exchanges: Exchange[] = [cacheExchange]) {
+  /**
+   * What a server that streams sent of the page's query, as a navigation's payload has it (server
+   * components): the first part, and the rest `<Hydrate>` passes as a promise (see HydrateClient).
+   */
+  async function navigationPayload() {
+    const server = createDeferServer();
+    const query = toDocument(todoPage);
+    const fetched: OperationResult[] = [];
+    const complete = gate();
+    const fetching = server.client(false).query(query, { id: 't1' }).subscribe((result) => {
+      fetched.push(result);
+      if (!result.hasNext) complete.release();
+    });
+    await complete.promise;
+    fetching.unsubscribe();
+    const startedAt = now();
+    const sent = (result: OperationResult, at: number): SentResult => ({ data: JSON.stringify(result.data), ...(result.hasNext ? { hasNext: true } : {}), at });
+    const { key } = createRequest(query, { id: 't1' });
+    const restOf = gate<Record<string, SentResult>>();
+    return {
+      props: { results: { [key]: sent(fetched[0]!, startedAt) }, sentAt: startedAt, request: { id: `navigation ${startedAt}`, startedAt }, rest: restOf.promise },
+      rest: () => restOf.release({ [key]: sent(fetched.at(-1)!, startedAt + 1) }),
+    };
+  }
+
+  /**
+   * The page between its first part and the rest, with an api of its own (its requests counted).
+   * `script`: the first flush hydrated, the rest's flush left for the test (the page's scripts).
+   * `payload`: a soft navigation's payload rendered, the rest a promise the test resolves.
+   */
+  async function hydrateShell(exchanges: Exchange[] = [cacheExchange], via: 'script' | 'payload' = 'script') {
     const [shell, rest] = flushedPage.flushes!;
     state = 'loading';
     seen.texts = [];
     // What earlier tests' scripts left in the page's list.
     delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
-    for (const script of shell!.scripts) new Function(script)();
+    const payload = via === 'payload' ? await navigationPayload() : undefined;
+    if (!payload) for (const script of shell!.scripts) new Function(script)();
     const server = createDeferServer();
     const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [...exchanges, fetchExchange] });
     let log!: ReturnType<typeof requestLog>;
     const container = document.createElement('div');
-    container.innerHTML = shell!.html;
-    reveal(container);
+    if (!payload) {
+      container.innerHTML = shell!.html;
+      reveal(container);
+    }
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
+    // A navigation's payload is one object, rendered again as it is; the page's boundary sends nothing more.
+    const hydrateProps = () => (payload ? { config, ...payload.props } : { config, results: {}, sentAt: Date.now() });
     const tree = (client: Client, reading = true) =>
-      createElement(Provider, { value: client }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, reading ? createElement(WritablePage, { id: 't1' }) : null, createElement(Mutator)));
+      createElement(Provider, { value: client }, createElement(HydrateClient, hydrateProps(), reading ? createElement(WritablePage, { id: 't1' }) : null, createElement(Mutator)));
     await React.act(async () => {
-      root = ReactDOM.hydrateRoot(container as unknown as Element, tree(api.client));
+      if (payload) {
+        root = ReactDOM.createRoot(container as unknown as Element);
+        React.startTransition(() => root.render(tree(api.client)));
+      } else root = ReactDOM.hydrateRoot(container as unknown as Element, tree(api.client));
     });
     /** The app swaps its Provider's client (a sign-out, another account). */
     const switchTo = (client: Client) => React.act(async () => root.render(tree(client)));
@@ -1188,9 +1226,10 @@ describe('in the browser, between the first part and the rest of a server that s
     const reading = (mounted: boolean) => React.act(async () => root.render(tree(api.client, mounted)));
     log = requestLog(api.client);
     expect({ text: container.textContent, requests: server.requests }).toEqual({ text: 'first;viewer me;Loading comments…', requests: [] });
-    /** The rest's flush: its scripts, and its HTML unless the page that showed the part is gone. */
+    /** The rest's flush: its scripts, and its HTML unless the page that showed the part is gone (a navigation: its promise). */
     const restCame = (html = true) =>
       React.act(async () => {
+        if (payload) return void payload.rest();
         for (const script of rest!.scripts) new Function(script)();
         if (!html) return;
         container.insertAdjacentHTML('beforeend', rest!.html);
@@ -1217,14 +1256,21 @@ describe('in the browser, between the first part and the rest of a server that s
     await unmount();
   });
 
-  // Graphcache writes the rest into its store (a normalized write, not a document replaced): the
-  // rule has another way to fail there.
-  it.each([
+  const caches = [
     ['document cache', () => [cacheExchange]],
     ['Graphcache', () => [graphcache()]],
     ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-  ] as const)("a mutation between the first part and the rest (%s): the rest, from before it, does not take the mutation's value back", async (_name, exchanges) => {
-    const { server, container, restCame, unmount } = await hydrateShell(exchanges());
+  ] as const;
+
+  /** Each cache, with the rest by the page's script and by a navigation's payload (`<Hydrate>`'s promise). */
+  const windows = (['script', 'payload'] as const).flatMap((via) =>
+    caches.map(([name, exchanges]) => [`${name}, ${via === 'script' ? "the page's script" : "a navigation's payload"}`, exchanges, via] as const),
+  );
+
+  // Graphcache writes the rest into its store (a normalized write, not a document replaced): the
+  // rule has another way to fail there.
+  it.each(windows)("a mutation between the first part and the rest (%s): the rest, from before it, does not take the mutation's value back", async (_name, exchanges, via) => {
+    const { server, container, restCame, unmount } = await hydrateShell(exchanges(), via);
     await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't1', text: 'renamed' })));
     await until(() => expect(container.textContent).toMatch(/^renamed;/));
     const from = seen.texts.length;
@@ -1237,14 +1283,8 @@ describe('in the browser, between the first part and the rest of a server that s
     await unmount();
   });
 
-  const caches = [
-    ['document cache', () => [cacheExchange]],
-    ['Graphcache', () => [graphcache()]],
-    ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
-  ] as const;
-
-  it.each(caches)('a refetch() between the first part and the rest sends its own request at once and settles, and the rest sends nothing more (%s)', async (_name, exchanges) => {
-    const { server, container, restCame, unmount } = await hydrateShell(exchanges());
+  it.each(windows)('a refetch() between the first part and the rest sends its own request at once and settles, and the rest sends nothing more (%s)', async (_name, exchanges, via) => {
+    const { server, container, restCame, unmount } = await hydrateShell(exchanges(), via);
     server.todos[0]!.text = 'newer';
     server.todos[0]!.comments = [{ id: 'c1', body: 'fresh' }];
     let settled = 'waiting';
@@ -1275,11 +1315,10 @@ describe('in the browser, between the first part and the rest of a server that s
   });
 
   // The rest of a first part that comes while nothing reads its query goes to the client's
-  // cache (see `restParts`): an answer the tab got in the window is newer, and stays.
-  // Fails until `restParts` asks whether the tab holds newer for the key (`holdsNewer`, as `take`
-  // does) before it hands the rest to a cache nothing reads: then `it.fails` turns red, make it `it`.
-  it.fails.each(caches)('a refetch() answered in the window, the reader gone, then the rest (%s): a remount shows the refetch\'s data, not the older rest', async (_name, exchanges) => {
-    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges());
+  // cache (see `restParts`): an answer the tab got in the window, or a write of its own, is newer,
+  // and stays (`holdsNewer`, as `take` asks of a server's result).
+  it.each(windows)('a refetch() answered in the window, the reader gone, then the rest (%s): a remount shows the refetch\'s data, not the older rest', async (_name, exchanges, via) => {
+    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), via);
     server.todos[0]!.text = 'newer';
     server.todos[0]!.comments = [{ id: 'c1', body: 'fresh' }];
     let settled = 'waiting';
@@ -1298,8 +1337,8 @@ describe('in the browser, between the first part and the rest of a server that s
     await unmount();
   });
 
-  it.fails.each(caches)("a mutation's re-ask answered in the window, the reader gone, then the rest (%s): a remount shows the mutation's value, not the older rest", async (_name, exchanges) => {
-    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges());
+  it.each(windows)("a mutation's re-ask answered in the window, the reader gone, then the rest (%s): a remount shows the mutation's value, not the older rest", async (_name, exchanges, via) => {
+    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), via);
     server.todos[0]!.comments = [{ id: 'c1', body: 'fresh' }];
     await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't1', text: 'renamed' })));
     await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']));
@@ -1313,6 +1352,67 @@ describe('in the browser, between the first part and the rest of a server that s
     expect(container.textContent).toBe('renamed;viewer me;fresh');
     expect(seen.texts.slice(from).filter((text) => text !== 'renamed')).toEqual([]);
     expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
+    await unmount();
+  });
+
+  // Any write of the tab in the window is newer than the rest, as for every result a server sent
+  // (`holdsNewer`): which data a mutation touched is the cache's to know, not the tab's. The cost
+  // is at most one request, when a reader mounts and lacks the part.
+  it.each(windows)('a write elsewhere in the window, the reader gone, then the rest (%s): the rest is not kept, and a remount asks once and shows the part', async (_name, exchanges, via) => {
+    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), via);
+    await reading(false);
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })));
+    await restCame(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await reading(true);
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
+    await unmount();
+  });
+
+  it.each(windows)('a rest not kept closes the window (%s): a write after it, and the re-ask it makes, are sent as without one', async (_name, exchanges, via) => {
+    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), via);
+    await reading(false);
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })));
+    await restCame(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await reading(true);
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    server.todos[0]!.comments = [{ id: 'c1', body: 'fresh' }];
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't1', text: 'renamed' })));
+    await until(() => expect(container.textContent).toBe('renamed;viewer me;fresh'));
+    // The document cache asks the query again after a write of its types; Graphcache writes the mutation's result (text, comments) itself.
+    const again = _name.startsWith('document cache') ? ['TodoPageQuery'] : [];
+    expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery', 'RenameTodoMutation', ...again]);
+    await unmount();
+  });
+
+  it("a navigation's rest not kept leaves nothing awaiting it: the next page's rest of the query reaches that page's reader, asking nothing", async () => {
+    const first = await hydrateShell([cacheExchange], 'payload');
+    await first.reading(false);
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })));
+    await first.restCame(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await first.unmount();
+    // The next page load, streamed (the tab's boundaries forgotten, as between pages): its rest is its own.
+    resetHydration();
+    const { server, container, restCame, unmount } = await hydrateShell();
+    await restCame();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    expect(server.requests).toEqual([]);
+    await unmount();
+  });
+
+  it.each(windows)('a write elsewhere in the window, the reader mounted, then the rest (%s): the reader gets the part, never pending for good', async (_name, exchanges, via) => {
+    const { server, container, restCame, unmount } = await hydrateShell(exchanges(), via);
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })));
+    await restCame();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container.textContent).toBe('first;viewer me;hello');
+    // The document cache asks the query again after any write of a type it holds (Todo); Graphcache does not.
+    expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length).toBeLessThanOrEqual(1);
     await unmount();
   });
 

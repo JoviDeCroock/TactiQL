@@ -728,7 +728,11 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
   for (const [id, result] of Object.entries(payload.results)) {
     const key = Number(id);
     const fetched: Fetched = { at, request: payload.request?.id, fetchedAt: result.at };
-    if (holdsNewer(hydration, key, fetched)) continue;
+    // The rest of a first part a reader awaits, in the browser: `restParts` hands it to its
+    // operation, or drops it when nothing reads the key and the tab holds newer (as for the rest
+    // a script of the page brings). Skipped here, the key would await a rest that never comes.
+    const awaited = rest && hydration.partial.has(key) && !onServer();
+    if (!awaited && holdsNewer(hydration, key, fetched)) continue;
     const known = hydration.restored.get(key);
     if (known && !newer(fetched, known)) continue;
     hydration.restored.set(key, { result, ...fetched });
@@ -916,8 +920,8 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
 
 /**
  * Hands each operation a first part answered what the page streamed since of the rest of its
- * response (see `awaitRest`); one that nothing reads now gets it in its cache, for its next read
- * (a server keeps it for `readRest`).
+ * response (see `awaitRest`); one that nothing reads now gets it in its cache, for its next read,
+ * unless the tab holds newer for it (a server keeps it for `readRest`).
  */
 function restParts(hydration: Hydration): void {
   for (const [key, operation] of hydration.partial) {
@@ -926,6 +930,15 @@ function restParts(hydration: Hydration): void {
     const next = restored && (!streamed || newer(restored, streamed)) ? restored : streamed;
     if (!next) continue;
     if (next === restored) hydration.restored.delete(key);
+    // Nothing reads the key, and the tab holds something newer (an answer since, a write of its
+    // own, see `holdsNewer`): the rest is not kept, as `take` takes no older script, and the key
+    // awaits nothing more. A reader that mounts asks, if what its cache has lacks the part. A
+    // reader that reads it gets it (its `<Later>` waits for the part): what is newer reaches it
+    // as for any answer. A server keeps it for `readRest`.
+    if (!onServer() && (!hydration.running.has(key) || !hydration.push) && holdsNewer(hydration, key, next)) {
+      restAwaited(hydration, undefined, key);
+      continue;
+    }
     if (!next.result.hasNext) restAwaited(hydration, undefined, key);
     if (!hydration.running.has(key) || !hydration.push) {
       hydration.restored.set(key, next);
