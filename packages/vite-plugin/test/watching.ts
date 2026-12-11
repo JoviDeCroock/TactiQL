@@ -26,6 +26,9 @@ export const rollupWatch = { chokidar: { usePolling: true, interval: POLL } };
 /** Rolldown's `watch`, and `build.watch` of Vite 8, which builds with Rolldown. */
 export const rolldownWatch = { watcher: { usePolling: true, pollInterval: POLL } };
 
+/** webpack's and Rspack's `watchOptions` (and `compiler.watch()`'s first argument). */
+export const webpackWatch = { poll: POLL, aggregateTimeout: 50 };
+
 /**
  * For a watcher in a child process. Vite's and Vitest's: `NOGQL_TEST_WATCH`, which the
  * fixtures' configs give as `server.watch` (Vite's chokidar reads `CHOKIDAR_USEPOLLING` only
