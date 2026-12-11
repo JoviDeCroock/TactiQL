@@ -25,6 +25,16 @@ A change to how tests run (a vitest config, a package's `package.json` or tsconf
 
 **Next to other test runs.** A run takes half the cores (`NOGQL_TEST_WORKERS`: a count, or a share such as `100%` on a machine of one's own), so two or three full runs on one machine each finish. A test's limit is a hang detector, ten times what it takes alone on a quiet machine (`vitest.shared.ts`), and a test whose speed is what it checks counts round trips or its own CPU time, never the time on the clock: a run beside others is slower, not red. On a laptop, keep it awake for a long run (`caffeinate -i -s pnpm test` on macOS): a sleep in the middle of one fails tests that were working.
 
+## Compiler boundaries
+
+When adding a data-flow rule, keep the syntax walk in [ModuleAnalysis](packages/compiler/src/analyze.ts).
+Ask its `AnalysisHost` for facts about other files. [Compiler.hostFor](packages/compiler/src/compiler.ts)
+records those dependencies so an edit invalidates the right modules. Keep the recursive
+write calculation in [FieldWriteCycles](packages/compiler/src/field-writes.ts). It takes
+summaries from each module and works without a checker. Only completed summaries belong
+in the module cache. [SOUNDNESS.md](packages/compiler/SOUNDNESS.md) explains how to test
+changes to call resolution and recursive analysis.
+
 ## Documentation
 
 - [`README.md`](README.md): the pitch, a quick start and the map of the guide. Keep it short.

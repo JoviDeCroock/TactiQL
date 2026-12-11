@@ -14,7 +14,6 @@ import {
   type Consumer,
   type Entry,
   type FnNode,
-  type FieldWrites,
   type KeySites,
   type LaterSite,
   type LiveQuery,
@@ -34,6 +33,7 @@ import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
@@ -548,6 +548,7 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
+  private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
   private linkBindings = new WeakMap<LinkedOperation, Pick<LinkResult, 'bindings' | 'specialized'>>();
@@ -1497,7 +1498,7 @@ export class Compiler implements AnalysisHost {
     let analysis = this.analyses.get(file);
     if (analysis === undefined) {
       const sourceFile = this.program.getSourceFile(file);
-      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile) : null;
+      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile, this.writeCycles) : null;
       this.analyses.set(file, analysis);
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
