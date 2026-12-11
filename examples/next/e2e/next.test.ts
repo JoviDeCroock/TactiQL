@@ -1272,7 +1272,11 @@ function newBrowser(): Browser {
       suppressInsecureJavaScriptEnvironmentWarning: true,
       fetch: {
         interceptor: {
-          async beforeAsyncRequest({ request }) {
+          async beforeAsyncRequest({ request, window }) {
+            // happy-dom (20.14.6) gives the tab Node's stream.Transform as TransformStream: a
+            // response in parts (@defer), which the runtime reads through a TransformStream,
+            // gets the web one, as a browser has it.
+            if ((window.TransformStream as unknown) !== TransformStream) Object.assign(window, { TransformStream });
             if (new URL(request.url).pathname !== '/graphql' || request.method !== 'POST') return;
             try {
               const body = (await request.clone().json()) as unknown as { operationName?: string; documentId?: string; query?: string };
