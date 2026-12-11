@@ -91,7 +91,7 @@ function FrameComments({ todo }: { todo: Data['todo'] }) {
   return createElement('span', null, `frame ${todo.comments.length} comments;`);
 }
 /** A component around the page that reads the page's query too (a layout of the route): it shows the first part, and its own <Later> the part. */
-function Frame({ id, children }: { id: string; children: ReactNode }) {
+function Frame({ id, children }: { id: string; children?: ReactNode }) {
   const data = startQuery(todoPage, { id }) as Data;
   return createElement(
     'section',
