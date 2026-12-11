@@ -10,4 +10,6 @@ export default defineConfig({
   // (process.env.NOGQL_MANIFEST: <distDir>/nogql/persisted-operations.json, which next dev
   // writes too, never this file).
   persisted: { manifest: 'persisted-operations.json', stripDocuments: 'production' },
+  // startQuery(todo) reads a todo again by its id: the schema has no node(id:).
+  refetch: { Todo: 'todo' },
 });

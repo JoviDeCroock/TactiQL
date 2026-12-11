@@ -1,0 +1,203 @@
+/**
+ * The answer ledger and `afterCacheExchange()` where an app builds the client: the exchange's
+ * position, a Graphcache client without it, `connect(options)` with exchanges of the app's
+ * own. One query and variables, as test/answer-order-property.test.ts: the server answers
+ * `v<mutations run>#<request>` and holds every answer after the first until released.
+ */
+import { effect } from '@preact/signals-core';
+import { Client, cacheExchange, fetchExchange, mapExchange, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CompiledDefinition } from '../src/client.ts';
+import { toDocument, type OperationArtifact } from '../src/index.ts';
+import { afterCacheExchange, droppedWarningAfter } from '../src/reasons.ts';
+import { connect, refetch } from '../src/signals.ts';
+import { requestLog } from '../src/testing.ts';
+import { until } from './scenarios.ts';
+
+const definition: CompiledDefinition = {
+  arity: 0,
+  artifact: { kind: 'query', name: 'NewestQuery', id: 'qa-newest-query', document: 'query NewestQuery { todo { __typename id text } }', typenames: ['Todo'] },
+  variables: () => [{}, undefined],
+  read: (data) => (data as { todo: { text: string } }).todo,
+};
+const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'qa-bump', document: 'mutation Bump { bump }', typenames: [] };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function createServer() {
+  const server = {
+    version: 0,
+    requests: 0,
+    held: [] as { request: number; release: () => void }[],
+    fetch: (async (_url: unknown, init?: { body?: unknown }) => {
+      const body = JSON.parse(String(init?.body)) as { query: string };
+      if (body.query.includes('mutation')) {
+        server.version++;
+        return Response.json({ data: { bump: true } });
+      }
+      const request = ++server.requests;
+      const text = `v${server.version}#${request}`;
+      if (request > 1) await new Promise<void>((release) => server.held.push({ request, release }));
+      return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text } } });
+    }) as unknown as typeof fetch,
+    release(request: number) {
+      const index = server.held.findIndex((each) => each.request === request);
+      if (index < 0) throw new Error(`request ${request} is not held (held: ${server.held.map((each) => each.request).join(',')})`);
+      server.held.splice(index, 1)[0]!.release();
+    },
+  };
+  return server;
+}
+
+const keys = { Todo: (todo: { id?: unknown }) => String(todo.id) };
+const passthrough = (): Exchange => mapExchange({ onOperation: (operation) => operation });
+/** An exchange that holds every operation a moment (an auth exchange refreshing a token). */
+const holding = (): Exchange => mapExchange({ onOperation: async (operation) => (await sleep(1), operation) });
+
+/**
+ * A refetch (request 2, computed before the mutation) answers after the query the mutation asked
+ * again (request 3): what the screen shows, and what the cache holds, in the end.
+ */
+async function olderAnswerLast(client: Client) {
+  const server = (client as unknown as { server: ReturnType<typeof createServer> }).server;
+  const log = requestLog(client);
+  const api = connect(client);
+  const live = api.live(definition);
+  const shown = () => (live.data.peek() as { text: string } | undefined)?.text;
+  const stop = effect(() => void live.data.value);
+  try {
+    await until(() => expect(shown()).toBe('v0#1'));
+    const refetched = refetch(live).catch(() => {});
+    await until(() => expect(server.held.map((each) => each.request)).toEqual([2]));
+    const mutated = api.mutation(bump, 'bump', {}, { refetch: ['Todo'] });
+    await until(() => expect(server.held.map((each) => each.request)).toEqual([2, 3]));
+    server.release(3);
+    await mutated;
+    await until(() => expect(shown()).toBe('v1#3'));
+    server.release(2);
+    await refetched;
+    await sleep(20);
+    const cached = client.readQuery(toDocument(definition.artifact), {}, { requestPolicy: 'cache-only' });
+    return { shown: shown(), cached: (cached?.data as { todo?: { text?: string } } | undefined)?.todo?.text, lines: log.lines.join(' | ') };
+  } finally {
+    for (const each of server.held.splice(0)) each.release();
+    log.stop();
+    stop();
+    live.dispose();
+  }
+}
+
+const withServer = (make: (server: ReturnType<typeof createServer>) => Client): Client => {
+  const server = createServer();
+  return Object.assign(make(server), { server });
+};
+
+describe('the ledger and afterCacheExchange() where the app builds the client', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  afterEach(() => warn.mockClear());
+
+  it('G0 control: [cache, afterCacheExchange(), fetch]: screen and cache end on the newer answer (document cache and Graphcache)', async () => {
+    for (const cache of [(): Exchange => cacheExchange, (): Exchange => graphcache({ keys })]) {
+      const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [cache(), afterCacheExchange(), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+      const end = await olderAnswerLast(client);
+      expect([end.shown, end.cached], end.lines).toEqual(['v1#3', 'v1#3']);
+    }
+  });
+
+  it.each([
+    ['document cache', (): Exchange => cacheExchange],
+    ['Graphcache', (): Exchange => graphcache({ keys })],
+  ] as const)('G1 afterCacheExchange() listed before the cache (%s): development says the line once, and the log never says superseded for an answer that shows', async (_name, cache) => {
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [afterCacheExchange(), cache(), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+    const end = await olderAnswerLast(client);
+    const said = warn.mock.calls.map((call) => String(call[0])).filter((each) => each.includes('listed above the cache'));
+    expect(said, end.lines).toHaveLength(1);
+    expect(said[0]).toContain('data from before the mutation');
+    expect(said[0]).toContain('exchanges: [cacheExchange, afterCacheExchange(), fetchExchange]');
+    // Above the cache it drops nothing: what it would drop, the cache has stored already and shows.
+    expect(end.lines).not.toContain('superseded');
+  });
+
+  it.each([
+    ['[first, graphcache, fetch]', (): Exchange[] => [passthrough(), graphcache({ keys }), fetchExchange]],
+    ['[graphcache, fetch]', (): Exchange[] => [graphcache({ keys }), fetchExchange]],
+    ['[first, cacheExchange, fetch]', (): Exchange[] => [passthrough(), cacheExchange, fetchExchange]],
+    // Right after the cache, not right before fetchExchange: an exchange that holds operations goes after it (README).
+    ['[first, graphcache, holding, fetch]', (): Exchange[] => [passthrough(), graphcache({ keys }), holding(), fetchExchange]],
+    ['[first, cacheExchange, holding, fetch]', (): Exchange[] => [passthrough(), cacheExchange, holding(), fetchExchange]],
+  ] as const)('G2 connect({ exchanges: %s }): afterCacheExchange() ends up after the cache (README: "connect(options) puts it there by itself")', async (_name, exchanges) => {
+    const server = createServer();
+    const api = connect({ url: 'http://localhost/graphql', exchanges: exchanges(), fetch: server.fetch, preferGetMethod: false } as never);
+    const client = Object.assign(api.client, { server });
+    const end = await olderAnswerLast(client);
+    expect([end.shown, end.cached], end.lines).toEqual(['v1#3', 'v1#3']);
+  });
+
+  it('G3 an app\'s own Graphcache client without afterCacheExchange(): what the user sees after an older answer, and development says what to do', async () => {
+    droppedWarningAfter(50);
+    const client = withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [graphcache({ keys }), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+    const end = await olderAnswerLast(client);
+    await sleep(120);
+    droppedWarningAfter(3000);
+    const said = warn.mock.calls.map((call) => String(call[0])).join('\n');
+    // Known: it can show data from before the mutation. Development says so, and the line that fixes it, once.
+    expect(end.shown === 'v1#3' || /data from before the mutation[^]*exchanges: \[cacheExchange\(\{ \.\.\.graphcache \}\), afterCacheExchange\(\), fetchExchange\]/.test(said), `shown ${end.shown}, cached ${end.cached}, warned: ${said || 'nothing'}; ${end.lines}`).toBe(true);
+  });
+
+  it('G4 two clients, the same query: one client\'s newer answer never drops the other client\'s', async () => {
+    const make = () => withServer((server) => new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), fetchExchange], fetch: server.fetch, preferGetMethod: false }));
+    const [one, two] = [make(), make()];
+    const first = await olderAnswerLast(one);
+    const apiTwo = connect(two);
+    const live = apiTwo.live(definition);
+    const stop = effect(() => void live.data.value);
+    try {
+      await until(() => expect((live.data.peek() as { text: string } | undefined)?.text).toBe('v0#1'));
+      expect(first.shown).toBe('v1#3');
+    } finally {
+      stop();
+      live.dispose();
+    }
+  });
+
+  it('G5 the newer request fails, then the older answer comes with data: refetch rejects; what shows is never older than what showed', async () => {
+    const server = createServer();
+    let failNext = false;
+    const fetch = (async (url: unknown, init?: { body?: unknown }) => {
+      const response = await (server.fetch as never as (url: unknown, init?: unknown) => Promise<Response>)(url, init);
+      if (failNext && server.requests === 3) {
+        failNext = false;
+        return Response.json({ errors: [{ message: 'down' }] });
+      }
+      return response;
+    }) as unknown as typeof globalThis.fetch;
+    const client = new Client({ url: 'http://localhost/graphql', exchanges: [cacheExchange, afterCacheExchange(), fetchExchange], fetch, preferGetMethod: false });
+    const log = requestLog(client);
+    const api = connect(client);
+    const live = api.live(definition);
+    const shown = () => (live.data.peek() as { text: string } | undefined)?.text;
+    const stop = effect(() => void live.data.value);
+    try {
+      await until(() => expect(shown()).toBe('v0#1'));
+      const older = refetch(live).then(() => 'resolved', () => 'rejected');
+      await until(() => expect(server.held.map((each) => each.request)).toEqual([2]));
+      await api.mutation(bump, 'bump', {}, { refetch: false });
+      failNext = true;
+      const newer = refetch(live).then(() => 'resolved', () => 'rejected');
+      await until(() => expect(server.held.map((each) => each.request)).toEqual([2, 3]));
+      server.release(3);
+      expect(await newer).toBe('rejected');
+      server.release(2);
+      await Promise.race([older, sleep(500)]);
+      await sleep(20);
+      // v0#2 was computed before the mutation: showing it after the mutation settled would be older data than the client wrote.
+      expect(shown(), log.lines.join(' | ')).toBe('v0#1');
+    } finally {
+      for (const each of server.held.splice(0)) each.release();
+      log.stop();
+      stop();
+      live.dispose();
+    }
+  });
+});

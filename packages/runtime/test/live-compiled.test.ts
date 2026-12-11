@@ -236,7 +236,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it('in Preact components: the README\'s details pattern (and-details) and conditions on the live query\'s own loading and error', async () => {
+    it('in Preact components: the guide\'s details pattern (and-details) and conditions on the live query\'s own loading and error', async () => {
       const { queries, module, build } = await load<{ App(): unknown }>('include.tsx');
       const loading = await build.load<{ App(): unknown }>('loading.tsx');
       const root = document.createElement('div');

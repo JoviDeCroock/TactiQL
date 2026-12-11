@@ -22,7 +22,7 @@ import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { onSuperseded } from './ledger.ts';
-import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 /**
@@ -215,7 +215,7 @@ export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, Mock
 /**
  * Each test is a new page for `<Hydrate>`: the browser remembers the client of a tab's last
  * boundary, and a boundary under another client later is a switch to another account (what
- * the server sent is not restored into it, see the README's Server components). Forgets it:
+ * the server sent is not restored into it, see the guide's Server components). Forgets it:
  * done when a test that made a `mockClient()` finishes (in Vitest), or after each test (in a
  * runner with a global `afterEach`, Jest). A test that mounts `<Hydrate>` with clients of
  * its own, one test after another in a file, calls it in an `afterEach`.
@@ -286,14 +286,11 @@ export interface RequestEntry {
   /**
    * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
    * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
-   * answer (a render that suspended and started over, an unmount; also a request of its key
-   * the cache asked for): a request it sent was aborted; or when the cache asked by itself and
-   * then sent nothing (Graphcache's loop guard): nogql asked instead, in an entry of its own
-   * (`stale`, cause `dropped`, `after` this one). An operation dispatched again after its
-   * teardown (a reader subscribing again to the source it had) is another entry once its
-   * request goes out. `superseded` when it went to the network and its answer came after the
-   * answer to a request of the same query and variables sent later: dropped, it showed nowhere
-   * (see ledger.ts).
+   * answer (a render that suspended and started over, an unmount): a request it sent was aborted;
+   * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): nogql
+   * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
+   * `superseded` when it went to the network and its answer came after the answer to a request
+   * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts).
    */
   outcome?: 'network' | 'cache' | 'failed' | 'cancelled' | 'superseded';
   /** For people: free to change between versions. */
@@ -421,14 +418,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     waiting.ready = true;
     printReady();
   };
-  /**
-   * Operations urql tore down: one dispatched again (a reader subscribes again to the source
-   * it had) is another entry, with the reason it was made for, once its request goes out
-   * (`again` until then): dispatched again and answered by the cache, or by nothing, it is
-   * no request and no entry.
-   */
-  const tornDown = new Set<number>();
-  const again = new Map<number, Operation>();
   /** The lines of `parts`, in arrival order. */
   const partLines: string[] = [];
   /** Per entry of a response in parts: its parts by graphql-js 17's `id`, once its first payload said it has more. */
@@ -440,15 +429,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   };
   const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
-    sent(operation) {
-      const tag = tagOf(operation);
-      if (!tag || cleared.has(tag.id)) return;
-      const waiting = again.get(tag.id);
-      if (waiting) {
-        again.delete(tag.id);
-        enter(waiting, tag);
-      }
-    },
     payload(operation, payload) {
       const tag = tagOf(operation);
       const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
@@ -538,7 +518,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           entry.outcome = 'cache';
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
           if (print) settle(sent);
-        } else entry.outcome = outcome;
+        } else {
+          // Where nogql sees what the cache forwards, an operation it never saw go out was answered by the cache.
+          entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;
+        }
         if (print) settle(entry);
       }
     },
@@ -550,6 +533,34 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         entry.outcome = 'cancelled';
         entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
         if (print) settle(entry as RequestEntry);
+      });
+    },
+    // What the cache forwarded, as `afterCacheExchange()` saw it: a request. An operation sent
+    // again under a tag whose entry was answered already (a hook that subscribes again after a
+    // mutation emptied the cache) is a request of its own: an entry of its own.
+    forwarded(operation) {
+      const tag = tagOf(operation);
+      if (!tag || cleared.has(tag.id)) return;
+      const entry = latest(tag.id);
+      if (!entry) return void out.add(tag.id);
+      if (entry.outcome === undefined || entry.outcome === 'cancelled') return void wentOut.add(entry);
+      const again = add(operation, tag, 'sent again');
+      wentOut.add(again);
+      repeated.set(tag.id, again);
+    },
+    // A network answer below the cache, with the operation of its own request: Graphcache hands
+    // it out under the latest operation of the key, which may be a read of the cache.
+    answered(result) {
+      const tag = tagOf(result.operation);
+      const entry = tag && !cleared.has(tag.id) ? latest(tag.id) : undefined;
+      if (!entry || !wentOut.has(entry)) return;
+      // Once the answer came out of the cache (`result`, which tells the cache's own asks apart):
+      // an entry it gave to another operation's reader is still this request's.
+      queueMicrotask(() => {
+        if (entry.outcome !== undefined && entry.outcome !== 'cache' && entry.outcome !== 'cancelled') return;
+        const writable = entry as { outcome?: RequestEntry['outcome']; detail?: string };
+        writable.outcome = result.data == null ? 'failed' : 'network';
+        if (print) settle(entry);
       });
     },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
@@ -575,36 +586,18 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
   const reasked = new WeakSet<RequestEntry>();
   const asking = new WeakSet<RequestEntry>();
+  /** Tags `afterCacheExchange()` saw forwarded before their entry was made, entries it saw forwarded, and each tag's latest entry when it was sent again. */
+  const out = new Set<number>();
+  const wentOut = new WeakSet<RequestEntry>();
+  const repeated = new Map<number, RequestEntry>();
+  const latest = (id: number) => repeated.get(id) ?? byId.get(id);
   /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
   const waitingFor = (key: number, id: number) =>
     [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
-  const subscription = subscribe((operation: Operation) => {
-    const tag = tagOf(operation);
-    if (operation.kind === 'teardown') {
-      // urql lets go of the key: every request of it still open is cancelled (it drops their
-      // answers). The teardown carries the tag of the operation urql holds for the key; the
-      // cache's own asks of the key (a refetch after a mutation) are let go of with it.
-      for (const [id, entry] of byId) {
-        if (entry.outcome || (id !== tag?.id && keyOf.get(entry) !== operation.key)) continue;
-        entry.outcome = 'cancelled';
-        if (print) settle(entry);
-      }
-      if (!tag || cleared.has(tag.id)) return;
-      tornDown.add(tag.id);
-      again.delete(tag.id);
-      return;
-    }
-    if (!tag || cleared.has(tag.id)) return;
-    if (byId.has(tag.id)) {
-      // Dispatched again after its teardown: another entry once its request goes out (see `sent`).
-      if (tornDown.delete(tag.id)) again.set(tag.id, operation);
-      return;
-    }
-    enter(operation, tag);
-  })(client.operations$);
-  /** The entry of an operation dispatched, `byId`'s for its tag from now on. */
-  function enter(operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>): void {
+  /** A new entry for the operation, kept (or printed once ready). */
+  const add = (operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>, again?: string): RequestEntry => {
     const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+    const detail = [tag.detail ? named(tag.detail) : undefined, again].filter(Boolean).join(', ');
     const entry: RequestEntry = {
       id: ++next,
       kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
@@ -613,8 +606,27 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       reason: tag.reason,
       ...(tag.cause ? { cause: tag.cause } : {}),
       ...(after !== undefined ? { after } : {}),
-      ...(tag.detail ? { detail: named(tag.detail) } : {}),
+      ...(detail ? { detail } : {}),
     };
+    if (operation.kind === 'query' && again) keyOf.set(entry, operation.key);
+    if (!print) log.push(entry);
+    else {
+      unprinted.push({ entry, ready: false });
+      queueMicrotask(() => settle(entry));
+    }
+    return entry;
+  };
+  const subscription = subscribe((operation: Operation) => {
+    const tag = tagOf(operation);
+    if (!tag || cleared.has(tag.id)) return;
+    if (operation.kind === 'teardown') {
+      const entry = byId.get(tag.id);
+      if (entry && !entry.outcome) entry.outcome = 'cancelled';
+      return;
+    }
+    if (byId.has(tag.id)) return;
+    const entry = add(operation, tag);
+    if (out.delete(tag.id)) wentOut.add(entry);
     const answered = early.get(tag.id);
     if (answered) {
       entry.outcome = answered;
@@ -632,13 +644,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (print) settle(dropped);
     }
     if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
-    if (!print) log.push(entry);
-    else {
-      unprinted.push({ entry, ready: entry.outcome !== undefined });
-      if (entry.outcome !== undefined) printReady();
-      else queueMicrotask(() => settle(entry));
-    }
-  }
+  })(client.operations$);
   // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
   const stopSuperseded = onSuperseded(client, (operation) => {
     const tag = tagOf(operation);
@@ -655,7 +661,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
-      again.clear();
       partLines.splice(0);
     } },
     stop: { value: () => {
@@ -666,7 +671,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
-    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
+    // Where nogql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
+    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },
     parts: { get: () => [...partLines] },
     lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });

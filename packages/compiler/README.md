@@ -8,4 +8,4 @@ npm install -D @nogql/compiler
 
 Used through `@nogql/cli`, `@nogql/vite-plugin`, `@nogql/unplugin` or `@nogql/next`; `defineConfig` types `nogql.config.ts`.
 
-The documentation is the [NoGQL README](https://github.com/JoviDeCroock/NoGQL#readme).
+The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

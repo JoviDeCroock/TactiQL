@@ -55,7 +55,7 @@ import type { SelectionSet, SpreadNode } from './ir.ts';
 
 /**
  * What a reviewer is told about a field fetched for every item of a list because one item
- * was picked out of it, and the way out. The README's "Costs to know" says the same.
+ * was picked out of it, and the way out. The guide's "Costs to know" (docs/guide/queries.md) says the same.
  */
 export const LIST_ITEM_COST =
   'the object comes out of the list, so each item may be the one. ' +
@@ -303,7 +303,8 @@ function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Ma
   const sites = new Map<string, KeyedSite[]>();
   for (const query of queries) {
     const ir = compiler.analyze(query.file)?.operations.find((each) => each.name === query.name);
-    if (!ir || ir.definition) continue;
+    // A definition's too (defineQuery): its readers render the rows where it is fetched.
+    if (!ir) continue;
     for (const site of keyedSitesIn(compiler, ir)) {
       const name = site.query.operation.name;
       sites.set(name, [...(sites.get(name) ?? []), site]);
@@ -1299,7 +1300,7 @@ const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '
 
 /**
  * The diff as `nogql diff --json` prints it (inside the CLI's envelope): stable, documented in
- * the README. `counts`: changes by kind, every kind present.
+ * the guide. `counts`: changes by kind, every kind present.
  */
 export function diffJson(diff: SnapshotDiff, base: DiffBase): { base: DiffBase; operations: OperationDiff[]; counts: Record<ChangeKind, number> } {
   const counts = Object.fromEntries(CHANGE_KINDS.map((kind) => [kind, 0])) as Record<ChangeKind, number>;

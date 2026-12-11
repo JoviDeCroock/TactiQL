@@ -6,7 +6,7 @@
  * project or leave it without being imported by the bundle (see the Vite plugin's
  * `deps.ts`, whose project these tests share).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
@@ -50,8 +50,9 @@ interface Watcher {
 
 /**
  * The code of the last build, the error of the watcher, whether it is between builds, the
- * files the watcher said changed and how many changes it reported, and how many it had
- * reported when the last build started (that build read every file changed by then).
+ * files the watcher said changed and how many changes it reported, how many it had
+ * reported when the last build started (that build read every file changed by then), and
+ * the builds that ended: how many changes each had read and its code.
  */
 interface State {
   code: string;
@@ -60,14 +61,15 @@ interface State {
   changed: Set<string>;
   changes: number;
   started: number;
+  builds: { started: number; code: string }[];
 }
 
-const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0 });
+const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0, builds: [] });
 
 function listen(watcher: Watcher, state: State): void {
   watcher.on('event', (event) => {
     if (event.code === 'START') (state.idle = false), (state.started = state.changes);
-    if (event.code === 'END') state.idle = true;
+    if (event.code === 'END') (state.idle = true), state.builds.push({ started: state.started, code: state.code });
     if (event.code === 'ERROR') state.failure = event.error;
     void event.result?.close();
   });
@@ -112,20 +114,28 @@ function capture(state: State) {
 }
 
 /**
- * Applies each step, once the watcher watches the files, and waits for a build that read
- * the files after a change it reported since: a step whose document stays the same
- * (`same`) waits for its build too, so the next step does not land in the middle of it.
+ * Applies each step, once the watcher watches the files, and waits for the first build
+ * that read the files after a change it reported since: that build has the document the
+ * step expects, not a later one. A step whose document stays the same (`same`) waits for
+ * its build too, so the next step does not land in the middle of it. `touch`: while no
+ * build comes, touch the project's directory every 250 ms, for a watcher that can miss a
+ * file that appears or leaves until the directory changes again.
  */
-async function watches(root: string, state: State): Promise<void> {
+async function watches(root: string, state: State, touch = false): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
   for (const step of steps) {
     await watching(root, state);
     if (state.failure) throw state.failure;
     const changes = state.changes;
     step.apply(root);
-    const ok = await eventually(() => !!state.failure || (state.started > changes && state.idle && holds(step, documentsIn(state.code))));
+    const first = () => state.builds.find((build) => build.started > changes);
+    const built = () => !!state.failure || !!first();
+    let touches = 0;
+    if (touch) while (!(await eventually(built, 250)) && touches < 80) touches++, utimesSync(join(root, 'src'), new Date(), new Date());
+    expect(await eventually(built), `a build after: ${step.name} (directory touched ${touches} times)`).toBe(true);
     if (state.failure) throw state.failure;
-    expect(ok, describeFailure(step, documentsIn(state.code))).toBe(true);
+    const documents = documentsIn(first()!.code);
+    expect(holds(step, documents), describeFailure(step, documents)).toBe(true);
   }
 }
 
@@ -141,10 +151,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       external,
       plugins: [nogqlRollup({ root, config }), typescript, capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      // Rollup's chokidar listens to FSEvents on macOS: with other processes writing many
+      // files, fseventsd reported no edit for seconds, and each step waited that long (95 s
+      // in all). Chokidar also drops an FSEvents change that comes within 50 ms of the last
+      // one of the file, and the events of a stream fseventsd asks to rescan. Polling sees
+      // an edit within its interval whatever else the machine does.
+      watch: { chokidar: { usePolling: true, interval: 50 } },
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
-      await watches(root, state);
+      // Polling, chokidar reads a directory once per change of it, and the read it holds
+      // back while another runs can be lost: a module created under load was never
+      // reported (60 s), until the directory changed again.
+      await watches(root, state, true);
     } finally {
       await watcher.close();
     }
@@ -160,6 +179,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       transform: { jsx: 'react-jsx' },
       plugins: [nogqlRolldown({ root, config }), capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      // FSEvents too (see Rollup's): an edit went unseen for 20 s.
+      watch: { watcher: { usePolling: true, pollInterval: 50 } },
     }) as unknown as Watcher;
     listen(watcher, state);
     try {

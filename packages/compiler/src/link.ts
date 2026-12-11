@@ -299,6 +299,8 @@ const hasNote = (set: SelectionSet): boolean =>
 /** Values of a fragment's arguments; `undefined` is an argument that is not passed. */
 type Env = ReadonlyMap<string, ArgValue | undefined>;
 
+/** In the stack of fragments being linked: a step into a field (see `resolve`). */
+const FIELD_STEP = '\u0000field';
 const TRUE: ArgValue = { kind: 'constant', text: 'true' };
 const constant = (text: string): ArgValue => ({ kind: 'constant', text });
 const variable = (name: string): ArgValue => ({ kind: 'variable', name });
@@ -885,8 +887,12 @@ export class Linker {
     return args;
   }
 
-  link(operation: OperationIR, mode: FragmentArgumentsMode): LinkResult {
-    return new OperationLink(this, operation, mode).run();
+  /**
+   * `skip`: labels of `<Later>` parts spread without `@defer`: the first part has every field they select
+   * (see `emptyParts` in later.ts), so a part of their own would cost a payload for nothing.
+   */
+  link(operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>): LinkResult {
+    return new OperationLink(this, operation, mode, skip).run();
   }
 
   private plans = new Map<string, KeyPlan>();
@@ -1259,6 +1265,8 @@ class OperationLink {
   private readonly consumerFields = new WeakSet<FieldNode>();
   /** Fragments that select nothing (see `selectsNothing`). */
   private readonly empty = new Map<FragmentIR, boolean>();
+  /** `sameLevelCycle`, by fragment name. */
+  private readonly sameLevel = new Map<string, boolean>();
   /** Each fragment's ambient values, bound to the operation's variables (see `ambientEnv`). */
   private readonly ambientEnvs = new Map<FragmentIR, Map<string, ArgValue | undefined>>();
   /** Spreads of the inline document linked under keys of their own. */
@@ -1267,7 +1275,11 @@ class OperationLink {
   private readonly originals = new Map<SpreadNode, SpreadNode>();
   private readonly siteKeys = new Map<SpreadNode, Keys>();
 
-  constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
+  /** Labels of parts spread without `@defer` (see `Linker.link`). */
+  private readonly skip: ReadonlySet<string> | undefined;
+
+  constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>) {
+    this.skip = skip;
     this.linker = linker;
     this.host = linker.host;
     this.operation = operation;
@@ -1777,9 +1789,13 @@ class OperationLink {
   }
 
   private resolve(spread: SpreadNode, stack: readonly string[], root: RootIR): FragmentIR | undefined {
-    if (stack.includes(spread.name)) {
+    const again = stack.lastIndexOf(spread.name);
+    if (again >= 0) {
+      // Spread again on the same object (`first(todo)` -> `second(todo)` -> `first(todo)`, QA12 #10): what it selects is
+      // selected there already (see `sameLevelCycle`). Only a cycle through a field is a data path that recurses.
+      if (!stack.slice(again + 1).includes(FIELD_STEP)) return undefined;
       this.problem(codes.fragmentCycle,
-        `Fragments cannot be recursive, but ${[...stack, spread.name].join(' → ')} spreads itself. Recursive components need a query per level.`);
+        `Fragments cannot be recursive, but ${[...stack, spread.name].filter((name) => name !== FIELD_STEP).join(' → ')} spreads itself. Recursive components need a query per level.`);
       return undefined;
     }
     const fragment = this.host.fragmentOf(spread);
@@ -2497,10 +2513,10 @@ class OperationLink {
       if (existing) {
         if (args.length < field.args.length && this.readsUnknown(field, env)) this.unknownFields.add(existing);
         this.mergeField(existing, { ...field, key, args, include }, root);
-        if (field.set && existing.set) this.inline(field.set, root, env, stack, existing.set, undefined, merged, keys);
+        if (field.set && existing.set) this.inline(field.set, root, env, [...stack, FIELD_STEP], existing.set, undefined, merged, keys);
         continue;
       }
-      const node = { ...field, key, args, include, set: field.set && this.inline(field.set, root, env, stack, undefined, undefined, merged, keys) };
+      const node = { ...field, key, args, include, set: field.set && this.inline(field.set, root, env, [...stack, FIELD_STEP], undefined, undefined, merged, keys) };
       if (args.length < field.args.length && this.readsUnknown(field, env)) this.unknownFields.add(node);
       if (alias) node.note = keys!.note;
       if (merged) this.consumerFields.add(node);
@@ -2511,6 +2527,8 @@ class OperationLink {
     }
 
     for (const spread of bySite(set)) {
+      // A part the first part already has all of: spread as one of it (`@defer` would cost a payload for nothing).
+      const skipped = spread.defer !== undefined && !!this.skip?.has(spread.defer);
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, env, set.type)) {
@@ -2547,6 +2565,11 @@ class OperationLink {
         const missing = this.unknownBound.get(spread);
         if (missing?.size) this.unknownEnvs.set(childEnv, missing);
       }
+      // Fragments that spread each other on the same object: one flat selection there, not a spread of each.
+      if (this.sameLevelCycle(child)) {
+        this.inline(child.set, child, childEnv, [...stack, child.name], out, seen, merged, keys);
+        continue;
+      }
       const childKeys = this.keysOf(spread, child, root, keys);
       // A site with keys of its own reads under them: it cannot conflict with the other sites.
       if (!childKeys) this.checkConflict(seen, spread, child, childEnv, root);
@@ -2567,7 +2590,7 @@ class OperationLink {
         this.specializations.set(id, specialization);
         fragment.set = this.inline(child.set, child, childEnv, [...stack, child.name], undefined, undefined, false, childKeys);
       }
-      const node: SpreadNode = { ...spread, name: id, include, bindings: undefined };
+      const node: SpreadNode = { ...spread, name: id, include, bindings: undefined, ...(skipped ? { defer: undefined } : {}) };
       if (childKeys) this.keyedNodes.add(node);
       this.originals.set(node, spread);
       this.spreadRoots.set(node, root);
@@ -2575,6 +2598,35 @@ class OperationLink {
       out.spreads.set(spreadKey(node), node);
     }
     return out;
+  }
+
+  /**
+   * Whether a fragment spreads itself again on the same object, through fragments spread there (not under a field):
+   * functions that hand each other the same object (`first(todo)` -> `second(todo)` -> `first(todo)`). Their fields are one
+   * flat selection; a cycle through a field (a component rendering its own kind below) is NOGQL2002 (see `resolve`).
+   */
+  private sameLevelCycle(fragment: FragmentIR): boolean {
+    const known = this.sameLevel.get(fragment.name);
+    if (known !== undefined) return known;
+    const seen = new Set<string>();
+    let found = false;
+    const walk = (set: SelectionSet) => {
+      for (const inner of set.inline.values()) walk(inner);
+      for (const spread of set.spreads.values()) {
+        if (found) return;
+        if (spread.name === fragment.name) {
+          found = true;
+          return;
+        }
+        if (seen.has(spread.name)) continue;
+        seen.add(spread.name);
+        const child = this.host.fragmentOf(spread);
+        if (child) walk(child.set);
+      }
+    };
+    walk(fragment.set);
+    this.sameLevel.set(fragment.name, found);
+    return found;
   }
 
   /** Whether a fragment selects no field, at any depth of what it spreads, and takes no argument or value of its own. */
@@ -2880,10 +2932,10 @@ class OperationLink {
       const existing = out.fields.get(key);
       if (existing) {
         this.mergeField(existing, field, root);
-        if (field.set && existing.set) this.native(field.set, root, stack, existing.set, merged);
+        if (field.set && existing.set) this.native(field.set, root, [...stack, FIELD_STEP], existing.set, merged);
         continue;
       }
-      const node = { ...field, set: field.set && this.native(field.set, root, stack, undefined, merged) };
+      const node = { ...field, set: field.set && this.native(field.set, root, [...stack, FIELD_STEP], undefined, merged) };
       if (merged) this.consumerFields.add(node);
       out.fields.set(key, node);
     }
@@ -2892,10 +2944,17 @@ class OperationLink {
     }
 
     for (const spread of bySite(set)) {
+      // A part the first part already has all of: spread as one of it (`@defer` would cost a payload for nothing).
+      const skipped = spread.defer !== undefined && !!this.skip?.has(spread.defer);
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
         this.native(child.set, child, [...stack, child.name], this.mergeTarget(out, child), true);
+        continue;
+      }
+      // Fragments that spread each other on the same object: one flat selection there (see `inline`).
+      if (this.sameLevelCycle(child)) {
+        this.native(child.set, child, [...stack, child.name], out, merged);
         continue;
       }
       const bindings = this.bindingsOf(spread, child, root);
@@ -2905,7 +2964,9 @@ class OperationLink {
         if (value) args.push({ name: arg.name, value });
       }
       const include = resolveInclude(spread.include, ambient);
-      const node: SpreadNode = { ...spread, include: include === false ? undefined : include, bindings: args };
+      const node: SpreadNode = { ...spread, include: include === false ? undefined : include, bindings: args, ...(skipped ? { defer: undefined } : {}) };
+      if (skipped && [...out.spreads.values()].some((other) => other.name === node.name && other.defer === undefined && other.include === node.include &&
+        JSON.stringify(other.bindings?.map((binding) => [binding.name, printed(binding.value)])) === JSON.stringify(args.map((binding) => [binding.name, printed(binding.value)])))) continue;
       this.spreadRoots.set(node, root);
       this.nativeOrigins.set(node, { spread, child });
       out.spreads.set(`${spreadKey(node)} ${out.spreads.size}`, node);

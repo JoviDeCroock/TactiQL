@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/config.ts';
-import { Compiler, loadConfig, registry, resolveConfig, why, type BackendName, type NogqlConfig } from '../src/index.ts';
+import { Compiler, loadConfig, registry, resolveConfig, why, writeSchemaModule, type BackendName, type NogqlConfig } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -120,12 +120,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
-    for (const name of ['graphql.ts', 'jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    for (const name of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
       writeFileSync(join(root, 'src', name), text);
     }
-    return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config })) };
+    // The fixture's own src/graphql.ts is generated and not committed: write the project's.
+    const resolved = resolveConfig({ root, schema: 'schema.graphql', backend, ...config });
+    writeSchemaModule(resolved);
+    return { root, compiler: await Compiler.create(resolved) };
   };
 
   const byName = (result: ReturnType<Compiler['check']>) =>

@@ -9,7 +9,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, Suspense, StrictMode, startTransition, createElement, memo } = await import('react');
+const { Component, Suspense, StrictMode, startTransition, createElement, memo, lazy } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
@@ -50,4 +50,4 @@ const view: View = {
   },
 };
 
-describe('<Later> (React)', () => laterScenarios(view, bindings, memo));
+describe('<Later> (React)', () => laterScenarios(view, bindings, memo, lazy as never));

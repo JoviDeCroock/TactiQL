@@ -51,6 +51,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(result.code).toContain('"skip":{"root":"Query","unless":[["keyed"]]}');
   });
 
+  it('a union with a member node(id:) cannot ask stays NOGQL1348, naming that member (QA12: the union question)', () => {
+    const result = transform('pinned');
+    expect(show(result.diagnostics)).toEqual(['NOGQL1348 5:16']);
+    expect(result.diagnostics[0]!.recipe).toBe('read-with-parent');
+    expect(result.diagnostics[0]!.message).toBe('startQuery(pin) reads Pinned again by its key, through node(id:) as each of its members, and Board, one of them, ' +
+      'cannot be asked so: Board does not implement Node. Make Board implement Node with an id, or read what PinnedTitle shows from "pin" itself: ' +
+      'it comes with the query of the component that renders PinnedTitle, in the same request.');
+  });
+
   it('refuses what it cannot ask again, saying what works (NOGQL1348); reads the result\'s own object again', () => {
     const result = transform('refused');
     expect(show(result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1348'))).toEqual(['NOGQL1348 5:16', 'NOGQL1348 11:16', 'NOGQL1348 18:18', 'NOGQL1348 40:27']);
@@ -120,11 +129,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(added.operations.find((operation) => operation.name === 'feed_AuthorQuery')!.changes[0]).toMatchObject({ kind: 'new-operation', asked: author.asked });
   });
 
-  it('sends the key of the object an expression gives: (primary ?? secondary).id, also for startPages (QA10 #5)', () => {
+  it('sends the key of the object an expression gives, the expression evaluated once; also for startPages (QA10 #5)', () => {
     const result = transform('either');
     expect(result.diagnostics).toEqual([]);
-    expect(result.code).toContain('{ id: (primary ?? secondary).id, keyed: !$nogqlIsTemporaryKey((primary ?? secondary).id) }, ["node_ddac779b"], ["id"], primary ?? secondary)');
-    expect(result.code).toContain('{ id: (open ? a : b).id, keyed: !$nogqlIsTemporaryKey((open ? a : b).id) }');
+    // An expression is evaluated once, as written (QA12 #9): its keys are read off the binding it is handed in.
+    expect(result.code).toContain('const more = (($nogql_object, ...$nogql_rest) => $nogqlAgain(startQuery, $nogql_either_CoalescedQuery, ' +
+      '{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(primary ?? secondary);');
+    expect(result.code).toContain('{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(open ? a : b);');
     expect(result.code).toContain('{ id: (todo!).id, keyed: !$nogqlIsTemporaryKey((todo!).id) }');
     expect(result.code).toContain('{ id: (todo).id, keyed: !$nogqlIsTemporaryKey((todo).id) }');
     expect(result.code).toContain('[{ id: (owner ?? fallback).id, after: $nogql_param }, $nogql_param]');
@@ -146,6 +157,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(notes[1]!.message).toContain('<Author todo={todo} /> renders Author for every item of todos');
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     expect(snapshot.operations.find((operation) => operation.name === 'hook_useMoreQuery')!.asked).toEqual(['asked once per item of todos that renders Author']);
+  });
+
+  it('NOGQL1349 for rows of a definition\'s list (api.fetch(defineQuery(...))), where the list is fetched, also when only the rows\' module is checked; not behind a guard there (AL)', () => {
+    const rows = module('definedRows');
+    // Only the module of the rows is checked (`nogql check definedRows.tsx`): the definition's notes that land in it are its own.
+    const checked = compiler.check([rows]);
+    expect(checked.operations.map((operation) => operation.name)).toEqual(['definedRows_DefinedRowQuery']);
+    expect(checked.fed.map((operation) => operation.name)).toEqual(['defined_someTodosQuery']);
+    const notes = compiler.checkedNotes(checked, [rows]).filter((diagnostic) => diagnostic.code === 'NOGQL1349');
+    // DefinedPage's rows, not GuardedPage's (`open && <DefinedRow ... />`: a row asks only when it shows it).
+    expect(show(notes)).toEqual(['NOGQL1349 13:35']);
+    expect(notes[0]!.message).toBe(
+      '<DefinedRow key={todo.id} todo={todo} /> renders DefinedRow for every item of todos, and DefinedRow reads todo again with startQuery(todo): ' +
+      'a request per item (definedRows_DefinedRowQuery), each sent as its row mounts. Behind a guard ({open && <DefinedRow key={todo.id} todo={todo} />}) ' +
+      'a row asks only when it shows it; DefinedRow reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+    // The definition's own module checked: the same note.
+    expect(show(compiler.notes(compiler.check([module('defined').replace(/\.tsx$/, '.ts')]).operations).filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 13:35']);
+    // The operations snapshot says it too.
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    expect(snapshot.operations.find((operation) => operation.name === 'definedRows_DefinedRowQuery')!.asked).toEqual([
+      'asked once per item of todos that renders DefinedRow',
+      'asked once per item of todos that renders DefinedRow, where a guard shows it',
+    ]);
   });
 
   it('the snapshot counts the objects a row hands over: one twice is once, two are two (QA10 #10)', () => {

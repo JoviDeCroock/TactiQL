@@ -9,7 +9,7 @@ Work in the package that renders the screen. Check its framework, bundler, schem
 
 When introducing NoGQL to an existing urql app, start with one screen that shares a typed child with another screen. Its field reads determine the fragment both parents fetch. Keep the existing client and exchanges. If the task calls for a fixed document shared with non-TypeScript clients, the app can keep using its existing urql operation.
 
-Build the packages into the app’s `vendor/nogql` directory using the [source installation instructions](https://github.com/JoviDeCroock/NoGQL#setup). For React with Vite, install the resulting tarballs:
+Build the packages into the app’s `vendor/nogql` directory using the [source installation instructions](https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/setup.md#setup). For React with Vite, install the resulting tarballs:
 
 ```sh
 npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17

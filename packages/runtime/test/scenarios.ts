@@ -717,7 +717,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     const client = start(server, h(Todos, { limit: 2, policy: 'network-only' }));
     await until(() => expect(view.text()).toBe('t1,t2'));
     // A mount sends the request once, network-only too: the component mounts with the result
-    // its render waited for (README, Request policies).
+    // its render waited for (the guide, Request policies).
     await quiet();
     expect(server.requests).toHaveLength(1);
     const requests = server.requests.length;

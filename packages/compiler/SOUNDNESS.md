@@ -60,7 +60,7 @@ The **Takes** column says which of three things a place uses:
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 | `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
 | `impossibleCause` | 2 | code | Wording of NOGQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
-| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. | `soundness/src/soundness/qa10Library.ts` |
+| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 | `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is NOGQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
@@ -75,6 +75,8 @@ The **Takes** column says which of three things a place uses:
 | `transparentlyWrapped` | 1 | code | A higher-order component of the project that renders what it wraps. A callee that is a value (`valueBodies`, `typeOnlyCallee`) is none. | `app/src/soundness/pickedComponents.tsx` |
 | `passCallbacks` | 1 | code | The callee a callback parameter is handed to, for the declared type it is called with: the checker's one. Not probed for a value. | `soundness/src/soundness/registries.ts` |
 | `bindCallbacks` | 4 | code | The project function callbacks are handed to, so its side finds them (`callbacksPassed`). A value of several that calls them with schema data is refused (see `callbackAt`). | `app/src/soundness/callbacks.ts` |
+| `spreadsForTag` | 1 | type | A tagged template is a call of its tag (QA12 #1): each function the tag may be (`functionsCalled`) gets what each substitution passes, its strings first; a tag it cannot follow is NOGQL1055. The signature only for a tag of no function found, a library's or one declared without a value: what its type says each parameter takes. | `soundness/src/soundness/taggedTemplateCalls.ts` |
+| `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is NOGQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
@@ -111,10 +113,10 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count). A summary that used that assumption is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`). | Linear, also with every function of the ring as an entry. | `writes`, `writesEach`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts` |
+| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count), and what the rounds of its own summary found so far (`ringRounds`). A summary that used that is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`), and in the round it was made. A function whose summary reaches itself is summarized in rounds until a round finds no more; `RING_DEPTH` (4) steps below a parameter it writes anything, so the rounds end (closed, not cut off). | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
-| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. | `callbacks` (counts `calleeBodies`) |
+| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), NOGQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
 | `returnedValues` / `propertyValues` | Not kept. | Depth-bounded (`depth`): past it, unknown. | Bounded by the depth, not by the ring. | none (measured: the same counts for 4, 8 and 12) |
 
 Before this round:
@@ -124,7 +126,14 @@ Before this round:
   - A call five functions down was taken not to throw, because of a depth limit of 4.
   - A call reached inside a ring was cached as not throwing.
   - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
+  - A function's parameters' defaults were not walked (QA12 #3): `peer(depth, value = JSON.parse('invalid'))` in a
+    ring was taken not to throw (`throwingKindsErrors.ts` `DefaultInRing`).
 - **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
+- **`fieldWrites`, a ring that hands a deeper object each round** (`walkB(p)` -> `walkA(box)` -> `walkB(box.child)`):
+  what the ring writes one step down was the assumption for a function in progress, which the rule does not count.
+  `fieldWritesRingDeep.ts`'s eight hoisted `$n` silently. With two ways down (`child`, `other`), a summary named the
+  object of every path through the ring: a ring of 12 ran out of memory, and with a callback, 150,000 summaries were
+  asked at 8.
 
 ## The write rule: what is followed and what is assumed
 
@@ -137,9 +146,10 @@ the function itself, and what each call there writes. A guard is widened by any 
 
 | What the call runs | What it writes | Pinned by |
 | --- | --- | --- |
-| A project function | Its summary (`fieldWrites`): under each parameter on the argument, under `this` on the receiver, a module binding by name. | `writeAxesErrors.ts`, `fieldWritesRingLeak.ts` |
+| A project function | Its summary (`fieldWrites`): under each parameter on the argument, under `this` on the receiver, a module binding by name. | `writeAxesErrors.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | A callback it is handed and runs | What the callback writes under its parameters, on what the helper runs it with (`HandedRun`): called directly, through a property, with `.call`, handed on to another project function or an array method, in a loop, later (after an `await`, in a closure, in a generator). | `callbackParamWrites.ts`, `callbacksRunErrors.ts` |
 | Every function the callee may be | The callee's functions as reads find them (`valueCallees`), not the checker's one; a `const` of a call's returned function; `f.bind(self, a)` (bound arguments first). | `callbackNeighbours.ts`, `boundWriteErrors.ts`, the matrix's `writes_*` cells |
+| A tagged template (`tag\`${p}\``) | Its tag's functions, as a call's: the strings first, then each substitution (`tagWrites`); a tag it cannot follow may write any property of each substitution. A tag a function is handed runs as a call of it (`HandedRun`). | `taggedTemplateWrites.ts`, the matrix's `writes_*_tagged` cells |
 | A function the compiler cannot follow: typed any, an element of a list, a property a library type declares, one a parameter of another function holds | Any property of each object it is handed (`unfollowedWrites`). | `callbackNeighbours.ts` `StoredThenRun`, the matrix's `writes_anyTyped_*`, `writes_unresolved_*` |
 
 **Assumed** (what the rule does not see, and what covers it):
@@ -152,13 +162,51 @@ the function itself, and what each call there writes. A guard is widened by any 
   anything costs false errors in ordinary code (`fixtures/app` `argumentObjects.tsx`), and refuses the fixtures that pin
   the check (`verify.ts`, `verifyExact.ts`). (`callbackNeighboursCaught.ts` `AnyHelper`.)
 - **A ring of functions:** a function in progress is assumed to write anything under its parameters, which the rule
-  does not count (`assumed`): its own summary finds its writes. Open: a ring that hands a deeper object each round
-  (`walkA(box)` -> `walkB(box.child)` -> `walkA`), entered at the member, hoists `p.child.n`. Its summary has the head's
-  writes on `box` only, not on `box.child`. Also on main before this round.
+  does not count (`assumed`), plus what the rounds of its summary found so far: its summary is made again until a round
+  finds no more. Four steps below a parameter (`RING_DEPTH`), what a ring writes or runs a callback with is anything
+  there, so a ring that hands a deeper object each round (`walkB(box.child)`) writes every object below `p`: a read
+  five steps down is refused too (`fieldWritesRingDeep.ts`). A ring writing under another property than the one read
+  compiles (`fieldWritesRingDeepFine.ts`).
 - **A setter, a parameter's default, `arguments`**: the development check (`callbacksCaught.ts`).
 
 The oracle matrix holds the family: `writeCells` (`test/oracleCells.ts`) puts two writer callbacks in every container and
 runs one by every way, one read per cell. A cell that compiles is a writer the rule did not see.
+
+## The throw rule: a closed list
+
+A value that may throw other than on a missing object (`1n / divisor`, `'n' in p.o`) is computed where the query starts
+only where nothing run between that and its read may throw first: evaluated early, it would throw its own error in place
+of the code's. One model says what may throw, for the value (`throwsOtherwise`), the statements before it
+(`throwingCallIn`) and the functions they call (`bodyMayThrow`): `codeMayThrow`. It lists the kinds that cannot throw
+by themselves; any other kind may (QA12 #2; it listed the kinds that may, and missed some).
+
+| Cannot throw | On what |
+| --- | --- |
+| Identifiers, literals, `this`, types, a function or arrow (made, not run), JSX | anything |
+| `( )`, `as`, `satisfies`, `!`, `typeof`, `void`, `!x`, `? :`, `&&`, `\|\|`, `??`, `,`, `===`, `!==`, `=`, `&&=`, `\|\|=`, `??=` | anything |
+| Object and array literals, `{ ...o }`, blocks, `if`, loops, `switch`, `try`, `return`, `break`, `const` | anything |
+| A template's `${x}`, `+`, `-`, `*`, `<`, shifts, bitwise operators, unary `-`, `~`, `++`, a computed key | a primitive (not a symbol where it becomes a number or a string); an object runs its `valueOf` or `toString` |
+| `/`, `%`, `**` | numbers; a bigint only by a literal that is not zero |
+| `==`, `!=` | `null` or `undefined` on one side; otherwise primitives |
+| `[...x]`, `f(...x)`, `for (... of x)`, `const [a] = x` | a list, a string, a library's `Set`, `Map` or what their methods return (`QUIET_ITERABLES`) |
+| `const { a } = x` | what is there by its type, not by `x!` or an element of a list (as `readOfMissing`) |
+| `'k' in x` | an object by its type, or proved one by `typeof x === 'object'` (and `x &&`) to its left |
+| A property read or assignment | anything, but a getter or setter of the project runs (`accessorMayThrow`) |
+| A call, `new`, a tag | as `callMayThrow` |
+
+What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, `using`, `for await`, a pattern in a
+`catch`, `with`, and the kinds above on anything else, including a value typed `any` or `unknown`, or a type parameter
+by its constraint. In the code before the value, a `throw` and an `if` that exits are guards (`guardsOnPath`).
+
+**Assumed:**
+- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw. QA12's
+  `in` on a proxy (`InOperator`) compiles by this.
+- **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
+- **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
+
+The oracle matrix holds the family: `throwCells` runs each kind that may throw (12) before the value, in the cell, in a
+function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they
+cannot throw on (12) compile.
 
 ## The test
 

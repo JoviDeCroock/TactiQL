@@ -56,12 +56,12 @@
  * mounts later with such a result asks the network once (see `watch`).
  */
 import { makeOperation, stringifyVariables, type Client, type Operation, type OperationResult } from '@urql/core';
-import { pipe, subscribe } from 'wonka';
+import { onPush, pipe, subscribe, type Source } from 'wonka';
 import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince, stamp } from './ledger.ts';
+import { now, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -361,6 +361,8 @@ interface Store {
   movingFeeds: boolean;
   /** Per query key: the requests that went to the network and have not answered yet (see `fresh`). */
   readonly wire: Map<number, Set<Sent>>;
+  /** Per result from the network the client delivered: the requests of its key whose response had come then (see `fresh`). */
+  readonly delivered: WeakMap<OperationResult, readonly Sent[]>;
   /** The variables and document each query key was last received with. */
   readonly variables: Map<number, Asked>;
   readonly policies: Map<number, string | undefined>;
@@ -488,6 +490,11 @@ interface Sent {
   readonly fetch: typeof globalThis.fetch | undefined;
   /** Its response came, or the request failed or was aborted: its answer, if any, is about to be delivered. */
   settled?: boolean;
+  /**
+   * Its key was torn down after its response came: its answer may have reached the cache, which
+   * can hand it out to a later operation of the key (see `fresh`), but no view waits for it.
+   */
+  left?: boolean;
 }
 
 /** What a settled mutation says about the refetches the cache asks for because of its result. */
@@ -599,6 +606,7 @@ function storeOf(client: Client): Store {
       checking: false,
       movingFeeds: false,
       wire: new Map(),
+      delivered: new WeakMap(),
       variables: new Map(),
       policies: new Map(),
       filtering: 0,
@@ -616,6 +624,16 @@ function storeOf(client: Client): Store {
     };
     stores.set(client, store);
     observeOperations(store);
+    const made = store;
+    // A key torn down: urql let go of its requests still on their way (see `mark`). One whose
+    // response came may have reached the cache, and is counted when the cache hands it out.
+    pipe(client.operations$, subscribe((operation: Operation) => {
+      if (operation.kind !== 'teardown') return;
+      for (const sent of made.wire.get(operation.key) ?? []) {
+        if (sent.settled) sent.left = true;
+        else unwire(made, operation.key, sent);
+      }
+    }));
   }
   return store;
 }
@@ -673,7 +691,20 @@ function instrument(store: Store): void {
   const { client } = store;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
-  const executing = ((operation: Operation) => execute.call(client, mark(store, operation))) as Client['executeRequestOperation'];
+  const executing = ((operation: Operation) => {
+    const source = execute.call(client, mark(store, operation));
+    if (operation.kind !== 'query') return source;
+    // A result from the network as the client delivers it: the requests of its key whose
+    // response came are answered by it or by one before it, and leave the wire, whether or not
+    // a view sees the result (a render can skip one, a feed's page can hold one).
+    return withPromise(pipe(source as unknown as Source<OperationResult>, onPush((result) => {
+      if (store.delivered.has(result) || result.hasNext || (result.operation.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
+      const key = result.operation.key;
+      const answers = [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
+      store.delivered.set(result, answers);
+      for (const answer of answers) unwire(store, key, answer);
+    })));
+  }) as Client['executeRequestOperation'];
   const reexecuting = (operation: Operation) => {
     const marked = mark(store, operation);
     if (!store.filtering || marked.kind !== 'query' || marked.context.requestPolicy !== 'network-only') {
@@ -719,13 +750,13 @@ function mark(store: Store, operation: Operation): Operation {
       if (!wire) store.wire.set(key, (wire = new Set()));
       wire.add(sent);
       const response = sent.fetch ? sent.fetch(...args) : globalThis.fetch(...args);
-      // Off the wire once its answer was delivered (see `fresh`), or soon after its body was
-      // read to the end: an answer urql drops (a teardown) never is.
-      const off = () => {
+      // Off the wire once its answer was delivered (see `fresh`), or, still on its way, once urql
+      // let go of the key (a teardown, see `storeOf`): an exchange between the cache and the
+      // network may hand the answer on later than its body was read (an auth, retry or
+      // persisted-queries exchange).
+      return readThrough(response, args[1]?.signal, () => {
         sent.settled = true;
-        setTimeout(() => unwire(store, key, sent), 0);
-      };
-      return readThrough(response, args[1]?.signal, off);
+      });
     }) as typeof globalThis.fetch;
   }
   return makeOperation(operation.kind, operation, context);
@@ -2228,16 +2259,28 @@ function fresh(store: Store, key: number, result: Received): void {
   if (operation) store.variables.set(key, { variables: operation.variables as Record<string, unknown> | undefined, document: operation.query });
   let sent = operation?.context?.nogqlSent as Sent | undefined;
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
-  if (hit || result.stale) return;
-  // A normalized cache (Graphcache) hands an answer out with the latest operation it saw
-  // for the key, which may not be the one whose response it is: one that never went to the
-  // network, or one still on its way (sent after a patch the answer predates). The answer is
-  // then counted for the oldest request of the key that got its response, and for none
-  // when none did.
-  const answers = [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
-  if (sent && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
+  if (hit) return;
+  // The requests whose response had come when the client delivered the result (see `instrument`),
+  // else those that have now (an answer Graphcache says is `stale`, one it asks again, included):
+  // off the wire.
+  const answers = store.delivered.get(result as OperationResult) ?? [...(store.wire.get(key) ?? [])].filter((candidate) => candidate.settled);
   for (const answer of answers) unwire(store, key, answer);
-  if (!sent || sent.at < 0 || result.error || result.data == null) return;
+  if (result.stale || result.error || result.data == null) return;
+  // With `afterCacheExchange()`, which sees each answer with the operation that was sent: as
+  // new as the request whose answer the cache holds (a tick of the same clock as the patches').
+  const passed = passedTick(store.client, key);
+  if (passed !== undefined) {
+    store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, passed));
+    return;
+  }
+  // Without it, a normalized cache (Graphcache) hands an answer out with the latest operation
+  // it saw for the key, which may not be the one whose response it is: one that never went to
+  // the network, or one still on its way (sent after a patch the answer predates). The answer
+  // is then counted for the oldest request of the key whose response had come when the client
+  // delivered it, and for none when none had. An operation whose own response came answers for
+  // itself, on the wire or not.
+  if (sent && !(sent.settled && sent.at >= 0) && !answers.includes(sent)) sent = answers.length ? answers.reduce((a, b) => (b.at < a.at ? b : a)) : sent.at < 0 ? sent : undefined;
+  if (!sent || sent.at < 0) return;
   store.freshAt.set(key, Math.max(store.freshAt.get(key) ?? -1, sent.at));
 }
 
@@ -2292,7 +2335,7 @@ function review(store: Store, key: number, data: unknown): void {
     // result's types sends one with its own policy) answers before anything is asked. One
     // whose answer reached the cache (see `answered`) is not on its way: a later answer
     // from before can have overwritten it there.
-    const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || store.wire.has(key);
+    const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || [...(store.wire.get(key) ?? [])].some((sent) => !sent.left);
     if ((state.answer > overlay.settled && newEnough(store, overlay, key)) || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);

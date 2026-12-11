@@ -1,0 +1,296 @@
+# Testing and debugging
+
+The fixture client, `requestLog`, components given data, and why a query fetched.
+
+## Testing
+
+A screen, a component that starts queries there or in the components it renders, is
+rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
+client that answers each operation by reading its document over a fixture of the schema's
+roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
+`nogql print --fixture Header` prints the smallest fixture for every operation the screen
+starts and every one started below it (the mutations its handlers send included), as a
+`const` to paste as it is:
+
+```tsx
+// src/Header.tsx
+import { startQuery } from './graphql';
+
+export function Header() {
+  const { viewer } = startQuery();
+  return <header>{`Hello, ${viewer.name}`}</header>;
+}
+```
+
+```tsx
+// src/Header.test.tsx
+import { Provider } from '@nogql/runtime/react';
+import { prerender } from 'react-dom/static';
+import { mockClient, type ClientFixture } from './graphql.testing';
+import { Header } from './Header';
+
+const fixture = { query: { viewer: { id: '1', name: 'Ada' } } } satisfies ClientFixture;
+const { prelude } = await prerender(<Provider value={mockClient(fixture)}><Header /></Provider>);
+export const html = await new Response(prelude).text(); // <header>Hello, Ada</header>
+```
+
+- The printed fixture renders the screen as it is pasted. Each object has a key of its own,
+  counted per type (`id: '1'`, `'2'`, ...), so a normalized cache (Graphcache) keeps them
+  apart. A field the operations send arguments to as variables is a function of them, with a
+  line above it showing how to answer per value (`// one answer for every id; per value:
+  todo: ({ id }) => (id === '2' ? { ... } : null)`), and an argument the object has as a field
+  (`id`) is its value. A feed's page field ends: the first page (the page function's default:
+  `after = null`, `page = 1`) has the rows and says a next page exists (`hasNextPage: true`,
+  `next: 2`), every later page has none (`({ after }) => (after ? { edges: [], ... } : { ... })`),
+  so "load more" ends after one page. The first line renders the screen with the props it
+  must be given (`<CharacterList filter={{}} />`), a line for each one that becomes a variable
+  (`// filter: FilterCharacter; sent as $filter of CharacterList_feedPagesQuery`) or that has
+  no value to write (`undefined as never`, which the test provides), and for a module-level
+  `connect(client)` the screen's queries run on, how the test gives that client the fixture
+  (`client.value = mockClient(fixture)` for a signal). Each example's
+  `test/printed-fixture.test.tsx` pastes one and renders it.
+- Written in the call, `mockClient({ ... })`, a fixture is checked as it is typed. Kept in a
+  variable, it is written `defineFixture({ ... })` (from `graphql.testing.ts`) or
+  `{ ... } satisfies ClientFixture`: a `const` alone widens `status: 'OPEN'` and
+  `__typename: 'Todo'` to `string`, which no schema type takes, and the type error's first
+  line says so (`… parameter of type '"in a const, write: const fixture = defineFixture({ ... })" | ClientFixture'`).
+  With `defineFixture` a misspelled field is one short line at it (`Type '"OPEN"' is not
+  assignable to type '"Todo has no field staus"'`), and either way the fixture stays one a
+  test can change (`fixture.query.todo.text = 'Ship it'`).
+
+- The data is exactly what the operation selects. A field the fixture has and the operation
+  does not select is not in it, so reading it throws in development, as it would on a
+  server's response. A field the operation selects and the fixture lacks fails the request,
+  naming the operation, the path and the field.
+- A field with arguments is a plain value, which answers every argument, or a function of
+  the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
+  and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
+  sends. They are the arguments a server's resolver gets: an argument the document leaves out
+  (or gives a variable that was not sent) has the schema's default, and an input object its
+  fields' defaults. A value of an interface or union says its `__typename`; elsewhere the schema gives it.
+- A field function that throws is a GraphQL error at that path, nulling up to the nearest
+  nullable field as a server does (the first load's error, or partial data with
+  `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
+  settles. `throw mockClient.networkError()` fails the whole request. A subscription field
+  is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
+  One that throws, at once or between events, is an error at that field and ends it; when
+  its events end, so does the subscription (`for await` finishes); when the subscription
+  ends first, its iterator is closed (`return()`), also while it waits for an event.
+- Mutations go through the real cache and the real optimistic code: urql's document cache
+  by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
+  React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
+  `live`, `mutation`) run on it unchanged. Documents must be kept: with persisted operations
+  only (a production build), it throws saying tests need a development build.
+- `requestLog(client)` ([Why did it fetch?](#why-did-it-fetch)) on it lists what a click
+  sends and why: the mutation, then what the cache asks again
+  (`query TodoQuery (mutation: toggleTodo) after 1`); count requests by `outcome: 'network'`.
+
+A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
+sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
+With Vitest, mock the module that exports it:
+
+```tsx fragment
+// test/search.test.tsx
+let api = connect(mockClient({}));
+vi.mock('../src/api', () => ({ getApi: () => api }));
+
+it('renders the results for the query in the URL', async () => {
+  const texts: string[] = [];
+  api = connect(mockClient({ query: { search: ({ text }) => (texts.push(text), [{ __typename: 'User', id: 'u1', name: 'Ada' }]) } }));
+  const html = renderToString(await SearchPage({ searchParams: Promise.resolve({ q: 'ad' }) }));
+  expect(texts).toEqual(['ad']);
+});
+
+it('toggles the todo it is given', async () => {
+  api = connect(mockClient({ mutation: { toggleTodo: ({ id }) => ({ id, text: 'Write tests', status: 'DONE', author: { id: 'u1' } }) } }));
+  expect(await toggleOnServer('t1')).toEqual({ __typename: 'Todo', id: 't1', status: 'DONE' });
+});
+```
+
+A page with `<Hydrate api={api}>` renders the same way: `connect(mockClient(...))` sends what
+it fetched, as `connect(options)` does, and a `mockClient()` in a Provider above the page
+restores it as the tab's client would, asking its own fixture only for the rest. With one
+fixture, one client does both:
+
+```tsx fragment
+it('renders the todo page', async () => {
+  const client = mockClient(fixture);
+  api = connect(client);
+  const page = await TodoPage({ params: Promise.resolve({ id: 't1' }) });
+  const { prelude } = await prerender(<Provider value={client}>{page}</Provider>);
+  expect(await new Response(prelude).text()).toContain('<span id="status">OPEN</span>');
+});
+```
+
+A component that starts a query, a feed or a mutation with no Provider above it throws
+`nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
+`examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
+a live client component with an optimistic mutation, a feed.
+
+### What a test reads
+
+A test reads what the app fetches, and adds nothing to it. A module the config's `tests`
+globs match (that only tests import) can render the app's components and call its
+definitions as any module can, but its reads of an operation the app starts are not part of
+that operation: the document the app sends, and the persisted manifest, are what the app's
+own modules read. Each read is checked against that document instead. One of a field the app
+does not fetch is NOGQL1320 at the read: read it in the app where the data is shown, or start
+a query in the test, whose document is the test's own.
+
+```ts fragment
+const todo = await api.fetch(todoById, '1');
+expect(todo?.done).toBe(true); // NOGQL1320 when no app module reads done
+
+const done = await api.query((query) => query.todo({ id: '1' })?.done); // the test's own query
+```
+
+An operation only tests start compiles as any other, and is left out of the manifest
+(`nogql check`: `5 operation(s) OK (3 operations only tests use, not in the manifest)`;
+`test: true` in `--json`). `nogql print` lists a test's reads it leaves out
+(`# leaves out ... from test/App.test.tsx`), and `nogql why` at a test's read says whether
+the app fetches it. A read the compiler could not see fails at run time in development, and
+under a test runner the error says the same.
+
+### Components given data
+
+A component that receives data can be rendered with a fixture: `mock<T>()` from
+`@nogql/runtime/testing` takes any part of a schema type. Data made in the code selects
+nothing, so the compiler lets it reach the component. A field with arguments is written
+by its name, as a value or a function of the arguments the component passes (in
+development builds, where tests run); the compiled read of its response key
+(`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
+it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
+children read, to paste as the prop it is printed for: a placeholder of its type for each
+field, and a list of one for a list prop (`[mock<Todo>({ ... })]`, or `mock<Todo[]>([{ ... }])`:
+both compile in a test that is part of the TypeScript project). A fixture selects nothing
+however the test builds it: in a list (also spread), a `const`, a conditional, a signal, an
+object spread as props, or returned by a helper of the test (`makeTodo('x')`, also
+`Array.from({ length: 3 }, () => makeTodo())`). What a callback written
+in the component reads (`onSelect={(todo) => todo.author.name}`) is part of the data it is
+called with. A custom scalar gets a value of the type `scalars` configures it as: an object
+literal with a value for each member it must have, `new Date()`, `new URL(...)`, an empty
+`Map` or `Set`. Its value is not schema data: the fixture lists such fields in
+`mock(data, { scalars: ['price'] })`, which hands them out as they are given. A type the
+compiler cannot make a value of (a class of your own) is printed as `undefined as never`,
+and a `// needs a value` line names the field. A value of an interface or union is printed
+as one of its object types, the first one the component narrows to (also when a child it
+hands the narrowed value to reads that type's fields), with that type's fields; a comment
+names the others, and `--type User` prints that one instead.
+
+```tsx
+// src/TodoCard.tsx
+import type { Todo } from './graphql';
+
+export function TodoCard({ todo }: { todo: Todo }) {
+  return <article><h2>{todo.text}</h2>{todo.comments({ first: 2 }).map((comment) => <p key={comment.id}>{comment.body}</p>)}</article>;
+}
+```
+
+```tsx
+// src/TodoCard.test.tsx
+import { mock } from '@nogql/runtime/testing';
+import { renderToString } from 'react-dom/server';
+import type { Todo } from './graphql';
+import { TodoCard } from './TodoCard';
+
+const todo = mock<Todo>({ text: 'Write tests', comments: ({ first }) => [{ id: 'c1', body: `first ${first}` }] });
+export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Write tests</h2><p>first 2</p></article>
+```
+
+A plain object passed to a component that reads a field with arguments cannot answer that
+read, and is an error (NOGQL1110); one that reads none may be a plain object.
+
+A component that takes the signal of a [live query](definitions.md#queries-as-signals)'s data as a prop
+(`<TodoView data={todo.data} />`, typed `ReadonlySignal<Todo | null | undefined>`) is
+rendered with a fixture in a signal: `<TodoView data={signal(mock<Todo>({ text: 'Write
+tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component that reads
+the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
+`@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
+`{ loading, error }` sets those) without a client, and nothing is requested until it is
+undone: by the function it returns, `restoreLive()`, or when the test that called it
+finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
+Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
+prints that call, with what the component and the children it hands the data to read.
+
+### With Vitest
+
+Add the Vite plugin to `vitest.config.ts` (or keep it in `vite.config.ts`, which Vitest
+reads). Tests run in a Vite dev server, so the argument check (`verify`) is on and documents
+are kept; pass `verify: true` only when tests run compiled output of another build. Vitest's
+module cache (`fsModuleCache`, on by default) needs no setting: the plugin makes the compiled
+output part of each module's key, so editing a reader (or a type it imports) changes the
+cached definition too, and `vitest --watch` reruns the tests of every module whose output a
+change alters.
+
+```ts fragment
+// vitest.config.ts
+import nogql from '@nogql/vite-plugin';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
+```
+
+### Why did it fetch?
+
+Every operation nogql starts carries, in production builds too, why it was started:
+`operation.context.nogql` is `{ id, reason, cause?, after? }`, a small object without the
+variables. An exchange can read it, for example to send it as a header for the server's
+logs. `after` is the `id` of the operation whose answer caused this one.
+
+`requestLog(client)` from `@nogql/runtime/testing` collects them: every operation started
+on the client from then on, by hooks, feeds, live queries and `api.*`, and also what urql's
+cache asks again by itself. Each entry is `{ id, kind, operation, variables, reason, cause?,
+after?, outcome?, detail? }`, where:
+
+- `kind` is `query`, `page`, `mutation` or `subscription`;
+- `operation` is the operation's name; for a mutation it is the field, as the code calls
+  it;
+- `id` counts from 1 in this log, and `after` refers to an entry of this log (none when
+  that one came before the log started, or `clear()` removed it);
+- `detail` is free text that may change between versions.
+
+An entry means nogql started an operation, not that an HTTP request was sent. A cache may
+answer it, and a component that suspends starts its operation again as the render starts
+over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
+read of the cache) or `failed` (no data, with errors or without: the call failed) once its
+answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
+was aborted), and `superseded` when it went to the network and its answer came after the
+answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
+showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
+to the network (a superseded one too), in order, what the cache answered and what urql let
+go of left out. With `afterCacheExchange()` on the client (`connect(options)` puts it there)
+the log hears what the cache forwards and which request each network answer answers: every
+request the server sees has an entry in `log.sent` and every entry there is one (an
+operation sent again under an entry answered already, a hook subscribing again after a
+mutation emptied the cache, gets an entry of its own, `detail` `sent again`). `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+`[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
+`log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+`requestLog(client, console.log)` prints each line instead of keeping it.
+
+```ts fragment
+const log = requestLog(client);
+await mutation.deleteComment({ id }, { refetch: ['Comment'] });
+expect(log.sent).toEqual([
+  'mutation deleteComment',
+  'query IssueQuery (mutation: deleteComment) after 1',
+  'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
+]);
+```
+
+| Reason | What started it (`cause.name`) | What to change |
+| --- | --- | --- |
+| `mount` | A component, hook or live query mounted (the operation), a component's `startSubscription()` too | Lift the query to a parent that stays mounted, or use `keepPrevious` |
+| `arguments` | Its variables changed (`cause.variables` names them) | Keep the arguments stable: avoid a new object or `Date.now()` on each render |
+| `client` | The client of a `connect(signal)` changed (sign-in, another account): a live query or `api.watch` asks the new one (the operation) | Nothing: a new session has none of the last one's data; `api.preload` on sign-in starts it sooner |
+| `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
+| `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
+| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
+| `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
+| `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+
+---
+
+Next: [Costs and data flow](costs.md) · [All guides](README.md)

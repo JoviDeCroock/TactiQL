@@ -4,9 +4,10 @@
  * cache and Graphcache. The same scenarios run in React and Preact (`react-cache.test.ts`,
  * `preact-cache.test.ts`).
  */
-import { cacheExchange, ssrExchange, subscriptionExchange, type Client } from '@urql/core';
+import { cacheExchange, ssrExchange, subscriptionExchange, type Client, type Exchange, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { afterEach, beforeEach, describe as vitestDescribe, expect, it as vitestIt, vi } from 'vitest';
+import { fromPromise, mergeMap, pipe } from 'wonka';
 import { painted } from './preact-frames.ts';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
@@ -351,6 +352,8 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     server.hold = (request) => (request.operation === 'ArchiveMutation' ? held.promise : request.operation === 'TodosQuery' && request.after >= 1 ? refetched.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
+    // What renders from the mutation on (the first load may render more than once under load).
+    const from = seen.texts.length;
     const done = seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } });
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o'));
     held.release();
@@ -361,7 +364,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     refetched.release();
     await until(() => expect(plain(client)).toBe(true));
     expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o');
-    expect(seen.texts.filter((shown) => shown.includes('t4:o')).length).toBe(1);
+    expect(seen.texts.slice(from).filter((shown) => shown.includes('t4:o'))).toEqual([]);
   });
 
   it('takes a typed patch back when the mutation fails', async () => {
@@ -736,6 +739,41 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
           }
         });
       }
+    }
+
+    // An exchange between the cache and the network that hands each answer on a task later, as
+    // an auth, retry or persisted-queries exchange can: the answer still counts for its request,
+    // sent after the mutation, and the list is not asked again (it was, once its body had been
+    // read a task before the answer came out).
+    for (const phase of ['unmounted', 'never mounted'] as const) {
+      it(`one request for a ${phase} list after a mutation, its answer handed on a task late (${label})`, async () => {
+        run++;
+        seen.mutate = undefined as unknown as Mutate;
+        const server = createServer();
+        const late: Exchange = ({ forward }) => (operations$) =>
+          pipe(forward(operations$), mergeMap((result) => fromPromise(new Promise<OperationResult>((resolve) => setTimeout(() => resolve(result), 0)))));
+        const client = server.client(exchange(), late);
+        const render = (showList: boolean) => view.render(h(view.StrictMode, null, app(client, [
+          h(Mutator, { key: 'mutator' }),
+          ...(showList ? [h(Todos, { key: 'todos' })] : []),
+        ])));
+        render(phase === 'unmounted');
+        await until(() => expect(seen.mutate).toBeTypeOf('function'));
+        if (phase === 'unmounted') {
+          await until(() => expect(text()).toBe(ALL));
+          render(false);
+          await until(() => expect(text()).toBe(''));
+        }
+        await seen.mutate(setDone, 'setDone', { id: 't1', done: true });
+        const requests = () => server.requests.filter(({ operation }) => operation === 'TodosQuery').map(({ after }) => after);
+        const expected = phase === 'unmounted' ? [0, 1] : [1];
+        await sleep(45);
+        render(true);
+        await until(() => expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o'));
+        await until(() => expect(requests()).toEqual(expected));
+        await sleep(45);
+        expect(requests()).toEqual(expected);
+      });
     }
 
     it(`a pending remove still hides an insert once it is confirmed (${label})`, async () => {

@@ -814,8 +814,9 @@ async function run(
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const checked = compiler.check(files);
-        // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line.
-        const notes = compiler.notes(checked.operations);
+        // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line (and those
+        // of operations elsewhere that land here: a definition's rows, see `checkedNotes`).
+        const notes = compiler.checkedNotes(checked, files);
         const result = { ...checked, diagnostics: [...checked.diagnostics, ...notes] };
         // The whole project: its operations snapshot is what codegen would write (once it compiles).
         let diagnostics = result.diagnostics;

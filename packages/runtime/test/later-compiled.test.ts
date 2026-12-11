@@ -1,24 +1,24 @@
 /**
- * The README's `<Later>` example (`src/TodoPage.tsx` under "A slow part of a page", taken
- * from the README itself) compiled by the nogql compiler, once for React and once for
+ * The guide's `<Later>` example (`src/TodoPage.tsx` under "A slow part of a page" in
+ * docs/guide/later.md, taken from the guide itself) compiled by the nogql compiler, once for React and once for
  * Preact, and run on this runtime against graphql-js 17.1 answering `@defer` over
  * `multipart/mixed` (`incremental.ts`): the compiler writes the part and `$parts`, the
  * runtime shows the header with the first payload and the comments when their part comes, in
  * one request. A development build: the guard is on.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { composeExchanges } from '@urql/core';
+import { cacheExchange, composeExchanges } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
-import { afterCacheExchange } from '../src/index.ts';
+import { afterCacheExchange, toDocument } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
 import { until } from './scenarios.ts';
+import { build as compileProject, scratch, viewOf as projectView } from './compiled-project.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -26,12 +26,10 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sources = join(here, '..', 'src');
-const scratch = join(here, '.scratch', `later-compiled-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The README's example, as the README shows it. */
-const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8');
+/** The guide's example (docs/guide/later.md), as the guide shows it. */
+const readme = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'later.md'), 'utf8');
 const example = /```tsx\n(\/\/ src\/TodoPage\.tsx\nimport \{ Later, startQuery[\s\S]*?)```/.exec(readme)?.[1];
 
 type Framework = 'react' | 'preact';
@@ -74,74 +72,21 @@ interface Extras {
   config?: { signals?: boolean };
 }
 
-/** Writes the project, compiles every module and imports the page from the output. */
+/** Compiles the page and the other modules with the shared helper (compiled-project.ts) and imports the page. */
 async function build(framework: Framework, source = example!, page = 'TodoPage', extras: Extras = {}) {
-  const root = join(scratch, `${framework}-${page}`);
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
-  const tsconfig = (paths: boolean) =>
-    JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: framework,
-        strict: true, noEmit: true, skipLibCheck: true, types: [],
-        ...(paths ? { paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] } } : {}),
-      },
-      include: ['src'],
-    });
-  writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), tsconfig(true));
-  writeFileSync(join(root, 'src', `${page}.tsx`), source);
-  for (const [file, text] of Object.entries(extras.files ?? {})) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}`, ...extras.config });
-  const compiler = await Compiler.create(config);
-  try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
-    const out = join(root, 'out');
-    mkdirSync(join(out, 'src'), { recursive: true });
-    writeFileSync(join(out, 'tsconfig.json'), tsconfig(false));
-    let compiled = '';
-    const modules: Record<string, string> = {};
-    for (const file of ['graphql.ts', ...Object.keys(extras.files ?? {}), `${page}.tsx`]) {
-      const path = join(root, 'src', file);
-      const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true });
-      const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
-      if (said.length) throw new Error(said.join('\n'));
-      const code = result?.code ?? readFileSync(path, 'utf8');
-      modules[file] = code;
-      if (file === `${page}.tsx`) compiled = code;
-      // The runtime as this package's sources: the same modules this test renders with.
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
-      writeFileSync(join(out, 'src', file), resolved);
-    }
-    const exports = (await import(pathToFileURL(join(out, 'src', `${page}.tsx`)).href)) as Record<string, (props: Record<string, unknown>) => unknown>;
-    return { TodoPage: exports.TodoPage!, page: exports, compiled, modules, out: join(out, 'src') };
-  } finally {
-    compiler.close();
-  }
+  const file = `${page}.tsx`;
+  const built = await compileProject(page, framework, sdl, { ...extras.files, [file]: source }, file, extras.config);
+  // Every diagnostic fails the build here, notes too.
+  if (built.notes.length) throw new Error(built.notes.join('\n'));
+  const exports = built.exports as Record<string, (props: Record<string, unknown>) => unknown>;
+  return { TodoPage: exports.TodoPage!, page: exports, compiled: built.compiled[file]!, modules: built.compiled, out: built.out };
 }
 
-/** Renders a tree into a new container, with what it shows and how to take it down. */
-async function viewOf(framework: Framework) {
-  const container = window.document.createElement('div') as unknown as HTMLElement;
-  // In the document: a click on a button bubbles to where React listens.
-  window.document.body.appendChild(container as never);
-  const click = (label: string) => [...container.querySelectorAll('button')].find((button) => button.textContent === label)!.click();
-  if (framework === 'react') {
-    const { createElement } = await import('react');
-    const { createRoot } = await import('react-dom/client');
-    const bindings = await import('../src/react.ts');
-    const root = createRoot(container);
-    return { h: createElement as (...args: unknown[]) => unknown, bindings, click, render: (tree: unknown) => root.render(tree as never), unmount: () => (root.unmount(), container.remove()), text: () => container.textContent };
-  }
-  const { h, render } = await import('preact');
-  const bindings = await import('../src/preact.ts');
-  return { h: h as (...args: unknown[]) => unknown, bindings, click, render: (tree: unknown) => render(tree as never, container), unmount: () => (render(null, container), container.remove()), text: () => container.textContent };
-}
+const viewOf = (framework: Framework) => projectView(framework, window);
 
-describe.each<Framework>(['react', 'preact'])("the README's <Later> example, compiled (%s)", (framework) => {
+describe.each<Framework>(['react', 'preact'])("the guide's <Later> example, compiled (%s)", (framework) => {
   it('the header comes with the first payload, the comments with their part: one request', async () => {
-    expect(example, 'the README has the example').toBeDefined();
+    expect(example, 'the guide has the example').toBeDefined();
     const { TodoPage, compiled } = await build(framework);
     // What the compiler handed <Later>: the part's label and the paths its children read.
     expect(compiled).toContain('$parts={[{ label: "TodoPage_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');
@@ -484,4 +429,124 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       }
     }, 60_000);
   });
+});
+
+/** A page with a refetch the test calls, its comments in a `<Later>` that counts its fallback's renders. */
+const refetching = `import { Later, refetch, startMutation, startQuery, type Todo } from './graphql';
+
+export const handles: { refetch?: () => Promise<void>; rename?: (text: string) => Promise<unknown>; failed: number; renders: number; texts: string[] } = { failed: 0, renders: 0, texts: [] };
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 20 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+export function Refetched({ id }: { id: string }) {
+  const query = startQuery();
+  const todo = query.todo({ id });
+  const mutation = startMutation();
+  handles.refetch = () => refetch(query);
+  handles.rename = (text) => mutation.renameTodo({ id, text }).then((renamed) => renamed?.text);
+  handles.renders++;
+  if (!todo) return <p>Not found</p>;
+  handles.texts.push(todo.text);
+  return (
+    <article>
+      {todo.text};
+      <Later pending="…" fallback={(error: Error) => (handles.failed++, <b>failed: {error.message}</b>)}>
+        <Comments todo={todo} />
+      </Later>
+    </article>
+  );
+}
+`;
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose part fails (%s)', (framework) => {
+  let built: Awaited<ReturnType<typeof build>>;
+  beforeAll(async () => {
+    built = await build(framework, refetching, 'Refetching');
+  }, 300_000);
+
+  it.each(Object.keys(CACHES) as Cache[])('rejects and keeps the comments on screen, never the fallback; the next refetch shows (%s)', async (cache) => {
+    const handles = built.page.handles as unknown as { refetch: () => Promise<void>; failed: number; renders: number };
+    handles.failed = 0;
+    const server = createDeferServer({ format: cache === 'event-stream' ? 'event-stream' : 'incremental' });
+    server.failComments = (request) => request === 1;
+    const client = CACHES[cache](server);
+    const view = await viewOf(framework);
+    const { Provider, QueryBoundary } = view.bindings;
+    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, view.h(built.page.Refetched!, { id: 't1' }))));
+    try {
+      await until(() => expect(view.text()).toBe('first;hello'));
+      const rendered = handles.renders;
+      const outcome = await handles.refetch().then(() => 'resolved', (error: Error) => `rejected: ${error.message}`);
+      expect(outcome).toMatch(/^rejected: .*the comments of t1 failed/);
+      // The page rendered with the failed answer in: what it shows then is what stays.
+      await until(() => expect(handles.renders).toBeGreaterThan(rendered));
+      expect(view.text()).toBe('first;hello');
+      server.todos[0]!.comments = [{ id: 'c9', body: 'new' }];
+      await handles.refetch();
+      await until(() => expect(view.text()).toBe('first;new'));
+      expect(handles.failed).toBe(0);
+      expect(server.requests).toHaveLength(3);
+    } finally {
+      view.unmount();
+    }
+  }, 60_000);
+});
+
+describe.each<Framework>(['react', 'preact'])('<Later> compiled: a response in parts older than the answer on screen (%s)', (framework) => {
+  let built: Awaited<ReturnType<typeof build>>;
+  beforeAll(async () => {
+    built = await build(framework, refetching, 'Superseded');
+  }, 300_000);
+
+  it('every payload of it is dropped: the newer answer stays, on screen and in the cache; mounting again sends nothing (QA11 #3)', async () => {
+    const handles = built.page.handles as unknown as { refetch: () => Promise<void>; rename: (text: string) => Promise<unknown>; texts: string[] };
+    const server = createDeferServer();
+    const late = gate();
+    // The refetch's response, computed when asked (text "first"), arrives after the mutation's re-ask.
+    server.late = (request) => (request === 1 ? late.promise : undefined);
+    const client = server.client(composeExchanges([cacheExchange, afterCacheExchange()]));
+    const log = requestLog(client);
+    const view = await viewOf(framework);
+    const { Provider, QueryBoundary } = view.bindings;
+    const tree = () => view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `page failed: ${error.message}` }, view.h(built.page.Refetched!, { id: 't1' })));
+    view.render(tree());
+    try {
+      await until(() => expect(view.text()).toBe('first;hello'));
+      const refetched = handles.refetch().catch(() => {});
+      await until(() => expect(server.requests).toHaveLength(2));
+      await handles.rename('renamed');
+      // The document cache asks the query again after the mutation: the newer answer, on screen.
+      await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['Superseded_RefetchedQuery', 'Superseded_RefetchedQuery', 'Superseded_rename_renameTodoMutation', 'Superseded_RefetchedQuery']));
+      // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
+      const artifact = JSON.parse(/const \$nogql_Superseded_RefetchedQuery = (\{.*?\});/.exec(built.compiled)![1]!);
+      const cached = () => {
+        const result = client.readQuery(toDocument(artifact), { id: 't1' }, { requestPolicy: 'cache-only' });
+        return [(result?.data as { todo_ddac779b?: { text: string } } | undefined)?.todo_ddac779b?.text, !!result?.hasNext];
+      };
+      await until(() => expect(cached()).toEqual(['renamed', false]));
+      await until(() => expect(view.text()).toBe('renamed;hello'));
+      const rendered = handles.texts.length;
+      late.release();
+      await refetched;
+      await until(() => expect(log.lines.filter((line) => line.endsWith('[superseded]'))).toEqual(['query Superseded_RefetchedQuery (refetch) [superseded]']));
+      // Dropped from its first payload on (the log says so then), until its last: the last response in flight.
+      await until(() => expect(log.parts.at(-1)).toBe('query Superseded_RefetchedQuery: complete'));
+      expect(cached()).toEqual(['renamed', false]);
+      expect(view.text()).toBe('renamed;hello');
+      // Every render since: the newer answer's text.
+      expect(handles.texts.slice(rendered).filter((text) => text !== 'renamed')).toEqual([]);
+      // Left and mounted again: the cache's answer, nothing sent.
+      const sent = server.requests.length;
+      view.render('away');
+      await until(() => expect(view.text()).toBe('away'));
+      view.render(tree());
+      await until(() => expect(view.text()).toBe('renamed;hello'));
+      expect(server.requests).toHaveLength(sent);
+    } finally {
+      log.stop();
+      view.unmount();
+    }
+  }, 60_000);
 });

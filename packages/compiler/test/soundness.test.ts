@@ -937,8 +937,37 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '29:10 NOGQL1350 done',
     ]);
     expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
-      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+      'it is undefined, whatever the mutation selects. Await it first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
     expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
+  it('follows a mutation\'s promise where it goes: a const, a helper returning it, ?:, Promise.all; a let set again is said (QA12 #4)', () => {
+    // Was (main at 723c9554): only a member read on the call itself was NOGQL1350; through `const pending`, `send()`, a
+    // conditional or an unawaited Promise.all the read was undefined at run time, and the mutation selected nothing under it, silently.
+    const result = compile('mutationPromiseHeld.ts');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.severity} ${diagnostic.message.match(/^"([^"]+)" is read off (\S+)/)?.slice(1).join(' ')}`)).toEqual([
+      '8:10 NOGQL1350 error author "pending",',
+      '15:10 NOGQL1350 error author "send()",',
+      '21:10 NOGQL1350 error author the',
+      '27:10 NOGQL1350 error 0 "Promise.all([mutation.addTodo({',
+      '35:10 NOGQL1350 warning author "pending",',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Await it first, (await pending).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics[3]!.message).toContain('a promise of what mutation.addTodo(...) resolves to');
+    expect(result.diagnostics[3]!.message).toContain('(await Promise.all([mutation.addTodo({ text })]))[0]');
+    expect(result.diagnostics[4]!.message).toContain('the compiler cannot tell which here');
+  });
+
+  it('selects what is read of a mutation\'s result awaited, in .then or [\'then\'], through Promise.all or use() (QA12 #4, #5)', async () => {
+    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was NOGQL1350, "'then'" read off the promise.
+    const result = compile('mutationPromiseUnwrapped.ts');
+    expect(result.diagnostics).toEqual([]);
+    for (const operation of result.operations.filter((each) => !each.name.endsWith('_Void_addTodoMutation'))) {
+      expect([operation.name, operation.document.replace(/\s+/g, ' ')]).toEqual([operation.name, expect.stringContaining('addTodo(text: $text) { __typename author { __typename name } }')]);
+    }
+    const runs: unknown[] = [];
+    for (const fn of ['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited']) runs.push([fn, (await run('mutationPromiseUnwrapped.ts', fn, 'x')).value]);
+    expect(runs).toEqual(['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited'].map((fn) => [fn, 'user 9']));
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
@@ -1121,6 +1150,52 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `startQuery(primary ?? secondary)` sends the key of the object the expression gives, not the object (QA10 #5).
     const either = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Either', { first: '1', second: '2' });
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
+  });
+
+  it('startQuery(holder.todo) evaluates the object once, as the source does: a getter read twice would throw (QA12 #9)', async () => {
+    let reads = 0;
+    const holder = (id: string, order?: string[]) => ({
+      get todo() {
+        order?.push('object');
+        if (++reads > 1) throw new Error('read the same getter again');
+        return { __typename: 'Todo', id, text: `todo ${id}` };
+      },
+    });
+    const read = await run('againObjectOnce.ts', 'useRead', holder('1'));
+    expect([read.value, reads, read.sent]).toEqual(['todo 1', 1, [{ operation: 'againObjectOnce_useReadQuery', variables: { id: '1', keyed: true } }]]);
+    reads = 0;
+    const order: string[] = [];
+    const withOptions = await run('againObjectOnce.ts', 'useReadWith', holder('2', order), order);
+    expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
+  });
+
+  it('startQuery(item) of a union whose members all implement Node asks node(id:) with a fragment per member, and runs (QA12)', async () => {
+    const { operations } = compile('againUnion.ts');
+    expect(operations.map((operation) => operation.document.replace(/\s+/g, ' ').trim())).toEqual([
+      'query againUnion_useLabelQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename ' +
+      '... on SearchResult { __typename ... on Todo { __typename id text } ... on User { __typename id name } } } }',
+    ]);
+    const user = await run('againUnion.ts', 'useLabel', { __typename: 'User', id: 'u2' });
+    expect([user.value, user.sent]).toEqual(['user 2', [{ operation: 'againUnion_useLabelQuery', variables: { id: 'u2', keyed: true } }]]);
+    expect((await run('againUnion.ts', 'useLabel', { __typename: 'Todo', id: '1' })).value).toBe('todo 1');
+  });
+
+  it('startQuery(object): an interface, a hook, two in one component, a <Later> inside, rows given by a spread (QA12)', () => {
+    const result = compile('againShapes.tsx');
+    expect(failures(result.diagnostics)).toEqual([]);
+    const doc = (name: string) => result.operations.find((operation) => operation.name === `againShapes_${name}`)!.document.replace(/\s+/g, ' ');
+    expect(doc('InterfaceDetailsQuery')).toContain('node(id: $id) @include(if: $keyed) { __typename id }');
+    // Two in one component: a query each, each selecting what is read of its own.
+    expect(doc('CompareQuery')).toContain('... on Todo { __typename id text }');
+    expect(doc('CompareQuery2')).toContain('... on Todo { __typename done id }');
+    expect(doc('SpreadQuery')).toContain('...againShapes_TodoDetails_todo');
+    expect(doc('useFreshQuery')).toContain('@defer(label: "againShapes_TodoDetails_Title")');
+    expect(doc('ListQuery')).toContain('...againShapes_TodoDetails_todo');
+    const notes = compilerOf('againShapes.tsx').notes(result.operations).filter(({ code }) => code === 'NOGQL1349');
+    expect(notes.map(({ message }) => message)).toEqual([
+      expect.stringContaining('<TodoDetails {...{ todo }} /> renders TodoDetails for every item of todos'),
+      expect.stringContaining('<TodoDetails todo={todo} /> renders TodoDetails for every item of todos'),
+    ]);
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
@@ -2613,6 +2688,137 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // what `head` writes, the assumption made for a function in progress (not counted as a write); it was used again after
     // `head` was done, in the same summary of `both`. Before 80792dc6, and now: NOGQL1004 at both.
     expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
+  });
+
+  it('follows a tagged template as a call of its tag, with the strings and then each substitution (QA12 #1)', async () => {
+    // Was (723c9554): a substitution handed to a tag selected nothing of what the tag reads, silently; the compiled
+    // code read a field the operation did not select. Now what each function the tag may be reads is fetched.
+    for (const [name, args, value] of [
+      ['Tagged', [true], 'todo 1'],
+      ['Tagged', [false], 'false'],
+      ['Named', [], '#todo 1'],
+      ['ByKey', ['text'], 'todo 1'],
+      ['ByKey', ['done'], 'false'],
+      ['Handed', [], ['todo 1', 'false']],
+    ] as const) {
+      const { value: got } = await run('taggedTemplateCalls.ts', name, ...args);
+      expect([name, args, got]).toEqual([name, args, value]);
+    }
+    // A tag declared without code: what its type says the parameter takes.
+    expect(compile('taggedTemplateCalls.ts').operations.find((operation) => operation.name === 'taggedTemplateCalls_DeclaredQuery')!.document).toMatch(/\btext\b/);
+    // A tag the compiler cannot follow, handed schema data: NOGQL1055, not nothing.
+    expect(errors('taggedTemplateErrors.ts')).toEqual(['12:10 NOGQL1055', '22:10 NOGQL1055']);
+    // A tag writes what a substitution holds: the value read after the query starts is stale.
+    expect(errors('taggedTemplateWrites.ts')).toEqual(['15:8 NOGQL1004', '25:3 NOGQL1004']);
+  });
+
+  it('takes functions that hand each other the same object as one flat selection, not a recursive component (QA12 #10)', async () => {
+    // Was (723c9554): NOGQL2002, "Recursive components need a query per level", for first(todo) -> second(todo) ->
+    // first(todo): the fragments of the two spread each other on the same object. Only a cycle through a field recurses.
+    for (const [name, value] of [
+      ['Bound', ['todo 1', 'false']],
+      ['FromPong', 'false'],
+      ['Both', ['todo 1', 'false']],
+    ] as const) {
+      for (const depth of [0, 1, 2]) {
+        const { value: got } = await run('sameObjectRing.ts', name, depth);
+        // (FromPong at depth 1 runs ping, which reads the text.)
+        expect([name, depth, got]).toEqual([name, depth, name === 'FromPong' && depth === 1 ? 'todo 1' : name === 'Both' && depth === 1 ? ['false', 'todo 1'] : value]);
+      }
+    }
+    // Functions that return each other's reader: followed so many calls deep, then NOGQL1055.
+    expect(errors('sameObjectRingErrors.ts')).toEqual(['19:10 NOGQL1055']);
+  });
+
+  it('refuses schema data handed to a callee typed Function or (...args: any[]) => any, whatever else is read of it (QA12 #8)', () => {
+    // Was (723c9554): with `todo.id` read before the call, nothing was reported, and what the callee reads was not
+    // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: NOGQL1007.
+    expect(errors('opaqueCalleeErrors.ts')).toEqual(['12:26 NOGQL1007', '17:29 NOGQL1007', '23:26 NOGQL1007']);
+    expect(compile('opaqueCalleeErrors.ts').diagnostics.map((diagnostic) => /is typed ([^,]+), which says nothing/.exec(diagnostic.message)?.[1]))
+      .toEqual(['Function', '(...args: any[]) => any', 'Function']);
+  });
+
+  it('takes code of a kind not known not to throw as throwing, and a parameter default as the code of its function (QA12 #2, #3)', async () => {
+    // Was (723c9554): each compiled, computing `1n / divisor` where the query starts, ahead of code that throws first
+    // (a RangeError in place of its error). The rule named what may throw (a call, `in`, a bigint division); now it names
+    // what cannot, the same list for the value, the code before it and the functions that code calls, and a function's
+    // parameters' defaults are walked with its body (`peer(depth, value = JSON.parse('invalid'))`).
+    const source = readFileSync(file('throwingKindsErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} NOGQL1015`] : []));
+    // (And QA12's Optional and BigIntPower, refused before and now.)
+    expect(reads).toHaveLength(8);
+    expect(errors('throwingKindsErrors.ts')).toEqual(reads);
+    // The same kinds on what they cannot throw on: the value is computed where the query starts. Divided by zero, it
+    // throws there the RangeError the code would throw at the read, as nothing before it can throw first.
+    const quiet = (divisor: bigint) =>
+      run('throwingKinds.ts', 'Quiet', 'ab', [1], new Set([2]), new Map([['k', 3]]), [1, 'x'], { x: 2 }, divisor);
+    expect(errors('throwingKinds.ts')).toEqual([]);
+    expect((await quiet(1n)).value).toEqual([11, 1]);
+    await expect(quiet(0n)).rejects.toThrow(RangeError);
+  });
+
+  it('follows the function a getter returns or a binding holds after an await, and names the forms it cannot follow (QA12)', () => {
+    // QA12's tests that passed, kept: what both candidates read is selected, or the call is NOGQL1055, saying why.
+    const { operations } = compile('functionValueForms.ts');
+    for (const name of ['Getter', 'AfterAwait']) {
+      const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
+      expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
+    }
+    expect(errors('functionValueForms.ts')).toEqual(['17:10 NOGQL1055', '23:10 NOGQL1055', '41:10 NOGQL1055']);
+    expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('read.bind(undefined)'),
+      expect.stringContaining('.apply()'),
+      expect.stringContaining('readers[index]'),
+    ]);
+    // A function typed any handed schema data: NOGQL1160, naming why it is typed any.
+    expect(errors('anyCalleeNames.ts')).toEqual(['22:22 NOGQL1160', '10:10 NOGQL1160', '15:10 NOGQL1160']);
+    expect(compile('anyCalleeNames.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('"value" of (choice === 0 ? text : choice === 1 ? done : id)'),
+      expect.stringContaining('"read" is a value of type any'),
+      expect.stringContaining('"readers[key]" is a value of type any'),
+    ]);
+  });
+
+  it('finds the write of a ring of methods, of a parameter default in a ring, and of a ring across modules from either entry (QA12)', async () => {
+    // QA12's tests that passed, kept.
+    expect(errors('ringWritesMethodDefault.ts')).toEqual(['24:3 NOGQL1004', '38:3 NOGQL1004']);
+    expect(compile('ringWritesMethodDefault.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('changes "second.n"'),
+      expect.stringContaining('changes "box.n"'),
+    ]);
+    // Across two modules, whichever is transformed first in a new session: each knows the other's write, and depends on it.
+    const files = ['crossModuleRingHead.ts', 'crossModuleRingPeer.ts'];
+    const expected: Record<string, string> = { 'crossModuleRingHead.ts': '15:3 NOGQL1004', 'crossModuleRingPeer.ts': '11:3 NOGQL1004' };
+    for (const order of [files, [...files].reverse()]) {
+      const session = await Compiler.create(resolveConfig({ root: projectOf(files[0]!), schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        for (const name of order) {
+          const result = session.transform(file(name))!;
+          expect([order[0], name, failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)])
+            .toEqual([order[0], name, [expected[name]]]);
+          expect(result.diagnostics[0]!.message).toContain('changes "box.n"');
+          expect(result.dependencies).toContain(file(files.find((other) => other !== name)!));
+        }
+      } finally {
+        session.close();
+      }
+    }
+  });
+
+  it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
+    // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
+    // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
+    // the ring's summary named one step more and missed the next. Now a ring's summary is made in rounds until a round
+    // finds no more, and four steps down it writes anything (a ring of two ways down ran out of memory at 12 functions).
+    expect(errors('fieldWritesRingDeep.ts')).toEqual(
+      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} NOGQL1004`));
+    expect(exported('fieldWritesRingDeep.ts')).toHaveLength(8);
+    // A ring that reads only, or writes under another property than the one read: the value sent is the one read.
+    const box = () => ({ n: 1, child: { n: 2 }, other: { n: 3, other: { n: 4 } } });
+    for (const name of exported('fieldWritesRingDeepFine.ts')) {
+      const { sent } = await run('fieldWritesRingDeepFine.ts', name, box());
+      expect([name, sent]).toEqual([name, [{ operation: `fieldWritesRingDeepFine_${name}Query`, variables: { n: 2 } }]]);
+    }
   });
 
   it('takes a call to throw when what it runs throws however deep, or in a ring of functions that call each other', () => {
