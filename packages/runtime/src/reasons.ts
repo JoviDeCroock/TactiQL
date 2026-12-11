@@ -220,7 +220,7 @@ export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
   // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
   // A response in parts whose stream ended answers with its latest result, which may still say `hasNext` (see `partsEnded`).
-  const ledger = keepLedger(client, { observes: () => observing.has(client), partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key) });
+  const ledger = keepLedger(client, { observes: () => observing.has(client), partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key), restoredPart: isRestoredPart });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {

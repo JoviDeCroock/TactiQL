@@ -20,11 +20,11 @@ import { connect, type CompiledDefinition } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
 import { takeHydration } from '../src/hydration.ts';
 import type { BrowserClientConfig, HydrationPayload } from '../src/hydration.ts';
-import { Later, Provider, startQuery } from '../src/react.ts';
+import { Later, Provider, refetch, startMutation, startQuery } from '../src/react.ts';
 import { h } from 'preact';
 import { Suspense as PreactSuspense } from 'preact/compat';
 import { Later as PreactLater, Provider as PreactProvider, startQuery as preactStartQuery } from '../src/preact.ts';
-import { resetHydration } from '../src/testing.ts';
+import { requestLog, resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
 import { todoPage } from './later.ts';
 import { until } from './scenarios.ts';
@@ -833,6 +833,159 @@ describe('in the browser, without a server', () => {
     const last = todos.at(-1)!;
     expect(last).not.toBe(first);
     expect(JSON.parse(JSON.stringify(first))).toEqual({ __typename: 'Todo', id: 't1', text: 'first' });
+    await unmount();
+  });
+});
+
+/** `mutation.renameTodo({ id, text })`, selecting the part's field too (as later.ts's). */
+const renameTodoMutation = {
+  kind: 'mutation',
+  name: 'RenameTodoMutation',
+  id: 'RenameTodoMutation',
+  document: 'mutation RenameTodoMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text comments(first: 20) { __typename body id } } }',
+  typenames: ['Todo'],
+} as const;
+
+/**
+ * The browser between the first part's script and the rest's (a server that streams): the rest
+ * answers the request the server sent, before anything the tab does after hydrating. The
+ * ledger's rules hold there as for a response in parts the tab reads itself (later-rules.md).
+ */
+describe('in the browser, between the first part and the rest of a server that streams', () => {
+  let React: typeof import('react');
+  let ReactDOM: typeof import('react-dom/client');
+  let state = 'complete';
+  const seen: { data?: Data; mutate?: (artifact: unknown, name: string, variables: object) => Promise<unknown>; texts: string[] } = { texts: [] };
+
+  /** TodoPage, keeping what the test acts on. */
+  function WritablePage({ id }: { id: string }) {
+    const data = startQuery(todoPage, { id }) as Data;
+    seen.data = data;
+    seen.texts.push(data.todo.text);
+    return createElement(
+      'article',
+      null,
+      createElement('h1', null, `${data.todo.text};`),
+      createElement('span', null, `viewer ${data.viewer.name};`),
+      createElement(Later, {
+        pending: createElement('p', null, 'Loading comments…'),
+        fallback: (error: Error) => `failed: ${error.message}`,
+        $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+        children: createElement(Comments, { todo: data.todo }),
+      } as never),
+    );
+  }
+  /** Renders nothing: the page's mutations. */
+  function Mutator() {
+    seen.mutate = startMutation() as never;
+    return null;
+  }
+
+  beforeAll(async () => {
+    await renderRequest(createElement('p'));
+    React = await import('react');
+    ReactDOM = await import('react-dom/client');
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
+  });
+
+  /** Hydrates the first flush with an api of its own (its requests counted), the rest's flush left for the test. */
+  async function hydrateShell() {
+    const [shell, rest] = flushedPage.flushes!;
+    state = 'loading';
+    seen.texts = [];
+    // What earlier tests' scripts left in the page's list.
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
+    for (const script of shell!.scripts) new Function(script)();
+    const server = createDeferServer();
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] });
+    let log!: ReturnType<typeof requestLog>;
+    const container = document.createElement('div');
+    container.innerHTML = shell!.html;
+    reveal(container);
+    let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
+    const tree = (client: Client) =>
+      createElement(Provider, { value: client }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(WritablePage, { id: 't1' }), createElement(Mutator)));
+    await React.act(async () => {
+      root = ReactDOM.hydrateRoot(container as unknown as Element, tree(api.client));
+    });
+    /** The app swaps its Provider's client (a sign-out, another account). */
+    const switchTo = (client: Client) => React.act(async () => root.render(tree(client)));
+    log = requestLog(api.client);
+    expect({ text: container.textContent, requests: server.requests }).toEqual({ text: 'first;viewer me;Loading comments…', requests: [] });
+    const restCame = () =>
+      React.act(async () => {
+        for (const script of rest!.scripts) new Function(script)();
+        container.insertAdjacentHTML('beforeend', rest!.html);
+        reveal(container);
+      });
+    const unmount = async () => {
+      state = 'complete';
+      log.stop();
+      await React.act(async () => root.unmount());
+    };
+    return { server, api, log, container, restCame, switchTo, unmount };
+  }
+
+  it('the request log of a hydrated streamed query says nothing was sent, before the rest and after it', async () => {
+    const { server, log, restCame, unmount } = await hydrateShell();
+    expect(log.sent).toEqual([]);
+    await restCame();
+    expect(log.sent).toEqual([]);
+    expect(server.requests).toEqual([]);
+    await unmount();
+  });
+
+  it("a mutation between the first part and the rest: the rest, from before it, does not take the mutation's value back", async () => {
+    const { server, container, restCame, unmount } = await hydrateShell();
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't1', text: 'renamed' })));
+    await until(() => expect(container.textContent).toMatch(/^renamed;/));
+    const from = seen.texts.length;
+    await restCame();
+    await until(() => expect(container.textContent).toBe('renamed;viewer me;hello'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container.textContent).toBe('renamed;viewer me;hello');
+    expect(seen.texts.slice(from).filter((text) => text !== 'renamed')).toEqual([]);
+    expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
+    await unmount();
+  });
+
+  it('a refetch() between the first part and the rest sends its own request at once and settles, and the rest sends nothing more', async () => {
+    const { server, container, restCame, unmount } = await hydrateShell();
+    let settled = 'waiting';
+    await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));
+    await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']));
+    await until(() => expect(settled).toBe('resolved'));
+    await restCame();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
+    await unmount();
+  });
+
+  it('api.fetch of the same query between the first part and the rest sends its own request at once and settles, and the rest sends nothing more', async () => {
+    const { server, api, container, restCame, unmount } = await hydrateShell();
+    const data = (await api.fetch(page, 't1')) as Data;
+    expect(data.todo.comments.map((comment) => comment.body)).toEqual(['hello']);
+    expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
+    await restCame();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
+    await unmount();
+  });
+
+  it("a client switch between the first part and the rest: the new client asks its own server once, and the rest stays the first client's", async () => {
+    const { server, container, restCame, switchTo, unmount } = await hydrateShell();
+    const other = createDeferServer();
+    other.todos[0]!.text = 'theirs';
+    other.todos[0]!.comments = [{ id: 'c9', body: 'their comment' }];
+    const next = connect({ url: 'http://localhost/graphql', fetch: other.fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] });
+    await switchTo(next.client);
+    await until(() => expect(container.textContent).toBe('theirs;viewer me;their comment'));
+    await restCame();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container.textContent).toBe('theirs;viewer me;their comment');
+    expect({ first: server.requests, other: other.requests.map((request) => request.operation) }).toEqual({ first: [], other: ['TodoPageQuery'] });
     await unmount();
   });
 });
