@@ -65,5 +65,5 @@ export function NewInherited(p: Box) { const q = startQuery(); new Derived(p); r
 export async function AsyncNotAwaited(p: Box) { void bumpLater(p); const q = startQuery(); await Promise.resolve(); return q.todos({ limit: p.n }).length; }
 export function Generator(p: Box) { const steps = bumpLazily(p); const q = startQuery(); steps.next(); return q.todos({ limit: p.n }).length; }
 
-// After a spread argument. (Where a writing callback a helper runs sits: see callbacksCaught.ts.)
+// After a spread argument. (Where a writing callback a helper runs sits: see callbacksRunErrors.ts.)
 export function ExplicitAfterSpread(p: Box) { const first: [Box] = [{ n: 1 }]; const q = startQuery(); bumpLast(...first, p); return q.todos({ limit: p.n }).length; }
