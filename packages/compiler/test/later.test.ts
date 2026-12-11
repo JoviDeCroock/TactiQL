@@ -7,6 +7,7 @@
  * (NOGQL1347) are said.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,7 @@ import { buildSchema, executeSync, parse, validate } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
-  Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, snapshotOf, why,
+  Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, manifestOf, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, retryLine, snapshotOf, why,
   type BackendName, type NogqlConfig,
 } from '../src/index.ts';
 import { guardData } from '../../runtime/src/guard.ts';
@@ -343,6 +344,103 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
   });
 });
 
+describe.each<BackendName>(['typescript', 'tsrs'])("a <Later>'s retry of one part, on %s", (backend) => {
+  let compiler: Compiler;
+  let plain: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Todo: 'todo' } }));
+    plain = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  }, compileLimit(2));
+  afterAll(() => {
+    compiler.close();
+    plain.close();
+  });
+  const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+
+  it("with the config's refetch field for its type, the part alone by its object's key: an operation of its own, persisted with the query", () => {
+    const result = compiler.transform(module('page'))!;
+    const [operation] = result.operations;
+    const way = operation!.retries![0]!;
+    const retry = way.retry!;
+    expect(way.label).toBe('page_TodoPage_Comments');
+    expect(retry).toMatchObject({ name: 'page_TodoPage_Comments_retry', by: 'todo', keys: { key_id: 'id' }, arguments: ['id'], variables: [] });
+    // The part's spread keeps its @defer: a part that fails again does not null its object.
+    expect(flat(retry.document)).toBe(
+      'query page_TodoPage_Comments_retry($key_id: ID!) { todo(id: $key_id) { __typename ... on Todo { id } ...page_Comments_todo @defer(label: "page_TodoPage_Comments") } } ' +
+      'fragment page_Comments_todo on Todo { __typename comments_eff763b6: comments(first: 20) { __typename body id } id }');
+    expect(validate(schema, parse(retry.document))).toEqual([]);
+    // Persisted as the query is: urql's text, its id the hash of it, in the manifest beside the query's.
+    expect(retry.sent).toBe(asSent(retry.document));
+    expect(retry.id).toBe(createHash('sha256').update(retry.sent).digest('hex'));
+    const manifest = manifestOf(result.operations);
+    expect(manifest[retry.id]).toBe(retry.sent);
+    expect(manifest[operation!.id]).toBe(operation!.persistedDocument);
+    // What the runtime is handed: the part's retry.
+    expect(result.code).toContain('"retry":{"name":"page_TodoPage_Comments_retry","id":"' + retry.id + '"');
+    expect(retryLine(way)).toBe(`<Later> page_TodoPage_Comments: a retry asks the part alone, by todo(id:): page_TodoPage_Comments_retry · id ${retry.id.slice(0, 12)}`);
+    // The query's own document and parts are as without the setting.
+    expect(operation!.document).toBe(plain.transform(module('page'))!.operations[0]!.document);
+  });
+
+  it('a part in each item of a list, or without the setting: the retry asks the whole query, and says why', () => {
+    const list = compiler.transform(module('list'))!.operations.find((operation) => operation.name === 'list_TodoListQuery')!;
+    expect(list.retries!.map(retryLine)).toEqual(['<Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos']);
+    const page = plain.transform(module('page'))!.operations[0]!;
+    expect(page.retries!.map(retryLine)).toEqual([
+      "<Later> page_TodoPage_Comments: a retry asks the whole query: Todo cannot be asked by its key: `refetch: { Todo: 'todo' }` in the config would let a retry ask the part alone",
+    ]);
+    // Nothing of it in the artifact, nor in the manifest.
+    expect(plain.transform(module('page'))!.code).not.toContain('"retry"');
+  });
+
+  it('a part on the query root: its fragment, with the query\'s variables it reads', () => {
+    const source = readFileSync(module('page'), 'utf8');
+    const code = `import { Later, startQuery, type Query } from '../graphql';
+
+function Viewer({ query }: { query: Query }) {
+  return <p>{query.viewer.name}</p>;
+}
+
+export function Root({ id }: { id: string }) {
+  const query = startQuery();
+  return <article>{query.todo({ id })?.text}<Later pending="…"><Viewer query={query} /></Later></article>;
+}
+`;
+    try {
+      const result = compiler.transform(module('page'), code)!;
+      expect(result.diagnostics).toEqual([]);
+      const way = result.operations[0]!.retries![0]!;
+      expect(retryLine(way)).toMatch(/^<Later> page_Root_Viewer: a retry asks the part alone, on the query root: page_Root_Viewer_retry · id /);
+      expect(flat(way.retry!.document)).toBe('query page_Root_Viewer_retry { ...page_Viewer_query @defer(label: "page_Root_Viewer") } fragment page_Viewer_query on Query { __typename viewer { __typename id name } }');
+      expect(validate(schema, parse(way.retry!.document))).toEqual([]);
+    } finally {
+      compiler.transform(module('page'), source);
+    }
+  });
+
+  it("the snapshot says what each part's retry asks; nogql diff says a change once, under its query", () => {
+    const operations = compiler.transform(module('page'))!.operations;
+    const text = renderSnapshot(snapshotOf(compiler, operations));
+    const [line] = operations[0]!.retries!.map(retryLine);
+    expect(text).toContain(`\n# ${line}\n`);
+    expect(renderSnapshot(parseSnapshot(text))).toBe(text);
+    const base = { ref: 'main', commit: '0123456789', mergeBase: true };
+    // The setting added: the part is asked alone now.
+    const before = parseSnapshot(renderSnapshot(snapshotOf(plain, plain.transform(module('page'))!.operations)));
+    const alone = diffSnapshots(before, parseSnapshot(text));
+    expect(alone.operations.map(({ name, changes }) => [name, changes.map(({ kind }) => kind)])).toEqual([['page_TodoPageQuery', ['retry']]]);
+    expect(formatDiff(alone, base)).toContain(`  ~ ${line} (was: a retry asks the whole query: Todo cannot be asked by its key: `);
+    expect(diffJson(alone, base).counts).toMatchObject({ retry: 1, 'new-operation': 0 });
+    // A new query: its retry operation is said on its line, not as a request of its own.
+    const added = diffSnapshots({ ...before, operations: [] }, parseSnapshot(text));
+    expect(added.operations.map(({ name }) => name)).toEqual(['page_TodoPageQuery']);
+    expect(formatDiff(added, base)).toContain(`  new request: todo(id: $id) { comments(first: 20) { body id } id text }; ${line}\n`);
+    // A part whose retry asks the whole query, coming or going, sends nothing new: no retry change.
+    expect(diffSnapshots(parseSnapshot(text.replace(`# ${line}\n`, '')), parseSnapshot(text)).operations.flatMap(({ changes }) => changes.map(({ kind }) => kind))).toEqual(['retry']);
+    expect(diffSnapshots(parseSnapshot(renderSnapshot(snapshotOf(plain, plain.transform(module('page'))!.operations)).replace(/# <Later>.*\n/, '')), before).operations.flatMap(({ changes }) => changes)).toEqual([]);
+  });
+});
+
 describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @defer, on %s', (backend) => {
   let dir: string;
   beforeAll(() => {
@@ -470,7 +568,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
     } finally {
       compiler.close();
     }
-  }, 300_000);
+  }, compileLimit(1));
 
   it('the oracle: a signals component renders with the live query\'s first part, <Later>\'s children once their part came', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));

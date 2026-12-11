@@ -7,6 +7,7 @@ import {
   mutationAsks,
   laterMount,
   laterMountLine,
+  retryLine,
   patchAsks,
   patchLines,
   patchReaches,
@@ -1251,6 +1252,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
           ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
+          // A query with parts: what a `<Later>`'s retry of each asks, the part alone (its operation, persisted with this one) or the whole query.
+          ...(operation.retries?.length ? {
+            retries: operation.retries.map((way) => (way.retry
+              ? { label: way.label, alone: { operation: way.retry.name, id: way.retry.id, by: way.retry.by, document: way.retry.document } }
+              : { label: way.label, whole: way.whole })),
+          } : {}),
         };
       }),
       fragments,
@@ -1321,8 +1328,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       ? `# the call removes ${operation.removes.join(', ')}: a query that holds the removed object is asked again (request log: '${operation.removes[0]} removed')\n`
       : '';
     const later = laterMountLine(laterOf(operation));
+    // A query with parts: what a `<Later>`'s retry of each asks.
+    const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
     const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
-      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('');
+      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {

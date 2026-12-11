@@ -898,6 +898,23 @@ export function Chat({ channel }: { channel: string }) {
   });
 });
 
+describe("nogql print: a <Later>'s retry", () => {
+  it('says for each part what its retry asks: the part alone by its object\'s key, persisted with the query, or the whole query and why', () => {
+    const root = join(scratch, 'later-retry');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
+    writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    const page = nogqlIn(root, 'print', 'src/later/page.tsx');
+    expect(page.status).toBe(0);
+    expect(page.stdout).toMatch(/\n# <Later> page_TodoPage_Comments: a retry asks the part alone, by todo\(id:\): page_TodoPage_Comments_retry · id [0-9a-f]{12}\n/);
+    const { json } = nogqlIn(root, 'print', 'src/later/page.tsx', '--json');
+    expect(json.operations[0].retries).toEqual([{
+      label: 'page_TodoPage_Comments',
+      alone: { operation: 'page_TodoPage_Comments_retry', id: expect.stringMatching(/^[0-9a-f]{64}$/), by: 'todo', document: expect.stringContaining('todo(id: $key_id)') },
+    }]);
+    expect(nogqlIn(root, 'print', 'src/later/list.tsx').stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
+  }, compileLimit(2));
+});
+
 describe('nogql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');

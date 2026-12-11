@@ -146,8 +146,16 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   on screen. With `keepPrevious`, the previous object and its parts stay until the new one's
   response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
-  under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
-  and shows its answer once complete. With `partial: true`, a nullable field that failed is
+  under its object; the rest of the page stays. `retry` asks that part alone when its object can
+  be asked by its key (it implements `Node`, or the config's `refetch` names a field for its
+  type) and is in no list: one request, `<label>_retry`, by the object's key (`part` in the
+  request log), whose answer the query keeps, in its cache too. Otherwise (a part in each item
+  of a list, an object without a key, a client without a cache or the app's own urql client) it
+  asks the query again (`refetch: retry`) and shows its answer once complete; `nogql print` says
+  which for each part (`# <Later> TodoPage_Comments: a retry asks the part alone, by
+  todo(id:)`). Two parts retried at once are two requests; one retried while the query's
+  response is still open is given to it once that ended, and one that fails again shows its
+  `<Later>`'s fallback with the new error. With `partial: true`, a nullable field that failed is
   `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
   shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
   The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
@@ -165,7 +173,7 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
 - **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
   it brings once complete. Its `error` signal is the query's own: a part that fails shows its
   `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
-  request (`query ... (refetch: retry)`).
+  request: the part alone or the query (`query ... (refetch: retry)`), as above.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete, unless the server's api streams (below; under `@nogql/next` it does):
   the HTML has every part, and the browser hydrates it without a request. That is what a

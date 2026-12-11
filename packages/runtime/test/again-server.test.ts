@@ -13,6 +13,7 @@ import { cacheExchange, fetchExchange, type Client } from '@urql/core';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { connect } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
 import type { BrowserClientConfig } from '../src/hydration.ts';
@@ -101,7 +102,7 @@ describe('on the server', () => {
     const { compiled } = await project();
     // The label's line break and escaped quotes are urql's sanitizeDocument, as sent (see later.test.ts).
     expect(compiled['App.tsx']).toMatch(/query App_DetailsQuery\(\$id: ID!, \$keyed: Boolean!\) \{\\n {2}todo_\w+: todo\(id: \$id\) @include\(if: \$keyed\) \{(?:(?!query )[\s\S])*\.\.\.App_Comments_todo @defer\(label: (?:\\n)?\\"App_Details_Comments\\"\)/);
-  }, 300_000);
+  }, compileLimit(1));
 
   it('the HTML pass renders the todo\'s own query complete (no pending), and its script sends that result', async () => {
     await project();
@@ -119,7 +120,7 @@ describe('on the server', () => {
     expect(scripts.join('\n')).toContain('hello');
     expect(scripts.join('\n')).toContain('first');
     Object.assign(streamed, { html, scripts });
-  }, 300_000);
+  }, compileLimit(1));
 });
 
 describe('in the browser', () => {
