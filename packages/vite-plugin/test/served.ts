@@ -11,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync,
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
+import { touch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
@@ -31,6 +32,14 @@ export interface StepOptions {
    * that fix it compare everything).
    */
   only?: readonly string[];
+  /**
+   * Files it writes (from the root) that the tool's watcher never reports, as when one is
+   * written while the watcher looks away (Rollup adds its directories again after each
+   * build, and takes a file it finds then as one that was always there): the tool is not
+   * told, so nothing is compared after it. The next step's edit, of any module, must bring
+   * them in.
+   */
+  unreported?: readonly string[];
 }
 export interface Scenario {
   readonly name: string;
@@ -590,6 +599,11 @@ export interface Live {
   snapshot?(): string | undefined;
   /** Waits until an edit will be seen (a watcher that starts watching late). */
   ready?(): Promise<void>;
+  /**
+   * Keeps these files (absolute) from the tool's watcher from now on (see
+   * `StepOptions.unreported`); a tool that is only told (esbuild's `rebuild()`) is not told.
+   */
+  hide?(files: readonly string[]): void;
   /** After an edit of these files (from the root): builds again, for a tool that is told to (esbuild's `rebuild()`). */
   after?(files: readonly string[]): Promise<void>;
   close(): Promise<void>;
@@ -635,9 +649,12 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
   await step('(start)');
   for (const [label, apply, options] of scenario.steps) {
     await live.ready?.();
+    if (options?.unreported) live.hide?.(options.unreported.map((file) => join(root, file)));
     const before = stamps(root);
     await apply(root);
     const after = stamps(root);
+    // The tool is not told of an unreported step: what it serves is not compared.
+    if (options?.unreported) continue;
     await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
     await step(label, options);
   }
@@ -647,6 +664,9 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
+
+/** A module that reads a field of the viewer definition, which nothing imports. */
+const VIEWER_READER = (read: string) => `import { startQuery } from '../graphql';\nimport { viewer } from '../queries';\n\nexport const read = () => startQuery(viewer).${read};\n`;
 
 const DETAIL_ONLY: StepOptions = { only: ['src/pages/DetailPage.tsx'] };
 
@@ -1145,6 +1165,18 @@ export const scenarios: Scenario[] = [
         replace(root, 'src/constants.ts', 'AVATAR = 24', 'AVATAR = 32');
         write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
       }],
+    ],
+  },
+  {
+    // A module the watcher never reported (written as Rollup adds src again after a build): the session
+    // finds it at the next build, whatever starts it, and a module whose output it changes is compiled
+    // again although its own text is the one the tool has (Rollup's cache).
+    name: 'a module the watcher never reported, found at the next build',
+    steps: [
+      ['viewer/ViewerBio.ts reads the bio of the viewer definition; nothing imports it, and the watcher does not report it', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('bio')), { unreported: ['src/viewer/ViewerBio.ts'] }],
+      ['queries.ts, which defines the viewer query, is saved again unchanged', (root) => touch([join(root, 'src/queries.ts')])],
+      ['viewer/ViewerSince.ts reads the avatar the same way, unreported too', (root) => write(root, 'src/viewer/ViewerSince.ts', VIEWER_READER('avatar({ size: 8 })')), { unreported: ['src/viewer/ViewerSince.ts'] }],
+      ["AuthorBadge, a todo's author, reads user.handle too", (root) => replace(root, 'src/users/AuthorBadge.tsx', '{user.name}', '{user.name}{user.handle}')],
     ],
   },
   {

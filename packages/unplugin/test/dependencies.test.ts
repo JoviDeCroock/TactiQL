@@ -391,9 +391,10 @@ describe('a module created as Rollup adds src again', () => {
     });
   });
 
-  // Expected to fail until AH's change of the build session (a file of a project directory
-  // the session has never seen is a new module of the project) is in: then remove `.fails`.
-  it.fails('the next edit of another module gives one build, which has its read', { timeout: compileLimit(3) }, async () => {
+  // The build that edit starts finds the module (every build compares the project's files with
+  // those the session knows), and compiles the definition's module again although Rollup holds
+  // its text unchanged (`shouldTransformCachedModule`).
+  it('the next edit of another module gives one build, which has its read', { timeout: compileLimit(3) }, async () => {
     await created('rollup-readd-next', async (root, state) => {
       const changes = state.changes;
       const builds = state.builds.length;

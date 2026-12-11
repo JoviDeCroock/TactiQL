@@ -211,5 +211,41 @@ describe('webpack and Rspack', () => {
         taps.get('done')!();
       }
     });
+
+    // A module the watcher never reported (one it does not watch, or an event it lost): the
+    // next compilation, whatever starts it, has its reads. Each compilation's `make` runs
+    // `buildStart`, which compares the project's files with those the session knows, and
+    // the definition's module is not cacheable, so webpack and Rspack transform it again.
+    it(`${framework}: a module the watcher never reported is in the next compilation`, async () => {
+      const root = join(scratch, `${framework}-unreported`);
+      cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      const plugin = nogql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
+        buildStart(this: object): Promise<void>;
+        watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }): void;
+        transform: { handler(this: object, code: string, id: string): { code: string } | undefined };
+      } & Record<typeof framework, (compiler: object) => void>;
+      const taps = new Map<string, () => void>();
+      const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
+      plugin[framework]({ context: root, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
+      const context = { addWatchFile() {}, getNativeBuildContext: () => ({ framework, loaderContext: { cacheable() {} } }), error: (error: unknown) => { throw error; }, warn() {} };
+      const document = () => {
+        const id = join(root, 'src', 'queries.ts');
+        return plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id)?.code ?? '';
+      };
+      try {
+        await plugin.buildStart.call(context);
+        expect(document()).not.toMatch(/\bhandle\b/);
+        writeFileSync(join(root, 'src', 'handle.ts'), readFileSync(join(root, 'src', 'name.ts'), 'utf8').replace('viewerName', 'viewerHandle').replace('user?.name', 'user?.handle'));
+        // A compilation started by an edit of another module: unplugin reports the files
+        // webpack says were modified, then starts the build.
+        const badge = join(root, 'src', 'badge.ts');
+        writeFileSync(badge, `${readFileSync(badge, 'utf8')}\n// edited\n`);
+        plugin.watchChange(badge, { event: 'update' });
+        await plugin.buildStart.call(context);
+        expect(document()).toMatch(/\bhandle\b/);
+      } finally {
+        taps.get('done')!();
+      }
+    });
   }
 });

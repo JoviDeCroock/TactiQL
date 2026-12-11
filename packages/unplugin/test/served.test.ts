@@ -50,6 +50,8 @@ async function rollupLive(root: string): Promise<Live> {
   let building = true;
   let builds = 0;
   let error: unknown;
+  /** Files its watcher does not see (`Live.hide`). */
+  const hidden = new Set<string>();
   const ours = (id: string) => id.startsWith(`${root}/`) && !id.includes('/node_modules/');
   const record: RollupPlugin = {
     name: 'record',
@@ -88,7 +90,7 @@ async function rollupLive(root: string): Promise<Live> {
     external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
     plugins: [nogql, record, typescript()],
     output: { dir: join(root, 'dist'), format: 'esm' },
-    watch: { buildDelay: 50 },
+    watch: { buildDelay: 50, chokidar: { ignored: (path: string) => hidden.has(path) } },
   });
   watcher.on('event', (event) => {
     if (event.code === 'START') {
@@ -120,6 +122,9 @@ async function rollupLive(root: string): Promise<Live> {
       return served;
     },
     manifest: () => (error ? null : manifestOf(root)),
+    hide(files) {
+      for (const file of files) hidden.add(file);
+    },
     // Rollup's watcher (chokidar) adds the files of a build some time after it ends.
     async ready() {
       await sleep(1500);

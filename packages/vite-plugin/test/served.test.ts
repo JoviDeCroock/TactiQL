@@ -16,6 +16,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 /** A dev server on a project, and what nogql last compiled each module to. */
 async function devServer(root: string): Promise<Live> {
   const compiled = new Map<string, string>();
+  /** Files its watcher does not see (`Live.hide`). */
+  const hidden = new Set<string>();
   const server = await createServer({
     root,
     configFile: false,
@@ -30,7 +32,7 @@ async function devServer(root: string): Promise<Live> {
     }],
     // The project's `paths` (scenarios that map an import through the tsconfig).
     resolve: { tsconfigPaths: true },
-    server: { middlewareMode: true, ws: false },
+    server: { middlewareMode: true, ws: false, watch: { ignored: [(path: string) => hidden.has(path)] } },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   return {
@@ -64,6 +66,9 @@ async function devServer(root: string): Promise<Live> {
       }
       served.delete('src/graphql.ts');
       return served;
+    },
+    hide(files) {
+      for (const file of files) hidden.add(file);
     },
     snapshot() {
       const file = join(root, SNAPSHOT_FILE);
