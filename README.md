@@ -70,7 +70,7 @@ pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
 
 npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
 npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx nogql init
+npx --no -- nogql init
 ```
 
 `nogql init` writes `nogql.config.ts`, generates `src/graphql.ts`, adds `nogql()` to the

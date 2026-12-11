@@ -72,6 +72,7 @@ import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
+import { runner } from './runner.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -207,7 +208,7 @@ const COMMANDS: Record<string, Command> = {
       'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
       'module), into --out-dir at the same paths relative to the project root, with a source map next to each\n' +
       'compiled module; then compile that directory with anything. Compiled TypeScript reads response keys its types\n' +
-      'do not name, so it starts with // @ts-nocheck: type-check the sources (tsc --noEmit), not the output.\n' +
+      'do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit), not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
@@ -217,7 +218,7 @@ const COMMANDS: Record<string, Command> = {
       'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
       'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
       'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
-    example: 'nogql transform --out-dir build/compiled && tsc -p build/compiled',
+    example: 'nogql transform --out-dir build/compiled && npx --no -- tsc -p build/compiled',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -250,7 +251,9 @@ const OPTIONS = `Options:
   --cwd <dir>       Directory to run in
   -h, --help        Show help
 
-Run nogql in the package that has the config and depends on @nogql/cli (pnpm exec nogql, npx nogql).`;
+Run nogql in the package that has the config and depends on @nogql/cli: npx --no -- nogql, pnpm exec nogql, yarn nogql
+or bunx --no-install nogql. Never plain npx nogql: where @nogql/cli is not installed, it downloads and runs an unrelated
+package of that name.`;
 
 function help(command?: string): string {
   const entry = command ? COMMANDS[command] : undefined;
@@ -534,7 +537,7 @@ async function load(context: Context, file: string | undefined): Promise<Resolve
       throw new UsageError(
         `${looked} ${below.length === 1 ? 'The project below it is in' : 'Projects below it are in'} ${below.join(', ')}: run nogql ` +
           `in ${below.length === 1 ? 'that package' : 'one of those packages'}, which has the config and depends on @nogql/cli ` +
-          `(cd ${below[0]} && pnpm exec nogql ${context.command}), ` +
+          `(cd ${below[0]} && ${runner(join(context.cwd, below[0]!))} ${context.command}), ` +
           `or pass --cwd ${below[0]}.`,
         'config',
       );

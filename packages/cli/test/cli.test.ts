@@ -1000,6 +1000,8 @@ describe('config problems', () => {
     const workspace = mkdtempSync(join(scratch, 'workspace-'));
     mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
     writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
+    // A pnpm workspace: the command it prints is pnpm's (see runner.test.ts for the others).
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
     // Not in dependencies or build output.
     mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
     writeFileSync(join(workspace, 'node_modules', 'some-package', 'nogql.config.ts'), '');

@@ -20,7 +20,7 @@ pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
 
 npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
 npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx nogql init
+npx --no -- nogql init
 ```
 
 Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
@@ -30,9 +30,18 @@ Vite plugin and prints every decision it took and the first component to write; 
 writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
 urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql).
 
-Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
-`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
-`pnpm exec nogql` is "command not found" (or `pnpm --filter <app> exec nogql ...`).
+Run `nogql` in the package that has the config and depends on `@nogql/cli`, with your package
+manager's runner in a form that never downloads a package: `npx --no -- nogql` (npm),
+`pnpm exec nogql`, `yarn nogql` or `bunx --no-install nogql`. Never plain `npx nogql`: the npm
+name `nogql` belongs to an unrelated package, and where `@nogql/cli` is not installed (another
+folder, before the install, a CI job that skipped it) plain `npx` downloads that package and runs
+it. Where the CLI is missing, the forms above stop instead: npm prints "npx canceled due to
+missing packages and no YES option", pnpm and yarn 'Command "nogql" not found', bun "Could not
+find an existing 'nogql' binary to run". `nogql init` prints its next steps in the form of the
+package manager it finds. The same holds for TypeScript's compiler, also the name of an unrelated
+package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `nogql` in the app's package, not
+the workspace root, where `pnpm exec nogql` is "command not found" (or
+`pnpm --filter <app> exec nogql ...`).
 
 ```ts
 // nogql.config.ts
@@ -125,7 +134,7 @@ Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources fir
 ```sh
 nogql transform --out-dir build/src           # every module of the project, with source maps
 nogql transform src/App.tsx --stdout          # one module
-tsc -p tsconfig.json --noEmit && esbuild build/src/main.tsx --bundle --outdir dist
+npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.tsx --bundle --outdir dist
 ```
 
 It writes every module of the project under the directory, keeping their paths relative
