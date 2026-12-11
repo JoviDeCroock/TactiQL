@@ -3007,6 +3007,31 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   request (`query ... (refetch: retry)`).
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete: the HTML has every part, and the browser hydrates it without a request.
+  That is what a renderer that cannot wait for a suspended boundary needs (`renderToString`).
+  A server whose renderer streams says so on its api: `connect({ url, stream: true })`
+  (React's `renderToPipeableStream` or `renderToReadableStream`). There a query in parts
+  answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
+  route handler, a server action), and its type stays the same: fields under `<Later>` are read
+  inside it. The page's HTML streams with each `<Later>`'s `pending`, and the part's HTML
+  follows when the part came; one that failed renders the `<Later>`'s fallback there. Each part
+  reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
+  also when it runs before the part's HTML arrived, and a failed part shows the same fallback
+  after it, with no request until `retry`. The objects `api.fetch` gave get the part's fields
+  when it comes, all of a part's in one step: serialized at once (`JSON.stringify(await
+  api.fetch(...))` in a route handler) they are the first part, and nothing changes under a
+  copy. In a server component `<Later>` waits for its part, so the payload streams the same way
+  (a navigation too), and `<Hydrate>` sends the first part with a promise of the rest, which
+  the client components under it read when it came; a client component that preloads the query
+  a server component fetched shares its one request. Next.js renders so: under `@nogql/next` a
+  server api streams unless it says `stream: false`. What holds the render (and the request)
+  open is the response: it is read until its last part came, a part failed, the stream was
+  cut, or the call's `signal` aborted. In a render whose output serves other visitors (a
+  prerender, a `'use cache'` scope) the result is complete, as without the setting: a cache never keeps half a result. `stream: true` under a
+  renderer that does not stream sends the first part with `pending` and nothing after: once the
+  page loaded, the browser says so in development, with the fix, and asks for the query, so no
+  `<Later>` stays `pending`. Preact has no `<Hydrate>` yet to send each part with its HTML: a
+  Preact server renders the complete result (`renderToStringAsync`), `stream: true` or not, and
+  says in development that the setting is for React.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
   `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
   `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed` and over

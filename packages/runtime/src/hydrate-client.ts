@@ -9,7 +9,7 @@ import type { Client } from '@urql/core';
 // `@nogql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
 import { useInsertHTML, type InsertHTML } from '@nogql/runtime/insert-html';
 import { replacedInSession } from './client.ts';
-import { flush, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, servesThisRequest, streamedScript, tabId, visitorClient, type HydrationPayload } from './hydration.ts';
+import { flush, followRest, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, servesThisRequest, streamedScript, tabId, visitorClient, type HydrationPayload, type SentResult } from './hydration.ts';
 
 /** The client a `<Hydrate>` above provides: a nested one restores into the same client. */
 const Hydrating = createContext<Client | undefined>(undefined);
@@ -33,6 +33,12 @@ export interface HydrateClientProps extends HydrationPayload {
    * not rendered from (see `servesThisRequest`).
    */
   render?: string;
+  /**
+   * On a server that streams: the rest of the first parts in `results`, once each response
+   * ended (see `restOfHydration`). React streams it to the browser when it resolves, after the
+   * first parts; the HTML pass and the browser restore it then.
+   */
+  rest?: Promise<Record<string, SentResult>>;
   children?: ReactNode;
 }
 
@@ -63,7 +69,7 @@ interface Kept {
   tab: { id: string; client: Client } | undefined;
 }
 
-export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, render, children }: HydrateClientProps): ReactNode {
+export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, render, rest, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
@@ -100,6 +106,8 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   // navigation the last account started), unless it names the new client's session. The
   // same holds for what the HTML pass streamed (see `claimStreamed`).
   restore(client, { results, sentAt, request, session }, undefined, id);
+  // The rest of first parts it sent, when it is in: their `<Later>`s show the parts then, asking nothing.
+  if (rest) followRest(client, rest, { sentAt, request, session }, id);
   // (React runs no effects on a server.)
   useLayoutEffect(() => mountBoundary(client, id), [client, id]);
   useLayoutEffect(() => flush(client));
