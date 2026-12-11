@@ -273,8 +273,8 @@ it('sends both requests together and shows the header before the slow part', asy
   // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
   const requests = () => log.filter((entry) => entry.outcome !== 'cache');
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query details_todoDetailsQuery', undefined],
-    ['query pageQueries_todoCommentsQuery', undefined],
+    ['query details_todoDetailsQuery (call: preload)', undefined],
+    ['query pageQueries_todoCommentsQuery (call: preload)', undefined],
   ]);
 
   const container = document.createElement('div');
@@ -285,8 +285,8 @@ it('sends both requests together and shows the header before the slow part', asy
   expect(container.textContent).toBe('Write the compilerShip it');
   // The render asked for nothing more: the two preloads answered it.
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query details_todoDetailsQuery', 'network'],
-    ['query pageQueries_todoCommentsQuery', 'network'],
+    ['query details_todoDetailsQuery (call: preload)', 'network'],
+    ['query pageQueries_todoCommentsQuery (call: preload)', 'network'],
   ]);
   await act(async () => root.unmount());
 });

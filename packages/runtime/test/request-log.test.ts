@@ -41,6 +41,65 @@ describe('requestLog()', () => {
     log.stop();
   });
 
+  it('starts the ids again after clear(): a step of a test reads after 1', async () => {
+    const client = mockClientOf(table, {
+      query: { viewer: () => ({ id: '1', name: 'Ada' }) },
+      mutation: { rename: () => ({ id: '1', name: 'Grace' }) },
+    });
+    const api = connect(client);
+    const log = requestLog(client);
+    await api.fetch(viewer);
+    await api.fetch(viewer);
+    log.clear();
+    const stop = api.watch(viewer, () => undefined);
+    try {
+      await until(() => expect(log.map(lineOf)).toEqual(['query ViewerQuery (call)']));
+      log.clear();
+      await api.mutation(rename, 'rename', {}, { refetch: ['User'] });
+      await until(() => expect(log.sent).toEqual(['mutation rename', 'query ViewerQuery (mutation: rename) after 1']));
+      expect(log.map((entry) => entry.id)).toEqual([1, 2]);
+    } finally {
+      stop();
+      log.stop();
+    }
+  });
+
+  it('has a subscription in sent from the moment it is sent, before any event, also where it sees what the cache forwards', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const client = mockClientOf(
+      { ...table, roots: { ...table.roots, subscription: 'Subscription' }, types: { ...table.types, Subscription: { renamed: 'User' } } },
+      { subscription: { renamed: async function* () { await held; yield { id: '1', name: 'Grace' }; } } },
+      { exchanges: [cacheExchange, afterCacheExchange()] },
+    );
+    const renamed = { kind: 'subscription' as const, id: 'renamed', name: 'RenamedSubscription', document: 'subscription RenamedSubscription { renamed { __typename id name } }', typenames: ['User'] };
+    const log = requestLog(client);
+    const events = connect(client).subscription(renamed, 'renamed')[Symbol.asyncIterator]();
+    const first = events.next();
+    try {
+      await until(() => expect(log.length).toBe(1));
+      expect(log.sent).toEqual([lineOf(log[0]!)]);
+      expect(log.sent[0]).toMatch(/^subscription \S+ \(call\)$/);
+      release();
+      await first;
+      expect(log.sent).toEqual([lineOf(log[0]!)]);
+    } finally {
+      release();
+      await events.return?.();
+      log.stop();
+    }
+  });
+
+  it("says call on a preload's line, as on every call of the code but a mutation", async () => {
+    const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: 'Ada' }) } });
+    const api = connect(client);
+    const log = requestLog(client);
+    await api.preload(viewer);
+    await api.fetch(viewer, { requestPolicy: 'network-only' });
+    expect(log.sent).toEqual(['query ViewerQuery (call: preload)', 'query ViewerQuery (call)']);
+    log.stop();
+  });
+
   it('says what was sent, and why, in one read (sent); every entry with what answered it (lines); lines() throws', async () => {
     let requests = 0;
     const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: `answer ${++requests}` }) } });
@@ -50,8 +109,8 @@ describe('requestLog()', () => {
     await api.fetch(viewer, { requestPolicy: 'cache-first' });
     await api.fetch(viewer);
     expect(requests).toBe(2);
-    expect(log.sent).toEqual(['query ViewerQuery', 'query ViewerQuery']);
-    expect(log.lines).toEqual(['query ViewerQuery', 'query ViewerQuery [cache]', 'query ViewerQuery']);
+    expect(log.sent).toEqual(['query ViewerQuery (call)', 'query ViewerQuery (call)']);
+    expect(log.lines).toEqual(['query ViewerQuery (call)', 'query ViewerQuery (call) [cache]', 'query ViewerQuery (call)']);
     // A property: reading it without calling cannot pass for something else, and calling it fails.
     expect(Array.isArray(log.lines)).toBe(true);
     expect(() => (log.lines as unknown as () => string[])()).toThrow(TypeError);
@@ -186,7 +245,7 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
       await until(() => expect(states.at(-1)).toMatchObject({ loading: false, data: { id: '2', name: 'k3' } }));
       expect(sent).toEqual(['K', 'Q', 'K']);
       expect(log.map((entry) => [lineOf(entry), entry.outcome, entry.detail])).toEqual([
-        ['query K', 'network', undefined],
+        ['query K (call)', 'network', undefined],
         ['query Q (mount)', 'network', undefined],
         ['query K (cache)', 'cancelled', 'asks #1 again, the cache sent nothing: asked as #4'],
         ['query K (stale: dropped) after 3', 'network', 'the cache dropped #3'],

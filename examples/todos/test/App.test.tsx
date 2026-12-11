@@ -104,7 +104,7 @@ it('marks every open todo done at once, and the open count with them, then asks 
   await screen.release();
   await until(() => screen.sent().length === 2);
   // markDone returns a Boolean: the queries the patch matched are asked again, after it.
-  expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 4']);
+  expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 1']);
   expect(screen.checked()).toEqual([true, true, true]);
   // The server's count: the todo past the limit is still open.
   expect(count()).toBe('1');
@@ -122,7 +122,7 @@ it('toggles a todo with the arm of the value the call has', async () => {
   expect(screen.checked()).toEqual([false, false, false]);
   await screen.release();
   await until(() => screen.sent().length === 2);
-  expect(screen.sent()).toEqual(['mutation toggleTodo', 'query TodoListQuery (mutation: toggleTodo) after 4']);
+  expect(screen.sent()).toEqual(['mutation toggleTodo', 'query TodoListQuery (mutation: toggleTodo) after 1']);
   expect(screen.todos[1]!.status).toBe('OPEN');
   screen.log.stop();
   await screen.unmount();
@@ -215,7 +215,7 @@ it('adds at the start of the feed and removes from it at once, while each mutati
   // viewer, the author the result names by key, is not.
   expect(screen.sent()).toEqual([
     'mutation addTodo',
-    'page AllTodos_feedPagesQuery (mutation: addTodo) after 8',
+    'page AllTodos_feedPagesQuery (mutation: addTodo) after 1',
     'mutation deleteTodo',
   ]);
   screen.log.stop();
