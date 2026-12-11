@@ -46,7 +46,11 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   Comments : Done`, `byKind[kind]`) is a part for each component it may be, labelled after each
   (`TodoPage_Comments`, `TodoPage_Done`). In a list row, `<Later>` in the row's
   component is one part per row; so is a component with `<Later>` rendered for two objects
-  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
+  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each. A component
+  given two objects of the query (`<Comments todo={todo} viewer={viewer} />`) has a fragment for
+  each, so it is two parts (`TodoPage_Comments`, `TodoPage_Comments_2`) that its `<Later>` waits
+  for together; hand it one object (read the viewer through the todo, or pass a plain value)
+  for one part.
 - What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
   component given there (`pending={<Title todo={todo} />}`) is not part of it, its data comes
   with the first part.
