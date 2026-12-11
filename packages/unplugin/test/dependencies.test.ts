@@ -6,7 +6,7 @@
  * project or leave it without being imported by the bundle (see the Vite plugin's
  * `deps.ts`, whose project these tests share).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
@@ -117,9 +117,11 @@ function capture(state: State) {
  * Applies each step, once the watcher watches the files, and waits for the first build
  * that read the files after a change it reported since: that build has the document the
  * step expects, not a later one. A step whose document stays the same (`same`) waits for
- * its build too, so the next step does not land in the middle of it.
+ * its build too, so the next step does not land in the middle of it. `touch`: while no
+ * build comes, touch the project's directory every 250 ms, for a watcher that can miss a
+ * file that appears or leaves until the directory changes again.
  */
-async function watches(root: string, state: State): Promise<void> {
+async function watches(root: string, state: State, touch = false): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
   for (const step of steps) {
     await watching(root, state);
@@ -127,7 +129,10 @@ async function watches(root: string, state: State): Promise<void> {
     const changes = state.changes;
     step.apply(root);
     const first = () => state.builds.find((build) => build.started > changes);
-    expect(await eventually(() => !!state.failure || !!first()), `a build after: ${step.name}`).toBe(true);
+    const built = () => !!state.failure || !!first();
+    let touches = 0;
+    if (touch) while (!(await eventually(built, 250)) && touches < 80) touches++, utimesSync(join(root, 'src'), new Date(), new Date());
+    expect(await eventually(built), `a build after: ${step.name} (directory touched ${touches} times)`).toBe(true);
     if (state.failure) throw state.failure;
     const documents = documentsIn(first()!.code);
     expect(holds(step, documents), describeFailure(step, documents)).toBe(true);
@@ -155,7 +160,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
-      await watches(root, state);
+      // Polling, chokidar reads a directory once per change of it, and the read it holds
+      // back while another runs can be lost: a module created under load was never
+      // reported (60 s), until the directory changed again.
+      await watches(root, state, true);
     } finally {
       await watcher.close();
     }
