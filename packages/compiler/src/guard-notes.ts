@@ -15,7 +15,7 @@ import { droppedIn, keyedSitesIn, type KeyedSite, type WhyDroppedGuard } from '.
  * rendered for every item of a list with no guard, one request per item.
  */
 export function keyedNotes(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): Diagnostic[] {
-  if (operation.kind !== 'query' || ir.definition) return [];
+  if (operation.kind !== 'query') return [];
   const out: Diagnostic[] = [];
   for (const site of keyedSitesIn(compiler, ir)) {
     if (!site.list || site.guarded) continue;

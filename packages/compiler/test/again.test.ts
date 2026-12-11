@@ -158,6 +158,29 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(snapshot.operations.find((operation) => operation.name === 'hook_useMoreQuery')!.asked).toEqual(['asked once per item of todos that renders Author']);
   });
 
+  it('NOGQL1349 for rows of a definition\'s list (api.fetch(defineQuery(...))), where the list is fetched, also when only the rows\' module is checked; not behind a guard there (AL)', () => {
+    const rows = module('definedRows');
+    // Only the module of the rows is checked (`nogql check definedRows.tsx`): the definition's notes that land in it are its own.
+    const checked = compiler.check([rows]);
+    expect(checked.operations.map((operation) => operation.name)).toEqual(['definedRows_DefinedRowQuery']);
+    expect(checked.fed.map((operation) => operation.name)).toEqual(['defined_someTodosQuery']);
+    const notes = compiler.checkedNotes(checked, [rows]).filter((diagnostic) => diagnostic.code === 'NOGQL1349');
+    // DefinedPage's rows, not GuardedPage's (`open && <DefinedRow ... />`: a row asks only when it shows it).
+    expect(show(notes)).toEqual(['NOGQL1349 13:35']);
+    expect(notes[0]!.message).toBe(
+      '<DefinedRow key={todo.id} todo={todo} /> renders DefinedRow for every item of todos, and DefinedRow reads todo again with startQuery(todo): ' +
+      'a request per item (definedRows_DefinedRowQuery), each sent as its row mounts. Behind a guard ({open && <DefinedRow key={todo.id} todo={todo} />}) ' +
+      'a row asks only when it shows it; DefinedRow reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+    // The definition's own module checked: the same note.
+    expect(show(compiler.notes(compiler.check([module('defined').replace(/\.tsx$/, '.ts')]).operations).filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 13:35']);
+    // The operations snapshot says it too.
+    const snapshot = snapshotOf(compiler, compiler.check().operations);
+    expect(snapshot.operations.find((operation) => operation.name === 'definedRows_DefinedRowQuery')!.asked).toEqual([
+      'asked once per item of todos that renders DefinedRow',
+      'asked once per item of todos that renders DefinedRow, where a guard shows it',
+    ]);
+  });
+
   it('the snapshot counts the objects a row hands over: one twice is once, two are two (QA10 #10)', () => {
     expect(show(noted('mounts').filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 11:59', 'NOGQL1349 11:82', 'NOGQL1349 17:59', 'NOGQL1349 17:82']);
     const snapshot = snapshotOf(compiler, compiler.check().operations);

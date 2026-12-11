@@ -3069,7 +3069,8 @@ fragment Details_todo on Todo { id text }
   even on query data) a row asks only when it shows the part: this is the way to fetch a part only
   where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
   notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
-  read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
+  read, and for a definition's list rendered where `api.fetch(definition)` gives it, as a server
+  component's rows), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
   a row hands it two different objects). Reading `todo` itself asks it with the list, in one
   request.

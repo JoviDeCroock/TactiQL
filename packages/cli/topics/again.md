@@ -79,7 +79,8 @@ function Details({ todo }: { todo: Todo }) {
 
 - Without a guard, in every row, it is one request per row, each as its row mounts: `nogql check`
   and a dev server (Vite, Next.js, the unplugin's watch modes) note it (NOGQL1349), once, on the
-  compile that brings it. Reading `todo` itself in the part instead asks it with the list.
+  compile that brings it, a definition's list too (`api.fetch(definition)` in a server component).
+  Reading `todo` itself in the part instead asks it with the list.
 - The operations snapshot and `nogql diff` say it on the operation: `# asked once per item of todos
   that renders Details`; a parent that hands two different objects per row to it says `asked 2
   times (todo, todo.parent) per item of todos`. A change to that line is a change of cost.

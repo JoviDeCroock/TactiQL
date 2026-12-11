@@ -3690,6 +3690,21 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * The notes of what `check(files)` checked: those of its operations, and those of the operations elsewhere
+   * that these modules' reads are part of (`fed`) where they land in these modules. A definition's
+   * (`defineQuery`) list rendered here as rows that each read their object again is NOGQL1349 here,
+   * where the definition's own module may not be checked.
+   */
+  checkedNotes(checked: CheckResult, files?: readonly string[]): Diagnostic[] {
+    const own = this.notes(checked.operations);
+    if (!files) return own;
+    const named = new Set(files.map((file) => this.analyze(file)?.file ?? file));
+    const fed = this.notes(checked.fed).filter((note) => named.has(note.file) &&
+      !own.some((other) => other.code === note.code && other.file === note.file && other.start === note.start));
+    return [...own, ...fed];
+  }
+
+  /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
    * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
    * the line before (or at the end of their line). Errors are always shown.

@@ -3464,7 +3464,8 @@ const entries = {
     rule: 'Show it on demand, read it with the list, or keep it and say so',
     explanation:
       'startQuery(todo) reads the todo again in a request of its own, sent when the component mounts: rendered in every ' +
-      'row of a list without a guard, it is one request per row, each sent as the rows mount. The code works; this note ' +
+      'row of a list without a guard, it is one request per row, each sent as the rows mount (a list a definition gives, ' +
+      'api.fetch(definition) in a server component, too: the note is where its rows are rendered). The code works; this note ' +
       'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
       'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
       'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +

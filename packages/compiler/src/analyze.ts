@@ -3479,6 +3479,18 @@ export class ModuleAnalysis {
         for (const hoisted of this.guardsOnPath(access, root, false)?.hoisted ?? []) kept.push(hoisted.expression);
         continue;
       }
+      // What a definition's result is read for where it is fetched (`api.fetch(definition)`): the definition decides
+      // none of the guards there, and the walk stops at the function that fetches it, as at a query's start.
+      const reader = this.definitionConsumers.has(root) ? this.readerStarts.get(root)?.node : undefined;
+      if (reader) {
+        let fetcher: Ast.Node | undefined = reader.parent;
+        while (fetcher && !this.isFnNode(fetcher)) fetcher = fetcher.parent;
+        if (!fetcher) continue;
+        guarded = true;
+        start ??= reader.getStart(this.sourceFile);
+        stops.push(fetcher);
+        continue;
+      }
       const owner = this.fragmentFns.get(root);
       if (!owner) continue;
       guarded = true;
