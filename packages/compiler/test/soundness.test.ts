@@ -2993,9 +2993,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       Sorted: ['text'], SortedByCallback: ['done'], Ordered: ['done', 'text'], Matched: ['done', 'text'], Grouped: ['done'],
       Got: ['author', 'done', 'name'], SortedByUnion: ['done', 'text'], Table: ['text'],
     });
-    // A key known only at run time, and data handed where a library's type lets it read any field.
-    expect(errors('libraryKeysErrors.ts')).toEqual(['9:24 NOGQL1013', '14:9 NOGQL1352', '19:17 NOGQL1352', '25:11 NOGQL1352']);
-    expect(exported('libraryKeysErrors.ts')).toHaveLength(4);
+    // A key known only at run time (a parameter, columns handed in), and data handed where a library's type lets it
+    // read any field. Columns of another module are followed (TableImported selects done); NOGQL1055 there is
+    // `registryHandedOut`'s, for the functions an item of another module's list may hold.
+    expect(errors('libraryKeysErrors.ts')).toEqual(
+      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352']);
+    expect(exported('libraryKeysErrors.ts')).toHaveLength(7);
+    expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
+      .toMatch(/\bdone\b/);
     expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 NOGQL1352']);
     const chart = compile('libraryAnyErrors.tsx');
     expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as a plain object: [...todos].map((todo) => ({ text: todo.text })).');

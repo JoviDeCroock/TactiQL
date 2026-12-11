@@ -148,10 +148,16 @@ kind of type, and what the types cannot answer is a diagnostic:
 | --- | --- | --- |
 | Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
 | Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is NOGQL1013; a field with arguments NOGQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
-| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those | Nothing: NOGQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: NOGQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
 
 The rule ties key and data through the type parameter, so they may meet in different statements
-(`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`).
+(`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
+is followed to its literal in this module or another. A value it cannot open (a parameter, a prop,
+a call's result) is read by its type against the declared one: a union of literals at a key
+position names each field; a string there (`accessorKey` of a `ColumnDef<Todo>[]` handed in) is
+NOGQL1013 at that value, naming the member that holds it. Another module's list whose items may
+hold functions that take the data is also NOGQL1055 (`registryHandedOut`): the keys in it are
+followed, the functions are not.
 
 Quiet where the declared type says "anything" but the code only compares, keeps, converts or prints
 the reference (`QUIET_ANY_CALLEES` in `analyze.ts`, an explicit list of the language's built-ins;
@@ -385,6 +391,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
+| `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or another (`import { columns } from './columns'`) |
+| `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |

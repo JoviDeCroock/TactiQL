@@ -25927,7 +25927,8 @@ export class ModuleAnalysis {
       }
     }
     const names = new Set<string>();
-    const unknown: Ast.Node[] = [];
+    /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
+    const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     const visited = new Set<string>();
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
@@ -25970,23 +25971,49 @@ export class ModuleAnalysis {
         return;
       }
       if (value.kind === k.Identifier) {
+        // A const, of this module or another (`import { columns } from './columns'`): its value as written.
         const declaration = this.declarationOf(value);
         const initializer = declaration?.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
           ? (declaration as Ast.VariableDeclaration).initializer : undefined;
-        if (initializer && declaration!.getSourceFile().fileName === this.file && !visited.has(keyOf(initializer))) {
+        if (initializer && !visited.has(keyOf(initializer))) {
           visited.add(keyOf(initializer));
           walk(initializer, type, keyed, mapped, path, depth + 1);
           return;
         }
       }
-      if (!key) return;
-      // A value typed as field names (`'text' | 'done'`): each of them; any other string: not known here.
-      const valueType = this.withoutNullish(this.typeAt(value));
-      const members = valueType.flags & this.host.backend.sync.TypeFlags.Union ? (valueType as Sync.UnionOrIntersectionType).getTypes() : [valueType];
-      if (members.every((member) => member.isStringLiteralType())) {
-        for (const member of members) names.add([...path, (member as Sync.StringLiteralType).value].join('.'));
-      } else if (members.some((member) => member.flags & this.host.backend.sync.TypeFlags.StringLike)) {
-        unknown.push(value);
+      // Any other value (a call's result, a parameter, a prop): what its type says it holds at each key position.
+      typed(this.typeAt(value), type, key, path, value, [], 0);
+    };
+    /**
+     * A value the walk cannot open, by its type against the declared one: at a key position, a type of field names
+     * (`'text' | 'done'`) names each, and a string (`(string & {}) | keyof Todo`, `string`) is not known here; inside an
+     * object or a list, the same at each member the declared type has.
+     */
+    const typed = (valueType: Sync.Type, declaredTypes: readonly Sync.Type[], keyed: boolean, path: readonly string[], value: Ast.Node,
+      where: readonly string[], depth: number): void => {
+      if (depth > 6) return;
+      const { TypeFlags } = this.host.backend.sync;
+      const members = this.unionMembers([valueType]);
+      // A string at a key position; an object or a list there (`ColumnDef<TData>`, an alias applied to `T`) is looked into.
+      // Inside an object, only a member typed as a key of `T` (TanStack's `accessorKey: (string & {}) | keyof TData`), not
+      // one typed by an alias of it (`aggregationFn: AggregationFnOption<TData>`, whose strings name built-in functions).
+      if (members.some((member) => member.flags & TypeFlags.StringLike) && (keyed || declaredTypes.some((each) => this.keyPosition(each, tied, 0, where.length > 0)))) {
+        if (members.every((member) => member.isStringLiteralType())) {
+          for (const member of members) names.add([...path, (member as Sync.StringLiteralType).value].join('.'));
+        } else {
+          unknown.push({ value, where });
+        }
+        return;
+      }
+      for (const member of members) {
+        if (this.facts.isList(member)) {
+          for (const item of this.listItems(member)) typed(item, this.genericElement(declaredTypes), false, path, value, where, depth + 1);
+        } else if (member.flags & (TypeFlags.Object | TypeFlags.Intersection) && !this.facts.callSignaturesOf(member).length && !this.facts.direct(member).length) {
+          for (const property of this.checker.getPropertiesOfType(member)) {
+            const declaredMember = this.genericMember(declaredTypes, property.name);
+            if (declaredMember.length) typed(this.checker.getTypeOfSymbol(property), declaredMember, false, path, value, [...where, property.name], depth + 1);
+          }
+        }
       }
     };
     if (call) {
@@ -26005,13 +26032,14 @@ export class ModuleAnalysis {
       }
     }
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
-    for (const value of unknown) {
+    for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
+      const named = where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
       this.report('error', codes.computedKey, value,
-        `Cannot tell which field "${callee}" reads on "${this.shortText(input.expression)}": "${this.shortText(value)}" names one by a string ` +
+        `Cannot tell which field "${callee}" reads on "${this.shortText(input.expression)}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
-          `(${this.keyExample(typenames)}), or a value typed as the field names it may be.`,
+          `(${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
     }
     for (const name of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee);
@@ -26030,7 +26058,7 @@ export class ModuleAnalysis {
     const k = this.kind;
     const node = context.node;
     if (input.spread || !this.readsAnything(expected, 0)) return false;
-    const carried = this.carriedAt(input.expression);
+    const carried = this.heldData(this.typeAt(input.expression), 0);
     // A live query's signal handed on is NOGQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
     const signature = this.signatureOf(node);
@@ -26087,11 +26115,15 @@ export class ModuleAnalysis {
     const fields = written.size ? [...written] : this.fieldsToShow(carried);
     const text = this.shortText(input.expression);
     const item = carried[0]!.charAt(0).toLowerCase() + carried[0]!.slice(1);
-    const fix = list
-      ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
-      : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? text : `(${text})`}.${field}`).join(', ')} }`;
+    // Data itself, or an object holding it in a property (`{ todo }` kept in a const, a class component's props).
+    const itself = this.facts.carried(this.typeAt(input.expression)).length > 0;
+    const fix = !itself
+      ? `an object of the fields it needs, read by name from "${text}"`
+      : list
+        ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? text : `(${text})`}.${field}`).join(', ')} }`;
     this.report('error', codes.libraryAny, input.expression,
-      `"${text}" is ${carried.join(' | ')} data handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
+      `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
         `Hand it the fields it needs as a plain object: ${fix}.`,
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
@@ -26193,6 +26225,24 @@ export class ModuleAnalysis {
     });
   }
 
+  /**
+   * The schema types a value holds, as `carried` says, and also through the properties of an object it is typed as
+   * (`{ todo: Todo }`, a class component's `Readonly<{ todo: Todo }>` props): what a library given it may read.
+   */
+  private heldData(type: Sync.Type, depth: number): readonly string[] {
+    const carried = this.facts.carried(type);
+    if (carried.length || depth > 2) return carried;
+    const { TypeFlags } = this.host.backend.sync;
+    const held = new Set<string>();
+    for (const member of this.unionMembers([type])) {
+      if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(member) || this.facts.callSignaturesOf(member).length) continue;
+      const properties = this.checker.getPropertiesOfType(member);
+      if (properties.length > 64) continue;
+      for (const property of properties) for (const name of this.heldData(this.checker.getTypeOfSymbol(property), depth + 1)) held.add(name);
+    }
+    return [...held].sort();
+  }
+
   /** Whether a type is built from a type parameter: it, a type or alias applied to it, `keyof` it, a list of it. */
   private typeMentions(type: Sync.Type, parameter: number, depth: number): boolean {
     if (depth > 6) return false;
@@ -26214,12 +26264,14 @@ export class ModuleAnalysis {
    * (`ListIteratee<T>`, `DeepKeys<TData>`, `PartialShallow<T>`), a template of those, a list of those. Not an
    * interface or a function built from it (`header: ColumnDefTemplate<HeaderContext<TData>>` takes any text).
    */
-  private keyPosition(type: Sync.Type, tied: ReadonlySet<number>, depth: number): boolean {
+  private keyPosition(type: Sync.Type, tied: ReadonlySet<number>, depth: number, strict = false): boolean {
     if (depth > 6) return false;
     if (tied.has(type.id)) return true;
     const { TypeFlags } = this.host.backend.sync;
-    const next = (each: Sync.Type | undefined) => !!each && this.keyPosition(each, tied, depth + 1);
-    if (type.getAliasTypeArguments().some((arg) => tied.has(arg.id) || (arg.getAliasSymbol() !== undefined && next(arg)))) return true;
+    const next = (each: Sync.Type | undefined) => !!each && this.keyPosition(each, tied, depth + 1, strict);
+    // An alias applied to `T` (lodash's `ListIteratee<T>`, whose strings are `PropertyName`): a key position only where
+    // not `strict`; strict, only what names a key of `T` in the type itself (`keyof T`, a tied parameter).
+    if (!strict && type.getAliasTypeArguments().some((arg) => tied.has(arg.id) || (arg.getAliasSymbol() !== undefined && next(arg)))) return true;
     if (type.flags & TypeFlags.UnionOrIntersection) return (type as Sync.UnionOrIntersectionType).getTypes().some(next);
     if (type.isIndexType()) return tied.has(type.getTarget().id) || next(type.getTarget());
     if (type.isTypeParameter()) return next(type.getConstraint());

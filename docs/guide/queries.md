@@ -730,7 +730,8 @@ query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
 
 A string there that is known only when the program runs (`sortBy(todos, column)` with
 `column: string`) is an error (NOGQL1013): write the names out, or a union of them
-(`column: 'text' | 'status'`), which fetches each.
+(`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
+case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
 
 **Data handed where the library's type lets it read anything** (`any`, `unknown`, `object`, an
 index signature, a list of those) is an error: no type says which fields it reads. A chart whose
