@@ -1157,6 +1157,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('<Later> with its fields read elsewhere too: another module, the opposite condition, other arguments, a union, nested, a feed (QA13)', async () => {
+    // QA13's coverage of the rules for parts (ex-qa13Later.tsx): each held on main at 72b29a08.
+    const result = compile('laterOverlaps.tsx');
+    // Title is read in another module too, and a feed row's Title by the row itself: no part, NOGQL1345 (the feed: page one and the pages operation).
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:62 NOGQL1345', '44:48 NOGQL1345', '44:48 NOGQL1345']);
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name.replace('laterOverlaps_', ''), operation.document.replace(/\s+/g, ' ')]));
+    for (const name of ['OtherModuleQuery', 'FeedOverlapQuery', 'FeedOverlap_feedPagesQuery']) expect([name, documents[name]]).toEqual([name, expect.not.stringContaining('@defer')]);
+    // Read outside under the opposite condition, or with other arguments: a part of its own.
+    expect(documents.OppositeGuardQuery).toContain('...laterOverlaps_Title_todo @include(if: $defer) @defer(label: "laterOverlaps_OppositeGuard_Title")');
+    expect(documents.DifferentArgumentsQuery).toContain('...laterOverlaps_FewComments_todo @defer(label: "laterOverlaps_DifferentArguments_FewComments")');
+    // The oracle: the first part, then all of them.
+    const expected: [string, unknown[], unknown, unknown][] = [
+      ['OtherModule', [], ['todo 1', 'todo 1'], ['todo 1', 'todo 1']],
+      ['OppositeGuard', [{ defer: true }], [false, 'pending'], [false, 'todo 1']],
+      ['OppositeGuard', [{ defer: false }], ['todo 1', false], ['todo 1', false]],
+      ['DifferentArguments', [], ['comment 0', 'pending'], ['comment 0', 'comment 0']],
+      ['MixedUnion', [], [['todo 1', false], 'pending'], [['todo 1', false], 'todo 1user 2']],
+      ['Nested', [], 'outer', 'todo 1todo 1'],
+      ['FeedOverlap', [], [['todo 01', 'todo 01'], ['todo 02', 'todo 02'], ['todo 03', 'todo 03']], [['todo 01', 'todo 01'], ['todo 02', 'todo 02'], ['todo 03', 'todo 03']]],
+    ];
+    try {
+      for (const [fn, args, first, all] of expected) {
+        later = 'first';
+        expect([fn, (await runProgram('laterOverlaps.tsx', 'laterOverlaps.tsx', fn, ...args)).value]).toEqual([fn, first]);
+        later = 'all';
+        expect([fn, (await runProgram('laterOverlaps.tsx', 'laterOverlaps.tsx', fn, ...args)).value]).toEqual([fn, all]);
+      }
+    } finally {
+      later = 'all';
+    }
+  });
+
   it('startQuery(todo): the component asks its object again by its key when it mounts, and reads what that selects', async () => {
     const documents = Object.fromEntries(compile('againByKey.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
     expect(documents.againByKey_AuthorQuery).toBe(
@@ -1245,6 +1277,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const order: string[] = [];
     const withOptions = await run('againObjectOnce.ts', 'useReadWith', holder('2', order), order);
     expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
+  });
+
+  it('startQuery(object): a conditional object read once, ?? over an optional property, one hook twice; rows noted; a call\'s or an await\'s object refused (QA13)', async () => {
+    // QA13's coverage (ex-qa13Again.tsx; its finding 13 withdrawn): each held on main at 72b29a08.
+    let reads = 0;
+    const holder = (id: string) => ({ get todo() { reads++; return { __typename: 'Todo', id, text: `todo ${id}` }; } });
+    const conditional = await run('againCoverage.ts', 'useConditional', false, holder('1'), holder('2'));
+    expect([conditional.value, reads]).toEqual(['todo 2', 1]);
+    const todo = (id: string) => ({ __typename: 'Todo', id, text: `todo ${id}` });
+    expect((await run('againCoverage.ts', 'useOptionalProperty', null, todo('2'))).value).toBe('todo 2');
+    expect((await run('againCoverage.ts', 'useNarrowed', todo('3'))).value).toBe('todo 3');
+    expect((await run('againCoverage.ts', 'useTwice', todo('1'), todo('2'))).value).toEqual(['todo 1', 'todo 2']);
+    const result = compile('againCoverageRows.tsx');
+    expect(compilerOf('againCoverageRows.tsx').notes(result.operations).map(({ code }) => code)).toEqual(Array(3).fill('NOGQL1349'));
+    expect(errors('againCoverageErrors.ts')).toEqual(['6:21 NOGQL1348', '10:21 NOGQL1348']);
   });
 
   it('startQuery(item) of a union whose members all implement Node asks node(id:) with a fragment per member, and runs (QA12)', async () => {
