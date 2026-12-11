@@ -1,5 +1,5 @@
 import { connection } from 'next/server';
-import { clearLog, execute, fail, hold, log, release, type Incremental } from '../../server/todos';
+import { clearLog, execute, fail, hold, inspect, log, release, type Incremental } from '../../server/todos';
 
 /**
  * A bearer token (the server's, or a server component's for the visitor), else the visitor's
@@ -31,11 +31,14 @@ function parts(result: Incremental): Response {
   return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
 }
 
-/** The operations answered so far, for the tests: `GET /graphql`, and `DELETE /graphql` starts over. */
-export async function GET(): Promise<Response> {
+/**
+ * The operations answered so far, for the tests: `GET /graphql`, and `DELETE /graphql` starts over.
+ * `GET /graphql?state`: whether the comments are held or failing, and the todos as they stand.
+ */
+export async function GET(request: Request): Promise<Response> {
   // Never prerendered: what was asked so far (also with Cache Components, which refuse \`dynamic\`).
   await connection();
-  return Response.json(log());
+  return Response.json(new URL(request.url).searchParams.has('state') ? inspect() : log());
 }
 
 /**

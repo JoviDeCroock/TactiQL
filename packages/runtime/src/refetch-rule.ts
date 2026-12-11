@@ -17,7 +17,8 @@
  *   writes nothing of it): `Stats has no key fields`.
  *
  * An open place of a type the result only names by key says so: `link to Member (Member only
- * named by the result)`, the requests a stricter rule would save.
+ * named by the result)`, the requests a stricter rule would save. A link place is not asked
+ * for objects the result only names that the query already holds (`heldAlready`).
  *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
@@ -35,6 +36,11 @@ export interface Places {
   readonly reads?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A feed's pages: the arguments down to its list (see `stays`). */
   readonly pagedBy?: readonly string[] | undefined;
+  /**
+   * What the query selects under its nullable links, by path (the artifact's `nullable`): where
+   * it has `null`, the patch builds the result's object to it (see `apply` in optimistic.ts).
+   */
+  readonly nullable?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** A feed's pages, decided each: what every loaded page shows, and the fields its author says do not move an item (`stableUnder`). */
@@ -97,6 +103,30 @@ const onlyLinked = (result: Result, key: string, object: ResultObject): boolean 
 const onlyNamed = (result: Result, type: string): boolean =>
   [...result.objects].every(([key, object]) => object.typename !== type || onlyLinked(result, key, object));
 
+/**
+ * Whether a link the result names an object by (`reply { author { id } }`) moves no link of the
+ * query: the query's places of the type are links only (not a list, which an object can enter,
+ * nor a root field that can stop matching), and every object of the type the result names is
+ * one the query already holds (a feed: in a loaded page). The result then says nothing of the
+ * type the query does not show: the author it names is one the query has, with what it reads of
+ * it. Another object (one the query does not hold) can be what one of its links now points at,
+ * and the query is asked, as before.
+ */
+function heldAlready(result: Result, places: Places, type: string, shown: readonly unknown[]): boolean {
+  const own = (places.open ?? []).filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+  if (own.some((entry) => entry !== type && !entry.startsWith(`${type} from `))) return false;
+  const named = [...result.objects].filter(([, object]) => object.typename === type).map(([key]) => key);
+  const held = new Set<string>();
+  for (const data of shown) {
+    findIn(data, (object) => {
+      const key = object.__typename === type ? result.keyOf(object) : undefined;
+      if (key !== undefined) held.add(key);
+      return false;
+    });
+  }
+  return named.length > 0 && named.every((key) => held.has(key));
+}
+
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 const fieldOf = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)?.[0] ?? entry;
@@ -121,35 +151,43 @@ export function decide(result: Result, given: Places, typenames: readonly string
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
   // An open place of a type the result only names (each of its objects carries only its key):
-  // asked, with words that say so, when nothing else asks (see `onlyNamed`).
+  // asked, with words that say so, when nothing else asks (see `onlyNamed`); not where the
+  // place is a link and the query already holds every object of the type the result names
+  // (see `heldAlready`).
   let named: Verdict | undefined;
+  let kept: string | undefined;
   for (const object of returned) {
     const rule = open.get(object.typename);
     if (!rule) continue;
     if (!onlyNamed(result, object.typename)) return { ask: true, rule };
-    named ??= { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
+    if (named || object.typename === kept) continue;
+    if (heldAlready(result, places, object.typename, feed ? feed.pages : [data])) kept ??= object.typename;
+    else named = { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
   }
   let held = 0;
   let verdict: Verdict | undefined;
-  const visit = (value: unknown, depth: number): void => {
+  const members = membersIn(places.nullable);
+  // `path`: where the value is, as the query's shapes name it (by member below an interface or union).
+  const visit = (value: unknown, depth: number, path: string): void => {
     if (verdict || depth > 64) return;
     if (Array.isArray(value)) {
-      for (const item of value) visit(item, depth + 1);
+      for (const item of value) visit(item, depth + 1, path);
       return;
     }
     if (!isObject(value)) return;
+    const here = members.has(path) && typeof value.__typename === 'string' ? `${path}|${value.__typename}` : path;
     const key = result.keyOf(value);
     const object = key === undefined ? undefined : result.objects.get(key);
     if (key !== undefined && object && countsAsReturned(object) && (object.fields.size > 0 || result.direct.has(key))) {
       held++;
-      const rule = check(result, object, value, places);
+      const rule = check(result, object, value, places, 0, here);
       if (rule) verdict = { ask: true, rule };
       if (verdict) return;
     }
-    for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1);
+    for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1, at(here, name));
   };
-  visit(data, 0);
-  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
+  visit(data, 0, '');
+  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : kept ? `holds the ${kept} the result names` : 'holds none of its objects' };
 }
 
 /**
@@ -162,7 +200,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
  * (a member of another type, or one where it had none, has nothing to build on: the patch
  * keeps what was there and the query is asked).
  */
-function check(result: Result, object: ResultObject, shown: Record<string, unknown>, places: Places, depth = 0): string | undefined {
+function check(result: Result, object: ResultObject, shown: Record<string, unknown>, places: Places, depth = 0, path?: string): string | undefined {
   const type = object.typename;
   const reads = places.reads?.[type];
   // Held somewhere the lists do not say: it cannot be told what the query reads of it.
@@ -182,10 +220,63 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
     // The same object: decided where the query holds it.
     if (isObject(now) && result.keyOf(now) === ref) continue;
     const target = result.objects.get(ref);
-    const moved = !!target && depth < 16 && isObject(now) && now.__typename === target.typename && !check(result, target, now, places, depth + 1);
+    const where = path === undefined ? undefined : at(path, name);
+    // Set where the query has null: the patch builds the object to what the query selects there,
+    // when the result carries all of it (the query's shape at that place, `nullable`).
+    if (now === null && target && where !== undefined && builds(result, target, places.nullable?.[where], depth)) continue;
+    const moved = !!target && depth < 16 && isObject(now) && now.__typename === target.typename && !check(result, target, now, places, depth + 1, where === undefined ? undefined : members(places, where, now));
     if (!moved) return `${type}.${name} changed`;
   }
   return undefined;
+}
+
+const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+
+/** A shape by member of an interface or union (`{ '|User': { ... } }`). */
+const byMember = (shape: Readonly<Record<string, unknown>>): boolean => {
+  const keys = Object.keys(shape);
+  return keys.length > 0 && keys.every((key) => key.startsWith('|'));
+};
+
+/** Where the query's shapes go on by member (`path|Type`): an item or a link of an interface or union. */
+const memberPaths = new WeakMap<object, ReadonlySet<string>>();
+export function membersIn(shapes: Readonly<Record<string, unknown>> | undefined): ReadonlySet<string> {
+  if (!shapes) return new Set();
+  let found = memberPaths.get(shapes);
+  if (found) return found;
+  const paths = new Set<string>();
+  for (const [path, shape] of Object.entries(shapes)) {
+    for (let bar = path.indexOf('|'); bar !== -1; bar = path.indexOf('|', bar + 1)) paths.add(path.slice(0, bar));
+    if (isObject(shape) && byMember(shape)) paths.add(path);
+  }
+  memberPaths.set(shapes, (found = paths));
+  return found;
+}
+
+/** The shapes' path of an object at `path`: by its member where the shapes go on by member. */
+const members = (places: Places, path: string, object: Record<string, unknown>): string =>
+  membersIn(places.nullable).has(path) && typeof object.__typename === 'string' ? `${path}|${object.__typename}` : path;
+
+/**
+ * Whether the patch builds the result's object to the query's shape where the query has null:
+ * the result carries every field the shape has (an object below: null, or one it builds too).
+ * No shape: the patch keeps the null, and the query is asked.
+ */
+function builds(result: Result, object: ResultObject, shape: unknown, depth: number): boolean {
+  if (!isObject(shape) || depth >= 16) return false;
+  const template = byMember(shape) ? shape[`|${object.typename}`] : shape;
+  if (!isObject(template)) return false;
+  for (const [name, below] of Object.entries(template)) {
+    if (name === '__typename' || Object.hasOwn(object.keys, name)) continue;
+    if (!object.fields.has(name)) return false;
+    const written = object.fields.get(name);
+    if (!isObject(below)) continue;
+    if (written === null) continue;
+    const ref = result.refOf(written);
+    const target = ref === undefined ? undefined : result.objects.get(ref);
+    if (!target || !builds(result, target, below, depth + 1)) return false;
+  }
+  return true;
 }
 
 /**

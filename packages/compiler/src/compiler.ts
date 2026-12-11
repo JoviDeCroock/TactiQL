@@ -14,7 +14,6 @@ import {
   type Consumer,
   type Entry,
   type FnNode,
-  type FieldWrites,
   type KeySites,
   type LaterSite,
   type LiveQuery,
@@ -34,11 +33,12 @@ import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
+import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { compactPlaces, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -107,6 +107,8 @@ export interface LinkedOperation {
   inserts?: boolean | undefined;
   /** The lists a mutation call inserts into (see `InsertTarget`): for `nogql print`, the queries that hold one are asked again. */
   insertsInto?: readonly InsertTarget[] | undefined;
+  /** Where its result holds the object each insert's type is confirmed by (see `insertedAt`): the artifact's `inserted`. */
+  inserted?: Readonly<Record<string, { readonly paths: readonly (readonly string[])[]; readonly when?: string }>> | undefined;
   /** A mutation call's `remove`: the types of the objects it removes; a query that holds the object is asked again. */
   removes?: readonly string[] | undefined;
   /** A mutation call's `remove: { from: feed }`: the types it removes from that feed only; the feed is asked again, no other list. */
@@ -546,6 +548,7 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
+  private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
   private linkBindings = new WeakMap<LinkedOperation, Pick<LinkResult, 'bindings' | 'specialized'>>();
@@ -1495,7 +1498,7 @@ export class Compiler implements AnalysisHost {
     let analysis = this.analyses.get(file);
     if (analysis === undefined) {
       const sourceFile = this.program.getSourceFile(file);
-      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile) : null;
+      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile, this.writeCycles) : null;
       this.analyses.set(file, analysis);
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
@@ -2857,6 +2860,15 @@ export class Compiler implements AnalysisHost {
     const [first, ...others] = unique;
     if (!first) return undefined;
     const name = operation.name;
+    // A field of an interface a type implementing it lacks (the schema's, see link.ts `incomplete`): at the read.
+    if (problem.code === codes.incompleteImplementation) {
+      const diagnostic = this.analysisOf(first.file)!.diagnostic('error', codes.incompleteImplementation, first.start, first.end,
+        `"${first.text}" reads ${problem.message} Read it where the value is narrowed to a type that has the field (by __typename), ` +
+          'or have the server\'s schema fixed.',
+        { recipe: 'narrow-to-types' });
+      if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also reads it: "${site.text}"`));
+      return diagnostic;
+    }
     // GraphQL's own advice (aliases) is for whoever writes the document, which here is the compiler.
     const reason = problem.message.replace(/ Use different aliases on the fields to fetch both if this was intentional\.$/, '').replace(/\.?$/, '.');
     const conflict = /conflict because they return conflicting types/.test(reason);
@@ -3083,7 +3095,7 @@ export class Compiler implements AnalysisHost {
     const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
     const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
     const diagnostics = problems.map((problem) => {
-      if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
+      if ((problem.code === codes.invalidDocument || problem.code === codes.incompleteImplementation) && !problem.at && problem.origins) {
         const traced = this.traceInvalid(operation, result, problem);
         if (traced) return traced;
       }
@@ -3202,6 +3214,10 @@ export class Compiler implements AnalysisHost {
     const sent = asSent(result.document);
     const persistedDocument = result.native ?? sent;
     const entities = mergeEntities(result.entities, operation.entities);
+    // Where the result holds the object each insert is confirmed by: null there, it inserted nothing.
+    const insertedPlaces = operation.operation === 'mutation' && operation.inserts?.length && !result.problems.length
+      ? insertedAt(this.schema, result.document, [...new Set(operation.inserts.map((check) => check.type))], (type) => this.identityOf(type))
+      : undefined;
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
@@ -3235,7 +3251,8 @@ export class Compiler implements AnalysisHost {
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
-      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names) } : {}),
+      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names, insertedPlaces) } : {}),
+      ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
       ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
       // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.
@@ -3289,6 +3306,8 @@ export class Compiler implements AnalysisHost {
     // A nested feed's pages operation: how the runtime finds the entity in its data.
     if (operation.feed) artifact.feed = { path: operation.feed.path, keys: operation.feed.keys, type: operation.feed.type, via: operation.feed.via };
     if (linked.entities) artifact.entities = linked.entities;
+    // An insert's object, by where the result holds it: null at each, the call inserted nothing.
+    if (linked.inserted) artifact.inserted = Object.fromEntries(Object.entries(linked.inserted).map(([type, place]) => [type, place.paths]));
     if (linked.kind === 'query') {
       const nullable = nullableShapes(this.schema, linked.document, (type) => this.identityOf(type));
       if (nullable) artifact.nullable = nullable;

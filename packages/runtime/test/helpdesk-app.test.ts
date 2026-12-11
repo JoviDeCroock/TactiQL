@@ -94,7 +94,7 @@ const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)', (backend) => {
-  it('"Close ticket" sends the mutation, then the timeline, the bell and the viewer: the ticket screen is patched', async () => {
+  it('"Close ticket" sends the mutation, then the timeline and the bell: the ticket screen is patched, the viewer is the assignee it names', async () => {
     const out = await compile(backend);
     const load = async (name: string) => (await import(/* @vite-ignore */ join(out, `${name}.tsx`))) as Record<string, (props: object) => unknown>;
     const { TicketPage } = await load('TicketPage');
@@ -123,14 +123,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
       // `nogql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
       TimelineQuery: 'reads Ticket.timeline(first:)',
       BellMenuQuery: 'link to Ticket from Notification',
-      ViewerBadgeQuery: 'link to Member from Query (Member only named by the result)',
     });
-    expect(sent).toHaveLength(4);
-    // What a rule where a link does not count as returned would save: the result names the
-    // assignee by key only (`assignee { id }`), and the viewer is asked for that alone.
-    expect(sent.filter((entry) => entry.cause?.rule?.includes('only named by the result')).length).toBe(1);
-    // Left alone: the ticket screen, patched by the result.
-    expect(sent[0]!.skipped).toEqual([{ operation: 'TicketPageQuery', variables: { id: 't1' }, rule: 'patched' }]);
+    expect(sent).toHaveLength(3);
+    // Left alone: the ticket screen, patched by the result; the viewer's badge, for the result
+    // names the assignee by key only (`assignee { id }`), and that is the viewer it holds.
+    expect(sent[0]!.skipped).toEqual([
+      { operation: 'TicketPageQuery', variables: { id: 't1' }, rule: 'patched' },
+      { operation: 'ViewerBadgeQuery', variables: {}, rule: 'holds the Member the result names' },
+    ]);
     expect(container.querySelector('#subject')!.textContent).toBe('#7 Printer CLOSED HIGH');
     log.stop();
     await act(async () => screen.unmount());

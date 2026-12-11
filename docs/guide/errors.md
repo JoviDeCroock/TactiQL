@@ -15,7 +15,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1003 | Arguments are not an object literal | Write `query.todos({ limit: 10 })`, or pass (or spread, or pick with `?:`) a value typed with only the field's arguments (`query.todos(filter)`, `filter: { limit: number }`), or keep what a call returns in a const before the query starts and pass that (`const args = make(paging)`); spreads (`...base`, `...(big && { offset: 1 })`, `...(big ? { offset: 1 } : {})`, `...(paging ?? {})`) are computed as JavaScript builds the object, a later one winning where it holds the argument; in a fragment, an argument several of them may write is computed by the caller and passed in; the message shows the code to write |
 | NOGQL1004 | Argument is not known when the query starts | Compute it from props or state before `startQuery()` and leave what it reads alone until the read (change a copy), or start a second query in a child |
 | NOGQL1005 | Value in a fragment is not a fragment argument | Take it as a prop, with a literal default if any |
-| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call |
+| NOGQL1007 | Cannot see what is passed to a fragment prop, or what reads it, also a component of a package built to `dist/` (its `.d.ts`: types, not code) | Pass the data to a function of the project, by its name; call a callback where it is passed in instead of storing it; pass an object literal at the call; consume a built package as source ([Monorepos](setup.md#monorepos)) or type its props with the fields it reads |
 | NOGQL1008 | No GraphQL type for a parameter | Type it with a schema union or interface, or split it |
 | NOGQL1009 | Argument is not known when the mutation or subscription is sent | Use values from before the call; read result-dependent data in a follow-up query |
 | NOGQL1010 | Mutation or subscription field is not called directly | Call `mutation.addTodo(...)` where it is used; wrap it in a function to pass it around |
@@ -120,6 +120,8 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |
 | NOGQL2004 | Spread fragment was not found | Include the module in `tsconfig.json`; when the message says it is in the project, report a compiler bug |
 | NOGQL2005 | One field read with two sets of arguments on one object | Read the field where both are rendered and pass the value, pass the same values, or move one to its own query |
+| NOGQL2006 | The schema has a field whose type it does not define, or a field returning a union with no member types: the compiler does not start, and the error names each type and field in the schema file | Download the schema again, list every file of it in the config's `schema`, or add the missing definition |
+| NOGQL2007 | A read of an interface's field that a type the schema says implements the interface does not have: the server's answer for that type has no such field | Narrow the value by `__typename` to the types that have the field and read it there, or have the server's schema fixed |
 
 ---
 

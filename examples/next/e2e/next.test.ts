@@ -1556,6 +1556,31 @@ const running = new Set<Server>();
 /** The `next dev` servers among them: one per test. */
 const runningDev = new Set<Server>();
 
+/** What `GET /graphql?state` says of the example server: the comments held or failing, and the todos. */
+interface ServerState {
+  held: boolean;
+  failing: boolean;
+  todos: string[];
+}
+
+async function stateOf(server: Server): Promise<ServerState> {
+  return (await fetch(`${server.url}/graphql?state`)).json();
+}
+
+/** Toggles each todo whose status differs from `before` back. */
+async function toggleBack(server: Server, before: ServerState): Promise<void> {
+  const status = (todos: string[]) => new Map(todos.map((todo) => [todo.split(' ')[0]!, todo.split(' ')[1]]));
+  const was = status(before.todos);
+  for (const [id, now] of status((await stateOf(server)).todos)) {
+    if (!was.has(id) || was.get(id) === now) continue;
+    await fetch(`${server.url}/graphql`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: `mutation e2e_toggleBack { toggleTodo(id: "${id}") { id } }` }),
+    });
+  }
+}
+
 /**
  * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
  * dev` can miss a route directory created in the first seconds after it says it is ready (404
@@ -1584,7 +1609,7 @@ function freshCacheOf(distDir: string): void {
   writeFileSync(file, stamp);
 }
 
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean; env?: Record<string, string> } = {}, attempt = 1): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean; env?: Record<string, string>; shared?: boolean } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
@@ -1624,7 +1649,8 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     },
   };
   running.add(server);
-  if (command === 'dev') runningDev.add(server);
+  // A group's shared server outlives each test: its describe stops it.
+  if (command === 'dev' && !options.shared) runningDev.add(server);
   // Ready when this child answers: a server of another process on the same port is not it.
   // Not within a fixed time, which a loaded machine exceeds (webpack's next dev at load 20):
   // first Next.js's own line that it listens, then a first answer of /graphql, which compiles
@@ -1948,8 +1974,8 @@ async function payloads(server: Server, path: string): Promise<{ html: string; f
  * preferGetMethod, requestPolicy) is in any page: not its credentials, not the client
  * (React's development payload describes the props of server components, <Hydrate api> too).
  */
-async function nothingOfTheServersOptions(server: Server): Promise<void> {
-  for (const path of PAGES) {
+async function nothingOfTheServersOptions(server: Server, paths: readonly string[] = PAGES): Promise<void> {
+  for (const path of paths) {
     const { html, flight } = await payloads(server, path);
     expect(flight, `${path}: a Flight payload`).toMatch(/^\d+:/m);
     for (const [what, text] of [['HTML', html], ['Flight', flight]] as const) {
@@ -3365,55 +3391,70 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     }
   });
 
-  // Next.js streams: a server api's query in parts answers with its first part (later-rules.md, "Next.js streams by default").
-  it('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await streamsTheFirstPartFirst(server);
-    } finally {
-      await server.stop();
-    }
-  });
+  // The tests that only read pages share one next dev (a start of webpack's takes half a minute
+  // and more, and compiles each page again): each leaves the example server as it found it, which
+  // the afterEach below checks of the test that just ran. A test that needs a cold start or edits
+  // files has a server of its own (below).
+  describe('on one server', () => {
+    let started: Promise<Server> | undefined;
+    let found: ServerState | undefined;
+    /** The group's next dev, in a build directory of its own: started by the first test that asks for it. */
+    const shared = (): Promise<Server> =>
+      (started ??= serve('dev', bundler, `.next-e2e-dev-shared-${bundler}`, { shared: true }).then(
+        async (server) => {
+          found = await stateOf(server);
+          return server;
+        },
+        (error: unknown) => {
+          started = undefined;
+          throw error;
+        },
+      ));
 
-  it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await rowsAskAgain(server);
-    } finally {
-      await server.stop();
-    }
-  });
+    // A test that left the comments held or failing, or the todos changed, fails here, not the
+    // next one; the server is put back (held or failing released; changed todos: a new server).
+    afterEach(async () => {
+      const server = await started?.catch(() => undefined);
+      if (!server || !found) return;
+      const now = await stateOf(server);
+      if (JSON.stringify(now) === JSON.stringify(found)) return;
+      await releaseParts(server);
+      if (JSON.stringify(now.todos) !== JSON.stringify(found.todos)) {
+        started = undefined;
+        await server.stop();
+      }
+      expect(now, 'the example server after this test (held or failing comments, the todos), against before it').toEqual(found);
+    });
 
-  it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await navigationStreams(server);
-    } finally {
-      await server.stop();
-    }
-  });
+    afterAll(async () => {
+      const server = await started?.catch(() => undefined);
+      started = undefined;
+      await server?.stop();
+    });
 
-  it('<Later>: a part that fails shows the <Later> fallback in the HTML', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await failedPartShows(server);
-    } finally {
-      await server.stop();
-    }
-  });
+    // Next.js streams: a server api's query in parts answers with its first part (later-rules.md, "Next.js streams by default").
+    it('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+      await streamsTheFirstPartFirst(await shared());
+    });
 
-  it('<Later>: once the stream has finished, the HTML and a navigation\'s payload have the part, asked once', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await laterInPayloads(server);
-    } finally {
-      await server.stop();
-    }
-  });
+    it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once', async () => {
+      await rowsAskAgain(await shared());
+    });
 
-  it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
+    it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
+      await navigationStreams(await shared());
+    });
+
+    it('<Later>: a part that fails shows the <Later> fallback in the HTML', async () => {
+      await failedPartShows(await shared());
+    });
+
+    it('<Later>: once the stream has finished, the HTML and a navigation\'s payload have the part, asked once', async () => {
+      await laterInPayloads(await shared());
+    });
+
+    it.each(['network-only', 'cache-and-network'])('renders what <Hydrate> sent under %s in the HTML, without asking again', async (policy) => {
+      const server = await shared();
       await fetch(`${server.url}/e2e/policy?policy=${policy}`);
       await clear(server);
       const html = await (await fetch(`${server.url}/e2e/policy?policy=${policy}`)).text();
@@ -3422,54 +3463,53 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       expect([value('live'), value('bounded')]).toEqual([value('server'), value('server')]);
       expect(/id="live-count">(\d+)</.exec(html)?.[1]).toBe(/id="server-count">(\d+)</.exec(html)?.[1]);
       expect(names(await log(server)).sort()).toEqual(['queries_allTodosQuery', 'queries_todoByIdQuery']);
-    } finally {
-      await server.stop();
-    }
-  });
+    });
 
-  it("the inbox's page one is in the HTML, fetched once by the page's server component", async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await inbox(server);
-    } finally {
-      await server.stop();
-    }
-  });
+    it("the inbox's page one is in the HTML, fetched once by the page's server component", async () => {
+      await inbox(await shared());
+    });
 
-  it("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", async () => {
-    // A build directory of its own, so the routes it compiles leave the others' as they were.
-    // (A route webpack's next dev missed later came from Next.js adding to tsconfig.json: see `includeTypesOf`.)
-    const server = await serve('dev', bundler, `.next-e2e-dev-pages-${bundler}`);
-    try {
-      await nothingOfTheServersOptions(server);
-      await eachSeesItsOwn(server);
-    } finally {
-      await server.stop();
-    }
-  });
-
-  it("a signed-in visitor's client components are rendered as the visitor by the HTML pass (clientComponentsAsVisitor); without the flag development names the query and the flag", async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      await signedIn(server);
-      expect(server.output()).toContain("nogql: viewer_meQuery was sent by the server's HTML pass");
-      expect(server.output()).toContain('add clientComponentsAsVisitor: true');
-    } finally {
-      await server.stop();
-    }
-  });
-
-  it('passes a fetched list of union members to a client component: React reads its development probes of the data', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
+    it('passes a fetched list of union members to a client component: React reads its development probes of the data', async () => {
+      const server = await shared();
       const response = await fetch(`${server.url}/search?q=a`);
       const html = await response.text();
       expect(response.status, server.output()).toBe(200);
       expect(html).toContain('<ul id="results"><li>Ship persisted operations<!-- --> (<!-- -->OPEN<!-- -->)</li>');
       expect(html).toContain('<li>Ada</li><li>Grace</li></ul>');
-    } finally {
-      await server.stop();
-    }
+    });
+
+    // Development prints the HTML pass's note once per query and process: this test is the first of
+    // the group to render /e2e/member, and reads only what the server printed while it ran.
+    it("a signed-in visitor's client components are rendered as the visitor by the HTML pass (clientComponentsAsVisitor); without the flag development names the query and the flag", async () => {
+      const server = await shared();
+      const from = server.output().length;
+      await signedIn(server);
+      expect(server.output().slice(from)).toContain("nogql: viewer_meQuery was sent by the server's HTML pass");
+      expect(server.output().slice(from)).toContain('add clientComponentsAsVisitor: true');
+    });
+
+    // Last in the group: most of its pages are compiled by then. A test per page: a page webpack
+    // has not compiled yet takes it half a minute at a load of 20 (the HTML's compile, then the
+    // client's, which the Flight request waits for), twelve of them longer than one test's limit.
+    // Each page is compiled (a step that ends when it answered, or when the server printed nothing
+    // for a minute), then read.
+    describe("puts nothing of the server's connect() options in any page, HTML or Flight (React's development payload included), and serves two users each their own data", () => {
+      it.each(PAGES)('%s', async (path) => {
+        const server = await shared();
+        const before = await stateOf(server);
+        try {
+          await step(`${path} compiled`, () => compiled(server, path));
+          await step(`${path} holds none of the options`, () => nothingOfTheServersOptions(server, [path]));
+        } finally {
+          // /e2e/nested toggles t3 at each render: the todos go back to how the test found them.
+          await toggleBack(server, before);
+        }
+      });
+
+      it('serves two users at once each their own data', async () => {
+        await step('two users at once', async () => eachSeesItsOwn(await shared()));
+      });
+    });
   });
 
   it('compiles the server query again when a client component it renders reads more, into its own manifest: a production build\'s stays as it was', async () => {
