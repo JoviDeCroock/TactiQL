@@ -1140,6 +1140,29 @@ export default function AgainStart() {
   return <main><Link id="to-again" href="/e2e/again" prefetch={false}>rows</Link></main>;
 }
 `,
+  // A keyed helper (a module without operations): next dev's test adds a route that hands it a key whose field takes arguments.
+  'keyed/field.ts': `import type { User } from '../../../graphql';
+
+/** One field of a user, by its name: a module without operations of its own, which its callers' keys decide. */
+export function field<K extends keyof User>(user: User, key: K): User[K] {
+  return user[key];
+}
+`,
+  'keyed/queries.ts': `import { defineQuery } from '../../../graphql';
+
+export const keyedLead = defineQuery((query) => query.todo({ id: 't1' }));
+`,
+  'keyed/page.tsx': `import { getApi } from '../../../api';
+import { field } from './field';
+import { keyedLead } from './queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function KeyedPage() {
+  const todo = await getApi().fetch(keyedLead);
+  return todo && <p id="keyed">{field(todo.author, 'name')}</p>;
+}
+`,
   // <Later> (a response in parts, @defer): the example server holds the comments on PATCH /graphql?hold.
   'later/queries.ts': `import { defineQuery } from '../../../graphql';
 
@@ -2622,7 +2645,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       // A <Later>'s retry of one part, persisted with its query (the part's object is asked by its key).
       'Live_Comments_retry',
       'RowQuery',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's and later's queries, viewer_me.
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's, keyed's and later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
       'actions_addKept_addTodoMutation',
@@ -2637,6 +2660,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_inboxPagesQuery',
+      'queries_keyedLeadQuery',
       'queries_laterLiveQuery',
       'queries_laterTodoQuery',
       'queries_searchForQuery',
@@ -3473,6 +3497,65 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       expect(server.output()).not.toMatch(/NOGQL\d+/);
     } finally {
       route.remove();
+      await server.stop();
+    }
+  });
+
+  // A cold build reports NOGQL1002 in keyed/field.ts once a page hands it 'avatar'. The running server must too: a route
+  // no existing file imports changes none of the helper's files, so the helper compiles again only because a module a
+  // file it was not told of can change compiles again at every change (before that, Turbopack kept the helper's old
+  // output: no error, and the page failed at run time on the read its document left out).
+  it('reports the error of a keyed helper when a route added while it runs hands it a key whose field takes arguments, and drops it when the route goes', async () => {
+    const added = join(root, FIXTURES_DIR, 'keyed', 'added');
+    const addKeyed = () => {
+      mkdirSync(added, { recursive: true });
+      writeFileSync(
+        join(added, 'page.tsx'),
+        `import { getApi } from '../../../../api';
+import { field } from '../field';
+import { keyedLead } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function KeyedAdded() {
+  const todo = await getApi().fetch(keyedLead);
+  return todo && <p id="keyed-added">{String(field(todo.author, 'avatar'))}</p>;
+}
+`,
+      );
+    };
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    const page = async (path: string) => {
+      const response = await fetch(server.url + path);
+      return { status: response.status, html: await response.text() };
+    };
+    const ERROR = /field\.ts[^]{0,200}NOGQL1002|NOGQL1002[^]{0,200}"avatar" takes arguments/;
+    try {
+      await step('the helper\'s page before', async () => {
+        const before = await page('/e2e/keyed');
+        expect(before.html).toContain('<p id="keyed">Ada</p>');
+        expect(server.output()).not.toMatch(/NOGQL1002/);
+      });
+      const from = server.output().length;
+      addKeyed();
+      let answer = { status: 404, html: '' };
+      await step('the added route compiled', () =>
+        untilProgress(async () => (answer = await page('/e2e/keyed/added')).status !== 404, server.output, { quiet: 60_000, cap: 180_000 }));
+      // Its output reaches the terminal by the next answer.
+      await page('/e2e/keyed/added');
+      // What the server said about the added route, for a run that fails.
+      writeFileSync(join(root, '.next-e2e-journal', `keyed-${bundler}.txt`), server.output().slice(from));
+      await step('the helper\'s error reported', async () => {
+        expect({ status: answer.status, error: ERROR.test(server.output().slice(from)) }, `${answer.html.slice(0, 300)}\n${server.output().slice(from)}`).toEqual({ status: 500, error: true });
+      });
+      rmSync(added, { recursive: true, force: true });
+      await step('the helper\'s page after the route went', () =>
+        untilProgress(async () => (await page('/e2e/keyed')).html.includes('<p id="keyed">Ada</p>'), server.output, { quiet: 60_000, cap: 180_000 }));
+      const after = server.output().length;
+      await page('/e2e/keyed');
+      expect(server.output().slice(after)).not.toMatch(/NOGQL1002/);
+    } finally {
+      rmSync(added, { recursive: true, force: true });
       await server.stop();
     }
   });
