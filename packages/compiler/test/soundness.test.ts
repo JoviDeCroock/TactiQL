@@ -964,6 +964,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(runs).toEqual(['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited'].map((fn) => [fn, 'user 9']));
   });
 
+  it('follows a mutation\'s promise through Promise.resolve, an array, a function called on the spot, .finally; a ref or state by its type (QA13 #11)', () => {
+    // Was (main at 72b29a08): none of these was NOGQL1350; each read is undefined at run time, and the mutation selected nothing under it.
+    expect(errors('mutationPromiseFollowed.ts')).toEqual(['7:10', '14:10', '21:10', '27:10', '33:10', '41:10', '48:10'].map((at) => `${at} NOGQL1350`));
+    const messages = compile('mutationPromiseFollowed.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('"author" is read off "Promise.resolve(mutation.addTodo({ text }))", a promise of what mutation.addTodo(...) resolves to');
+    expect(messages[2]).toContain('Await it first, (await list[0]).author');
+    expect(messages[5]).toBe('"author" is read off "ref.current", which holds a promise (Promise<Todo>), as a mutation\'s call returns, not its result: ' +
+      'it is undefined, whatever the mutation selects. Await it first, (await ref.current).author, or take it in .then((result) => result.author).');
+  });
+
+  it('selects what is read of a mutation\'s result unwrapped where it goes; members every promise has and a Promise of the project\'s are no NOGQL1350 (QA13 #11, #12, #17)', async () => {
+    // Was (main at 72b29a08): ComputedThen (`[key]`, `key = 'then'`), PromiseToString and ShadowedPromise were NOGQL1350.
+    const result = compile('mutationPromiseFollowedFine.ts');
+    expect(result.diagnostics).toEqual([]);
+    const author = (name: string) => result.operations.find((operation) => operation.name === `mutationPromiseFollowedFine_${name}_addTodoMutation`)?.document.replace(/\s+/g, ' ');
+    for (const name of ['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen']) {
+      expect([name, author(name)]).toEqual([name, expect.stringContaining('author { __typename name } }')]);
+    }
+    const runs: unknown[] = [];
+    for (const fn of ['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen', 'PromiseToString', 'PromiseTag', 'ShadowedPromise']) {
+      runs.push([fn, (await run('mutationPromiseFollowedFine.ts', fn, 'x')).value]);
+    }
+    expect(runs).toEqual([
+      ...['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen'].map((fn) => [fn, 'user 9']),
+      ['PromiseToString', '[object Promise]'], ['PromiseTag', 'Promise'], ['ShadowedPromise', 'local author'],
+    ]);
+    // One imported from a module of the project is not the global either; the global with members a project file adds
+    // to it is still the library's.
+    expect(compile('mutationPromiseImported.ts').diagnostics).toEqual([]);
+    expect(errors('mutationPromiseAugmented.ts')).toEqual(['13:10 NOGQL1350']);
+  });
+
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.

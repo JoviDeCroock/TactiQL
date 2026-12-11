@@ -3511,8 +3511,11 @@ const entries = {
       'A mutation\'s call returns a promise of its result: mutation.addTodo(...).author reads author of the promise, ' +
       'which is undefined, whatever the mutation selects (TypeScript says it too, TS2339). Nothing of it can be selected, ' +
       'so the compiler refuses it, naming the member, where it would otherwise compile to a mutation that selects nothing ' +
-      'under it. The promise is followed where it goes in the module: a const holding it, a function returning it, ' +
-      'either side of ?: or ??, Promise.all([...]); .then, .catch and .finally (also [\'then\']) are the promise\'s own. ' +
+      'under it. The promise is followed where it goes in the module: a const holding it, a function returning it or ' +
+      'called on the spot, either side of ?: or ??, Promise.all([...]), Promise.resolve(...), .finally(...), an element of ' +
+      'an array it was put in; a field of the result read off what is typed as the promise (a ref, state) is refused too. ' +
+      'What every promise has is no mistake: .then, .catch, .finally, toString, a symbol, also by a constant key ' +
+      '([\'then\'], [key]). Promise is the library\'s only when it is the global, not a binding of the project\'s. ' +
       'A let set again later may hold the promise or something else: a warning says the compiler cannot tell which. ' +
       'Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
       'also by the caller of an action that returns it.',
