@@ -34,10 +34,10 @@ import {
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender, type RenderScope } from '@nogql/runtime/request';
+import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { afterCacheExchange, isAfterCache, isPartError, markPartError, markRestoredPart } from './reasons.ts';
+import { afterCacheExchange, isAfterCache, isPartError, listen, markPartError, markRestoredPart } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -55,7 +55,7 @@ export interface BrowserClientConfig {
   serverUrl?: string;
   preferGetMethod?: boolean | 'force' | 'within-url-limit';
   requestPolicy?: RequestPolicy;
-  /** The api's `stream: true`: the server's HTML pass renders client components from first parts too. */
+  /** The api's `stream` (when it says): the server's HTML pass renders client components from first parts too. */
   stream?: boolean;
 }
 
@@ -101,7 +101,8 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * last part came, failed or the stream was cut. Without it a server waits for the complete
    * result, as a renderer that cannot stream (`renderToString`) needs. In a render whose
    * output serves other visitors (a prerender, a `'use cache'` scope) it waits for the
-   * complete result anyway: a cache never keeps half a result.
+   * complete result anyway: a cache never keeps half a result. By default the framework's
+   * word: on under Next.js (`@nogql/next`), off elsewhere.
    */
   stream?: boolean;
 };
@@ -223,13 +224,17 @@ interface Hydration {
   serverOnly: string[];
   /** On the HTML pass's url-only client: the options of the api above that it went without, for the development note. */
   withheld: boolean;
-  /** `connect({ stream: true })`: on a server, a query in parts answers with its first part (see `streams`). */
-  stream: boolean;
+  /** `connect({ stream })`: on a server, a query in parts answers with its first part (see `streams`); undefined, the framework's default. */
+  stream: boolean | undefined;
   /**
    * In the browser: the operations a first part a server sent answered, by key, until the
    * rest comes (in a later script of the HTML, or the promise a `<Hydrate>` passed).
    */
   partial: Map<number, Operation>;
+  /** On a server: what waits for a result it fetched to be complete (a `<Hydrate>`'s rest, see `restOfHydration`). */
+  waiters: Set<() => void>;
+  /** In the browser and the HTML pass: the rests `<Hydrate>` passed that are still on their way (see `followRest`). */
+  rests: Set<Promise<unknown>>;
 }
 
 const hydrations = new WeakMap<Client, Hydration>();
@@ -344,10 +349,11 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
           // A response in parts (`@defer`) is sent to the browser once complete: a first part would show there as all of it.
           // A server that streams (`stream: true`) sends its first part too, and the rest when it came.
-          if (onServer() && !result.stale && (!result.hasNext || hydration.stream)) {
+          if (onServer() && !result.stale && (!result.hasNext || (hydration.stream ?? rendersInStream))) {
             const sent = serialize(result, at);
-            if (result.error) fetchedResults.set(sent, result);
+            fetchedResults.set(sent, result);
             hydration.fetched.set(key, sent);
+            for (const waiter of [...hydration.waiters]) waiter();
           }
         } else if (kind === 'mutation') {
           hydration.changed = at;
@@ -390,7 +396,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
-  if (stream) config.stream = true;
+  if (stream !== undefined) config.stream = stream;
   const hydration: Hydration = {
     config,
     tabs: new Set(tab === undefined ? [] : [tab]),
@@ -419,13 +425,29 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     shared: !!shared,
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
     withheld: false,
-    stream: !!stream,
+    stream,
     partial: new Map(),
+    waiters: new Set(),
+    rests: new Set(),
   };
   const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(options.exchanges ?? [cacheExchange, fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
+  // A response in parts cut midway on a server: nothing more of it comes, what it brought is all.
+  if (onServer()) {
+    listen(client, {
+      payload: (operation, payload) => {
+        const fetched = payload.ended ? hydration.fetched.get(operation.key) : undefined;
+        const result = fetched && fetchedResults.get(fetched);
+        if (!fetched?.hasNext || !result) return;
+        const ended = serialize(result, fetched.at + 1e-3, false);
+        fetchedResults.set(ended, result);
+        hydration.fetched.set(operation.key, ended);
+        for (const waiter of [...hydration.waiters]) waiter();
+      },
+    });
+  }
   return client;
 }
 
@@ -497,7 +519,8 @@ export function trackDefinition(client: Client, key: number, pending?: Promise<u
  * prerender, a `'use cache'` scope: what it keeps is the complete result).
  */
 export function streams(client: Client): boolean {
-  return onServer() && !!hydrations.get(client)?.stream && !sharedRender(currentRender());
+  const hydration = hydrations.get(client);
+  return onServer() && !!hydration && (hydration.stream ?? rendersInStream) && !sharedRender(currentRender());
 }
 
 /** The results a server fetched with errors, by what is sent of them (see `asSent`). */
@@ -561,6 +584,83 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
 }
 
 /**
+ * On a server that streams: the rest of the first parts a `<Hydrate>` sends (`results` with
+ * `hasNext`), once each response ended (its last part, a failure, a cut stream): what the
+ * browser hydrates the parts' HTML from. A promise, which React passes to the client
+ * component and streams when it resolves; undefined when nothing is to come. Sent once:
+ * a later `<Hydrate>` sends only what is newer.
+ */
+export function restOfHydration(client: Client, results: Record<string, SentResult>): Promise<Record<string, SentResult>> | undefined {
+  const hydration = hydrations.get(client);
+  const keys = Object.entries(results).filter(([, result]) => result.hasNext).map(([key]) => Number(key));
+  if (!hydration || !keys.length) return undefined;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (keys.some((key) => !hydration.fetched.has(key) || !!hydration.fetched.get(key)!.hasNext)) return;
+      hydration.waiters.delete(check);
+      // Taken once the last result went through the whole client: which errors are a part's is
+      // known then (see `asSent`), a microtask after this exchange recorded it.
+      queueMicrotask(() => {
+        const rest: Record<string, SentResult> = {};
+        for (const key of keys) {
+          const result = asSent(hydration.fetched.get(key)!);
+          hydration.sent.set(key, result.at);
+          if (!failsWhole(result)) rest[key] = result;
+        }
+        resolve(rest);
+      });
+    };
+    hydration.waiters.add(check);
+    check();
+  });
+}
+
+/**
+ * The rest `<Hydrate>` passed with first parts (see `restOfHydration`), in the browser and in
+ * the server's HTML pass: once it is in, it is restored as a payload of the same server request,
+ * and each operation a first part answered gets it (see `restParts`). Followed once per client.
+ */
+export function followRest(client: Client, rest: Promise<Record<string, SentResult>>, payload: Pick<HydrationPayload, 'sentAt' | 'request' | 'session'>, tab?: string): void {
+  const hydration = hydrations.get(client);
+  if (!hydration || hydration.rests.has(rest) || followed.has(rest)) return;
+  followed.add(rest);
+  hydration.rests.add(rest);
+  void rest.then(
+    (results) => {
+      hydration.rests.delete(rest);
+      // A server's render read the first part once and let go of it: nothing reads the operation
+      // now. It is read here until its response ended, so the first part's objects get the
+      // parts and its <Later>s render them (see parts.ts).
+      const unread = onServer() ? [...hydration.partial.values()].filter((operation) => String(operation.key) in results && !hydration.running.has(operation.key)) : [];
+      restore(client, { ...payload, results }, undefined, tab, true);
+      restParts(hydration);
+      for (const operation of unread) readRest(client, operation);
+    },
+    () => hydration.rests.delete(rest),
+  );
+}
+const followed = new WeakSet<object>();
+
+/**
+ * Reads what a `<Hydrate>`'s rest restored for an operation nothing reads, until its response
+ * ended: past the cache, which holds its first part, to this client's exchange, which hands it out.
+ */
+function readRest(client: Client, operation: Operation): void {
+  // The result may come at once, before the subscription is returned.
+  let ended = false;
+  let read: { unsubscribe(): void } | undefined;
+  read = pipe(
+    client.executeRequestOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' })),
+    subscribe((result: OperationResult) => {
+      if (result.hasNext || result.stale) return;
+      ended = true;
+      read?.unsubscribe();
+    }),
+  );
+  if (ended) read.unsubscribe();
+}
+
+/**
  * When the request a payload is part of started, by this process's clock: counted back from
  * when it arrived by how long the server had been on the request when it sent it. Its first
  * payload to arrive gives it (one that arrives later, a slow chunk of the stream, cannot
@@ -609,9 +709,10 @@ function take(hydration: Hydration, key: number): SentResult | undefined {
  * Restores what a server sent into a client made here (a client of your own without the
  * exchange cannot take it). `arrived` is when the payload arrived, by this process's clock.
  * What is newer than what components on screen show is handed to them by `flush`, after
- * they rendered (in a layout effect), so the update reaches them as an answer would.
+ * they rendered (in a layout effect), so the update reaches them as an answer would. `rest`:
+ * the payload is a `<Hydrate>`'s rest (see `followRest`), handed out by `restParts`.
  */
-export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt' | 'request' | 'session'>, arrived = arrival(payload.results), tab?: string): void {
+export function restore(client: Client, payload: Pick<HydrationPayload, 'results' | 'sentAt' | 'request' | 'session'>, arrived = arrival(payload.results), tab?: string, rest = false): void {
   const hydration = hydrations.get(client);
   if (!hydration) {
     if (Object.keys(payload.results).length) {
@@ -636,6 +737,8 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     const known = hydration.restored.get(key);
     if (known && !newer(fetched, known)) continue;
     hydration.restored.set(key, { result, ...fetched });
+    // The rest of a first part: `restParts` hands it to its operation, or keeps it for its reader.
+    if (rest && hydration.partial.has(key)) continue;
     if (!hydration.operations.has(key)) continue;
     // The client ran this query before: its cache holds an older result, which a cache-first
     // read would hand out. The newer one replaces it now, unless components show it (they
@@ -767,12 +870,15 @@ const awaiting = new Set<Hydration>();
  * is asked, so no `<Later>` stays pending.
  */
 function awaitRest(hydration: Hydration, client: Client, operation: Operation): void {
-  if (onServer()) return;
   hydration.partial.set(operation.key, operation);
+  // On a server only a `<Hydrate>`'s rest brings it (see `followRest`).
+  if (onServer()) return;
   awaiting.add(hydration);
   const document = (globalThis as { document?: { readyState?: string } }).document;
   const window = (globalThis as { window?: { addEventListener?: (type: string, listener: () => void, options: object) => void } }).window;
   const loaded = () => {
+    // A `<Hydrate>`'s rest still on its way brings it (a navigation's payload streams after the page loaded).
+    if (hydration.rests.size) return void Promise.allSettled([...hydration.rests]).then(loaded);
     restParts(hydration);
     if (hydration.partial.get(operation.key) !== operation) return;
     hydration.partial.delete(operation.key);

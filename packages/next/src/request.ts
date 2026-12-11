@@ -49,6 +49,13 @@ export function currentRender(): RenderScope | undefined {
   return { kind: STORE_KINDS[name] ?? 'prerender', name };
 }
 
+/**
+ * Next.js renders with React's streaming renderer, its payload too: a server api streams a
+ * query in parts (`@defer`) by default, its `<Later>` parts after the rest of the page
+ * (`connect({ stream: false })` waits for the complete result).
+ */
+export const rendersInStream = true;
+
 export function afterResponse(release: () => void): boolean {
   try {
     after(release);

@@ -24,6 +24,13 @@ export function currentRender(): RenderScope | undefined {
   return undefined;
 }
 
+/**
+ * Whether the framework renders HTML with a renderer that streams, so a server api streams a
+ * query in parts by default (`connect({ stream })`, see `hydration.ts`). Without a framework
+ * nothing is known: a server waits for the complete result unless the api says `stream: true`.
+ */
+export const rendersInStream = false;
+
 /** Runs `release` once the response ended; false when the framework has no way to. */
 export function afterResponse(_release: () => void): boolean {
   return false;

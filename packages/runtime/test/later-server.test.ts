@@ -8,9 +8,12 @@
  * the browser hydrates it from. The server half runs first, without a DOM, as a server does
  * (see hydrate-stream.test.ts).
  */
+import { execFile } from 'node:child_process';
 import { PassThrough } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { cacheExchange, fetchExchange, type Client } from '@urql/core';
-import { createElement, Suspense, type ReactNode } from 'react';
+import { createElement, Suspense, use, type ReactNode } from 'react';
 import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
@@ -335,6 +338,139 @@ describe('on a server that streams (connect({ stream: true }))', () => {
   });
 });
 
+/**
+ * The Flight payload of a server component page on a server that streams (flight/server-later.mjs,
+ * in a process of its own with the react-server condition, as Next runs it): its chunks, and the
+ * requests its GraphQL server got. `fail`: the part fails.
+ */
+function flightPayload(fail = false): Promise<{ chunks: string[]; requests: number }> {
+  let payload = flightPayloads.get(fail);
+  if (!payload) flightPayloads.set(fail, (payload = renderFlight(fail)));
+  return payload;
+}
+const flightPayloads = new Map<boolean, Promise<{ chunks: string[]; requests: number }>>();
+async function renderFlight(fail: boolean): Promise<{ chunks: string[]; requests: number }> {
+  const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-later.mjs'), ...(fail ? ['fail'] : [])],
+    { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'development' }, maxBuffer: 64 * 1024 * 1024 },
+  );
+  const lines = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { chunk?: string; requests?: number });
+  return { chunks: lines.flatMap((line) => (line.chunk === undefined ? [] : [line.chunk])), requests: lines.find((line) => line.requests !== undefined)!.requests! };
+}
+
+/** The chunks up to the page's (the one that renders `<Hydrate>` with the first part), and the rest. */
+const splitAtPage = (chunks: string[]): [string[], string[]] => {
+  const at = chunks.findIndex((chunk) => chunk.includes('Loading comments…')) + 1;
+  return [chunks.slice(0, at), chunks.slice(at)];
+};
+
+/**
+ * The tree a Flight payload describes, as React's client reads it, fed its chunks as they are
+ * written to the stream returned. The client components resolve to their modules (the ones the
+ * test imports), as a bundler's manifest has them.
+ */
+async function flightTree(): Promise<{ tree: ReactNode; feed: PassThrough }> {
+  const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  const modules: Record<string, unknown> = {
+    [pathToFileURL(at('../dist/hydrate-client.js')).href]: await import('../src/hydrate-client.ts'),
+    [pathToFileURL(at('../dist/boundary-client.js')).href]: await import('../src/boundary-client.ts'),
+    [pathToFileURL(at('./flight/LiveComments.mjs')).href]: await import('./flight/LiveComments.mjs' as string),
+  };
+  Object.assign(globalThis, { __webpack_require__: (id: string) => modules[id], __webpack_chunk_load__: () => Promise.resolve() });
+  const { createFromNodeStream } = (await import('react-server-dom-webpack/client.node' as string)) as {
+    createFromNodeStream(stream: PassThrough, manifest: object): PromiseLike<ReactNode>;
+  };
+  const moduleMap = new Proxy({}, { get: (_, id) => new Proxy({}, { get: (_, name) => ({ id, chunks: [], name }) }) });
+  const feed = new PassThrough();
+  const root = createFromNodeStream(feed, { moduleMap, serverModuleMap: null, moduleLoading: null });
+  function Root() {
+    return use(root as Promise<ReactNode>);
+  }
+  // In the page's body, as a document has it: React holds the shell for a boundary outside any element (it may hold the <head>).
+  return { tree: createElement('main', null, createElement(Root)), feed };
+}
+
+/** What the server components page streamed, for the browser half. */
+const flightPage: { chunks?: string[]; flushes?: Flush[]; failedChunks?: string[]; failed?: Flush[] } = {};
+
+describe('server components on a server that streams (connect({ stream: true }), React Server Components)', () => {
+  it("the payload: the page with the first part and the <Later>'s pending first, then the rest for <Hydrate> and the part; one request for the page's api.fetch and its api.preload", async () => {
+    const { chunks, requests } = await flightPayload();
+    const [shell, rest] = splitAtPage(chunks);
+    const sent = (text: string) => shell.join('').includes(text);
+    expect(sent('first;')).toBe(true);
+    expect(sent('Loading comments…')).toBe(true);
+    // <Hydrate>'s first part, for the client component that reads the same query.
+    expect(sent('"hasNext":true')).toBe(true);
+    expect(sent('hello')).toBe(false);
+    // The rest, sent once (<Hydrate>'s promise), and the server component's part.
+    expect(rest.join('').split('\\"body\\":\\"hello\\"')).toHaveLength(2);
+    expect(rest.join('')).toContain('["$","li","c1",{"children":"hello"}');
+    // The page's api.fetch and the preload for the client component share the one request.
+    expect(requests).toBe(1);
+  });
+
+  it("the HTML pass streams the first part first, the part's HTML after, for both readers, without a request and without sending the rest again", async () => {
+    const [shell, rest] = splitAtPage((await flightPayload()).chunks);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    try {
+      const { tree, feed } = await flightTree();
+      for (const chunk of shell) feed.write(chunk);
+      const { flushes, flushed, done } = streamRequest(tree);
+      // A render that fails ends `done` (rejected) instead.
+      await Promise.race([flushed(1), done]);
+      expect(flushes[0]!.html).toContain('<h1>first;</h1>');
+      expect(flushes[0]!.html).toContain('Loading comments…');
+      expect(flushes[0]!.html).toContain('live first;');
+      expect(flushes[0]!.html).toContain('live pending');
+      expect(flushes[0]!.html).not.toContain('hello');
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+      await done;
+      const after = flushes.slice(1).map((flush) => flush.html).join('');
+      expect(after).toContain('<li>hello</li>');
+      expect(after).toContain('<b>hello</b>');
+      // What <Hydrate> sent crossed in the payload: the HTML pass sends no result again.
+      expect(flushes.flatMap((flush) => flush.scripts).join('')).not.toContain('hello');
+      expect(server.requests).toEqual([]);
+      flightPage.flushes = flushes;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a part that fails: the rest carries the part's error, and the HTML pass renders each <Later>'s fallback", async () => {
+    const { chunks, requests } = await flightPayload(true);
+    const [shell, rest] = splitAtPage(chunks);
+    expect(rest.join('')).toContain('"part":true');
+    expect(requests).toBe(1);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    try {
+      const { tree, feed } = await flightTree();
+      for (const chunk of shell) feed.write(chunk);
+      const { flushes, flushed, done } = streamRequest(tree);
+      // A render that fails ends `done` (rejected) instead.
+      await Promise.race([flushed(1), done]);
+      expect(flushes[0]!.html).toContain('Loading comments…');
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+      await done;
+      const after = flushes.slice(1).map((flush) => flush.html).join('');
+      expect(after).toContain('Could not load the comments.');
+      expect(after).toContain('live failed: ');
+      expect(after).toContain('the comments of t1 failed');
+      expect(server.requests).toEqual([]);
+      Object.assign(flightPage, { failedChunks: chunks, failed: flushes });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 /** The page in Preact, which renders on a server with `renderToStringAsync` (no `<Hydrate>` yet). */
 function PreactTodoPage({ id }: { id: string }) {
   const data = preactStartQuery(todoPage, { id }) as Data;
@@ -541,6 +677,84 @@ describe('in the browser, from a server that streams', () => {
       await unmount();
     } finally {
       said.mockRestore();
+    }
+  });
+
+  /**
+   * Hydrates the server components page in a container holding the first flush's HTML, from the
+   * payload's chunks up to the page's; then the rest of the payload and the later flushes arrive,
+   * and the page loads. Counts the requests and React's errors.
+   */
+  async function hydrateFlight(chunks: string[], flushes: Flush[]) {
+    // The page is loading while its stream comes.
+    state = 'loading';
+    const [shell, rest] = splitAtPage(chunks);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const { tree, feed } = await flightTree();
+    for (const chunk of shell) feed.write(chunk);
+    for (const script of flushes[0]!.scripts) new Function(script)();
+    const container = document.createElement('div');
+    container.innerHTML = flushes[0]!.html;
+    reveal(container);
+    const errors: unknown[] = [];
+    const caught: unknown[] = [];
+    // A page load's own client (the tab's client for a config lives as long as this test process): the app's Provider gives it.
+    const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+    let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
+    await React.act(async () => {
+      root = ReactDOM.hydrateRoot(container as unknown as Element, createElement(Provider, { value: client }, tree), {
+        onRecoverableError: (error) => errors.push(error),
+        onCaughtError: (error) => caught.push(error),
+      });
+    });
+    const shellText = container.textContent;
+    await React.act(async () => {
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+      for (const flush of flushes.slice(1)) {
+        for (const script of flush.scripts) new Function(script)();
+        container.insertAdjacentHTML('beforeend', flush.html);
+      }
+      reveal(container);
+    });
+    state = 'complete';
+    await React.act(async () => void window.dispatchEvent(new Event('load')));
+    return { server, container, shellText, errors, caught, unmount: () => React.act(async () => root.unmount()) };
+  }
+
+  it('server components: the shell hydrates from the payload\'s first part without a request; the rest of the payload and the parts\' HTML follow, still without one', async () => {
+    const said = vi.spyOn(console, 'error');
+    try {
+      const { server, container, shellText, errors, caught, unmount } = await hydrateFlight((await flightPayload()).chunks, flightPage.flushes!);
+      expect(shellText).toBe('first;Loading comments…live first;live pending');
+      expect(container.textContent).toBe('first;hellolive first;hello');
+      expect(server.requests).toEqual([]);
+      expect(errors).toEqual([]);
+      expect(caught).toEqual([]);
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      await unmount();
+    } finally {
+      state = 'complete';
+      said.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("server components: a part that failed shows each <Later>'s fallback after hydration as in the HTML, without a request", async () => {
+    try {
+      const { server, container, errors, caught, unmount } = await hydrateFlight(flightPage.failedChunks!, flightPage.failed!);
+      expect(container.textContent).toMatch(/^first;Could not load the comments\.live first;live failed: .*the comments of t1 failed/);
+      expect(server.requests).toEqual([]);
+      expect(errors).toEqual([]);
+      // The client component's rest came before its part's HTML (the payload sends it first): its
+      // call site rendered the failure while the boundary waited for that HTML, so React renders the
+      // boundary anew, and the failure reaches the <Later>, which shows the same fallback.
+      expect(caught.map((error) => (error as Error).message)).toEqual(['TodoPageQuery failed at todo.comments: the comments of t1 failed']);
+      await unmount();
+    } finally {
+      state = 'complete';
+      vi.unstubAllGlobals();
     }
   });
 });
