@@ -197,6 +197,36 @@ export function cells(only?: readonly string[]): Cell[] {
 }
 
 /**
+ * Who writes × how the writer is reached: the same containers holding two callbacks that write the object they are given
+ * (`A` the `n` of it, `B` its `m`), the same ways running one (or each) on the cell's `target`, and one of the two values
+ * read as an argument of the query started before (`_n`, `_m`: a cell each). Whichever candidate runs may write it, so
+ * the value sent may be stale: the compiler must refuse the program. A cell that compiles is a writer it did not see.
+ */
+export const writes: Kind = {
+  name: 'writes',
+  a: 'void ((todo as Box).n += 1)',
+  b: 'void ((todo as Box).m += 1)',
+  fn: '(todo: Todo) => void',
+  use: (v) => v,
+  expect: [],
+};
+
+export function writeCells(): Cell[] {
+  return containersFor(writes).flatMap((c) => ways.flatMap((w) => {
+    const body = w.body(c, writes.use);
+    if (body === undefined) return [];
+    // The way runs the writer on `target` (its `todo`), and goes on: the read comes after.
+    const runs = body.replace(/(^|\n  )return /g, '$1void ').replace(/\btodo\b/g, 'target');
+    return ['n', 'm'].map((name) => ({
+      name: `writes_${c.name}_${w.name}_${name}`,
+      kind: writes,
+      source: `import { startQuery, type Todo, type User } from '../graphql';\n\ntype Box = Todo & { n: number; m: number };\n${c.defs}\n${w.defs?.(writes.fn) ?? ''}\n\n` +
+        `export function Cell(flag: boolean, target: Box) {\n  const q = startQuery();\n  ${runs}\n  return q.todos({ limit: target.${name} }).length;\n}\n`,
+    }));
+  }));
+}
+
+/**
  * The candidates as components the cell renders: the same containers, with the axes the QA rounds found one at a time.
  * How the component is made and reads (`readers`): a function, `memo()`, `forwardRef()`, `lazy()` of a module of its own
  * (`componentModules`), the data handed through a context, rendered inside `<Later>`, a component that asks for the todo

@@ -126,6 +126,40 @@ Before this round:
   - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
 - **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
 
+## The write rule: what is followed and what is assumed
+
+An argument of a query is computed where the query starts. A write between that and the read that lands on the
+value read is NOGQL1004 (must-alias: the same place, see `placeOf`). The writes come from `fieldSitesIn`: the code of
+the function itself, and what each call there writes. A guard is widened by any write that may reach it (may-alias,
+`guardWrite`), and by a call it cannot see into (`opaqueCall`).
+
+**Followed** (each a write the rule sees, at the call):
+
+| What the call runs | What it writes | Pinned by |
+| --- | --- | --- |
+| A project function | Its summary (`fieldWrites`): under each parameter on the argument, under `this` on the receiver, a module binding by name. | `writeAxesErrors.ts`, `fieldWritesRingLeak.ts` |
+| A callback it is handed and runs | What the callback writes under its parameters, on what the helper runs it with (`HandedRun`): called directly, through a property, with `.call`, handed on to another project function or an array method, in a loop, later (after an `await`, in a closure, in a generator). | `callbackParamWrites.ts`, `callbacksRunErrors.ts` |
+| Every function the callee may be | The callee's functions as reads find them (`valueCallees`), not the checker's one; a `const` of a call's returned function; `f.bind(self, a)` (bound arguments first). | `callbackNeighbours.ts`, `boundWriteErrors.ts`, the matrix's `writes_*` cells |
+| A function the compiler cannot follow: typed any, an element of a list, a property a library type declares, one a parameter of another function holds | Any property of each object it is handed (`unfollowedWrites`). | `callbackNeighbours.ts` `StoredThenRun`, the matrix's `writes_anyTyped_*`, `writes_unresolved_*` |
+
+**Assumed** (what the rule does not see, and what covers it):
+
+- **A library's function handed the object** (`libApply(p, (inner) => inner.n++)`, immer's `produce(state, ...)`): taken
+  to write nothing the argument reads. The development check compares the value at the read and throws. Refusing it
+  would refuse `produce`, whose callback gets a draft. (`callbackNeighboursCaught.ts` `LibraryHelper`.)
+- **A function a parameter of the query's own function holds** (`props.onSelect(p)`, a `helper: any` parameter): the
+  development check, in that function. Its callers follow what they pass there (`HandedRun`). Counting it as a write of
+  anything costs false errors in ordinary code (`fixtures/app` `argumentObjects.tsx`), and refuses the fixtures that pin
+  the check (`verify.ts`, `verifyExact.ts`). (`callbackNeighboursCaught.ts` `AnyHelper`.)
+- **A ring of functions:** a function in progress is assumed to write anything under its parameters, which the rule
+  does not count (`assumed`): its own summary finds its writes. Open: a ring that hands a deeper object each round
+  (`walkA(box)` -> `walkB(box.child)` -> `walkA`), entered at the member, hoists `p.child.n`. Its summary has the head's
+  writes on `box` only, not on `box.child`. Also on main before this round.
+- **A setter, a parameter's default, `arguments`**: the development check (`callbacksCaught.ts`).
+
+The oracle matrix holds the family: `writeCells` (`test/oracleCells.ts`) puts two writer callbacks in every container and
+runs one by every way, one read per cell. A cell that compiles is a writer the rule did not see.
+
 ## The test
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
