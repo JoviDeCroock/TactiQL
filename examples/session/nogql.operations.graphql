@@ -6,15 +6,12 @@
 # guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
 # a read changes nothing here. `__typename` is left out.
 
-# Notes_add_addNoteMutation · mutation · src/Notes.tsx › Notes › add · id 2a3a04769831
+# Notes_add_addNoteMutation · mutation · src/Notes.tsx › Notes › add · id 7c627f72c37c
 mutation Notes_add_addNoteMutation($text: String!) {
   addNote(text: $text) {
     #@ read at src/Notes.tsx › Notes › add
     note {
-      #@ for other queries (Note.id): src/Notes.tsx › Notes
-      id  # key · for other queries
-      #@ for other queries (Note.text): src/Notes.tsx › Notes
-      text  # for other queries
+      id  # key
     }
     #@ read at src/Notes.tsx › Notes › add
     userErrors {  # list

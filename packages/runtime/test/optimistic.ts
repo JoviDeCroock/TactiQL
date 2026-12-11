@@ -34,6 +34,9 @@ export const optimisticSDL = `
   type Comment { id: ID! body: String! author: User }
   type CreatePayload { todo: Todo errors: [String!]! }
   union Related = User | Team
+  type Refusal { reason: String! }
+  union Outcome = Todo | Refusal
+  union Starred = Todo | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
@@ -51,6 +54,8 @@ export const optimisticSDL = `
     comment(todo: ID!, body: String!, author: ID!): Comment!
     createTodo(text: String!): CreatePayload!
     setAll(done: Boolean!): [Todo!]!
+    retitle(id: ID!, text: String!): Outcome!
+    star(id: ID!): Starred
   }
   type SavePayload { todo: Todo }
   type Subscription { todoChanged: Todo! }
@@ -193,6 +198,22 @@ export function createServer() {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
       server.todos.unshift(todo);
       return { todo, errors: [] };
+    },
+    // A union result: the todo renamed, or why not (an empty text).
+    retitle: ({ id, text }: { id: string; text: string }) => {
+      const todo = find(id);
+      if (!todo || !text.trim()) return { __typename: 'Refusal', reason: todo ? 'text is empty' : 'no such todo' };
+      todo.text = text;
+      return { __typename: 'Todo', ...note(todo) };
+    },
+    // A union result a caller need not narrow: the todo starred (a star on its text), or the team of that id.
+    star: ({ id }: { id: string }) => {
+      const todo = find(id);
+      if (todo) {
+        todo.text = `${todo.text}*`;
+        return { __typename: 'Todo', ...note(todo) };
+      }
+      return server.mentions.find((mention) => mention.__typename === 'Team' && mention.id === id) ?? null;
     },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };

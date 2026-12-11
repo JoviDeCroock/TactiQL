@@ -40,14 +40,14 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     __typename
     id
-    status
     text
   }
 }
 ```
 
-(`status` is not read here: another query of the project reads it on `Todo`, so the
-result patches it there too, see [the cache](#the-cache).)
+(What the code reads, and the key. Another query's fields are added where that spares it a
+request: one that holds a todo by its id; a list of todos is asked again after it all the
+same, see [the cache](#the-cache).)
 
 - The generated module has `startMutation()` / `startSubscription()` when the schema
   has those root types. They return `$Mutation` / `$Subscription` executors, and any
@@ -240,7 +240,6 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
     __typename
     id
     status
-    text
   }
 }
 ```
@@ -518,16 +517,52 @@ updates them.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
-  feed, with any urql cache. For that, a mutation or subscription selects on each keyed
-  object it returns the fields without arguments that any query in the project selects
-  on its type (`# for other queries` in `nogql print`; nested objects get their keys),
-  and a mutation selects the keyed objects of its payload whether the caller reads them
-  or not (`# for the cache`). An interface or union is selected per type it can
-  be (`... on Todo { id text }`); a field two of those types return differently
-  (`author: User` and `author: User!`) cannot share a name in GraphQL, so it is left out
-  where it would be added for other queries. A read added elsewhere in the project can change a
-  mutation's document and its persisted id. `mutationResults: 'own'` in the config
-  selects only what the code reads.
+  feed, with any urql cache. A mutation selects the keyed objects of its payload whether
+  the caller reads them or not (`# for the cache`), and on each keyed object it returns what
+  other queries read of it where that saves asking them again (`# for other queries` in
+  `nogql print`; nested objects get their keys):
+  - With urql's document cache: the fields without arguments a query reads of an object it
+    holds by its key (`todo(id:)`, and what that links to), and what a feed whose
+    `stableUnder` can keep it shows of its items. A query asked again all the same (a list
+    of the type, a link to it from an object not reached by key, a field of the object with
+    arguments) adds nothing: what its screen reads does not change the mutation's document
+    or its persisted id.
+  - With Graphcache in the project (the package depends on `@urql/exchange-graphcache`, or
+    `graphcache: true`), in a subscription's event, and for a call with its own `refetch`:
+    what any query in the project reads of the type. There the result is what updates the
+    other screens.
+  - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
+    the mutation's code narrows to, and of the others their keys. A query that holds the
+    object the result names, of a type the code did not narrow to, is asked again; `nogql
+    print` says which narrowing would update it instead.
+  - A field two of those types return differently (`author: User` and `author: User!`)
+    cannot share a name in GraphQL, so it is left out where it would be added for other
+    queries. `mutationResults: 'own'` in the config selects only what the code reads.
+
+```tsx
+// src/Retitle.tsx
+import { useState } from 'react';
+import { startMutation } from './graphql';
+
+export function Retitle({ id }: { id: string }) {
+  const mutation = startMutation();
+  const [status, setStatus] = useState('');
+  async function retitle(text: string) {
+    const result = await mutation.retitleTodo({ id, text });
+    // Narrowed to Todo: the result carries what a page holding the todo reads of it, and
+    // the page is updated from it. `pin` returns a Node the code does not narrow: its id
+    // only, and that page is asked again.
+    setStatus(result.__typename === 'Todo' ? `Renamed to “${result.text}”` : result.message);
+  }
+  return (
+    <p>
+      <button onClick={() => void retitle('Renamed')}>Rename</button>{' '}
+      <button onClick={() => void mutation.pin({ id })}>Pin</button> <output>{status}</output>
+    </p>
+  );
+}
+```
+
 - **What refetches.** Each compiled operation lists every object type its response can
   contain; for a query the runtime passes them to urql as `additionalTypenames`. With
   urql's default document cache, a mounted reader (a component's query, a feed's pages,

@@ -14,6 +14,9 @@ type Team { id: ID! size: Int! lead: User }
 type Comment { id: ID! body: String! author: User }
 type CreatePayload { todo: Todo errors: [String!]! }
 union Related = User | Team
+type Refusal { reason: String! }
+union Outcome = Todo | Refusal
+union Starred = Todo | Team
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
 type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
@@ -31,6 +34,8 @@ type Mutation {
   comment(todo: ID!, body: String!, author: ID!): Comment!
   createTodo(text: String!): CreatePayload!
   setAll(done: Boolean!): [Todo!]!
+  retitle(id: ID!, text: String!): Outcome!
+  star(id: ID!): Starred
 }
 type SavePayload { todo: Todo }
 type Subscription { todoChanged: Todo! }

@@ -10,11 +10,21 @@
       "kind": "mutation",
       "at": "src/Add.tsx:5",
       "status": "changed",
+      "id": {
+        "before": "1230720abd89",
+        "after": "54dfb0e75906"
+      },
       "changes": [
+        {
+          "kind": "shared",
+          "field": "text",
+          "path": "addTodo(text: \"x\")",
+          "because": "src/Details.tsx:5, src/List.tsx:5, src/Page.tsx:5 read Todo.text (mutationResults: 'shared')"
+        },
         {
           "kind": "patched",
           "query": "PageQuery",
-          "before": "when it holds the todo: reads Todo.comments(first:)",
+          "before": "when it holds the todo: reads Todo.comments(first:), reads Todo.text",
           "after": "patched"
         }
       ]
@@ -47,7 +57,7 @@
     "patch": 0,
     "field": 0,
     "arguments": 0,
-    "shared": 0,
+    "shared": 1,
     "conditional": 0,
     "later": 0,
     "retry": 0,

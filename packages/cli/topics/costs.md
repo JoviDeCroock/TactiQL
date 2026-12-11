@@ -74,16 +74,16 @@ export function TodoPicker() {
 
 ## A mutation's response grows with a read elsewhere
 
-With `mutationResults: 'shared'` (the default) a mutation selects what the project's queries read on the types it
-returns, so its result updates them. A read added to a list is then a field added to the mutation, and a new
-persisted id:
+With `mutationResults: 'shared'` (the default) a mutation selects what a query reads of an object it returns
+where that leaves the query alone after it: a page that holds the todo by its id, not a list, which is asked again
+anyway. A read added to such a page is then a field added to the mutation, and a new persisted id:
 
 ```
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/List.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 
-That is usually what you want (the list shows the new value without asking again). `mutationResults: 'own'`
+That is usually what you want (the page shows the new value without asking again). `mutationResults: 'own'`
 selects only what the caller reads; the queries are then asked again instead. A line `~ PageQuery is asked again
 after it: ... (was patched)` means a query now reads something the result lacks: see `nogql agents mutations`.

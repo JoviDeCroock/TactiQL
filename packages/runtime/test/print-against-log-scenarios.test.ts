@@ -116,6 +116,8 @@ const scenarios: { name: string; call: string; fails?: boolean }[] = [
   { name: 'a result that moves a link (assign)', call: 'moved' },
   { name: 'refetch: false', call: 'quiet' },
   { name: "refetch: ['Todo']", call: 'typed' },
+  { name: 'a union result the code narrows (retitle)', call: 'narrowed' },
+  { name: 'a union result the code does not narrow (star)', call: 'unnarrowed' },
 ];
 
 /** The mutation operation of a call (one per call site: `calls_optimistic_…`, `Feed_insertIntoFeed_…`). */

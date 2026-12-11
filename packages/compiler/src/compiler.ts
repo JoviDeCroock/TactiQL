@@ -38,7 +38,7 @@ import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { abstractResultTypes, afterMutation, carriedFields, compactPlaces, selectedOn, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -99,6 +99,8 @@ export interface LinkedOperation {
   directResultTypes?: readonly string[] | undefined;
   /** Keyed types every result of a mutation names beside those (non-null links of what it returns: `author: User!`). */
   namedResultTypes?: readonly string[] | undefined;
+  /** Of `directResultTypes`, those it returns only where an interface or union can be one (`subject: Node`). */
+  abstractResultTypes?: readonly string[] | undefined;
   /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
   patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch` (see `refetchOption`): what is asked again after it. */
@@ -828,16 +830,92 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
+    if (this.carrying) return this.carrying.get(type) ?? [];
     return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
 
-  /** Whether this operation's document consulted the project-wide field index. */
+  /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
+  private carrying: ReadonlyMap<string, readonly string[]> | undefined;
+  /** A mutation linked so: the first document and what it carried, to tell whether a change of another module changes it. */
+  private readonly carried = new WeakMap<LinkedOperation, { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> }>();
+  private lastCarried: { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> } | undefined;
+
+  /**
+   * Links an operation. With urql's document cache (no Graphcache in the project), a mutation
+   * whose call leaves the refetch to the cache carries for other queries only what leaves one
+   * of them alone after it (`carriedFields`): it is linked once without those fields, the rule
+   * is run for every query of the project on that result, and linked again with the fields of
+   * the queries that the result's fields would spare a request. A field for a query asked again
+   * all the same would only grow the document, and a screen's edit would change it.
+   * Graphcache keeps no query's copy: a field the result carries is what updates every screen
+   * that shows it, so there a result carries what any query reads, as a subscription's event
+   * does (it asks nothing again), and a call with its own `refetch`.
+   */
+  private linkCarrying(operation: OperationIR, link: (carrying: ReadonlyMap<string, readonly string[]> | undefined) => LinkResult): LinkResult {
+    this.lastCarried = undefined;
+    const refetch = operation.refetch?.kind ?? 'none';
+    if (operation.operation !== 'mutation' || this.config.mutationResults !== 'shared' || !this.config.keyFields.length ||
+      (refetch !== 'none' && refetch !== 'unknown') || (this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return link(undefined);
+    const first = link(new Map());
+    if (first.problems.length) return first;
+    const entities = mergeEntities(first.entities, operation.entities);
+    const fields = this.carriedBy(first, entities);
+    const result = fields.size ? link(fields) : first;
+    this.lastCarried = { first, entities, fields };
+    return result;
+  }
+
+  /** What a mutation's first document (without fields for other queries) carries for them (see `linkCarrying`). */
+  private carriedBy(first: LinkResult, entities: LinkedOperation['entities']): ReadonlyMap<string, readonly string[]> {
+    if (!entities) return new Map();
+    const all = this.projectQueries();
+    const itemFields = this.itemFields(all);
+    const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
+      namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields);
+    return new Map([...carriedFields(rows, itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
+  }
+
+  /** What each of these queries selects on objects of a type, as a feed's items (see `selectedOn`), by the query's name. */
+  itemFields(queries: readonly LinkedOperation[]): (query: string, type: string) => readonly string[] | undefined {
+    const byName = new Map(queries.map((query) => [query.name, query]));
+    return (name, type) => {
+      const query = byName.get(name);
+      return query ? selectedOn(this.schema, query.document, type, (each) => this.identityOf(each)) : undefined;
+    };
+  }
+
+  /** Every query of the project, linked: what the rule after a mutation looks at. */
+  private projectQueries(): LinkedOperation[] {
+    const out: LinkedOperation[] = [];
+    for (const file of this.sourceFiles()) {
+      const analysis = this.analyze(file);
+      if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
+      for (const operation of analysis.operations) {
+        if (operation.operation !== 'query') continue;
+        const linked = this.link(operation);
+        if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
+      }
+    }
+    return out;
+  }
+
+  /** Whether this operation's document consulted the project-wide field index, or the queries of the project. */
   readsSharedFields(operation: LinkedOperation): boolean {
-    return this.sharedReads.has(operation);
+    return this.sharedReads.has(operation) || this.carried.has(operation);
   }
 
   /** Whether another module changed the fields this operation selects for the cache. */
   sharedReadsChanged(operation: LinkedOperation): boolean {
+    const carried = this.carried.get(operation);
+    if (carried) {
+      const now = this.carriedBy(carried.first, carried.entities);
+      if (now.size !== carried.fields.size) return true;
+      for (const [type, before] of carried.fields) {
+        const fields = now.get(type);
+        if (!fields || fields.length !== before.length || fields.some((name, i) => name !== before[i])) return true;
+      }
+      return false;
+    }
     const reads = this.sharedReads.get(operation);
     if (!reads) return false;
     for (const [type, before] of reads) {
@@ -3061,9 +3139,18 @@ export class Compiler implements AnalysisHost {
     // `<Later>` parts the first part already has every field of (see later.ts): spread without `@defer`.
     let empty: EmptyPart[] = [];
     let deferred: ReadonlySet<string> = new Set();
+    let carried: typeof this.lastCarried;
     try {
       const linker = test ? this.linker : this.appLinker;
-      result = linker.link(operation, this.config.fragmentArguments);
+      result = this.linkCarrying(operation, (carrying) => {
+        this.carrying = carrying;
+        try {
+          return linker.link(operation, this.config.fragmentArguments);
+        } finally {
+          this.carrying = undefined;
+        }
+      });
+      carried = this.lastCarried;
       if (operation.operation === 'query' && result.document.includes('@defer') && !result.problems.length) {
         empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type), this.askedKeys(result.fragments.map((fragment) => fragment.file)));
         deferred = new Set(operationParts(this.schema.schema, result.document).map((part) => part.label));
@@ -3238,6 +3325,9 @@ export class Compiler implements AnalysisHost {
       namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? namedResultTypes(this.schema, result.document, entities)
         : undefined,
+      abstractResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? abstractResultTypes(this.schema, result.document, entities)
+        : undefined,
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
@@ -3261,7 +3351,8 @@ export class Compiler implements AnalysisHost {
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
     };
-    if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
+    if (carried) this.carried.set(linked, carried);
+    else if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     if (result.routes.length) {
       linked.routes = result.routes.map((route) => ({ feed: route.feed.name, path: route.path, pages: this.link(route.pages), operation: route.pages, bind: route.bind }));

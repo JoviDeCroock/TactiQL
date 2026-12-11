@@ -378,7 +378,7 @@ describe('nogql CLI', () => {
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
     // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
     expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
-    expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
+    expect(stdout).toContain('#   ArgEdge_EdgeQuery: updated from the result\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
     const { json } = await nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');

@@ -6,6 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
@@ -42,7 +43,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes);
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes, linked.abstractResultTypes, compiler.itemFields(queries));
     return { rows, lines: afterMutationLines('setStatus', rows, queries.length - rows.length) };
   };
 
@@ -104,14 +105,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       [
         "# after setStatus, with urql's document cache (mounted queries):",
         "#   BellMenuQuery: asked again: link to Ticket from Notification",
-        "#   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
+        "#   TicketPageQuery: updated from the result (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
         "#   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)",
         "#   ViewerBadgeQuery: asked again when the result names another Member than it holds: link to Member from Query",
         "#   places_QueueQuery: asked again: list of Ticket",
         "#   places_PinnedQuery: asked again: list of Ticket; when the result names another Member than it holds: link to Member from Ticket",
-        "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
+        "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.internalNote, reads Ticket.watchers[]",
         "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names another Member than it holds: link to Member from Query",
-        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, internalNote, number, priority, status, subject, updatedAt would leave it alone)",
+        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, number, priority, status, subject would leave it alone)",
         "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
         "#   ViewerBadgeQuery: Member only named by the result",
@@ -355,4 +356,54 @@ it('an insert is confirmed by the object the result holds where it can: null the
     .toEqual([{ asked: 'may', why: 'inserts into Query.threads (when createThread.made is not null)' }]);
   expect(refetchLines('createThread', { refetch: { kind: 'false' }, inserts: true, insertsInto: targets }, [], []))
     .toEqual(['# after createThread: refetch: false, so no query is asked again but the list the call inserts into (when createThread.made is not null)']);
+});
+
+// A mutation's result carries another query's fields only where that spares the query a
+// request (urql's document cache), and at an interface or union only for the types the code
+// narrows to: the print scenarios' calls (`calls.tsx`), with DetailQuery holding t1 by its id.
+describe('what a mutation result carries for other queries', () => {
+  const scenarios = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'print-scenarios');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript' }));
+    operations = compiler.check().operations;
+  }, compileLimit(2));
+  afterAll(() => compiler?.close());
+
+  const mutation = (call: string) => operations.find((operation) => operation.kind === 'mutation' && operation.name.startsWith(`calls_${call}_`))!;
+  const after = (call: string) => {
+    const linked = mutation(call);
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes, linked.abstractResultTypes, compiler.itemFields(queries));
+    return afterMutationLines(call, rows, 0).filter((line) => !line.startsWith('# after') && /DetailQuery|TodosQuery|narrow/.test(line));
+  };
+  const carried = (call: string) => (mutation(call).annotated ?? '').split('\n').filter((line) => line.includes('# for other queries')).map((line) => line.trim().split(/\s/)[0]);
+
+  it('carries what the query holding the todo by its id reads, not what a list reads: the list is asked again all the same', () => {
+    expect(carried('plain')).toEqual(['author', 'done', 'text']);
+    expect(after('plain')).toEqual([
+      '#   DetailQuery: updated from the result (asked again when the result moves Todo.author to an object it has only the key of)',
+      '#   TodosQuery: asked again: list of Todo',
+    ]);
+  });
+
+  it('carries it at a union where the code narrows to the todo', () => {
+    expect(carried('narrowed')).toEqual(['author', 'done']);
+    expect(after('narrowed')).toEqual([
+      '#   DetailQuery: updated from the result (asked again when the result moves Todo.author to an object it has only the key of)',
+      '#   TodosQuery: asked again when the result names a Todo: list of Todo',
+    ]);
+  });
+
+  it('carries only the keys at a union the code does not narrow, and print says how to have it updated', () => {
+    expect(carried('unnarrowed')).toEqual([]);
+    expect(mutation('unnarrowed').document.replace(/\s+/g, ' ')).toContain('... on Todo { __typename id }');
+    expect(after('unnarrowed')).toEqual([
+      '#   DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done, reads Todo.text',
+      '#   TodosQuery: asked again when the result names a Todo: list of Todo',
+      '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
+      "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+    ]);
+  });
 });

@@ -15,6 +15,13 @@ export function Calls({ out }: { out: Record<string, unknown> }) {
   out.moved = () => mutation.assign({ id: 't1', author: 'u2' });
   out.quiet = () => mutation.setDone({ id: 't1', done: true }, { optimistic: { id: 't1', done: true }, refetch: false });
   out.typed = () => mutation.rename({ id: 't3', text: 'typed' }, { refetch: ['Todo'] });
+  // A union result: narrowed to Todo, it carries what other queries read of the todo; not
+  // narrowed, only its key.
+  out.narrowed = async () => {
+    const result = await mutation.retitle({ id: 't1', text: 'retitled' });
+    return result.__typename === 'Todo' ? result.text : result.reason;
+  };
+  out.unnarrowed = () => mutation.star({ id: 't1' });
   // The list the insert goes to, as the component shows it.
   return query.todos({ limit: 3 }).map((todo) => todo.text).join(' ');
 }

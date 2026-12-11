@@ -524,11 +524,12 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 The result patches every query that shows the todo, and the mutation selects what other
-queries read of it (`text`). Lists refresh because the compiler puts every type a query can
+queries read of it where that spares them a request (a page that holds the todo by its id:
+`text` would be added for it). Lists refresh because the compiler puts every type a query can
 return into urql's `additionalTypenames`: after a mutation that returns a `Todo`, every query
 that can return a `Todo` refetches (`refetch: false` for none). A mutation that fails
 refetches nothing. See [the cache](mutations.md#the-cache). `optimistic` shows the new status before the
@@ -617,7 +618,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
@@ -978,15 +979,15 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   transition, does not count). Call it from an event handler or an effect; while
   rendering it throws in development.
 - You rarely need it after a mutation ([the cache](mutations.md#the-cache)). A mounted query that
-  has the objects a mutation returns with every field it reads is patched and not asked
-  again; one with a list of their type, or a field the result lacks, is asked again by
-  itself. `nogql print` on a mutation says which, per query, and why
+  has the objects a mutation returns with every field it reads is updated from the result
+  and not asked again; one with a list of their type, or a field the result lacks, is asked
+  again by itself. `nogql print` on a mutation says which, per query, and why
   (`--json`: `afterMutation`):
 
   ```
   # after setStatus, with urql's document cache (mounted queries):
   #   BellMenuQuery: asked again: link to Ticket from Notification
-  #   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)
+  #   TicketPageQuery: updated from the result (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)
   #   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)
   #   QueueQuery: asked again: list of Ticket
   ```

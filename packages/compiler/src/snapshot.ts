@@ -355,7 +355,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   const reasons = new Map<string, string[]>();
   const patched = new Set<string>();
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
-  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
+  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, compiler.itemFields(queries));
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
   const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
   const left = new Map<string, string>();
