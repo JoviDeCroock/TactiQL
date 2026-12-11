@@ -3371,13 +3371,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('does not trace values kept across renders, and says how to keep a selection instead', () => {
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '16:11 NOGQL1001',
+      // At the handoff, with where it is read as related.
+      '11:44 NOGQL1001',
       '16:27 NOGQL1001',
       // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
       '16:66 NOGQL1001',
     ]);
-    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`"Cannot tell where "selected" comes from: "useState" keeps its value across renders, so it may hold data of a query that has changed since (context is followed; state and refs are not). Keep the id instead (in state, a ref or a store) and look the object up in the current data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to."`);
-    expect(diagnostics.map((diagnostic) => /"(use\w+)" keeps its value across renders/.exec(diagnostic.message)?.[1])).toEqual([
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), so where it is read the compiler cannot tell which query's data it holds, or whether that query has changed since. Keep the id instead (setSelected(todo.id)), and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
+    expect(diagnostics.map((diagnostic) => /across renders \((use\w+)\)/.exec(diagnostic.message)?.[1])).toEqual([
       'useState',
       'useRef',
       'useStore',

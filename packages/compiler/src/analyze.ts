@@ -1421,6 +1421,8 @@ interface KeptHolder {
   /** The store's declaration. */
   store?: Ast.Node;
   list?: boolean;
+  /** State that pages are appended to, one after another (see `accumulates`). */
+  pages?: boolean;
 }
 
 /** The codes a state or a store's handoff, reads and actions are reported with (see `groupKept`). */
@@ -2397,8 +2399,8 @@ export class ModuleAnalysis {
     if (fn.kind !== k.ArrowFunction && fn.name) return fn.name.text;
     if (fn.kind === k.FunctionDeclaration) return this.moduleName;
     let node: Ast.Node = fn;
-    // `const setTodos = useStore((state) => state.setTodos)`: the variable holds what the hook
-    // returns, not the function handed to it, which goes by the hook and the variable
+    // `const setTodos = useStore((state) => state.setTodos)`: the variable holds what the store
+    // returns, not the selector handed to it, which goes by the store and the variable
     // (`useStore_setTodos`): never the name of the store's own `setTodos`.
     let hook: string | undefined;
     for (let parent = node.parent; parent; node = parent, parent = node.parent) {
@@ -2408,7 +2410,7 @@ export class ModuleAnalysis {
         case k.SatisfiesExpression:
           continue;
         case k.CallExpression:
-          if (!hook && !same((parent as Ast.CallExpression).expression, node)) hook = this.stateHook((parent as Ast.CallExpression).expression);
+          if (!hook && !same((parent as Ast.CallExpression).expression, node)) hook = this.storeHookName((parent as Ast.CallExpression).expression);
           continue;
         case k.VariableDeclaration: {
           const name = this.nameOfProperty((parent as Ast.VariableDeclaration).name);
@@ -16825,13 +16827,17 @@ export class ModuleAnalysis {
       })])];
       const start = at.getStart(this.sourceFile);
       const others = members.filter((member) => member.start !== start || member.end !== at.end);
-      const places = new Set<number>([start]);
+      // A place once: the members by where they start (`fn` and `fn(s.todos)` are one), the
+      // places they listed already by their span (`todo` and `todo.author` are two reads).
+      const starts = new Set<number>([start]);
+      const spans = new Set<string>();
       const related = [
-        ...others.map((other) => this.host.locate(this.file, other.start, other.end,
+        ...others.filter((other) => !starts.has(other.start) && !!starts.add(other.start)).map((other) => this.host.locate(this.file, other.start, other.end,
           `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
-        ...members.flatMap((member) => member.related ?? []),
-      ].filter((location) => location.file !== this.file || !places.has(location.start) && !!places.add(location.start));
-      const count = related.filter((location) => location.message.startsWith('also here')).length;
+        ...members.flatMap((member) => member.related ?? [])
+          .filter((location) => location.file !== this.file || !starts.has(location.start)),
+      ].filter((location) => location.file !== this.file || !spans.has(`${location.start}:${location.end}`) && !!spans.add(`${location.start}:${location.end}`));
+      const count = related.filter((location) => location.message.startsWith('also ')).length;
       let message = this.keptMessage(holder, types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
       const recipe: RecipeId<'NOGQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
@@ -16857,6 +16863,11 @@ export class ModuleAnalysis {
         `or put plain objects with the fields that are read: set({ ${many}: ${many}.map((${one}) => ({ id: ${one}.id, ... })) }).`;
     }
     const hook = holder.hook;
+    if (holder.pages) {
+      return `"${holder.name}" keeps pages of ${type} appended one after another (${hook}), so where they are read the compiler cannot tell which query's data they hold, ` +
+        `or whether that query has changed since. Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and ` +
+        'keeps them all current.';
+    }
     if (holder.list) {
       return `"${holder.name}" keeps a list of ${type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
         'or whether that query has changed since. ' +
@@ -16866,7 +16877,7 @@ export class ModuleAnalysis {
     const id = `${holder.name}Id`;
     return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
       'or whether that query has changed since. ' +
-      `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}), and look the ${one} up in the query's current data: ` +
+      `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
       `${many}.find((${one}) => ${one}.id === ${id}).`;
   }
 
@@ -17092,14 +17103,27 @@ export class ModuleAnalysis {
     // The language's own (`todos.map(...)`) are followed.
     if (declaration && /[\\/]lib\.[\w.]*\.d\.ts$/.test(declaration.path)) return undefined;
     // A function of the project with code is followed; a declaration without it is out of sight.
-    const target = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
+    const external = declaration !== undefined && isExternalPath(declaration.path);
+    const target = declaration && !external ? declaration.resolve() : undefined;
     if (target && this.isFnNode(target) && target.body) return undefined;
+    // One the project declares itself, outside a `declare module '...'`, is not a library's: its
+    // NOGQL1018 says how to let the compiler see it.
+    if (declaration && !external && !this.inAmbientModule(target)) return undefined;
     const parameter = fn.parameters[0];
     if (!parameter || parameter.name.kind !== k.Identifier || !this.carriedAt(parameter.name).length) return undefined;
     let kept: Ast.Node | undefined = call;
     while (kept && kept.kind !== k.VariableDeclaration && !this.isFnNode(kept)) kept = kept.parent;
     const at = kept?.kind === k.VariableDeclaration ? kept : call;
     return { key: `callback:${at.getStart(this.sourceFile)}`, kind: 'callback', name: this.text((call as Ast.CallExpression).expression), call: call as Ast.CallExpression, fn };
+  }
+
+  /** Whether a declaration is inside a `declare module 'name' { ... }`: a library's types, written in the project. */
+  private inAmbientModule(node: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    for (let at = node; at; at = at.parent) {
+      if (at.kind === k.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === k.StringLiteral) return true;
+    }
+    return false;
   }
 
   /** A class that extends React's or Preact's `Component` or `PureComponent`. */
@@ -17153,6 +17177,15 @@ export class ModuleAnalysis {
    * A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a
    * store (`useStore(selector)`): what it keeps. A hook of the project is followed instead.
    */
+  /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined. */
+  private storeHookName(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(callee);
+    if (node.kind !== k.Identifier || !/^use[A-Z0-9]/.test((node as Ast.Identifier).text)) return undefined;
+    const target = this.declarationOf(node);
+    return target?.kind === k.VariableDeclaration && this.storeDeclaration(target) ? (node as Ast.Identifier).text : undefined;
+  }
+
   private holderOfHookCall(call: Ast.CallExpression): KeptHolder | undefined {
     const k = this.kind;
     const hook = this.stateHook(call.expression);
@@ -17181,6 +17214,7 @@ export class ModuleAnalysis {
     return {
       key: `state:${declaration.getStart(this.sourceFile)}`, kind: 'state', name: (first as Ast.Identifier).text, hook, setter, call,
       list: this.isListType(this.typeAt(first)),
+      ...(this.accumulates(call) ? { pages: true } : {}),
     };
   }
 

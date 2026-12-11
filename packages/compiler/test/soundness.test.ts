@@ -1309,7 +1309,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it.each([
     ['keptSelected.tsx', '10:77', 'keep-the-id', '"selected" keeps a Todo across renders (useState)', 1],
     ['keptReorder.tsx', '6:38', 'keep-the-order', '"order" keeps a list of Todo across renders (useState)', 2],
-    ['keptStoreEffect.tsx', '19:28', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 3],
+    ['keptStoreEffect.tsx', '19:28', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 2],
     ['keptStoreReader.tsx', '6:44', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 0],
     ['keptStoreWhole.tsx', '13:18', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 2],
     ['keptStoreActions.tsx', '30:7', 'store-ids-or-rows', 'The store "useStore" keeps Todo data', 5],
@@ -1354,7 +1354,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
     const rows = compile('tableRows.tsx');
     expect(failures(rows.diagnostics)).toEqual([]);
-    expect(rows.operations[0]!.document.replace(/\s+/g, ' ')).toContain('author { __typename id name } id text }');
+    expect(rows.operations[0]!.document.replace(/\s+/g, ' ')).toContain('author { __typename name } id text }');
   });
 
   it('compiles the recipes for state and stores, fetching what they read', () => {
