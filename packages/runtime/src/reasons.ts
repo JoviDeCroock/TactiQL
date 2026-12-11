@@ -422,6 +422,25 @@ export function isPartError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && partErrors.has(error);
 }
 
+/** A part's error as a server sent it (see hydration.ts): the browser's copy is one too. */
+export function markPartError(error: object): void {
+  partErrors.add(error);
+}
+
+/**
+ * The operations of first parts a server sent, as the browser restores them (see hydration.ts):
+ * from the network, as the server read them, though no cache of this client had them before.
+ */
+const restoredParts = new WeakSet<object>();
+
+export function markRestoredPart(operation: Operation): void {
+  restoredParts.add(operation);
+}
+
+/** Whether a result is a first part a server sent (see `markRestoredPart`). */
+export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
+  !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
+
 function markPartErrors(state: Tagging, own: object, result: OperationResult): void {
   const errors = result.error?.graphQLErrors ?? [];
   let first = firstErrors.get(own);

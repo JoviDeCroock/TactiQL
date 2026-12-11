@@ -1,19 +1,26 @@
 /**
- * `<Later>` on the server: a server renders the complete result, never a first part. What
- * `api.fetch` and `api.preload` give, and what the HTML pass streams for `<Hydrate>` (the
- * script ahead of the HTML, as Next.js's `useServerInsertedHTML` inserts it), is the response
- * once complete; the browser hydrates that HTML from it without asking again. The server half
- * runs first, without a DOM, as a server does (see hydrate-stream.test.ts).
+ * `<Later>` on the server. A plain server client renders the complete result, never a first
+ * part: what `api.fetch` and `api.preload` give, and what the HTML pass streams for
+ * `<Hydrate>` (the script ahead of the HTML, as Next.js's `useServerInsertedHTML` inserts it),
+ * is the response once complete; the browser hydrates that HTML from it without asking again.
+ * A server client whose renderer streams (`connect({ stream: true })`) renders the first part
+ * with each `<Later>`'s `pending`, and the part's HTML in a later flush, each with the script
+ * the browser hydrates it from. The server half runs first, without a DOM, as a server does
+ * (see hydrate-stream.test.ts).
  */
 import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange, type Client } from '@urql/core';
 import { createElement, Suspense, type ReactNode } from 'react';
-import { renderToPipeableStream } from 'react-dom/server';
+import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
-import type { BrowserClientConfig } from '../src/hydration.ts';
+import { takeHydration } from '../src/hydration.ts';
+import type { BrowserClientConfig, HydrationPayload } from '../src/hydration.ts';
 import { Later, Provider, startQuery } from '../src/react.ts';
+import { h } from 'preact';
+import { Suspense as PreactSuspense } from 'preact/compat';
+import { Later as PreactLater, Provider as PreactProvider, startQuery as preactStartQuery } from '../src/preact.ts';
 import { resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
 import { todoPage } from './later.ts';
@@ -60,9 +67,13 @@ function TodoPage({ id }: { id: string }) {
 }
 
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
-const clientOf = (fetch: typeof globalThis.fetch): Client => connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] }).client;
+const clientOf = (fetch: typeof globalThis.fetch, stream?: boolean): Client =>
+  connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange], ...(stream ? { stream } : {}) }).client;
 const boundary = (client: Client) =>
   createElement(Provider, { value: client }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(Suspense, { fallback: 'loading' }, createElement(TodoPage, { id: 't1' }))));
+/** The page under `<Hydrate>` with nothing around it: the shell is the page with its first part. */
+const page_ = (client: Client, results: HydrationPayload['results'] = {}) =>
+  createElement(Provider, { value: client }, createElement(HydrateClient, { config, results, sentAt: Date.now() }, createElement(TodoPage, { id: 't1' })));
 
 /** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent (see hydrate-stream.test.ts). */
 function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
@@ -89,6 +100,63 @@ function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string
       onError: reject,
     });
   });
+}
+
+/** One flush of a streaming render: its HTML, and the scripts inserted ahead of it (as Next.js does). */
+interface Flush {
+  html: string;
+  scripts: string[];
+}
+
+/**
+ * Renders a tree as one request of a server whose renderer streams: each flush React makes
+ * (`destination.flush()`, called after each), with the scripts the inserted HTML sends ahead
+ * of it. `flushed(n)` resolves once there are n flushes, `done` once the response ended.
+ */
+function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: number) => Promise<void>; done: Promise<void> } {
+  const renders: (() => unknown)[] = [];
+  const insert = (render: () => unknown) => void renders.push(render);
+  const scripts = () =>
+    renders
+      .map((render) => render() as { props: { dangerouslySetInnerHTML: { __html: string } } } | null)
+      .filter((element) => element !== null)
+      .map((element) => element!.props.dangerouslySetInnerHTML.__html);
+  const flushes: Flush[] = [];
+  const waiting = new Set<() => void>();
+  let html = '';
+  const sink = new PassThrough();
+  sink.setEncoding('utf8');
+  sink.on('data', (text: string) => (html += text));
+  const flush = () => {
+    if (!html) return;
+    flushes.push({ html, scripts: scripts() });
+    html = '';
+    for (const check of [...waiting]) check();
+  };
+  Object.assign(sink, { flush });
+  const done = new Promise<void>((resolve, reject) => {
+    sink.on('end', () => {
+      flush();
+      resolve();
+    });
+    sink.on('error', reject);
+    const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
+      onShellReady: () => void stream.pipe(sink),
+      onShellError: reject,
+      onError: reject,
+    });
+  });
+  const flushed = (count: number) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (flushes.length < count) return;
+        waiting.delete(check);
+        resolve();
+      };
+      waiting.add(check);
+      check();
+    });
+  return { flushes, flushed, done };
 }
 
 /** What the HTML pass sent, for the browser half. */
@@ -147,6 +215,139 @@ describe('on the server', () => {
   });
 });
 
+/** What a streaming HTML pass sent, flush by flush, for the browser half. */
+const flushedPage: { flushes?: Flush[]; failed?: Flush[] } = {};
+/** What a server that streams but renders with `renderToString` sent: its HTML and payload. */
+const unstreamed: { html?: string; results?: HydrationPayload['results'] } = {};
+
+describe('on a server that streams (connect({ stream: true }))', () => {
+  it('api.fetch answers with the first part; the objects it gave get the part when it comes, from the one request', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const fetched = (await connect(clientOf(server.fetch, true)).fetch(page, 't1')) as Data;
+    expect(fetched.todo.text).toBe('first');
+    expect(server.payloads[0]).toHaveLength(1);
+    comments.release();
+    await until(() => expect(server.payloads[0]).toHaveLength(2));
+    await until(() => expect(fetched.todo.comments.map((comment) => comment.body)).toEqual(['hello']));
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('api.preload is in with the first part', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    await connect(clientOf(server.fetch, true)).preload(page, 't1');
+    expect(server.payloads[0]).toHaveLength(1);
+    comments.release();
+  });
+
+  it('the first flush holds the first part with pending, and its script the first part; a later flush holds the part, after its script', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const { flushes, flushed, done } = streamRequest(page_(clientOf(server.fetch, true)));
+    await flushed(1);
+    expect(flushes).toHaveLength(1);
+    expect(flushes[0]!.html).toContain('<h1>first;</h1>');
+    expect(flushes[0]!.html).toContain('Loading comments…');
+    expect(flushes[0]!.html).not.toContain('hello');
+    expect(flushes[0]!.scripts).toHaveLength(1);
+    expect(flushes[0]!.scripts[0]).toContain('\\"text\\":\\"first\\"');
+    expect(flushes[0]!.scripts[0]).toContain('"hasNext":true');
+    expect(server.payloads[0]).toHaveLength(1);
+    comments.release();
+    await done;
+    expect(flushes).toHaveLength(2);
+    expect(flushes[1]!.html).toContain('<li>hello</li>');
+    expect(flushes[1]!.scripts).toHaveLength(1);
+    expect(flushes[1]!.scripts[0]).toContain('hello');
+    expect(flushes[1]!.scripts[0]).not.toContain('"hasNext"');
+    expect(server.requests).toHaveLength(1);
+    flushedPage.flushes = flushes;
+  });
+
+  it("a part that fails: the later flush holds the <Later>'s fallback, and its script the failure, for the browser to show the same", async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    server.failComments = () => true;
+    const { flushes, flushed, done } = streamRequest(page_(clientOf(server.fetch, true)));
+    await flushed(1);
+    expect(flushes[0]!.html).toContain('Loading comments…');
+    comments.release();
+    await done;
+    expect(flushes).toHaveLength(2);
+    expect(flushes[1]!.html).toContain('failed: ');
+    expect(flushes[1]!.html).toContain('the comments of t1 failed');
+    expect(flushes[1]!.scripts[0]).toContain('the comments of t1 failed');
+    expect(server.requests).toHaveLength(1);
+    flushedPage.failed = flushes;
+  });
+
+  it('renderToString cannot stream: the page sends the first part and pending (the browser says so and asks, see below)', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const client = clientOf(server.fetch, true);
+    // A page rendered at once, from what a loader preloaded: its first part.
+    await connect(client).preload(page, 't1');
+    const html = renderToString(page_(client));
+    expect(html).toContain('<h1>first;</h1>');
+    expect(html).toContain('Loading comments…');
+    Object.assign(unstreamed, { html, results: takeHydration(client).results });
+    expect(Object.values(unstreamed.results!)[0]!.hasNext).toBe(true);
+    comments.release();
+    // The renderer renders its suspended <Later> once more when the part came, though its page
+    // was sent; then a render without providers takes the context values back from it.
+    await until(() => expect(server.payloads[0]).toHaveLength(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    renderToString(createElement('p'));
+  });
+});
+
+/** The page in Preact, which renders on a server with `renderToStringAsync` (no `<Hydrate>` yet). */
+function PreactTodoPage({ id }: { id: string }) {
+  const data = preactStartQuery(todoPage, { id }) as Data;
+  return h(
+    'article',
+    null,
+    h('h1', null, `${data.todo.text};`),
+    h(PreactLater as never, {
+      pending: h('p', null, 'Loading comments…'),
+      fallback: (error: Error) => `failed: ${error.message}`,
+      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      children: h('ul', null, ...data.todo.comments.map((comment) => h('li', { key: comment.body }, comment.body))),
+    }),
+  );
+}
+
+describe('Preact on a server, with stream: true', () => {
+  it('renders the complete result (Preact has no <Hydrate> to send each part with its HTML), and says that stream: true is for React', async () => {
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const server = createDeferServer();
+      const comments = gate();
+      server.hold = () => comments.promise;
+      const { renderToStringAsync } = await import('preact-render-to-string');
+      const client = clientOf(server.fetch, true);
+      const rendered = Promise.resolve(renderToStringAsync(h(PreactProvider, { value: client }, h(PreactSuspense, { fallback: 'loading' }, h(PreactTodoPage, { id: 't1' })))));
+      await until(() => expect(server.payloads[0]).toHaveLength(1));
+      expect(await settled(rendered)).toBe(false);
+      comments.release();
+      const html = await rendered;
+      expect(html).toContain('<h1>first;</h1>');
+      expect(html).toContain('<li>hello</li>');
+      expect(html).not.toContain('Loading comments');
+      expect(server.requests).toHaveLength(1);
+      expect(said.mock.calls.map((call) => String(call[0]))).toEqual([expect.stringContaining('stream: true is for React only')]);
+    } finally {
+      said.mockRestore();
+    }
+  });
+});
+
 describe('in the browser', () => {
   let React: typeof import('react');
   let ReactDOM: typeof import('react-dom/client');
@@ -180,5 +381,132 @@ describe('in the browser', () => {
     expect(server.requests).toEqual([]);
     expect(errors).toEqual([]);
     await React.act(async () => root.unmount());
+  });
+});
+
+/**
+ * What React's streaming runtime does once a boundary's HTML arrived (`$RC`), at once: the
+ * segment takes the place of the boundary's fallback, the boundary is marked complete and
+ * React told. Its scripts are left out of the page (they only run once, in the browser).
+ */
+function reveal(container: Element): void {
+  for (const script of [...container.querySelectorAll('script')]) script.remove();
+  for (const segment of [...container.querySelectorAll('div[hidden][id^="S:"]')]) {
+    const boundary = container.querySelector(`template[id="B:${segment.id.slice(2)}"]`);
+    segment.remove();
+    // React rendered the boundary itself meanwhile: the segment goes, as `$RC` does.
+    if (!boundary) continue;
+    const start = boundary.previousSibling as Comment & { _reactRetry?: () => void };
+    const parent = boundary.parentNode!;
+    let node: ChildNode | null = boundary;
+    let depth = 0;
+    while (node) {
+      if (node.nodeType === 8) {
+        const data = (node as Comment).data;
+        if (data === '/$') {
+          if (depth === 0) break;
+          depth--;
+        } else if (data === '$' || data === '$?' || data === '$!') depth++;
+      }
+      const next: ChildNode | null = node.nextSibling;
+      parent.removeChild(node);
+      node = next;
+    }
+    while (segment.firstChild) parent.insertBefore(segment.firstChild, node);
+    start.data = '$';
+    start._reactRetry?.();
+  }
+}
+
+describe('in the browser, from a server that streams', () => {
+  let React: typeof import('react');
+  let ReactDOM: typeof import('react-dom/client');
+  let state = 'complete';
+
+  beforeAll(async () => {
+    // The server's renderer leaves the context values of its last render in place: a render without providers takes them back.
+    await renderRequest(createElement('p'));
+    React = await import('react');
+    ReactDOM = await import('react-dom/client');
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => state });
+  });
+
+  /** Hydrates the page in a container holding `html`, with what a server sent in `results`, counting the requests and React's errors. */
+  async function hydrate(html: string, results: HydrationPayload['results'] = {}) {
+    const server = createDeferServer();
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    reveal(container);
+    const errors: unknown[] = [];
+    let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
+    await React.act(async () => {
+      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results), { onRecoverableError: (error) => errors.push(error) });
+    });
+    return { server, container, errors, unmount: () => React.act(async () => root.unmount()) };
+  }
+
+  it('hydrates the first flush without a request (pending); the next flush brings the part, still without one', async () => {
+    const [shell, rest] = flushedPage.flushes!;
+    state = 'loading';
+    const said = vi.spyOn(console, 'error');
+    try {
+      for (const script of shell!.scripts) new Function(script)();
+      const { server, container, errors, unmount } = await hydrate(shell!.html);
+      expect(container.textContent).toBe('first;viewer me;Loading comments…');
+      expect(server.requests).toEqual([]);
+      // The next flush: its script, then its HTML.
+      await React.act(async () => {
+        for (const script of rest!.scripts) new Function(script)();
+        container.insertAdjacentHTML('beforeend', rest!.html);
+        reveal(container);
+      });
+      expect(container.textContent).toBe('first;viewer me;hello');
+      state = 'complete';
+      await React.act(async () => void window.dispatchEvent(new Event('load')));
+      expect(container.textContent).toBe('first;viewer me;hello');
+      expect(server.requests).toEqual([]);
+      expect(errors).toEqual([]);
+      // (React's own warning that a server renderer rendered the same context providers is no concern here.)
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      await unmount();
+    } finally {
+      state = 'complete';
+      said.mockRestore();
+    }
+  });
+
+  it('a page whose code loads after the whole stream came hydrates the part at once, without a request', async () => {
+    const flushes = flushedPage.flushes!;
+    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
+    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
+    expect(container.textContent).toBe('first;viewer me;hello');
+    expect(server.requests).toEqual([]);
+    expect(errors).toEqual([]);
+    await unmount();
+  });
+
+  it("a part that failed shows the <Later>'s fallback after hydration as in the HTML, without a request", async () => {
+    const flushes = flushedPage.failed!;
+    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
+    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
+    expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/);
+    expect(server.requests).toEqual([]);
+    expect(errors).toEqual([]);
+    await unmount();
+  });
+
+  it('stream: true under renderToString: the page loads without the rest, which is said (with the fix) and asked for, never pending for good', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { server, container, unmount } = await hydrate(unstreamed.html!, unstreamed.results);
+      await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+      expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
+      expect(said.mock.calls.map((call) => String(call[0])).filter((message) => message.startsWith('nogql:'))).toEqual([
+        expect.stringContaining('renderToString'),
+      ]);
+      await unmount();
+    } finally {
+      said.mockRestore();
+    }
   });
 });

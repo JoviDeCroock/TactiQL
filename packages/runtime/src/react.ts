@@ -4,7 +4,7 @@ import type { Client } from '@urql/core';
 import { Context, useQuery } from 'urql';
 import { boundaryRetried, createBindings } from './bindings.ts';
 import { noClient } from './index.ts';
-import { laterStatus, onPartsChange, retryParts, type LaterPart } from './parts.ts';
+import { laterStatus, onPartsChange, partsSettled, retryParts, type LaterPart } from './parts.ts';
 
 export { Provider } from 'urql';
 export { verifyArguments } from './guard.ts';
@@ -80,6 +80,8 @@ const bindings = createBindings({
   isRendering,
   // React reads the server snapshot while it hydrates the server's HTML, and on the server.
   useHydrating: () => useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML),
+  // `<Later>` suspends on a server that streams, and `<Hydrate>` sends each part with its HTML.
+  streamsOnServer: true,
 });
 export const { startQuery, startMutation, startSubscription, startPages, useAction } = bindings;
 /** `refetch`, `errorsOf` and `isStale` of what `startQuery(todo)` returned are of its own query (see `againTarget`). */
@@ -140,11 +142,14 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
 
 /**
  * What a `<Later>` renders inside its `Suspense`: its children once the parts they read are
- * in, `pending` while they are on their way, and it throws to the `<Later>` when the response
- * ended without them (see parts.ts). While pending it listens to the responses in parts: what
- * ends one may change nothing its parent reads (see `onPartsChange`).
+ * in, `pending` while they are on their way, and its fallback when the response ended without
+ * them (see parts.ts), in place: a server renders it there (it has no error boundaries), and
+ * the browser hydrates that HTML as it is. While pending it listens to the responses in parts:
+ * what ends one may change nothing its parent reads (see `onPartsChange`). On a server that
+ * streams (`connect({ stream: true })`) it suspends instead: the renderer streams `pending`
+ * with the rest of the page, and the part's HTML once it came.
  */
-function PartsGate({ parts, pending, left, children }: { parts: readonly LaterPart[] | undefined; pending: ReactNode; left: (client: Client) => boolean; children?: ReactNode }) {
+function PartsGate({ parts, pending, left, fallback, retry, children }: { parts: readonly LaterPart[] | undefined; pending: ReactNode; left: (client: Client) => boolean; fallback: QueryBoundaryProps['fallback']; retry: () => void; children?: ReactNode }) {
   const status = laterStatus(parts, left);
   const [, changed] = useState(0);
   useEffect(() => {
@@ -156,7 +161,8 @@ function PartsGate({ parts, pending, left, children }: { parts: readonly LaterPa
     check();
     return stop;
   }, [parts, left, status.status]);
-  if (status.status === 'failed') throw status.error;
+  if (status.status === 'failed') return (typeof fallback === 'function' ? fallback(status.error, retry) : fallback) as never;
+  if (status.status === 'pending' && parts && typeof window === 'undefined') throw partsSettled(parts, left);
   return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
 }
 
@@ -184,6 +190,6 @@ export class Later extends QueryBoundary {
     const moved = this.otherClients(error);
     if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
     const parts = (this.props as { $parts?: readonly LaterPart[] }).$parts;
-    return createElement(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, createElement(PartsGate, { parts, pending, left: this.left }, children));
+    return createElement(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, createElement(PartsGate, { parts, pending, left: this.left, fallback, retry: this.retry }, children));
   }
 }

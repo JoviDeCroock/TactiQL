@@ -32,11 +32,12 @@ import {
   type RequestPolicy,
   getOperationName,
 } from '@urql/core';
-import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
+import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
-import { afterCacheExchange, isAfterCache } from './reasons.ts';
+import { letGo } from './ledger.ts';
+import { afterCacheExchange, isAfterCache, isPartError, markPartError, markRestoredPart } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -54,6 +55,8 @@ export interface BrowserClientConfig {
   serverUrl?: string;
   preferGetMethod?: boolean | 'force' | 'within-url-limit';
   requestPolicy?: RequestPolicy;
+  /** The api's `stream: true`: the server's HTML pass renders client components from first parts too. */
+  stream?: boolean;
 }
 
 /**
@@ -89,12 +92,25 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * reaches the browser after the page's client changed is refused (nothing proves whose it is).
    */
   session?: string;
+  /**
+   * The server renders with a renderer that streams (React's `renderToPipeableStream` or
+   * `renderToReadableStream`; Next.js always does): a query in parts (`@defer`) answers with
+   * its first part (`api.fetch`, `api.preload`, `startQuery`), the HTML of the rest of the
+   * page streams at once with each `<Later>`'s `pending`, and each part's HTML follows when the
+   * part came, with what the browser needs to hydrate it. The response stays open until its
+   * last part came, failed or the stream was cut. Without it a server waits for the complete
+   * result, as a renderer that cannot stream (`renderToString`) needs. In a render whose
+   * output serves other visitors (a prerender, a `'use cache'` scope) it waits for the
+   * complete result anyway: a cache never keeps half a result.
+   */
+  stream?: boolean;
 };
 
 /** A result as it crosses to the browser (JSON text, as urql's `ssrExchange` sends it), and when it was fetched. */
 export interface SentResult {
   data?: string;
-  error?: { graphQLErrors: (string | { message: string; path?: readonly (string | number)[]; extensions?: Record<string, unknown> })[]; networkError?: string };
+  /** `part`: an error a part brought (its `<Later>` shows it, not the page). */
+  error?: { graphQLErrors: (string | { message: string; path?: readonly (string | number)[]; extensions?: Record<string, unknown>; part?: true })[]; networkError?: string };
   hasNext?: boolean;
   /** When the result arrived, by the clock of the process that fetched it. */
   at: number;
@@ -207,6 +223,13 @@ interface Hydration {
   serverOnly: string[];
   /** On the HTML pass's url-only client: the options of the api above that it went without, for the development note. */
   withheld: boolean;
+  /** `connect({ stream: true })`: on a server, a query in parts answers with its first part (see `streams`). */
+  stream: boolean;
+  /**
+   * In the browser: the operations a first part a server sent answered, by key, until the
+   * rest comes (in a later script of the HTML, or the promise a `<Hydrate>` passed).
+   */
+  partial: Map<number, Operation>;
 }
 
 const hydrations = new WeakMap<Client, Hydration>();
@@ -219,14 +242,16 @@ export function isClient(value: unknown): value is Client {
 }
 
 /** A result as it is sent: its data and errors as text. */
-function serialize(result: OperationResult, at: number): SentResult {
+function serialize(result: OperationResult, at: number, hasNext = !!result.hasNext): SentResult {
   const sent: SentResult = { at };
   if (result.data !== undefined) sent.data = JSON.stringify(result.data);
-  if (result.hasNext) sent.hasNext = true;
+  if (hasNext) sent.hasNext = true;
   if (result.error) {
     sent.error = {
       graphQLErrors: result.error.graphQLErrors.map((error) =>
-        !error.path && !error.extensions ? error.message : { message: error.message, path: error.path!, extensions: error.extensions },
+        isPartError(error)
+          ? { message: error.message, ...(error.path ? { path: error.path } : {}), ...(error.extensions && Object.keys(error.extensions).length ? { extensions: error.extensions } : {}), part: true as const }
+          : !error.path && !error.extensions ? error.message : { message: error.message, path: error.path!, extensions: error.extensions },
       ),
     };
     if (result.error.networkError) sent.error.networkError = String(result.error.networkError);
@@ -243,10 +268,14 @@ function serialize(result: OperationResult, at: number): SentResult {
 function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss'): OperationResult {
   const { nogqlStamp: _, ...context } = operation.context as typeof operation.context & { nogqlStamp?: unknown };
   const error = sent.error
-    ? new CombinedError({ graphQLErrors: sent.error.graphQLErrors as never, networkError: sent.error.networkError ? new Error(sent.error.networkError) : undefined })
+    ? new CombinedError({ graphQLErrors: sent.error.graphQLErrors.map((each) => (typeof each === 'object' && each.part ? { message: each.message, path: each.path, extensions: each.extensions } : each)) as never, networkError: sent.error.networkError ? new Error(sent.error.networkError) : undefined })
     : undefined;
+  // The errors parts brought are their `<Later>`'s here too (see parts.ts `pageError`).
+  sent.error?.graphQLErrors.forEach((each, index) => typeof each === 'object' && each.part && markPartError(error!.graphQLErrors[index]!));
+  const restored = makeOperation(operation.kind, operation, { ...context, meta: { ...context.meta, cacheOutcome: outcome } });
+  if (sent.hasNext) markRestoredPart(restored);
   return {
-    operation: makeOperation(operation.kind, operation, { ...context, meta: { ...context.meta, cacheOutcome: outcome } }),
+    operation: restored,
     data: sent.data !== undefined ? JSON.parse(sent.data) : undefined,
     error,
     extensions: undefined,
@@ -276,13 +305,18 @@ const tracking = (hydration: Hydration): Exchange => ({ forward }) => (operation
  * sent that result, whatever its request policy (it is the first render of hydrated data;
  * the policy applies to the requests after it), and records what comes back from the network.
  */
-const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
+const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
   const pushed = makeSubject<OperationResult>();
   hydration.push = pushed.next;
   return (operations$) => {
     const decided$ = pipe(
       operations$,
-      map((operation) => ({ operation, sent: operation.kind === 'query' ? take(hydration, operation.key) : undefined })),
+      map((operation) => {
+        const sent = operation.kind === 'query' ? take(hydration, operation.key) : undefined;
+        // A first part (`stream: true`): the rest follows in the HTML, for this operation.
+        if (sent?.hasNext) awaitRest(hydration, client, operation);
+        return { operation, sent };
+      }),
       share,
     );
     const served$ = pipe(
@@ -309,7 +343,12 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
           hydration.held.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
           // A response in parts (`@defer`) is sent to the browser once complete: a first part would show there as all of it.
-          if (onServer() && !result.stale && !result.hasNext) hydration.fetched.set(key, serialize(result, at));
+          // A server that streams (`stream: true`) sends its first part too, and the rest when it came.
+          if (onServer() && !result.stale && (!result.hasNext || hydration.stream)) {
+            const sent = serialize(result, at);
+            if (result.error) fetchedResults.set(sent, result);
+            hydration.fetched.set(key, sent);
+          }
         } else if (kind === 'mutation') {
           hydration.changed = at;
         }
@@ -338,7 +377,7 @@ function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
  * `<Hydrate>`; restored results are handed out without a request.
  */
 export function createClient(given: ConnectOptions, tab?: string): Client {
-  const { clientComponentsAsVisitor, shared, session, ...options } = given;
+  const { clientComponentsAsVisitor, shared, session, stream, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
       'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
@@ -351,6 +390,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const config: BrowserClientConfig = { url: options.url };
   if (options.preferGetMethod !== undefined) config.preferGetMethod = options.preferGetMethod;
   if (options.requestPolicy !== undefined) config.requestPolicy = options.requestPolicy;
+  if (stream) config.stream = true;
   const hydration: Hydration = {
     config,
     tabs: new Set(tab === undefined ? [] : [tab]),
@@ -379,6 +419,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     shared: !!shared,
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
     withheld: false,
+    stream: !!stream,
+    partial: new Map(),
   };
   const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(options.exchanges ?? [cacheExchange, fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
@@ -449,6 +491,36 @@ export function trackDefinition(client: Client, key: number, pending?: Promise<u
   void pending.finally(() => hydration.pending.delete(pending));
 }
 
+/**
+ * Whether a query in parts answers with its first part here: on a server, for a client made
+ * with `connect({ stream: true })`, outside a render whose output serves other visitors (a
+ * prerender, a `'use cache'` scope: what it keeps is the complete result).
+ */
+export function streams(client: Client): boolean {
+  return onServer() && !!hydrations.get(client)?.stream && !sharedRender(currentRender());
+}
+
+/** The results a server fetched with errors, by what is sent of them (see `asSent`). */
+const fetchedResults = new WeakMap<SentResult, OperationResult>();
+
+/**
+ * A result as it is sent, its errors marked as a part's where they are: which are is known once
+ * the result went through the whole client (see `isPartError`), after this exchange recorded it.
+ */
+function asSent(sent: SentResult): SentResult {
+  const result = fetchedResults.get(sent);
+  if (!result?.error?.graphQLErrors.some(isPartError)) return sent;
+  return serialize(result, sent.at, !!sent.hasNext);
+}
+
+/**
+ * Whether a result a server fetched fails as a whole, so the browser asks again instead: a
+ * network error, or an error that is no part's (a part's error is its `<Later>`'s, shown the
+ * same way after hydration, see parts.ts).
+ */
+const failsWhole = (result: SentResult): boolean =>
+  !!result.error && (!!result.error.networkError || result.error.graphQLErrors.some((each) => typeof each === 'string' || !each.part));
+
 /** Whether `<Hydrate>` can send what this client fetched: it was made by `connect(options)`. */
 export function hydrates(client: Client): boolean {
   return hydrations.has(client);
@@ -465,7 +537,8 @@ export function settled(client: Client): Promise<void> {
  * newer than what one sent (a boundary that streams later fetched them again), and the
  * config of the browser's client. Ad-hoc `api.query()` results are left out: their
  * operations belong to the server module that wrote them, nothing in the browser asks for
- * them. Failed results are left out: the browser asks again.
+ * them. Failed results are left out (the browser asks again), except for the errors of parts,
+ * which their `<Later>` shows after hydration as on the server.
  */
 export function takeHydration(client: Client, url?: string): HydrationPayload {
   const hydration = hydrations.get(client);
@@ -477,8 +550,9 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
   }
   const results: Record<string, SentResult> = {};
   for (const key of hydration.definitions) {
-    const result = hydration.fetched.get(key);
-    if (!result || result.error || hydration.sent.get(key) === result.at) continue;
+    const fetched = hydration.fetched.get(key);
+    const result = fetched && asSent(fetched);
+    if (!result || failsWhole(result) || hydration.sent.get(key) === result.at) continue;
     hydration.sent.set(key, result.at);
     results[key] = result;
   }
@@ -677,6 +751,76 @@ function hand(hydration: Hydration, key: number): void {
   hold(hydration, key, restored);
   // `miss`: what a cache exchange marks on what it passes on; the runtime counts it as an answer.
   hydration.push(resultOf(operation, restored.result, 'miss'));
+}
+
+/**
+ * The browser's clients that hold first parts a server sent (`stream: true`): the rest arrives in a later script of the page's HTML
+ * (see `streamedList`), and is handed to the operation as the network's next payload would be.
+ */
+const awaiting = new Set<Hydration>();
+
+/**
+ * In the browser, a first part a server sent answered `operation`: the rest of its response
+ * comes in a script of the HTML the part is rendered in, before that HTML. Once the document
+ * is loaded nothing more comes: a server whose renderer waited for the whole page
+ * (`renderToString`) sent none. That is said in development, with the fix, and the network
+ * is asked, so no `<Later>` stays pending.
+ */
+function awaitRest(hydration: Hydration, client: Client, operation: Operation): void {
+  if (onServer()) return;
+  hydration.partial.set(operation.key, operation);
+  awaiting.add(hydration);
+  const document = (globalThis as { document?: { readyState?: string } }).document;
+  const window = (globalThis as { window?: { addEventListener?: (type: string, listener: () => void, options: object) => void } }).window;
+  const loaded = () => {
+    restParts(hydration);
+    if (hydration.partial.get(operation.key) !== operation) return;
+    hydration.partial.delete(operation.key);
+    if (!hydration.partial.size) awaiting.delete(hydration);
+    if (process.env.NODE_ENV !== 'production') {
+      console.error(
+        `nogql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
+          'loaded without the rest: its renderer does not stream (renderToString waits for nothing). Render with a renderer that ' +
+          'streams (renderToPipeableStream, renderToReadableStream; Next.js does), or remove stream: true from that connect() so the ' +
+          'server waits for the complete result. The browser asks for the query now.',
+      );
+    }
+    // Read here until the response ended: its call site may not read it yet (React commits the
+    // hydration after this), and urql drops a re-ask of a query nobody reads. urql holds the key
+    // of a result that says more comes, and drops any ask of it: let go of it first (see `letGo`).
+    const ask = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
+    const asked = pipe(
+      client.executeRequestOperation(ask),
+      subscribe((result: OperationResult) => {
+        if (!result.hasNext && !result.stale) asked.unsubscribe();
+      }),
+    );
+    letGo(client, operation);
+    client.reexecuteOperation(ask);
+  };
+  if (document?.readyState === 'complete' || !window?.addEventListener) queueMicrotask(loaded);
+  else window.addEventListener('load', loaded, { once: true });
+}
+
+/**
+ * Hands each operation a first part answered what the page streamed since of the rest of its
+ * response (see `awaitRest`); one that is not read any more keeps it for its next request.
+ */
+function restParts(hydration: Hydration): void {
+  for (const [key, operation] of hydration.partial) {
+    const streamed = takeStreamed(hydration, key);
+    const restored = hydration.restored.get(key);
+    const next = restored && (!streamed || newer(restored, streamed)) ? restored : streamed;
+    if (!next) continue;
+    if (next === restored) hydration.restored.delete(key);
+    if (!next.result.hasNext) hydration.partial.delete(key);
+    if (!hydration.running.has(key) || !hydration.push) hydration.restored.set(key, next);
+    else {
+      hold(hydration, key, next);
+      hydration.push(resultOf(operation, next.result, 'miss'));
+    }
+  }
+  if (!hydration.partial.size) awaiting.delete(hydration);
 }
 
 /**
@@ -916,8 +1060,22 @@ interface Streamed {
 
 const STREAMED = Symbol.for('nogql.streamed');
 
+/** The lists whose `push` hands the rest of first parts on (see `restParts`). */
+const watchedLists = new WeakSet<Streamed[]>();
+
 function streamedList(): Streamed[] {
-  return ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
+  const list = ((globalThis as { [STREAMED]?: Streamed[] })[STREAMED] ??= []);
+  if (!onServer() && !watchedLists.has(list)) {
+    watchedLists.add(list);
+    // Each script pushes what it sends: the rest of a first part reaches its operation then,
+    // before the HTML of its part (the script comes first).
+    list.push = (...entries: Streamed[]) => {
+      const length = Array.prototype.push.apply(list, entries);
+      for (const hydration of [...awaiting]) restParts(hydration);
+      return length;
+    };
+  }
+  return list;
 }
 
 /**
@@ -1100,7 +1258,9 @@ export function openStream(client: Client): boolean {
  * The script that sends what a server's client fetched since the last one (results of
  * queries client components ran, which no `<Hydrate>` sent), named for the browser's tab
  * client `tab` (by default the one the client is), or undefined when there is nothing new.
- * Failed results are left out: the browser asks again.
+ * Failed results are left out (the browser asks again), except for the errors of parts.
+ * A first part (`stream: true`) goes in the script of the flush it arrived before, the rest
+ * in the script ahead of the HTML it is rendered in.
  */
 export function streamedScript(client: Client, tab?: string): string | undefined {
   const hydration = hydrations.get(client);
@@ -1109,8 +1269,9 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   if (name === undefined) return undefined;
   const results: Record<string, SentResult> = {};
   let any = false;
-  for (const [key, result] of hydration.fetched) {
-    if (result.error || hydration.streamedAt.get(key) === result.at) continue;
+  for (const [key, fetched] of hydration.fetched) {
+    const result = asSent(fetched);
+    if (failsWhole(result) || hydration.streamedAt.get(key) === result.at) continue;
     hydration.streamedAt.set(key, result.at);
     results[key] = result;
     any = true;

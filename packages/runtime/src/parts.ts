@@ -21,7 +21,7 @@ import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
 import { heldWhen, letGo } from './ledger.ts';
-import { isPartError, listen } from './reasons.ts';
+import { isPartError, isRestoredPart, listen } from './reasons.ts';
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
 export interface OperationPart {
@@ -97,6 +97,11 @@ interface Response {
   settled?: boolean;
   /** What the cache said of its latest result (`cacheOutcome`): Graphcache reads one lacking a part's fields as `partial`. */
   read?: string | undefined;
+  /**
+   * The first part's data as call sites handed it out, where nothing renders it again when
+   * the rest comes (see `place`): its objects get the fields each later result brings.
+   */
+  roots?: Set<object>;
 }
 const responses = new WeakMap<Client, Map<number, Response>>();
 
@@ -137,6 +142,13 @@ function follow(client: Client): Map<number, Response> {
         const read = result.operation.context.meta?.cacheOutcome;
         const lost = (read === 'hit' || read === 'partial') && !result.error && response.result?.error;
         response.result = lost ? { ...result, error: response.result!.error } : result;
+        if (response.roots && result.data != null) {
+          for (const root of response.roots) {
+            fill(root, unguarded(result.data));
+            filled.add(root);
+          }
+          if (!result.hasNext) response.roots = undefined;
+        }
         response.open = true;
         response.read = read;
         // Each reader of the request hears the same result: counted once.
@@ -182,6 +194,27 @@ heldWhen((client, key) => {
   const response = responses.get(client)?.get(key);
   return !!response?.open && !!response.settled && !!response.result?.hasNext;
 });
+
+/**
+ * Adds to `target` what `source` has and it lacks, object by object along the same paths (a
+ * list item by its position): the fields of the parts that came, on the objects of the first
+ * part. Nothing it has is replaced.
+ */
+function fill(target: unknown, source: unknown): void {
+  if (!isObject(target) || !isObject(source) || target === source || !Object.isExtensible(target)) return;
+  if (Array.isArray(target)) {
+    if (Array.isArray(source)) source.forEach((item, index) => index < target.length && fill(target[index], item));
+    return;
+  }
+  if (Array.isArray(source)) return;
+  for (const key of Object.keys(source)) {
+    if (key in target) fill(target[key], source[key]);
+    else target[key] = source[key];
+  }
+}
+
+/** First parts' data that later results filled in (see `Response.roots`): the latest result speaks of it. */
+const filled = new WeakSet<object>();
 
 /** Results counted for `Response.results`. */
 const counted = new WeakSet<OperationResult>();
@@ -253,6 +286,13 @@ export function place(client: Client, key: number, artifact: OperationArtifact, 
   const known = follow(client);
   // From then on the client's results keep it current (see `follow`).
   if (!known.has(key)) known.set(key, { result: result && !result.stale ? result : undefined, open: !!result?.hasNext });
+  // A first part nothing renders again when the rest comes: a server's render (it renders each
+  // component once; `stream: true`), and the browser's hydration of a first part a server sent,
+  // whose `<Later>` hydrates the HTML of the part with these objects. They get the rest's fields.
+  const response = known.get(key)!;
+  if (typeof window === 'undefined' ? !result || !!result.hasNext : !!result && isRestoredPart(result)) {
+    if (isObject(unguarded(data)) && (response.result?.hasNext ?? true)) (response.roots ??= new Set()).add(unguarded(data) as object);
+  }
   for (const part of parts) {
     walk(data, part.path, [], (object, at) => {
       const list = places_.get(object) ?? [];
@@ -305,7 +345,7 @@ export function pageError(error: CombinedError | undefined): CombinedError | und
 function partErrors(place: Place, part: LaterPart): GraphQLError[] {
   const latest = responses.get(place.client)?.get(place.key)?.result;
   // Graphcache's read of its cache is the latest result, without the errors the network's came with (kept, see `follow`).
-  const error = !place.from || latest?.data === place.from.data ? latest?.error : place.from.error;
+  const error = !place.from || latest?.data === place.from.data || filled.has(unguarded(place.from.data) as object) ? latest?.error : place.from.error;
   return (error?.graphQLErrors ?? []).filter((each) => isPartError(each) && under(each.path, place.path, firstKeys(part.has)));
 }
 
@@ -362,6 +402,30 @@ export function laterStatus(parts: readonly LaterPart[] | undefined, left?: (cli
     if (failed) return { status: 'failed', error: failed };
   }
   return pending ? { status: 'pending' } : { status: 'in' };
+}
+
+/** What a `<Later>` pending on a server waits on, by its parts (see `partsSettled`). */
+const settling = new WeakMap<readonly LaterPart[], Promise<void>>();
+
+/**
+ * On a server that streams (`connect({ stream: true })`): resolves once the `<Later>` of these
+ * parts is pending no more (its part came, failed, or its response ended without it), so its
+ * renderer streams the part's HTML then. What holds it is the request's response: it ends with
+ * its last part, a failure, or a cut stream.
+ */
+export function partsSettled(parts: readonly LaterPart[], left?: (client: Client) => boolean): Promise<void> {
+  let settled = settling.get(parts);
+  if (!settled) {
+    settled = new Promise<void>((resolve) => {
+      const stop = onPartsChange(() => {
+        if (laterStatus(parts, left).status === 'pending') return;
+        stop();
+        resolve();
+      });
+    });
+    settling.set(parts, settled);
+  }
+  return settled;
 }
 
 /** A `<Later>` retrying: the requests of its objects without their parts are asked again. */
