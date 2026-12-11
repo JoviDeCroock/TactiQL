@@ -1,6 +1,7 @@
 /**
  * `nogql check --watch`: a check when it starts, then one per change, printing what
  * changed; it follows the config file; Ctrl-C ends it with the exit code of the last check.
+ * With `--poll` it has no file system events and finds an edit by looking.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -18,12 +19,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
 
 /** A watch running in a copy of the fixture, and what it printed. */
-function watching(name: string, json: boolean) {
+function watching(name: string, json: boolean, options: readonly string[] = []) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
   writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@nogql/runtime', backend: 'typescript' }));
   rmSync(join(root, 'nogql.config.ts'));
-  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : [])], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
+  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
   let stdout = '';
   let stderr = '';
   child.stdout!.on('data', (chunk) => (stdout += chunk));
@@ -80,6 +81,27 @@ describe('nogql check --watch', { timeout: 240_000 }, () => {
 
       watch.child.kill('SIGINT');
       // The last check had an error.
+      expect(await watch.exited).toBe(1);
+      expect(watch.output().stderr).toBe('');
+    } finally {
+      watch.child.kill('SIGKILL');
+    }
+  });
+
+  it('--poll: no file system event at all, and an edit of a module it never heard of is checked', async () => {
+    const watch = watching('poll', true, ['--poll', '100']);
+    try {
+      const first = await watch.until(() => watch.lines()[0]);
+      expect(first).toMatchObject({ ok: true, changed: [] });
+      // A save of the same bytes: its time changes, what it holds does not. No line.
+      const contact = join(watch.root, 'src', 'contact.ts');
+      writeFileSync(contact, readFileSync(contact));
+      // An existing module edited: only its time says so.
+      writeFileSync(contact, BROKEN);
+      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      expect(at).toBe(1);
+      expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'NOGQL1001', file: 'src/contact.ts' })] });
+      watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
       expect(watch.output().stderr).toBe('');
     } finally {
