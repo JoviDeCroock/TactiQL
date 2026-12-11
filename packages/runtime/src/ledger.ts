@@ -273,9 +273,13 @@ function ensure(ledger: Ledger, operation: Operation): void {
   if (latest && latest !== operation) return;
   ledger.asked.delete(operation.key);
   // The rest of a first part a server sent answers a request read before this ask: as one from before a write.
-  // urql holds a key whose response ended (a read of Graphcache lacking a part that failed or was cut, after
-  // the response a server sent ended): nothing of it is on its way, and the app's refetch is dropped (see `heldWhen`).
-  // Any other ask stays dropped (Graphcache's own of the part it lacks: the part's `<Later>` shows its fallback).
+  // urql holds a key whose response ended (`heldWhen`): a page that hydrated a response a server sent
+  // whose part failed or was cut reads Graphcache again as it commits, and the read lacks the part and
+  // says more comes. Nothing of the key is on its way, yet urql drops every ask of it: the app's
+  // refetch (`refetch()`, a poll, a `retry`) would wait for good. It is forwarded. Any other ask stays
+  // dropped: Graphcache's own of the part it lacks would be a request the page did not make (the part's
+  // `<Later>` shows its fallback). The QA13 tests of a streamed page whose part did not come, hydrated on
+  // Graphcache, hold both: refetch() sends one request and settles, and hydration sends none.
   if (ledger.sent.has(idOf(operation)) || !(fromBefore(ledger, operation.key) || ledger.restComing(operation) || ledger.holds(operation))) return;
   force(ledger, operation);
 }

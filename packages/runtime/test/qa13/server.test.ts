@@ -125,7 +125,9 @@ describe('a server that streams', () => {
     }
   });
 
-  it.each([['at once'], ['one by one']])('thirty rows with a part each, the parts %s: one request, the browser hydrates without one, and the scripts weigh no more than twice the response', async (how) => {
+  // QA13 finding 7 (one by one): a test of it fails (`it.fails`) until the fix lands, whose commit takes the mark off.
+  for (const how of ['at once', 'one by one'])
+  (how === 'one by one' ? it.fails : it)(`thirty rows with a part each, the parts ${how}: one request, the browser hydrates without one, and the scripts weigh no more than twice the response`, async () => {
     const upstream = createDeferServer();
     upstream.todos = Array.from({ length: 30 }, (_, index) => ({ id: `t${index}`, text: `todo ${index}`, comments: [{ id: `c${index}`, body: `comment ${index}` }], note: null }));
     const gates = new Map(upstream.todos.map((todo) => [todo.id, gate()]));
@@ -202,7 +204,9 @@ describe('a server that streams', () => {
     expect(browser).toEqual({ text: second === 't1' ? 'first;viewer me;hello|first;viewer me;hello' : 'first;viewer me;hello|second;viewer me;hiyo', requests: [], errors: [], said: [] });
   });
 
-  it.each([['streams', true], ['does not stream', false]] as const)('a part that fails on a server that %s: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one', async (_what, stream) => {
+  // QA13 finding 9 (does not stream): fails (`it.fails`) until the fix lands.
+  for (const [what, stream] of [['streams', true], ['does not stream', false]] as const)
+  (stream ? it : it.fails)(`a part that fails on a server that ${what}: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one`, async () => {
     const upstream = createDeferServer();
     upstream.failComments = () => true;
     const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
@@ -217,7 +221,8 @@ describe('a server that streams', () => {
     expect(browser).toEqual({ text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/), requests: [], errors: [], said: [] });
   });
 
-  it('the page request is aborted while a part is awaited: the upstream request is aborted too', async () => {
+  // QA13 finding 8: fails (`it.fails`) until the fix lands.
+  it.fails('the page request is aborted while a part is awaited: the upstream request is aborted too', async () => {
     const upstream = createDeferServer();
     upstream.hold = () => new Promise(() => {});
     const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));

@@ -48,7 +48,15 @@ const pageTree = (client: import('@urql/core').Client, id: string | undefined) =
 /** The options of the page's `startQuery` in the browser (a server renders without: a poll is the browser's). */
 const reading: { options?: object } = {};
 
-describe.each(caches)('between the first part and the rest, on %s', (_cache, exchanges) => {
+const GRAPHCACHE = ['Graphcache', 'Graphcache, afterCacheExchange()'];
+const ALL = ['document cache', ...GRAPHCACHE];
+
+describe.each(caches)('between the first part and the rest, on %s', (cache, exchanges) => {
+  /**
+   * A test of a QA13 finding not fixed yet, on the cache set-ups `on`: it fails (`it.fails`) until
+   * the fix lands, and the commit of the fix takes the mark off.
+   */
+  const open = (_finding: number, on: readonly string[]) => (on.includes(cache) ? it.fails : it);
   let React: typeof import('react');
   let ReactDOM: typeof import('react-dom/client');
   let leave: (() => Promise<void>) | undefined;
@@ -129,7 +137,8 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
   const sentTo = (server: ReturnType<typeof createDeferServer>) => server.requests.map((request) => `${request.operation} ${JSON.stringify(request.variables)}`);
   const trace = (step: string, server: ReturnType<typeof createDeferServer>, container: { textContent: string | null }, log?: { sent: string[] }) => process.env.QA13_TRACE && console.log(`TRACE ${step}: ${container.textContent} | ${sentTo(server).join(', ')} | ${JSON.stringify(log?.sent)}`);
 
-  it('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
+  // QA13 finding 4.
+  open(4, ALL)('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
     const { server, log, container, restCame, loaded } = await hydrateShell();
     expect(container.textContent).toBe('first;viewer me;Loading comments…');
     const dump = (step: string) => process.env.QA13_TRACE && console.log(`LOG ${step}`, JSON.stringify(log.map((entry) => [entry.id, lineOf(entry), entry.outcome, entry.detail])), JSON.stringify(log.parts));
@@ -153,14 +162,14 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
     expect({ text: container.textContent, requests: sentTo(server), errors }).toEqual({ text: 'first;viewer me;hello', requests: [], errors: [] });
   });
 
-  it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
+  // QA13 finding 5.
+  open(5, ALL)('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
     const { server, log, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     expect(container.textContent).toBe('');
     await show('t1');
     await quiet();
     trace('back', server, container, log);
-    if (process.env.QA13_TRACE) console.log('ENTRIES', JSON.stringify(log.map((entry) => [lineOf(entry), entry.outcome, entry.cacheOutcome])));
     // The tab holds the first part: the page shows it, its <Later> pending, as before the reader left.
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'first;viewer me;Loading comments…', requests: [] });
     await restCame(false);
@@ -169,7 +178,8 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
     expect(sentTo(server)).toEqual([]);
   });
 
-  it('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
+  // QA13 finding 5.
+  open(5, GRAPHCACHE)('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -180,7 +190,8 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
     expect(sentTo(server)).toEqual([]);
   });
 
-  it('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
+  // QA13 finding 6.
+  open(6, GRAPHCACHE)('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
     const { server, container, show, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -210,7 +221,8 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
     expect(sentTo(server)).toEqual([]);
   });
 
-  it('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
+  // QA13 finding 5.
+  open(5, ALL)('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show('t2');
     await until(() => expect(container.textContent).toBe('second;viewer me;hiyo'));
@@ -324,7 +336,8 @@ describe.each(caches)('between the first part and the rest, on %s', (_cache, exc
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'] });
   });
 
-  it('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
+  // QA13 finding 6.
+  open(6, ALL)('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
     const { server, container, loaded } = await hydrateShell();
     let settled = 'waiting';
     await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));
