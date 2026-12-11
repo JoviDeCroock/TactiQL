@@ -96,5 +96,5 @@ const out = new Writable({
   },
 });
 Object.assign(out, { flush: flushed });
-render = renderToPipeableStream(createElement(Page), manifest, { onError: (error) => process.stdout.write(JSON.stringify({ error: String(error?.message ?? error) }) + '\n') });
+render = renderToPipeableStream(createElement(Page), manifest, { onError: (error) => void process.stdout.write(JSON.stringify({ error: String(error?.message ?? error) }) + '\n') });
 render.pipe(out);
