@@ -10,10 +10,10 @@ function readThis(this: Todo) {
   return this.text;
 }
 
-export function AppliedUnseen(lists: Todo[][]) {
+export function AppliedUnseen(count: number) {
   const todos = startQuery().todos({ limit: 2 });
-  lists.push([...todos]);
-  return readText.apply(null, lists[0] as [Todo]);
+  const first = todos.slice(0, count);
+  return readText.apply(null, first as [Todo]);
 }
 
 export function ThisCalled() {
@@ -30,4 +30,14 @@ export function BoundHandedOn(run: (read: () => string) => string) {
   const todo = startQuery().todo({ id: '1' })!;
   const read = readText.bind(null, todo);
   return [todo.id, run(read)];
+}
+
+// What a call of what .bind() made of a function with a `this` parameter returns is not followed.
+function pickOwn(this: unknown, todo: Todo) {
+  return todo;
+}
+
+export function BoundOwnThisResult() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return [todo.id, pickOwn.bind(null)(todo).text];
 }

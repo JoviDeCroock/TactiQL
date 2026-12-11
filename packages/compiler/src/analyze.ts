@@ -16826,6 +16826,24 @@ export class ModuleAnalysis {
       return this.union(this.returnsOf(callee as FnNode));
     }
 
+    // What `.bind()` made (`f.bind(self, a)(b)`, `const g = f.bind(self); g(todo)`): what each function `f` may be returns,
+    // given the arguments bound and then the call's. A function with its own `this` parameter is not followed here.
+    {
+      const bound = this.boundOf(call.expression);
+      if (bound) {
+        const fns = this.followedFunctions(bound.fn);
+        const args = [...bound.args, ...call.arguments];
+        const results = fns && !fns.some((fn) => this.hasOwnThis(fn)) ? fns.map((fn) => this.callResult(call, fn, args)) : [];
+        if (results.length && results.every((result) => !!result)) return this.mergeLost(results as Value[]);
+        if (!this.carriedAt(call).length && !this.typeHolds(this.typeAt(call))) return EMPTY;
+        return {
+          targets: EMPTY.targets,
+          why: `"${this.text(call.expression)}" runs what .bind() made of "${this.text(bound.fn)}", and the compiler follows what it returns only ` +
+            `where it sees every function it may be, none with a \`this\` parameter. Call "${this.text(bound.fn)}" by its name where its result is read`,
+        };
+      }
+    }
+
     // A callee that does not name the function the checker resolves it to, a value (`read` of `const read = flag ? fa : fb`,
     // `fns.get(key)!`, `pick(flag)`): what each function it may be returns, not what the first of them does.
     {
@@ -17365,10 +17383,10 @@ export class ModuleAnalysis {
     return this.mergeLost(found.fns.map((fn) => this.callResult(call, fn) ?? EMPTY));
   }
 
-  private callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): Value | undefined {
+  private callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value | undefined {
     const summary = this.host.summaryFor(fn);
     if (!summary.length) return undefined;
-    return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call, fn, [])));
+    return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call, fn, [], args)));
   }
 
   /**
@@ -17403,7 +17421,14 @@ export class ModuleAnalysis {
     return call.kind === this.kind.TaggedTemplateExpression ? (call as Ast.TaggedTemplateExpression).tag : (call as Ast.CallExpression).expression;
   }
 
-  private fromReturned(returned: Returned, call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, path: readonly string[]): Value {
+  /** (`args`: what `fn`'s parameters get, where the call does not pass them as written: a call of what .bind() made.) */
+  private fromReturned(
+    returned: Returned,
+    call: Ast.CallExpression | Ast.TaggedTemplateExpression,
+    fn: FnNode,
+    path: readonly string[],
+    args?: readonly Ast.Node[],
+  ): Value {
     switch (returned.kind) {
       case 'opaque':
         return returned.lost ? { targets: EMPTY.targets, why: returned.why, lost: returned.lost } : { targets: EMPTY.targets, why: returned.why };
@@ -17420,21 +17445,21 @@ export class ModuleAnalysis {
         };
       }
       case 'function': {
-        const result = memo(() => this.mergeLost(returned.returns.map((item) => this.fromReturned(item, call, fn, [...path, CALLED]))));
+        const result = memo(() => this.mergeLost(returned.returns.map((item) => this.fromReturned(item, call, fn, [...path, CALLED], args))));
         return { targets: EMPTY.targets, result };
       }
       case 'object': {
         const lazy = new Map<string, () => Value>();
         let computed: ComputedMember[] | undefined;
         for (const [name, members] of returned.members) {
-          const get = memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name]))));
+          const get = memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name], args))));
           if (name === COMPUTED) computed = [{ get }];
           else lazy.set(name, get);
         }
         return returned.list ? { targets: EMPTY.targets, lazy, computed, page: true } : { targets: EMPTY.targets, lazy, computed };
       }
       case 'slot': {
-        const arg = this.argumentsOf(call)[returned.index];
+        const arg = (args ?? this.argumentsOf(call))[returned.index];
         if (!arg || arg.kind === this.kind.SpreadElement) {
           return {
             targets: EMPTY.targets,
@@ -22543,8 +22568,7 @@ export class ModuleAnalysis {
       return { fixed };
     }
     // (A function's own `this: T` comes first in its parameters, and gets no argument.)
-    const ownThis = (fn: FnNode) => fn.parameters[0]?.name.kind === k.Identifier && (fn.parameters[0]!.name as Ast.Identifier).text === 'this';
-    const argsFor = (fn: FnNode, index: number) => this.pickArgument(expanded!, ownThis(fn) ? index - 1 : index);
+    const argsFor = (fn: FnNode, index: number) => this.pickArgument(expanded!, this.hasOwnThis(fn) ? index - 1 : index);
     const most = Math.max(expanded.length, ...fns.map((fn) => fn.parameters.length)) + 1;
     this.spreadEach(call, fns, [...Array(most).keys()], argsFor);
     return { fixed };
@@ -22564,6 +22588,12 @@ export class ModuleAnalysis {
     if (node.kind !== k.ArrayLiteralExpression) return undefined;
     const elements = (node as Ast.ArrayLiteralExpression).elements;
     return elements.some((element) => element.kind === k.OmittedExpression) ? undefined : this.expandArguments(elements);
+  }
+
+  /** Whether a function declares its own `this: T`, which comes first in its parameters and gets no argument. */
+  private hasOwnThis(fn: FnNode): boolean {
+    const first = fn.parameters[0];
+    return first?.name.kind === this.kind.Identifier && (first.name as Ast.Identifier).text === 'this';
   }
 
   /** The functions of the project a value is, each with its code, when the compiler follows it to all of them. */

@@ -1288,11 +1288,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
-    expect(errors('actionsBoundData.ts')).toEqual(['12:14 NOGQL1055']);
-    expect(compile('actionsBoundData.ts').diagnostics[0]!.message).toBe(
-      '"todo" is schema data bound to "remove" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ' +
-        'so what "remove" reads of it cannot be added to the query. Call "remove" with it in a function written here: const go = () => remove(todo).',
-    );
+    // Data bound with .bind() to an action whose bound function is only called (`const go = remove.bind(null, todo); go()`):
+    // followed as the call it is since .bind() of a project function is (it was NOGQL1055 at 12:14). Handed on, it still is
+    // NOGQL1055 (invokedProjectFunctionsErrors.ts).
+    expect(errors('actionsBoundData.ts')).toEqual([]);
+    expect(compile('actionsBoundData.ts').operations.find((operation) => operation.name === 'actionsBoundData_BoundDataQuery')!.document).toMatch(/\bdone\b/);
     expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
     // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
     // property, held in a const, nested deeper, or returned by a hook, also by a hook of another module (asked of that module what
@@ -2758,10 +2758,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
-    expect(errors('functionValueForms.ts')).toEqual(['17:10 NOGQL1055', '23:10 NOGQL1055', '41:10 NOGQL1055']);
+    // .bind() and .apply() with a list written out, of a value of several functions, are followed to each since a project
+    // function run through them is (they were NOGQL1055 at 17:10 and 23:10): what both candidates read is selected.
+    for (const name of ['Bind', 'Apply']) {
+      const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
+      expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
+    }
+    expect(errors('functionValueForms.ts')).toEqual(['41:10 NOGQL1055']);
     expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
-      expect.stringContaining('read.bind(undefined)'),
-      expect.stringContaining('.apply()'),
       expect.stringContaining('readers[index]'),
     ]);
     // A function typed any handed schema data: NOGQL1160, naming why it is typed any.
@@ -2884,11 +2888,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['Called', ['1', 'todo 1']], ['Applied', ['1', 'todo 1']], ['AppliedConst', ['1', 'todo 1']], ['Reflected', ['1', 'todo 1']],
       ['OwnThis', ['1', '2: todo 1']], ['BoundAndCalled', ['1', 'todo 1']], ['BoundEmpty', ['1', 'todo 1']], ['BoundConst', ['1', 'todo 1']],
       ['BoundThenGiven', ['1', '2', ['todo 1', true]]],
+      // What a call of what .bind() made returns: the bound arguments come first; each function a value may be.
+      ['BoundResult', ['1', 'todo 1', false]], ['BoundResultOfSeveral', ['1', 'todo 1']],
     ];
     expect(table.map(([fn]) => fn).sort()).toEqual(exported('invokedProjectFunctions.ts').sort());
     for (const [fn, value] of table) expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
+    expect((await run('invokedProjectFunctions.ts', 'BoundResultOfSeveral', true)).value).toEqual(['1', 'user 1']);
     // A list whose items cannot be seen, schema data as `this` (and its read in readThis), what .bind() returns handed on.
-    expect(errors('invokedProjectFunctionsErrors.ts')).toEqual(['10:10 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055']);
+    // (And what .bind() made of a function with a `this` parameter returns, read: 42:20.)
+    expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
+      '10:10 NOGQL1001', '42:20 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055',
+    ]);
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
