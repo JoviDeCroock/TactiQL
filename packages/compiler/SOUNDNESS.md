@@ -45,6 +45,7 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
+| `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
 | `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for NOGQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `unbound` | 1 | outside | Whether `.bind` is `Function.prototype`'s (outside) or a `bind` the project declares. | `soundness/src/soundness/actionsBoundMethod.ts` |
 | `mayBeProjectFunction` | 1 | outside | Every call signature of the value's type, not one: any declared in the project, or none, says it may be the project's. | `soundness/src/soundness/qa8ProtoLooseReader.ts` |
@@ -346,7 +347,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
 | `callLeaves` | 2 | path |  |
 | `typeCoercionRuns` | 1 | path |  |
-| `awaitTypeRuns` | 1 | path |  |
+| `libraryType` | 1 | path |  |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
@@ -442,6 +443,12 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `calleesOf` | 1 | nodes | the body of the function a call runs |
 | `isSignalMember` | 1 | nodes | the class around a member's declaration |
 | `calleeTarget` | 1 | nodes | a const's initializer |
+| `holderOfHookCall` | 2 | nodes | (grouping only, `groupKept`) whether the hook a call runs is declared with code, and whether an imported hook is a store: a module-level `const use… = call(...)` |
+| `holderOfIdentifier` | 1 | nodes | (grouping only) an imported name's declaration: a store, or a binding of a state hook's call |
+| `isClassComponent` | 1 | path |  |
+| `libraryCallbackOf` | 1 | nodes | (grouping only) whether the function a call runs is the project's, with a body |
+| `libraryCallbackReading` | 2 | own |  |
+| `sliceOf` | 1 | identity |  |
 | `accumulates` | 1 | identity |  |
 | `importedLet` | 1 | nodes | whether an imported binding is a `let` |
 | `queryDataIn` | 1 | own |  |
