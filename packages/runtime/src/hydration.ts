@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { isPartError, listen, markPartError, markRestoredPart, withAfterCache } from './reasons.ts';
+import { isPartError, listen, markPartError, markRestComing, markRestoredPart, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -298,6 +298,9 @@ const tracking = (hydration: Hydration): Exchange => ({ forward }) => (operation
         if (operation.kind === 'query') {
           hydration.operations.set(operation.key, operation);
           hydration.running.add(operation.key);
+          // The rest of a first part, kept while nothing read it (between a render and its commit,
+          // see `restParts`): handed to this reader, which a cache answers with the first part.
+          if (hydration.partial.has(operation.key) && hydration.restored.has(operation.key)) queueMicrotask(() => restParts(hydration));
         } else if (operation.kind === 'teardown') {
           hydration.running.delete(operation.key);
         }
@@ -425,6 +428,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
+  clientsOf.set(hydration, client);
   // A response in parts cut midway on a server: nothing more of it comes, what it brought is all.
   if (onServer()) {
     listen(client, {
@@ -860,8 +864,19 @@ const awaiting = new Set<Hydration>();
  * (`renderToString`) sent none. That is said in development, with the fix, and the network
  * is asked, so no `<Later>` stays pending.
  */
+/** The client of each hydration's state (see `createClient`). */
+const clientsOf = new WeakMap<Hydration, Client>();
+
+/** A first part whose rest is on its way, or no longer (see `restComing` in reasons.ts). */
+function restAwaited(hydration: Hydration, operation: Operation | undefined, key: number): void {
+  if (operation) hydration.partial.set(key, operation);
+  else hydration.partial.delete(key);
+  const client = clientsOf.get(hydration);
+  if (client) markRestComing(client, key, !!operation);
+}
+
 function awaitRest(hydration: Hydration, client: Client, operation: Operation): void {
-  hydration.partial.set(operation.key, operation);
+  restAwaited(hydration, operation, operation.key);
   // On a server only a `<Hydrate>`'s rest brings it (see `followRest`).
   if (onServer()) return;
   awaiting.add(hydration);
@@ -872,7 +887,7 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
     if (hydration.rests.size) return void Promise.allSettled([...hydration.rests]).then(loaded);
     restParts(hydration);
     if (hydration.partial.get(operation.key) !== operation) return;
-    hydration.partial.delete(operation.key);
+    restAwaited(hydration, undefined, operation.key);
     if (!hydration.partial.size) awaiting.delete(hydration);
     if (process.env.NODE_ENV !== 'production') {
       console.error(
@@ -901,7 +916,8 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
 
 /**
  * Hands each operation a first part answered what the page streamed since of the rest of its
- * response (see `awaitRest`); one that is not read any more keeps it for its next request.
+ * response (see `awaitRest`); one that nothing reads now gets it in its cache, for its next read
+ * (a server keeps it for `readRest`).
  */
 function restParts(hydration: Hydration): void {
   for (const [key, operation] of hydration.partial) {
@@ -910,9 +926,14 @@ function restParts(hydration: Hydration): void {
     const next = restored && (!streamed || newer(restored, streamed)) ? restored : streamed;
     if (!next) continue;
     if (next === restored) hydration.restored.delete(key);
-    if (!next.result.hasNext) hydration.partial.delete(key);
-    if (!hydration.running.has(key) || !hydration.push) hydration.restored.set(key, next);
-    else {
+    if (!next.result.hasNext) restAwaited(hydration, undefined, key);
+    if (!hydration.running.has(key) || !hydration.push) {
+      hydration.restored.set(key, next);
+      // Nothing reads it now: a render read it and let go (urql reads during a render, and again
+      // once it committed). Its cache holds the first part, which that read is answered with: the
+      // rest goes there too, as `restore` hands what nothing runs. A server keeps it for `readRest`.
+      if (!onServer()) hand(hydration, key);
+    } else {
       hold(hydration, key, next);
       hydration.push(resultOf(operation, next.result, 'miss'));
     }

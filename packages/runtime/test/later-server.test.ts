@@ -12,14 +12,16 @@ import { execFile } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
+import { cacheExchange, createRequest, fetchExchange, type Client, type Exchange, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { createElement, Suspense, use, type ReactNode } from 'react';
 import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
-import { takeHydration } from '../src/hydration.ts';
+import { followRest, restore, takeHydration, type SentResult } from '../src/hydration.ts';
+import { now } from '../src/clock.ts';
+import { toDocument } from '../src/index.ts';
 import type { BrowserClientConfig, HydrationPayload } from '../src/hydration.ts';
 import { Later, Provider, refetch, startMutation, startQuery } from '../src/react.ts';
 import { h } from 'preact';
@@ -758,6 +760,129 @@ describe('in the browser, from a server that streams', () => {
     } finally {
       state = 'complete';
       said.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  /** A soft navigation: the payload rendered in the browser (no HTML), in a transition, the rest arriving `when`. */
+  async function navigate(chunks: string[], when: 'after' | 'before') {
+    const [shell, rest] = splitAtPage(chunks);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const { tree, feed } = await flightTree();
+    for (const chunk of shell) feed.write(chunk);
+    if (when === 'before') {
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+    }
+    const container = document.createElement('div');
+    const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    await React.act(async () => React.startTransition(() => root.render(createElement(Provider, { value: client }, tree))));
+    const first = container.textContent;
+    if (when === 'after') {
+      await React.act(async () => {
+        for (const chunk of rest) feed.write(chunk);
+        feed.end();
+      });
+    }
+    await until(() => expect(container.textContent).toBe('first;hellolive first;hello'));
+    return { server, first, unmount: () => React.act(async () => root.unmount()) };
+  }
+
+  it('server components, a navigation: the payload rendered in the browser shows the first part, then the parts, asking nothing', async () => {
+    try {
+      const { server, first, unmount } = await navigate((await flightPayload()).chunks, 'after');
+      expect(first).toBe('first;Loading comments…live first;live pending');
+      expect(server.requests).toEqual([]);
+      await unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('server components, a navigation whose rest is in before it renders: the parts at once, asking nothing', async () => {
+    try {
+      const { server, unmount } = await navigate((await flightPayload()).chunks, 'before');
+      expect(server.requests).toEqual([]);
+      await unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('server components, a navigation whose rest comes after the page rendered and before it committed (a transition held by another part of the page): the parts, asking nothing', async () => {
+    try {
+      const [shell, rest] = splitAtPage((await flightPayload()).chunks);
+      const server = createDeferServer();
+      vi.stubGlobal('fetch', server.fetch);
+      const { tree, feed } = await flightTree();
+      for (const chunk of shell) feed.write(chunk);
+      // Another part of the page the transition waits for: it commits once that is in.
+      const held = gate();
+      let ready = false;
+      void held.promise.then(() => (ready = true));
+      function Elsewhere() {
+        if (!ready) throw held.promise;
+        return null;
+      }
+      const container = document.createElement('div');
+      const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+      const root = ReactDOM.createRoot(container as unknown as Element);
+      await React.act(async () => React.startTransition(() => root.render(createElement(Provider, { value: client }, tree, createElement(Elsewhere)))));
+      expect(container.textContent).toBe('');
+      await React.act(async () => {
+        for (const chunk of rest) feed.write(chunk);
+        feed.end();
+      });
+      await React.act(async () => held.release());
+      await until(() => expect(container.textContent).toBe('first;hellolive first;hello'));
+      expect(server.requests).toEqual([]);
+      await React.act(async () => root.unmount());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the rest of a first part that comes while nothing reads it (a render read it and let go, before it committed) is what the read after it gets, asking nothing', async () => {
+    try {
+      // What the server fetched: the first part, and the response once complete.
+      const server = createDeferServer();
+      const query = toDocument(todoPage);
+      const variables = { id: 't1' };
+      const fetched: OperationResult[] = [];
+      const complete = gate();
+      const fetching = server.client(false).query(query, variables).subscribe((result) => {
+        fetched.push(result);
+        if (!result.hasNext) complete.release();
+      });
+      await complete.promise;
+      fetching.unsubscribe();
+      const sent = (result: OperationResult, at: number): SentResult => ({ data: JSON.stringify(result.data), ...(result.hasNext ? { hasNext: true } : {}), at });
+      const startedAt = now();
+      const request = { id: 'navigation', startedAt };
+      const { key } = createRequest(query, variables);
+      server.requests.length = 0;
+      vi.stubGlobal('fetch', server.fetch);
+      const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+      // A navigation's payload: the first part, and the rest on its way (see HydrateClient).
+      restore(client, { results: { [key]: sent(fetched[0]!, startedAt) }, sentAt: startedAt, request });
+      const rest = gate();
+      followRest(client, rest.promise.then(() => ({ [key]: sent(fetched.at(-1)!, startedAt + 1) })), { sentAt: startedAt, request });
+      // A render reads it and lets go (urql reads during a render, and subscribes once it committed).
+      const first: OperationResult[] = [];
+      client.query(query, variables).subscribe((result) => first.push(result)).unsubscribe();
+      expect(first.map((result) => !!result.hasNext)).toEqual([true]);
+      rest.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The read once it committed: what the cache has.
+      const after: OperationResult[] = [];
+      const read = client.query(query, variables).subscribe((result) => after.push(result));
+      await until(() => expect(after.at(-1)?.hasNext).toBe(false));
+      read.unsubscribe();
+      expect((after.at(-1)!.data as Data).todo.comments.map((comment) => comment.body)).toEqual(['hello']);
+      expect(server.requests).toEqual([]);
+    } finally {
       vi.unstubAllGlobals();
     }
   });

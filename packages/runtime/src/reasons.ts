@@ -543,6 +543,22 @@ export function markRestoredPart(operation: Operation): void {
   restoredParts.add(operation);
 }
 
+/**
+ * The first parts a server sent whose rest is on its way to the client (a later script of the
+ * page, a `<Hydrate>`'s rest, see hydration.ts `awaitRest`), by client and key: what a cache holds
+ * of them lacks the parts, and nobody need ask the network for them (see parts.ts `partsMissing`).
+ */
+const restsComing = new WeakMap<object, Set<number>>();
+
+export function markRestComing(client: object, key: number, coming: boolean): void {
+  let keys = restsComing.get(client);
+  if (!keys) restsComing.set(client, (keys = new Set()));
+  if (coming) keys.add(key);
+  else keys.delete(key);
+}
+
+export const restComing = (client: object, key: number): boolean => !!restsComing.get(client)?.has(key);
+
 /** Whether a result is a first part a server sent (see `markRestoredPart`). */
 export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
   !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
