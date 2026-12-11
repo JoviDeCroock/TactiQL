@@ -13,6 +13,7 @@ import { composeExchanges } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
@@ -165,7 +166,7 @@ describe.each<Framework>(['react', 'preact'])("the README's <Later> example, com
       log.stop();
       view.unmount();
     }
-  }, 300_000);
+  }, compileLimit(1));
 });
 
 describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read in the part, data in pending (%s)', (framework) => {
@@ -195,7 +196,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a guarded read 
         view.unmount();
       }
     }
-  }, 300_000);
+  }, compileLimit(1));
 });
 
 /**

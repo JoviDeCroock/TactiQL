@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, fieldModules, guardedFields, operationFields, readIndex, resolveConfig, why, type FieldRow } from '../src/index.ts';
 import type { BackendName } from '../src/backend.ts';
 
@@ -20,7 +21,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler.close());
 
   const fields = (name: string) => {
@@ -208,5 +209,5 @@ describe("the config's diagnostics", () => {
       `nogql: "diagnostics" sets NOGQL1342 to "warning". The only setting is 'off': { NOGQL1342: 'off' }.`,
     );
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
-  }, 300_000);
+  }, compileLimit(1));
 });

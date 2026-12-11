@@ -80,7 +80,7 @@ export function createClient(): Client {
               if (closed) return void stream.return?.();
               for await (const event of result) sink.next(event);
               sink.complete();
-            })();
+            })().catch((error) => sink.error(error)); // a throw ends the request with it, not never
             return {
               unsubscribe() {
                 closed = true;

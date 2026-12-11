@@ -9,6 +9,7 @@ import { Client, CombinedError, cacheExchange, fetchExchange, subscriptionExchan
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { painted } from './preact-frames.ts';
 import { temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
@@ -544,7 +545,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     start(client, h(Listed, { key: 'listed' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe('listed t1:o;'));
     // A mount's effects run (Preact runs them after the next frame).
-    await sleep(120);
+    await painted();
     // Its own boundary: the one around Listed would hide it while Loading suspends, and a hidden query is no view.
     view.render(app(client, [h(Listed, { key: 'listed' }), h(Suspense, { key: 'loading', fallback: null }, h(Loading, null)), h(Mutator, { key: 'mutator' })]));
     await until(() => expect(server.requests.some((request) => request.operation === 'LoadingQuery')).toBe(true));

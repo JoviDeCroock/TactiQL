@@ -96,11 +96,16 @@ function htmlPass(tree: ReactNode): Promise<{ html: string; scripts: string[]; e
     sink.on('end', () => resolve({ html, scripts, errors }));
     const stream = renderToPipeableStream(createElement(Inserting.Provider, { value: insert }, tree), {
       onAllReady: () => {
-        for (const render of renders) {
-          const element = render() as { props: { dangerouslySetInnerHTML: { __html: string } } } | null;
-          if (element) scripts.push(element.props.dangerouslySetInnerHTML.__html);
+        // A throw here rejects the render: the stream is never piped, and nothing else would.
+        try {
+          for (const render of renders) {
+            const element = render() as { props: { dangerouslySetInnerHTML: { __html: string } } } | null;
+            if (element) scripts.push(element.props.dangerouslySetInnerHTML.__html);
+          }
+          stream.pipe(sink);
+        } catch (error) {
+          reject(error);
         }
-        stream.pipe(sink);
       },
       onError: (error) => void errors.push(String(error)),
       onShellError: reject,
