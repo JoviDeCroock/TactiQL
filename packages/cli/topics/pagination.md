@@ -75,9 +75,7 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   refetches every loaded page (`nogql print <mutation>` says which queries it asks again).
 - Adding or removing an item: `insert: { into: feed, value }`, `remove: { from: feed, value }` or `remove: todo`
   (`nogql agents mutations`).
-- A list read from its end (a chat): `startPages(page, { previous: (page) => page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null })`
-  with `last`/`before`; `feed.hasPrevious`, `feed.loadPrevious()`; `feed.pages` oldest first. An insert names its end
-  (`at: 'end'` for a message sent, NOGQL1296); `{ next, previous }` together is NOGQL1295 (start two feeds).
+- A chat: `{ previous }` for `next` with `last`/`before`, `loadPrevious()`; an insert names its end (`at`, NOGQL1296).
 
 ## A list that belongs to something
 
