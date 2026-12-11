@@ -303,9 +303,8 @@ const entries = {
         before: 'const helper = createColumnHelper<Todo>();\nconst columns = [helper.accessor((todo) => todo.author.name, { id: \'author\' })];\nconst rows = todos;',
         after: 'type Row = { id: string; author: string };\nconst helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => row.author, { id: \'author\' })];\n' +
           'const rows = todos.map((todo): Row => ({ id: todo.id, author: todo.author.name }));',
-        setup: 'declare function createColumnHelper<T>(): { accessor<V>(read: (row: T) => V, column: { id: string }): { read: (row: T) => V } };\n' +
-          'declare function useTable<T>(options: { data: readonly T[]; columns: { read: (row: T) => unknown }[] }): { rows: unknown[] };\n' +
-          'export function Table() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <p>{useTable({ data: rows, columns }).rows.length}</p>;\n}',
+        setup: "import { createColumnHelper, useReactTable } from '@tanstack/react-table';\n" +
+          'export function Table() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <p>{useReactTable({ data: rows, columns }).rows.length}</p>;\n}',
         reads: ['User.name'],
       },
       {

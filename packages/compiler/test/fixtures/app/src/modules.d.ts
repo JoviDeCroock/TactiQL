@@ -38,3 +38,8 @@ declare module 'preact/hooks' {
   export function useContext<T>(context: Context<T>): T;
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
 }
+// A table library, reduced to what the NOGQL1001 plain-rows recipe uses.
+declare module '@tanstack/react-table' {
+  export function createColumnHelper<T>(): { accessor<V>(read: (row: T) => V, column: { id: string }): { read: (row: T) => V } };
+  export function useReactTable<T>(options: { data: readonly T[]; columns: { read: (row: T) => unknown }[] }): { rows: unknown[] };
+}
