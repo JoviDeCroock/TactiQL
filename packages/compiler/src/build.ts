@@ -722,13 +722,18 @@ function isDirectory(file: string): boolean {
   }
 }
 
-/** What a module compiled to, diagnostics included (a warning is shown where the module is transformed). */
+/**
+ * What a build tool shows and keeps of a module's result: its code, and each diagnostic whole
+ * (a warning is shown where the module is transformed). A diagnostic's related locations name
+ * lines of other files, and its fix edits them: an edit there that moves them changes what the
+ * tool shows though the module's code stays the same. Whether it watches the project is the
+ * tool's to act on (`watchesProject`).
+ */
 function digestOf(result: SessionResult | undefined): string {
   if (!result) return '';
   const hash = createHash('sha256').update(result.code ?? '\0');
-  for (const diagnostic of result.diagnostics) {
-    hash.update(`\0${diagnostic.severity}:${diagnostic.code}:${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`);
-  }
+  for (const diagnostic of result.diagnostics) hash.update(`\0${JSON.stringify(diagnostic)}`);
+  if (result.watchesProject) hash.update('\0watches the project');
   return hash.digest('hex');
 }
 
