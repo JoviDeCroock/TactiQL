@@ -272,6 +272,52 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'keep-the-order',
+        when: 'State keeps a list of objects across renders, to reorder or filter it',
+        title: 'Keep the order as ids, and look each row up in the current data',
+        before: 'const [order, setOrder] = useState(todos);\nconst rows = order;',
+        after: 'const [order, setOrder] = useState(() => todos.map((todo) => todo.id));\n' +
+          'const rows = order.flatMap((id) => todos.filter((todo) => todo.id === id));',
+        setup: 'declare function useState<S>(initial: S | (() => S)): [S, (value: S) => void];\n' +
+          'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n' +
+          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<button onClick={() => setOrder([...order].reverse())} /></ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'store-ids-or-rows',
+        when: 'A store (zustand, or any hook made by a call) is given schema objects',
+        title: 'Put ids or plain objects in the store, not the query\'s objects',
+        before: 'type Row = Todo;\nexport function Loader() {\n  const todos = startQuery().todos({ limit: 3 });\n' +
+          '  useRows((state) => state.setRows)(todos);\n  return null;\n}',
+        after: 'type Row = { id: string; text: string };\nexport function Loader() {\n  const todos = startQuery().todos({ limit: 3 });\n' +
+          '  useRows((state) => state.setRows)(todos.map((todo) => ({ id: todo.id, text: todo.text })));\n  return null;\n}',
+        setup: 'declare function create<T>(init: (set: (partial: Partial<T>) => void) => T): <U>(select: (state: T) => U) => U;\n' +
+          'const useRows = create<{ rows: readonly Row[]; setRows: (rows: readonly Row[]) => void }>((set) => ({ rows: [], setRows: (rows) => set({ rows }) }));\n' +
+          '{{recipe}}\nexport function List() {\n  return <ul>{useRows((state) => state.rows).map((row) => <li key={row.id}>{row.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'plain-rows',
+        when: 'A function handed to a library (a table\'s column, a chart\'s accessor) reads schema data the library gives it',
+        title: 'Give the library plain rows made from the query\'s data, typed by that row',
+        before: 'const helper = createColumnHelper<Todo>();\nconst columns = [helper.accessor((todo) => todo.author.name, { id: \'author\' })];\nconst rows = todos;',
+        after: 'type Row = { id: string; author: string };\nconst helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => row.author, { id: \'author\' })];\n' +
+          'const rows = todos.map((todo): Row => ({ id: todo.id, author: todo.author.name }));',
+        setup: 'declare function createColumnHelper<T>(): { accessor<V>(read: (row: T) => V, column: { id: string }): { read: (row: T) => V } };\n' +
+          'declare function useTable<T>(options: { data: readonly T[]; columns: { read: (row: T) => unknown }[] }): { rows: unknown[] };\n' +
+          'export function Table() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <p>{useTable({ data: rows, columns }).rows.length}</p>;\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'function-component',
+        when: 'A class component reads this.props',
+        title: 'Write the class as a function component that takes its props as a parameter',
+        before: 'class Title extends Component<{ todo: Todo }> {\n  render() {\n    return <h1>{this.props.todo.text}</h1>;\n  }\n}',
+        after: 'function Title({ todo }: { todo: Todo }) {\n  return <h1>{todo.text}</h1>;\n}',
+        setup: "import { Component } from 'react';\n{{recipe}}" + page('Title', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text'],
+      },
+      {
         id: 'drop-the-cast',
         when: 'A cast, or a round trip through unknown, hides where the value comes from',
         title: 'Use the value itself, typed with the generated types',

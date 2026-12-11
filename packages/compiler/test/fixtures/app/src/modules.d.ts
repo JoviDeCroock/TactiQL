@@ -13,6 +13,15 @@ declare module 'react' {
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  // Class components (QA of Dec 11).
+  export class Component<P = {}, S = {}> {
+    constructor(props: P);
+    readonly props: Readonly<P>;
+    state: Readonly<S>;
+    setState(state: Partial<S>): void;
+    render(): unknown;
+  }
+  export class PureComponent<P = {}, S = {}> extends Component<P, S> {}
   // Code splitting.
   export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): (props: P) => JSX.Element | null;
 }
