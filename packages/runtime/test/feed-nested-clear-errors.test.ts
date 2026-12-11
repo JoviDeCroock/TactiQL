@@ -1,5 +1,6 @@
 /**
- * A parent refetch that succeeds with unchanged data clears a direct nested feed's first-page errors.
+ * A parent refetch that succeeds with unchanged data clears a direct nested feed's first-page errors,
+ * a forward feed's and a `{ previous }` feed's.
  */
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
@@ -36,9 +37,11 @@ const pages: OperationArtifact = {
 
 describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
   it.each([
-    ['document cache', () => cacheExchange],
-    ['Graphcache', () => graphcache()],
-  ] as const)('clears a nested first-page error after the parent returns identical data without errors (%s)', async (_name, cache) => {
+    ['document cache', () => cacheExchange, 'next'],
+    ['Graphcache', () => graphcache(), 'next'],
+    ['document cache', () => cacheExchange, 'previous'],
+    ['Graphcache', () => graphcache(), 'previous'],
+  ] as const)('clears a nested first-page error after the parent returns identical data without errors (%s, %s)', async (_name, cache, direction) => {
     const isReact = framework === 'React StrictMode';
     const bindings = isReact ? await import('../src/react.ts') : await import('../src/preact.ts');
     const h = (isReact ? react.createElement : preact.h) as (...args: any[]) => any;
@@ -61,7 +64,7 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
       const result = bindings.startQuery(parent, {}, { partial: true }) as { issue: Issue };
       rootQuery = result;
       const feed = bindings.startPages(pages, (after: unknown = null) => [{ after }, after], result.issue,
-        (source: Issue) => source.comments, () => null, { partial: true });
+        (source: Issue) => source.comments, direction === 'previous' ? { previous: () => null } : () => null, { partial: true });
       const parentErrors = bindings.errorsOf(result).length;
       const feedErrors = bindings.errorsOf(feed).length;
       return h('p', null, `${parentErrors}/${feedErrors}`);

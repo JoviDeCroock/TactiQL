@@ -50,6 +50,7 @@ export const LATER = 'Later';
 export const START_MUTATION = 'startMutation';
 export const START_SUBSCRIPTION = 'startSubscription';
 export const DEFINE_QUERY = 'defineQuery';
+export const DEFINE_PAGES = 'definePages';
 export const CONNECT = 'connect';
 
 /** The runtime without a view library: the generated module then has definitions and `connect`, and no hooks. */
@@ -72,6 +73,10 @@ export const SUBSCRIPTION_EXECUTOR = '$Subscription';
 export const SUBSCRIPTION_STREAM = '$SubscriptionStream';
 /** What `defineQuery()` returns, and what `connect(client)` returns. */
 export const QUERY_DEFINITION = '$QueryDefinition';
+/** What `definePages()` returns. */
+export const PAGES_DEFINITION = '$PagesDefinition';
+/** What `definePages()` returns for a list read from its end (`{ previous }`). */
+export const PREVIOUS_PAGES_DEFINITION = '$PreviousPagesDefinition';
 export const API = '$Api';
 export const SESSION_API = '$SessionApi';
 
@@ -279,12 +284,13 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const optionTypes: string[] = [];
   if (hooks) entries.push(`${START_QUERY} as $${START_QUERY}`, `${USE_ACTION} as $${USE_ACTION}`);
   if (model.queryType) {
-    entries.push(`${DEFINE_QUERY} as $${DEFINE_QUERY}`);
+    entries.push(`${DEFINE_QUERY} as $${DEFINE_QUERY}`, `${DEFINE_PAGES} as $${DEFINE_PAGES}`);
     optionTypes.push('FetchOptions as $FetchOptions', 'WatchState as $WatchState', 'Watching as $Watching');
     if (hooks) {
       entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`);
       optionTypes.push(
         'Pages as $Pages',
+        'PreviousPages as $PreviousPages',
         'PagesOptions as $PagesOptions',
         'QueryErrorEntry as $QueryErrorEntry',
         'QueryOptions as $QueryOptions',
@@ -310,14 +316,14 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   // With `signals`, `connect` is the signals entry's, which wraps the core one and adds `live`.
   const signals = !!options.signals && !!model.queryType;
   const core = hooks && options.runtime.startsWith(`${CORE_RUNTIME}/`);
-  const own = (entry: string) => core && (entry.startsWith(`${DEFINE_QUERY} `) || (!signals && entry.startsWith(`${CONNECT} `)));
+  const own = (entry: string) => core && (entry.startsWith(`${DEFINE_QUERY} `) || entry.startsWith(`${DEFINE_PAGES} `) || (!signals && entry.startsWith(`${CONNECT} `)));
   const live = (entry: string) => signals && entry.startsWith(`${CONNECT} `);
   if (core) out += `import { ${entries.filter(own).join(', ')} } from ${JSON.stringify(CORE_RUNTIME)};\n`;
   if (signals) {
     // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
     const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
     out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
-    out += `import type { Live as $Live, LiveOptions as $LiveOptions, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
   }
   out += `import { ${entries.filter((entry) => !own(entry) && !live(entry)).join(', ')} } from ${runtime};\n`;
@@ -419,6 +425,42 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += ' * and module constants.\n';
     out += ' */\n';
     out += `export const ${DEFINE_QUERY}: <F extends (query: ${query}, arg: never) => unknown>(callback: F) => ${QUERY_DEFINITION}<ReturnType<F>, $ParamsOf<F>> = $${DEFINE_QUERY} as never;\n`;
+    // The page function is inferred whole, so its parameter gets its type from its
+    // annotation or default (`offset = 0`); a type parameter for it would be `unknown`.
+    out += '\n/** The page parameter of a page function, with its default applied. */\n';
+    out += 'type $PageParam<F> = F extends (query: never, param: infer P, ...rest: never[]) => unknown ? Exclude<P, undefined> : undefined;\n';
+    out += '/** The argument list of a feed definition after the query root and the page parameter. */\n';
+    out += 'type $FeedParamsOf<F> = F extends (query: never, param: never, ...args: infer P) => unknown ? P : never;\n';
+    out += '/** The second function of a feed (`definePages(page, next)`): the parameter of the page after (or before) a page. */\n';
+    out += 'type $Then<F extends (...args: any) => unknown> = (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined;\n';
+    // One signature for both directions (not an overload each): a function that returns the wrong type is then
+    // reported where it is, `next` or `previous`, rather than by the last overload, which names the other direction.
+    out += '/** What follows the page function: `next` (a function, or `{ next }`), or `{ previous }` for a list read from its end. */\n';
+    out += 'type $Paging<F extends (...args: any) => unknown> = $Then<F> | { next: $Then<F> } | { previous: $Then<F> };\n';
+    out += '/** `Next` for a feed that pages forward, `Previous` for one given `{ previous }`. */\n';
+    out += 'type $ByDirection<T, Next, Previous> = T extends { previous: unknown } ? Previous : Next;\n';
+    out += '\n/**\n';
+    out += ' * A list defined outside components with `definePages()`, read page by page: `R` is what its page\n';
+    out += ' * function returns for one page, `P` the argument it takes after the page parameter. Read it with\n';
+    out += (hooks ? ' * `startPages(definition, arg)`, or with `connect(client)`' : ' * `connect(client)`') + ': `api.pages()`, `api.preload()`' + (signals ? ', `api.live()`' : '') + '.\n';
+    out += ' */\n';
+    // Required, so that a definition of one result is not one of these (both have optional members only otherwise).
+    out += `export interface ${PAGES_DEFINITION}<R, P extends $Params = []> {\n  readonly $pages: true;\n  readonly $page?: R;\n  readonly $params?: P;\n}\n`;
+    if (free('PagesDefinition')) out += `export type PagesDefinition<R, P extends $Params = []> = ${PAGES_DEFINITION}<R, P>;\n`;
+    out += '/** A list defined with `definePages(page, { previous })`: it opens at its end, and `loadPrevious()` reads the page before. */\n';
+    out += `export interface ${PREVIOUS_PAGES_DEFINITION}<R, P extends $Params = []> extends ${PAGES_DEFINITION}<R, P> {\n  readonly $previous: true;\n}\n`;
+    out += '\n/**\n';
+    out += ' * Defines a list read page by page, at module level' + (hooks ? ': the same two functions as `startPages()`.\n' : '.\n');
+    out += " * `page` reads one page from the query, given the page parameter (the first page gets its default)\n";
+    out += ' * and at most one argument after it; `next` returns the parameter of the page after a page, or\n';
+    out += ' * `null` or `undefined` when there is none. Write both inline, reading only the query, the\n';
+    out += ' * parameters and module constants. `{ previous }` in its place reads the list from its end: it\n';
+    out += ' * returns the parameter of the page before a page.\n';
+    out += ' */\n';
+    out += `export const ${DEFINE_PAGES}: {\n` +
+      `  <F extends (query: ${query}, param: never, arg: never) => unknown, T extends $Paging<F>>(page: F, next: T): ` +
+      `$ByDirection<T, ${PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>, ${PREVIOUS_PAGES_DEFINITION}<ReturnType<F>, $FeedParamsOf<F>>>;\n` +
+      `} = $${DEFINE_PAGES} as never;\n`;
     if (hooks) {
       out += '\n/**\n';
       out += ' * Starts a query. Read fields off the returned object like plain data: the nogql\n';
@@ -435,21 +477,24 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
         out += '\n/** What `startPages()` returns: the pages loaded so far, and how to load the next one. */\n';
         out += 'export type Pages<T> = $Pages<T>;\n';
       }
-      // The page function is inferred whole, so its parameter gets its type from its
-      // annotation or default (`offset = 0`); a type parameter for it would be `unknown`.
-      out += '\n/** The page parameter of a `startPages()` page function, with its default applied. */\n';
-      out += 'type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;\n';
       out += '\n/**\n';
       out += ' * Reads one list page by page. `page` reads one page from its query, given the page\n';
       out += " * parameter (the first page gets the parameter's default); `next` returns the parameter\n";
       out += ' * of the page after a page, or `null` or `undefined` when there is none. Write both inline.\n';
       out += ' * Given schema data first (`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)`),\n';
       out += " * the first page comes with the query that data comes from, and later pages are read through the entity's\n";
-      out += ' * key: `node(id:)`, the config\'s `refetch` field for its type, or `refetchFrom`.\n';
+      out += ' * key: `node(id:)`, the config\'s `refetch` field for its type, or `refetchFrom`. Given a definition of\n';
+      out += ' * `definePages()` and its argument, reads that list.\n';
       out += ' */\n';
-      const next = '(page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined';
-      out += `export const ${START_PAGES}: {\n  <F extends (query: ${query}) => unknown>(page: F, next: ${next}, options?: $PagesOptions): ${pages}<ReturnType<F>>;\n` +
-        `  <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: ${next}, options?: $PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }): ${pages}<ReturnType<F>>;\n` +
+      // `{ previous }` reads the list from its end: `PreviousPages`, with `hasPrevious` and `loadPrevious()` (no `loadMore()`).
+      const nested = `$PagesOptions & { refetchFrom?: (query: ${query}) => S | null | undefined }`;
+      out += `export const ${START_PAGES}: {\n` +
+        `  <R, P extends $Params>(definition: ${PREVIOUS_PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;\n` +
+        `  <R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $PagesOptions>): ${pages}<R>;\n` +
+        `  <F extends (query: ${query}) => unknown, T extends $Paging<F>>(page: F, next: T, options?: $PagesOptions): ` +
+        `$ByDirection<T, ${pages}<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;\n` +
+        `  <S extends object, F extends (source: S) => unknown, T extends $Paging<F>>(source: S, page: F, next: T, options?: ${nested}): ` +
+        `$ByDirection<T, ${pages}<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;\n` +
         `} = $${START_PAGES} as never;\n`;
       out += '\n/**\n';
       out += ' * Runs what `startQuery()` or `startPages()` returned again, keeping the data on screen\n';
@@ -480,18 +525,27 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += '   * cached; rejects only when `signal` aborts. Call it from a loader or an event handler,\n';
     out += '   * not while rendering.\n';
     out += '   */\n';
-    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n`;
+    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P> | ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n`;
     out += '  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error, and with `signal`\'s reason when it aborts. */\n';
     out += `  fetch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;\n`;
     out += '  /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */\n';
     out += `  query<R>(callback: (query: ${query}) => R, options?: $FetchOptions): globalThis.Promise<R>;\n`;
+    out += '  /**\n';
+    out += "   * The pages of a feed definition, one request each (`network-only` unless `requestPolicy` says otherwise), as\n";
+    out += '   * `for await (const page of api.pages(definition, arg))` reads them. Stops after the last page or when the loop is\n';
+    out += '   * left; a failed page rejects with `CombinedError`, and `signal` aborting with its reason.\n';
+    out += '   */\n';
+    out += `  pages<R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.AsyncIterable<R>;\n`;
     out += '  /** Calls the listener with `{ data, loading, error }` as the definition\'s result changes; returns what stops it. */\n';
     out += `  watch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;\n`;
     if (signals) {
       out += '  /**\n';
       out += "   * The definition's result as signals, `{ data, loading, error }`: nothing is requested until one has a\n";
       out += '   * subscriber. The argument is a value or a signal (`computed(() => ...)`); a new value runs it again.\n';
+      out += '   * A feed definition\'s pages are `{ pages, hasMore, loading, error }`, with `loadMore()`: a new argument starts at page one.\n';
       out += '   */\n';
+      out += `  ${LIVE}<R, P extends $Params>(definition: ${PREVIOUS_PAGES_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $LivePreviousFeed<R>;\n`;
+      out += `  ${LIVE}<R, P extends $Params>(definition: ${PAGES_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;\n`;
       out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
     }
     out += '  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */\n';

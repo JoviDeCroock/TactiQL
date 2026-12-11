@@ -270,6 +270,18 @@ describe('mockClient', () => {
     ]);
   });
 
+  it('answers an event that is a function of the subscription\'s arguments, as `nogql print --fixture` prints one (testing.md)', async () => {
+    const client = mockClientOf(table, {
+      subscription: {
+        draftChanged: async function* () {
+          yield ({ projectId }: { projectId: string }) => ({ id: `${projectId}-1`, status: 'PENDING' });
+        },
+      },
+    });
+    const { data } = await client.subscription<any>(gql`subscription Drafts($p: ID!) { draftChanged(projectId: $p) { __typename id status } }`, { p: 'p7' }).toPromise();
+    expect(data).toEqual({ draftChanged: { __typename: 'Draft', id: 'p7-1', status: 'PENDING' } });
+  });
+
   it('ends a subscription when its events end, or with an error, as urql ends a stream: toPromise() and for await finish', async () => {
     const document = 'subscription Drafts($projectId: ID!) { draftChanged(projectId: $projectId) { __typename id status } }';
     const artifact = { kind: 'subscription' as const, name: 'Drafts', id: 'Drafts', document, typenames: ['Draft'] };
@@ -425,7 +437,7 @@ describe('mockClient', () => {
       variables: (id) => [{ id }, id],
       read: (data) => (data as { viewer: { project_a1: { name: string } } }).viewer.project_a1.name,
     };
-    const live = api.live(projectName as never, 'p7');
+    const live = api.live(projectName as unknown, 'p7');
     const seen: unknown[] = [];
     const stop = effect(() => void seen.push(live.data.value));
     await until(() => expect(seen.at(-1)).toBe('project p7'));

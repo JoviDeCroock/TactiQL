@@ -6,11 +6,12 @@
 import { Client, cacheExchange, fetchExchange, mapExchange, type CombinedError, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
-import { afterEach, describe, expect, it } from 'vitest';
-import { afterCacheExchange, type OperationArtifact, type Pages } from '../src/index.ts';
+import { afterEach, describe as vitestDescribe, expect, it as vitestIt } from 'vitest';
+import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';
 import { holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
+import { forwardView, mirrorWith, unmirrored } from './mirror.ts';
 
 export interface Bindings {
   Provider: unknown;
@@ -27,6 +28,8 @@ export interface View {
   h(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): unknown;
   Suspense: unknown;
   StrictMode?: unknown;
+  /** React (where a test tells what differs). */
+  react?: boolean;
   transition?(update: () => void): void;
   /** An error boundary that renders `error: <message>` in a button that resets it. */
   Boundary: unknown;
@@ -50,11 +53,15 @@ const schema = buildSchema(`
     todos(limit: Int): [Todo!]!
     todoPages(first: Int!, after: String, prefix: String): TodoConnection!
     todoList(offset: Int!, limit: Int!): [Todo!]!
+    "The list read from its end (a chat): the last \`last\` before \`before\`, in list order. The list is the todos reversed (see \`mirror\`)."
+    todoHistory(last: Int!, before: String, prefix: String): TodoConnection!
+    "The list read from its end by offsets: \`limit\` items, \`skip\` from the end, in list order."
+    todoTail(skip: Int!, limit: Int!): [Todo!]!
   }
   type Todo { id: ID! text: String price(currency: String): String }
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
-  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
   type Mutation { removeTodo(id: ID!): Todo renameTodo(id: ID!, text: String!): Todo }
 `);
 
@@ -86,6 +93,11 @@ export function createServer(count = 7) {
      * about a request in flight releases it when it is ready, however busy the machine is.
      */
     hold: (_request: number, _variables: Record<string, unknown>): Promise<void> | undefined => undefined,
+    /**
+     * Queries answer the todos as they were when the request arrived, not when its answer
+     * leaves: a slow answer read before a mutation ran shows the list from before it.
+     */
+    asArrived: false,
     /** Changes every todo's text: a refetch shows it. */
     revise(suffix: string) {
       for (const todo of server.todos) todo.text = `${todo.id}${suffix}`;
@@ -110,10 +122,27 @@ export function createServer(count = 7) {
       const slice = list.slice(start, start + first);
       return {
         edges: slice.map((node) => ({ cursor: node.id, node })),
-        pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null },
+        pageInfo: { hasNextPage: start + first < list.length, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
       };
     },
     todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit),
+    // The mirrored list (see `mirror`): the todos reversed, read from its end. Its last page is
+    // the todos' first, in the opposite order: a `{ previous }` feed shows, in list order, what
+    // a forward feed of the todos shows reversed.
+    todoHistory: ({ last, before, prefix }: { last: number; before?: string | null; prefix?: string | null }) => {
+      const list = server.todos.filter((todo) => !prefix || todo.text.startsWith(prefix)).reverse();
+      const end = before ? list.findIndex((todo) => todo.id === before) : list.length;
+      const start = Math.max(0, (end < 0 ? list.length : end) - last);
+      const slice = list.slice(start, end < 0 ? list.length : end);
+      return {
+        edges: slice.map((node) => ({ cursor: node.id, node })),
+        pageInfo: { hasNextPage: false, endCursor: slice.at(-1)?.id ?? null, hasPreviousPage: start > 0, startCursor: slice[0]?.id ?? null },
+      };
+    },
+    todoTail: ({ skip, limit }: { skip: number; limit: number }) => {
+      const list = [...server.todos].reverse();
+      return list.slice(Math.max(0, list.length - skip - limit), Math.max(0, list.length - skip));
+    },
     renameTodo: ({ id, text }: { id: string; text: string }) => {
       const todo = server.todos.find((candidate) => candidate.id === id);
       if (todo) todo.text = text;
@@ -129,9 +158,10 @@ export function createServer(count = 7) {
     const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
     const variables = body.variables ?? {};
     const number = server.requests.push({ operation: body.operationName, variables });
+    const mutation = body.query.trimStart().startsWith('mutation');
+    const arrived = server.asArrived && !mutation ? server.todos.map((todo) => ({ ...todo })) : undefined;
     await new Promise((resolve) => setTimeout(resolve, server.delay(number, variables)));
     await server.hold(number, variables);
-    const mutation = body.query.trimStart().startsWith('mutation');
     if (!mutation && (server.fail > 0 || server.failIf(variables))) {
       if (server.fail > 0) server.fail--;
       server.failedResponses++;
@@ -142,7 +172,10 @@ export function createServer(count = 7) {
       server.failedResponses++;
       return Response.json({ data: null });
     }
-    const result = await execute({
+    const live = server.todos;
+    if (arrived) server.todos = arrived;
+    // The resolvers read the todos as the call runs: what the request found, then the list again.
+    const executed = execute({
       schema,
       document: parse(body.query),
       rootValue,
@@ -163,6 +196,8 @@ export function createServer(count = 7) {
         return typeof value === 'function' ? value.call(source, args, context, info) : value;
       },
     });
+    if (arrived) server.todos = live;
+    const result = await executed;
     server.responses++;
     return Response.json(result);
   };
@@ -251,20 +286,68 @@ export function gate(): { promise: Promise<void>; release(): void } {
   return { promise, release };
 }
 
-export function scenarios(view: View, bindings: Bindings): void {
+/**
+ * A feed's operation for the mirrored list (`todoHistory`, `todoTail`), keeping the response
+ * keys and variable names of the forward one (see mirror.ts).
+ */
+export const mirror = mirrorWith([
+  [/(\b\w+: )?todoPages\(first: \$first, after: \$after/g, (alias) => `${alias ?? 'todoPages: '}todoHistory(last: $first, before: $after`],
+  [/(\b\w+: )?todoList\(offset: \$offset, limit: \$limit\)/g, (alias) => `${alias ?? 'todoList: '}todoTail(skip: $offset, limit: $limit)`],
+]);
+
+/** What a feed test's body names: a feed component of the scenarios, or `startPages` itself. */
+const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
+
+/**
+ * The scenarios, with the feeds started as compiled code starts them: `calls` passes the
+ * operation and the two functions to `startPages()`; `definitions` passes a feed definition
+ * (what `definePages()` compiles to) and its argument, and runs only the tests of feeds;
+ * `previous` runs those as `{ previous }` feeds over the mirrored list (see `mirror`), case
+ * for case: what each shows, read through `forwardView`, is what the forward feed shows.
+ */
+export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'definitions' | 'previous' = 'calls'): void {
   const { h, Suspense, Boundary } = view;
+  const it = (through === 'calls'
+    ? vitestIt
+    : (name: string, fn: () => unknown, timeout?: number) => {
+        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (${through === 'previous' ? 'a { previous } feed' : 'through a definition'})`, fn as () => Promise<void>, timeout);
+      }) as typeof vitestIt;
+  const describe = (through === 'calls'
+    ? vitestDescribe
+    : (name: string, fn: () => void) => {
+        if (FEED_TEST.test(String(fn))) vitestDescribe(name, fn);
+      }) as typeof vitestDescribe;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { todos: Todo[] };
-  const startPages = bindings.startPages as <T>(
-    artifact: OperationArtifact,
-    variables: PageVariables,
-    page: PageCallback,
-    next: NextCallback,
-    options?: object,
-  ) => Pages<T>;
-  const errorsOf = bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[];
-  const isStale = bindings.isStale as (target: unknown) => boolean;
+  const call = bindings.startPages as <T>(...args: unknown[]) => Pages<T>;
+  /**
+   * `startPages(artifact, variables, page, next, options)`, or the same feed through a definition:
+   * its argument is what the page function and the variables of this render capture.
+   */
+  const startPages = <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options?: object): Pages<T> => {
+    if (through === 'calls') return call<T>(artifact, variables, page, next, options);
+    if (through === 'previous') return forwardView(call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>);
+    type Arg = { variables: PageVariables; page: PageCallback };
+    const definition = {
+      artifact,
+      arity: 1,
+      variables: (param: unknown, arg: Arg) => arg.variables(param),
+      read: (query: unknown, param: unknown, arg: Arg) => arg.page(query, param),
+      next,
+      pages: true,
+    };
+    return call<T>(definition, { variables, page } satisfies Arg, options);
+  };
+  const errorsOf = (target: unknown) => (bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[])(unmirrored(target));
+  const isStale = (target: unknown) => (bindings.isStale as (target: unknown) => boolean)(unmirrored(target));
   const startMutation = bindings.startMutation as () => (artifact: OperationArtifact, field: string, variables: object) => Promise<unknown>;
-  const { refetch } = bindings;
+  const refetch: Bindings['refetch'] = (target, options) => bindings.refetch(unmirrored(target), options);
+  /** The schema field the connection feed reads: the mirrored list's for a `{ previous }` feed (an app's Graphcache updater names it). */
+  const pagesField = through === 'previous' ? 'todoHistory' : 'todoPages';
+  /**
+   * Where the first todo's text is in a connection page's data, as an error names it: a
+   * `{ previous }` feed's page is in list order, the mirrored list's, so it is the page's last edge.
+   */
+  const firstText = through === 'previous' ? 'todoHistory.edges.1.node.text' : 'todoPages.edges.0.node.text';
 
   /** Counts fallbacks shown: a refetch or a later page must not show one. */
   let fallbacks = 0;
@@ -760,7 +843,7 @@ export function scenarios(view: View, bindings: Bindings): void {
           Mutation: {
             // The app's own update: the removed todo leaves every loaded page.
             removeTodo(_result, args, cache) {
-              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+              for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
                 const connection = cache.resolve('Query', field.fieldKey) as string;
                 const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
                 cache.link(connection, 'edges', edges);
@@ -803,7 +886,7 @@ export function scenarios(view: View, bindings: Bindings): void {
         Mutation: {
           // The app's own update: the removed todo leaves every loaded page (its pageInfo stays).
           removeTodo(_result, args, cache) {
-            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === 'todoPages')) {
+            for (const field of cache.inspectFields('Query').filter((candidate) => candidate.fieldName === pagesField)) {
               const connection = cache.resolve('Query', field.fieldKey) as string;
               const edges = (cache.resolve(connection, 'edges') as string[]).filter((edge) => cache.resolve(cache.resolve(edge, 'node') as string, 'id') !== args.id);
               cache.link(connection, 'edges', edges);
@@ -878,6 +961,54 @@ export function scenarios(view: View, bindings: Bindings): void {
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
+  // A refresh's pages settle only with answers to requests sent after the client's last
+  // mutation event as of the refresh (see ledger.ts): a refresh on its way, a mutation that
+  // settles, a refresh again, and the answers arrive oldest first. The screen ends on the
+  // newest, and each awaited refetch(feed) resolves with the rows after the mutation.
+  it('refetch(feed) after a mutation settles with answers to requests sent after it, the older answer arriving first', async () => {
+    const server = createServer();
+    server.asArrived = true;
+    let rename!: () => Promise<unknown>;
+    function Renamer() {
+      const mutation = startMutation();
+      rename = () => mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' });
+      return null;
+    }
+    start(server, [h(Feed, { key: 'feed' }), h(Renamer, { key: 'renamer' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    const feed = seen.feed!;
+    // Page one's requests wait for the test, in the order they arrive.
+    const held: ReturnType<typeof gate>[] = [];
+    server.hold = (_number, variables) => {
+      if (variables.after !== null) return undefined;
+      held.push(gate());
+      return held.at(-1)!.promise;
+    };
+    // What page one's answers held when each refetch resolved (the screen renders after).
+    const answered: string[] = [];
+    const settled: string[] = [];
+    const before = refetch(feed).then(() => settled.push(`before: ${answered.join(' ')}`));
+    await until(() => expect(held).toHaveLength(1));
+    // The server renames t1 after page one's request read the list: its answer is from before.
+    await rename();
+    const after = refetch(feed).then(() => settled.push(`after: ${answered.join(' ')}`));
+    await until(() => expect(held).toHaveLength(2));
+    answered.push('older');
+    held[0]!.release();
+    await sleep(30);
+    expect(settled).toEqual([]);
+    answered.push('newer');
+    held[1]!.release();
+    await Promise.all([before, after]);
+    expect(settled.sort()).toEqual(['after: older newer', 'before: older newer']);
+    await until(() => expect(view.text()).toBe('renamed,t2,t3,t4 +'));
+    await sleep(30);
+    expect(view.text()).toBe('renamed,t2,t3,t4 +');
+    expect(held).toHaveLength(2);
+  });
+
   it('coalesces overlapping refetches of every loaded page', async () => {
     const server = createServer();
     start(server, h(Feed, null));
@@ -1141,7 +1272,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     const server = createServer();
     server.partialFailure = true;
     start(server, h(Feed, null));
-    await until(() => expect(view.text()).toBe('error: Feed_feedPagesQuery failed at todoPages.edges.0.node.text: Text resolver failed'));
+    await until(() => expect(view.text()).toBe(`error: Feed_feedPagesQuery failed at ${firstText}: Text resolver failed`));
   });
 
   it('a later page with partial data is a page that failed', async () => {
@@ -1162,7 +1293,7 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe(',t2 +'));
     await seen.feed!.loadMore();
     await until(() => expect(view.text()).toBe(',t2,,t4 +'));
-    expect(errorsOf(seen.feed).map((error) => error.path?.join('.'))).toEqual(['todoPages.edges.0.node.text', 'todoPages.edges.0.node.text']);
+    expect(errorsOf(seen.feed).map((error) => error.path?.join('.'))).toEqual([firstText, firstText]);
   });
 
   it('a first page without data goes to the error boundary', async () => {
@@ -1405,8 +1536,8 @@ export function scenarios(view: View, bindings: Bindings): void {
   // `pollInterval` on a feed: every loaded page is asked for again on each tick, as after a
   // mutation, the list kept on screen meanwhile, each object once; never while `loadMore()`
   // or a refresh runs; a failure in `feed.error`, the next tick asking again; only while shown.
-  for (const cacheName of ['document cache', 'Graphcache'] as const) {
-    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : true);
+  for (const cacheName of ['document cache', 'Graphcache', 'without a cache'] as const) {
+    const clientOf = (server: ReturnType<typeof createServer>) => server.client(cacheName === 'Graphcache' ? graphcache() : cacheName === 'document cache');
     function Polled({ interval }: { interval: number }) {
       const feed = startPages<Todo[]>(
         listQuery,
@@ -1491,7 +1622,131 @@ export function scenarios(view: View, bindings: Bindings): void {
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
       }
     });
+
+    // `feed.error.during` names the poll; `feed.retry()` refreshes once now, and the poll's
+    // own ticks go on at their pace (no second timer).
+    it(`${cacheName}: a failed poll says so in feed.error.during, and feed.retry() refreshes once now without a second timer`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      view.render(app(client, h(Polled, { interval: 120 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      let failing = true;
+      server.failIf = (variables) => failing && variables.offset === 0;
+      const log = requestLog(client);
+      await until(() => expect(view.text()).toBe('t1,t2 !'), 400);
+      expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'poll' });
+      // The failed request, as the log names it: the poll's.
+      expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]);
+      failing = false;
+      server.revise('!');
+      log.clear();
+      const asked = Date.now();
+      await seen.feed!.retry();
+      // In before the next tick: the retry asked, as a retry.
+      expect(Date.now() - asked).toBeLessThan(100);
+      await until(() => expect(view.text()).toBe('t1!,t2!'));
+      expect(seen.feed!.error).toBeUndefined();
+      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'retry']]);
+      // One poll tick per interval from here, as before the retry.
+      await sleep(300);
+      const polls = log.filter((entry) => entry.cause?.name === 'poll' && entry.outcome === 'network').length;
+      expect(polls).toBeGreaterThanOrEqual(1);
+      expect(polls).toBeLessThanOrEqual(3);
+      log.stop();
+      // Nothing failed: retry() does nothing.
+      const requests = server.requests.length;
+      await seen.feed!.retry();
+      await sleep(20);
+      expect(server.requests.length - requests).toBeLessThanOrEqual(1);
+      view.unmount();
+    });
+
+    // A poll runs and `loadMore()` is called: the poll's page fails. The error names the
+    // poll (the request that failed); `loadMore()` resolves with the list as it was; and
+    // `retry()` does the refresh again, not the `loadMore()`.
+    it(`${cacheName}: a poll that fails while loadMore() waits on it: feed.error names the poll, and retry() refreshes`, async () => {
+      const server = createServer();
+      const client = clientOf(server);
+      view.render(app(client, h(Polled, { interval: 60 })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      let failing = true;
+      server.delay = (_number, variables) => (variables.offset === 0 ? 40 : 5);
+      server.failIf = (variables) => failing && variables.offset === 0;
+      const before = server.requests.length;
+      // The poll's request is on its way.
+      await until(() => expect(server.requests.length).toBeGreaterThan(before), 400);
+      const log = requestLog(client);
+      expect(await seen.feed!.loadMore().then(() => 'resolved')).toBe('resolved');
+      await until(() => expect(view.text()).toBe('t1,t2 !'));
+      expect(seen.feed!.error?.during).toBe('poll');
+      expect(view.text()).toBe('t1,t2 !');
+      failing = false;
+      server.delay = () => 5;
+      log.clear();
+      await seen.feed!.retry();
+      // The refresh again, from page one, of the pages the feed has: page two too when its
+      // request went out before the poll failed (Preact sends it at once), never as a `page`.
+      await until(() => expect(view.text(), log.lines.join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
+      expect(seen.feed!.error).toBeUndefined();
+      const retried = log.filter((entry) => entry.cause?.name === 'retry');
+      expect(retried.map((entry) => entry.variables.offset)).toEqual([0]);
+      expect(log.filter((entry) => entry.reason === 'page')).toEqual([]);
+      log.stop();
+      view.unmount();
+    });
   }
+
+  // `feed.error.during` and `feed.retry()` for a page `loadMore()` asked for, and for a page the cache asked again.
+  it('a failed loadMore() says so in feed.error.during, and feed.retry() asks for that page again', async () => {
+    const server = createServer();
+    const client = start(server, h(Feed, null));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    const log = requestLog(client);
+    server.fail = 1;
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2 + !'));
+    expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'page' });
+    expect(seen.feed!.error?.message).toContain('The server is down');
+    expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => entry.reason)).toEqual(['page']);
+    log.clear();
+    await seen.feed!.retry();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    expect(seen.feed!.error).toBeUndefined();
+    expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.variables.after])).toEqual([['page', 't2']]);
+    log.stop();
+    view.unmount();
+  });
+
+  it('a later page the cache asked again after a mutation fails: feed.error.during names why it was asked, and retry() asks it again', async () => {
+    const server = createServer();
+    let remove!: (id: string) => Promise<unknown>;
+    function Remover() {
+      const mutation = startMutation();
+      remove = (id) => mutation(removeMutation, 'removeTodo', { id });
+      return null;
+    }
+    const client = start(server, [h(List, { key: 'list' }), h(Remover, { key: 'remover' })]);
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    await seen.feed!.loadMore();
+    await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+    server.delay = (_number, variables) => (variables.offset === 0 ? 5 : 30);
+    server.failIf = (variables) => variables.offset === 2;
+    const log = requestLog(client);
+    await remove('t1');
+    await until(() => expect(seen.feed!.error?.message).toContain('The server is down'));
+    // The reason the failed request was asked for, as the log has it.
+    const failed = log.filter((entry) => entry.outcome === 'failed');
+    expect(failed.map((entry) => entry.variables.offset)).toEqual([2]);
+    expect(seen.feed!.error?.during).toBe(failed[0]!.reason);
+    expect(['mutation', 'consistency', 'cache']).toContain(seen.feed!.error?.during);
+    server.failIf = () => false;
+    log.clear();
+    await seen.feed!.retry();
+    await until(() => expect(view.text()).toBe('t2,t3,t4,t5 +'));
+    expect(seen.feed!.error).toBeUndefined();
+    expect(log.filter((entry) => entry.cause?.name === 'retry' && entry.outcome === 'network').map((entry) => entry.variables.offset)).toEqual([2]);
+    log.stop();
+  });
 
   it('treats a partially failed later page as a failed loadMore', async () => {
     const server = createServer();
@@ -1698,6 +1953,45 @@ export function scenarios(view: View, bindings: Bindings): void {
     await until(() => expect(view.text()).toBe('t1!,t2!'));
   });
 
+  // `partial` is the committed render's: a transition that renders the feed with
+  // `partial: true` and does not commit (a sibling suspends) leaves a refetch's answer with
+  // errors a failure (the refetch rejects), the pages on screen kept.
+  if (view.transition) it("a feed's partial option is the committed render's while a transition changing it is pending", async () => {
+    const server = createServer();
+    const client = server.client();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let ready = false;
+    let partialRenders = 0;
+    function Sibling({ partial }: { partial: boolean }) {
+      if (partial && !ready) throw held;
+      return null;
+    }
+    function Partial({ partial }: { partial: boolean }) {
+      if (partial) partialRenders++;
+      return h(Feed, { partial });
+    }
+    const tree = (partial: boolean) => app(client, [h(Partial, { key: 'feed', partial }), h(Sibling, { key: 'sibling', partial })]);
+    view.render(tree(false));
+    await until(() => expect(view.text()).toBe('t1,t2 +'));
+    const committed = seen.feed;
+    view.transition!(() => view.render(tree(true)));
+    await until(() => expect(partialRenders).toBeGreaterThan(0));
+    server.partialFailure = true;
+    try {
+      await expect(refetch(committed)).rejects.toThrow();
+      await sleep(30);
+      expect(view.text()).toBe('t1,t2 +');
+    } finally {
+      ready = true;
+      release();
+    }
+    // Committed, it holds: the answer's data shows with its errors.
+    await until(() => expect(seen.feed).not.toBe(undefined));
+    await refetch(seen.feed);
+    await until(() => expect(view.text()).toBe(',t2 +'));
+  });
+
   const clients = [
     ['document cache', (server: ReturnType<typeof createServer>) => server.client()],
     ['Graphcache', (server: ReturnType<typeof createServer>) => server.client(graphcache())],
@@ -1706,9 +2000,9 @@ export function scenarios(view: View, bindings: Bindings): void {
 
   // A component that suspends on its first load starts its operation more than once (a
   // render that suspends starts over; nogql reads the cache first): the log shows one
-  // request, and marks each other entry for what it was. (Without a cache, React's
-  // StrictMode mounts twice and asks twice, as a client without a cache does.)
-  for (const [cacheName, makeClient] of clients.slice(0, 2)) {
+  // request, and marks each other entry for what it was. Without a cache too: a feed's page
+  // one, which the render's request brought, hears of later answers instead of subscribing.
+  for (const [cacheName, makeClient] of clients) {
     for (const [name, Component] of [['offset feed', List], ['cursor feed', Feed], ['query', Todos]] as const) {
       it(`${cacheName}, ${name}: the request log of a first load under Suspense shows one request`, async () => {
         const server = createServer();
@@ -1718,7 +2012,7 @@ export function scenarios(view: View, bindings: Bindings): void {
           view.render(view.StrictMode ? h(view.StrictMode, null, app(client, h(Component, { limit: 2 }))) : app(client, h(Component, { limit: 2 })));
           await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));
           await sleep(30);
-          expect(server.requests.length).toBe(1);
+          expect(server.requests.length, log.lines.join('\n')).toBe(1);
           const kind = name === 'query' ? 'query' : 'page';
           expect(log.filter((entry) => entry.outcome === 'network').map(lineOf)).toEqual([expect.stringMatching(new RegExp(`^${kind} \\w+ \\(mount\\)$`))]);
           // Every other entry says what it was: no entry is left without an outcome.
@@ -1729,6 +2023,33 @@ export function scenarios(view: View, bindings: Bindings): void {
         }
       });
     }
+  }
+
+  // Without a cache, page one the render's request brought is not subscribed to (that would
+  // send it again): what is asked for it later reaches it all the same.
+  for (const strict of view.StrictMode ? [false, true] : [false]) {
+    it(`without a cache${strict ? ', in StrictMode' : ''}: a feed's refetch reaches page one, and a remount asks once`, async () => {
+      const server = createServer();
+      const client = server.client(false);
+      const tree = () => app(client, h(Feed, null));
+      view.render(strict ? h(view.StrictMode, null, tree()) : tree());
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      await seen.feed!.loadMore();
+      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 +'));
+      await sleep(30);
+      expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2']);
+      server.revise('!');
+      await refetch(seen.feed);
+      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4! +'));
+      expect(server.requests.map(({ variables }) => variables.after)).toEqual([null, 't2', null, 't2']);
+      view.unmount();
+      server.requests.length = 0;
+      server.revise('?');
+      view.render(strict ? h(view.StrictMode, null, tree()) : tree());
+      await until(() => expect(view.text()).toBe('t1?,t2? +'));
+      await sleep(30);
+      expect(server.requests).toHaveLength(1);
+    });
   }
 
   // An error boundary that is reset, or a remount, is how an app recovers from a failed

@@ -57,6 +57,8 @@ const view: View = {
 
 describe('refetch and startPages (Preact)', () => {
   scenarios(view, bindings);
+  scenarios(view, bindings, 'definitions');
+  scenarios(view, bindings, 'previous');
 });
 
 describe('the development check of hoisted arguments (Preact)', () => {
@@ -73,4 +75,5 @@ describe('QueryBoundary, skipping, polling, keepPrevious, useAction and hydratio
 
 describe('feeds whose first page comes with their parent (Preact)', () => {
   nestedScenarios(view, bindings);
+  nestedScenarios(view, bindings, 'previous');
 });

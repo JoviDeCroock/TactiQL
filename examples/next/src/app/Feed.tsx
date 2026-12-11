@@ -10,9 +10,9 @@ export function Feed() {
   return (
     <section>
       <ol id="feed">{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}</ol>
-      {/* A page that failed: the pages stay, the error shows, and loadMore() asks for it again. */}
-      {feed.error && <p role="alert">Could not load more: {feed.error.message}</p>}
-      {feed.hasMore && <button id="more" disabled={feed.loading} onClick={() => feed.loadMore()}>{feed.error ? 'Retry' : 'More'}</button>}
+      {/* What failed: the pages stay, the error says what it was (feed.error.during), and retry() does it again. */}
+      {feed.error && <p role="alert">{feed.error.during === 'page' ? 'Could not load more' : 'Could not refresh'}: {feed.error.message}</p>}
+      {(feed.hasMore || feed.error) && <button id="more" disabled={feed.loading} onClick={() => (feed.error ? feed.retry() : feed.loadMore())}>{feed.error ? 'Retry' : 'More'}</button>}
     </section>
   );
 }

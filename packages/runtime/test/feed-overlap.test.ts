@@ -21,8 +21,8 @@ import { Window } from 'happy-dom';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { OperationArtifact, Pages } from '../src/index.ts';
-import { createServer, quiet, until } from './scenarios.ts';
+import type { OperationArtifact, Pages, PreviousPages } from '../src/index.ts';
+import { createServer, mirror, quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -151,12 +151,15 @@ const expected: Record<string, { sent: string[] | { react: string[]; preact: str
   'before the first result|the argument changes during loadMore': { sent: ['0+2', '0+3'], screen: 't1,t2,t3' },
 };
 
+// Each cell twice: a forward feed, and its `{ previous }` twin over the mirrored list (see
+// `mirror` in scenarios.ts), whose list read the other way is the forward one's: the same
+// requests, outcomes and screen.
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const jsx = (framework === 'react' ? react.createElement : preact.h) as (...args: any[]) => any;
   const Suspense = framework === 'react' ? react.Suspense : preactCompat.Suspense;
   const useLayoutEffect = (framework === 'react' ? react.useLayoutEffect : preactHooks.useLayoutEffect) as (effect: () => void, deps: unknown[]) => void;
 
-  describe.each([['document cache', (): true => true], ['Graphcache', () => graphcache()]] as const)('%s', (_cache, cache) => {
+  describe.each([['document cache', (): true => true, 'next'], ['Graphcache', () => graphcache(), 'next'], ['document cache', (): true => true, 'previous'], ['Graphcache', () => graphcache(), 'previous']] as const)('%s, %s', (_cache, cache, direction) => {
     describe.each(timings)('started %s', (timing) => {
       it.each(rows)('%s', async (name, revise, run) => {
         const bindings = framework === 'react' ? await import('../src/react.ts') : await import('../src/preact.ts');
@@ -197,7 +200,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         clear.push(() => paint());
         let waiting = 0;
         const calls = (): Calls => ({
-          feed: latest!,
+          // A `{ previous }` feed's `loadPrevious()` is the forward feed's `loadMore()`.
+          feed: direction === 'previous' ? { ...latest!, loadMore: (latest as unknown as PreviousPages<unknown>).loadPrevious } : latest!,
           refetch: () => bindings.refetch(latest!),
           change: () => render(size + 1),
           paint,
@@ -220,11 +224,14 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         };
 
         function List({ size }: { size: number }) {
-          const feed = bindings.startPages(feedQuery, (offset = 0) => [{ offset, limit: size }, offset],
+          const next = (_page: unknown, offset: unknown) => ((offset as number) + size < 3 ? (offset as number) + size : null);
+          const feed = bindings.startPages(direction === 'previous' ? mirror(feedQuery) : feedQuery, (offset = 0) => [{ offset, limit: size }, offset],
             (query: unknown) => (query as { todoList: Row[] }).todoList,
-            (_page: unknown, offset: unknown) => ((offset as number) + size < 3 ? (offset as number) + size : null), { keepPrevious: true });
+            direction === 'previous' ? { previous: next } : next, { keepPrevious: true }) as Pages<unknown>;
           latest = feed;
-          const text = (feed.pages as Row[][]).flat().map((row) => row.text).join(',');
+          // A `{ previous }` feed's list read the other way: the forward one's.
+          const rows = (feed.pages as Row[][]).flat();
+          const text = (direction === 'previous' ? rows.reverse() : rows).map((row) => row.text).join(',');
           seen.push({ text, stale: bindings.isStale(feed) });
           useLayoutEffect(() => {
             if (startAt !== size) return;

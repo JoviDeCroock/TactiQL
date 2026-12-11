@@ -46,7 +46,11 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   Comments : Done`, `byKind[kind]`) is a part for each component it may be, labelled after each
   (`TodoPage_Comments`, `TodoPage_Done`). In a list row, `<Later>` in the row's
   component is one part per row; so is a component with `<Later>` rendered for two objects
-  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each.
+  (`<SlowRow todo={first} />`, `<SlowRow todo={second} />`): one label, a part at each. A component
+  given two objects of the query (`<Comments todo={todo} viewer={viewer} />`) has a fragment for
+  each, so it is two parts (`TodoPage_Comments`, `TodoPage_Comments_2`) that its `<Later>` waits
+  for together; hand it one object (read the viewer through the todo, or pass a plain value)
+  for one part.
 - What `pending` and `fallback` render shows while the part is on its way, or instead of it: a
   component given there (`pending={<Title todo={todo} />}`) is not part of it, its data comes
   with the first part.
@@ -68,6 +72,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
+  [What the server sends](#what-the-server-sends) has the response format, and a `fetch` that
+  answers in parts in-process.
 - In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
   every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
   with its parent's query, has the part there under the same label. In a signals component,
@@ -80,6 +86,52 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   subscription is already whole. `lazy()` never makes a part; around a lazy component, `<Later>`
   defers its fields as for one imported, and its code loads when it renders, once the part came
   (`pending` shows until both are in).
+
+### What the server sends
+
+A response in parts is a `multipart/mixed` body with the boundary `-`: each payload is a part
+with its own `Content-Type: application/json` and is followed by its boundary, and `--` ends
+the body. urql hands a payload out once the boundary after it is in, so a server that waits to
+write the boundary holds the part back. GraphQL over SSE works too: `Content-Type:
+text/event-stream`, an `event: next` with the payload as `data` for each payload, and
+`event: complete` at the end. A server answers in parts only when the request has a `@defer`
+that applies; otherwise it answers with plain JSON.
+
+An in-process server for a demo or a test (a `fetch` given to urql's `Client`, as the examples'
+`src/server.ts` are) runs graphql-js 17's `experimentalExecuteIncrementally` and writes its
+`initialResult`, then each of its `subsequentResults`. The schema it runs must declare
+`directive @defer`.
+
+```ts
+// src/deferFetch.ts
+import { experimentalExecuteIncrementally, parse, type GraphQLSchema } from 'graphql';
+
+/** A `fetch` for urql's `Client` that runs each request in-process and answers `@defer` in parts. */
+export function deferFetch(schema: GraphQLSchema, rootValue: unknown): typeof fetch {
+  return async (_input, init) => {
+    const { query, variables, operationName } = JSON.parse(String(init?.body));
+    const result = await experimentalExecuteIncrementally({ schema, document: parse(query), rootValue, variableValues: variables, operationName });
+    if (!('initialResult' in result)) return Response.json(result);
+    const encoder = new TextEncoder();
+    const part = (payload: unknown, first: boolean) =>
+      encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(part(result.initialResult, true));
+        for await (const payload of result.subsequentResults) controller.enqueue(part(payload, false));
+        controller.enqueue(encoder.encode('--\r\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
+  };
+}
+```
+
+`new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetch: deferFetch(schema, rootValue), preferGetMethod: false })`
+uses it: it reads the request from a POST body, and urql sends a query as GET unless
+`preferGetMethod` is `false`. A Next.js route handler answers the same way:
+[`examples/next/src/app/graphql/route.ts`](../../examples/next/src/app/graphql/route.ts).
 
 ### What `<Later>` does while the page runs
 
@@ -126,8 +178,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
   also when it runs before the part's HTML arrived, and a failed part shows the same fallback
   after it, with no request until `retry`. The objects `api.fetch` gave get the part's fields
-  when it comes, all of a part's in one step: serialized at once (`JSON.stringify(await
-  api.fetch(...))` in a route handler) they are the first part, and nothing changes under a
+  when it comes, all of a part's in one step: serialized at once (`Response.json({ text:
+  todo.text })` in a route handler) they are the first part, and nothing changes under a
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
   (a navigation too), and `<Hydrate>` sends the first part with a promise of the rest, which
   the client components under it read when it came; a client component that preloads the query

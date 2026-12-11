@@ -110,7 +110,10 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
       } else {
         // Vite's `isProduction` is what its client builds define `NODE_ENV` as: stripping
         // documents follows the mode the runtime will see.
-        await session.start(vite.root, { serve: vite.command === 'serve', production: vite.isProduction });
+        // In a dev server with hot updates, a module that holds live queries disposes them
+        // when an update replaces it (see `TransformOptions.hot`).
+        const serve = vite.command === 'serve';
+        await session.start(vite.root, { serve, production: vite.isProduction, hot: serve && vite.server.hmr !== false });
         heard.clear();
       }
       // Watch files are per build. A build watches only the files it read, and a module it

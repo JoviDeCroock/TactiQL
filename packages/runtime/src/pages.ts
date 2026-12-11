@@ -7,20 +7,48 @@
  * page before it, and no page comes from a request sent before the request of a
  * page ahead of it.
  */
-import { createRequest, stringifyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
-import { answerOf, cachePartial, cachelessFrom, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
+import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
+import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
-import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
+import { answeredSince, lastWrite } from './ledger.ts';
+import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
-import type { OperationArtifact, Pages, PagesOptions, QueryErrorEntry } from './index.ts';
+import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorEntry } from './index.ts';
 import * as optimism from './optimistic.ts';
+import { noteOf, type RouteNote } from './routes.ts';
 import { now } from './clock.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
 export type PageCallback = (query: unknown, param: unknown) => unknown;
 export type NextCallback = (page: unknown, param: unknown) => unknown;
+
+/**
+ * The third argument of `startPages()`: the function that gives the parameter of the page
+ * after one (`next`, a function alone meaning `{ next }`), or `{ previous }` for a feed read
+ * toward its start (a chat opened at its newest message). One direction per feed.
+ */
+export type PagesThen = NextCallback | { readonly next?: NextCallback | undefined; readonly previous?: NextCallback | undefined };
+
+/**
+ * The chain function of a feed and its direction. A `{ previous }` feed is the same chain of
+ * pages as a forward one (page one, then each page the function gives a parameter for), with
+ * its output in list order: the pages it loaded later are earlier in the list, so they come
+ * first in `pages`. Undefined when the argument is neither form.
+ */
+export function directionOf(then: unknown): { next: NextCallback; backward: boolean } | undefined {
+  if (typeof then === 'function') return { next: then as NextCallback, backward: false };
+  if (typeof then !== 'object' || then === null) return undefined;
+  const { next, previous } = then as { next?: unknown; previous?: unknown };
+  if (typeof next === 'function' && typeof previous === 'function') {
+    throw new Error('nogql: a feed pages one way for now: startPages() takes { next } or { previous }, not both. ' +
+      'For a list read both ways from a cursor, start two feeds, one each way, and show them one after the other.');
+  }
+  if (typeof previous === 'function') return { next: previous as NextCallback, backward: true };
+  if (typeof next === 'function') return { next: next as NextCallback, backward: false };
+  return undefined;
+}
 
 type RequestPolicy = 'network-only' | 'cache-and-network';
 
@@ -156,6 +184,12 @@ interface Callbacks {
 interface Refresh extends Deferred {
   /** The clock when it started: the first page must come from a request sent since. */
   stamp: number;
+  /**
+   * The client's last write (a mutation sent or settled) when it started: its pages settle only
+   * with answers to requests sent after it (see ledger.ts). A call after a later write
+   * replaces it.
+   */
+  since: number;
   policy: RequestPolicy;
   error: CombinedError | undefined;
   /** Started by the feed itself, because its pages overlapped (see `checkOverlap`): `isStale` meanwhile. */
@@ -183,7 +217,8 @@ interface Feed {
   shown: Shown | undefined;
   /** `loadMore()` was called and the page after the last one is not requested yet. */
   wanted: Deferred | undefined;
-  error: CombinedError | undefined;
+  /** What failed last, and during what (see `FeedError`): `feed.error`, and what `feed.retry()` does again. */
+  error: FeedError | undefined;
   refresh: Refresh | undefined;
   /** Requests whose last result had an error: urql caches one with partial data, so they are asked of the network next. */
   failedKeys: Set<number>;
@@ -210,6 +245,18 @@ interface Feed {
   /** Development: the merged-pages warning was given (see `warnMergedPages`). */
   warnedMerged?: boolean;
   /**
+   * A nested feed read again by the path its parent's query took (`via: 'path'`) whose page
+   * one carries no note of that query (see routes.ts): what `loadMore()` and `refetch(feed)` fail with.
+   */
+  lost?: CombinedError | undefined;
+  /** Its route led a later page to no entity, or to another one: `feed.error` says so until a refetch. */
+  strayed?: boolean;
+  /**
+   * `{ previous }`: the chain runs toward the list's start. `pages` stays in load order (page
+   * one first, the anchor); what is handed out is in list order, the last page loaded first.
+   */
+  backward: boolean;
+  /**
    * Its operation has parts (`<Later>` in its rows, see parts.ts), in the browser: a page's first
    * load shows its first payload and each part as it comes; a page asked again shows what its
    * response brings once complete.
@@ -232,6 +279,8 @@ interface Nested {
   shown: WeakMap<OperationResult, unknown>;
   /** The data above the entity for each object the parent showed, so that it is the same object every time. */
   wrapped: WeakMap<object, unknown>;
+  /** `via: 'path'`: what the parent's result noted on page one's object (see routes.ts). */
+  note?: RouteNote | undefined;
 }
 
 /** State a `startPages()` call site keeps across renders. */
@@ -243,9 +292,41 @@ interface Site {
   draft: Feed | undefined;
   update(): void;
   loadMore(): Promise<void>;
+  retry(): Promise<void>;
   last: Pages<unknown> | undefined;
   /** `keepPrevious`: the list on screen before the arguments changed, shown until the new first page is in. */
-  previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: CombinedError | undefined } | undefined;
+  previous: { client: Client; feed: Feed; shown: Shown; variables: Record<string, unknown>; error: FeedError | undefined } | undefined;
+}
+
+/** What a feed run outside rendering shows now (see `runPages`). */
+export interface PagesView {
+  /** The consistent list; undefined until the first page is in. */
+  readonly values: readonly unknown[] | undefined;
+  /** The chain goes on: a page after the last one loaded (`hasMore`), or for a `{ previous }` feed before the first one shown (`hasPrevious`). */
+  readonly hasMore: boolean;
+  /** `{ previous }`: `values` are in list order, and `hasMore` is `hasPrevious`. */
+  readonly backward: boolean;
+  /** A page `loadMore()` asked for is on its way, or the first page is. */
+  readonly loading: boolean;
+  readonly error: FeedError | undefined;
+  /** The errors of the pages it shows (`partial`). */
+  readonly errors: readonly QueryErrorEntry[];
+  /** Its pages overlapped and are asked for again: what shows may change. */
+  readonly stale: boolean;
+}
+
+/** A feed run outside rendering: `api.live()` of a feed definition (see `runPages`). */
+export interface PagesRun {
+  /** The key of its first page's request. */
+  readonly key: number;
+  read(): PagesView;
+  loadMore(): Promise<void>;
+  retry(): Promise<void>;
+  refetch(policy: RequestPolicy): Promise<void>;
+  /** `insert: { into: target }` and `remove: { from: target }` go to this feed. */
+  adopt(target: object): void;
+  /** Stops it for good: its pages are let go, and whoever waits on it is done. */
+  stop(): void;
 }
 
 /** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
@@ -281,10 +362,13 @@ const keyText = (nested: Nested, entity: unknown): string =>
     : '';
 
 const viaText = (nested: Nested): string =>
-  nested.via === 'node' ? 'through node(id:)' : nested.via === 'refetchFrom' ? 'through its refetchFrom' : `through Query.${nested.via.slice('config:'.length)}`;
+  nested.via === 'node' ? 'through node(id:)' : nested.via === 'refetchFrom' ? 'through its refetchFrom'
+    : nested.via === 'path' ? `through the path ${nested.note?.parent ?? 'its parent\'s query'} took to it` : `through Query.${nested.via.slice('config:'.length)}`;
 
 const viaFix = (nested: Nested): string =>
-  nested.via === 'refetchFrom'
+  nested.via === 'path'
+    ? `The path now leads elsewhere (another ${nested.type}, or none): refetch(feed) or a refetch of ${nested.note?.parent ?? 'the parent\'s query'} reads the list again from page one.`
+    : nested.via === 'refetchFrom'
     ? `Make refetchFrom lead to the ${nested.type} the list belongs to: the one startPages() is given.`
     : nested.via === 'node'
       ? `The server's node(id:) must return the ${nested.type} with the id it is given.`
@@ -312,8 +396,18 @@ function sameData(a: unknown, b: unknown): boolean {
  * extra one in both pages by design, which is no overlap.
  */
 function lookahead(param: unknown, next: unknown, length: number): number {
+  // (For a `{ previous }` feed these are the items at the start of the page: see `aheadOf`.)
   if (typeof param !== 'number' || typeof next !== 'number' || next <= param) return 0;
   return Math.max(0, Math.min(length, length - (next - param)));
+}
+
+/**
+ * The items of a page its next page was asked for again (see `lookahead`): at the end of the
+ * page, or for a `{ previous }` feed, whose next page comes before it in the list, at its start.
+ */
+function aheadOf<T>(items: readonly T[], count: number, backward: boolean): readonly T[] {
+  if (!count) return [];
+  return backward ? items.slice(0, count) : items.slice(items.length - count);
 }
 
 function itemKey(keys: Readonly<Record<string, readonly string[]>>, item: unknown): string | undefined {
@@ -450,7 +544,7 @@ export function createPages(host: PagesHost) {
     const within = feed.nested?.path.join('.');
     const list = feed.nested && listKey(feed);
     const given = list ? givenPage(feed, list) : undefined;
-    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
+    return { keys: feed.shown.sources.map((source) => source.page.key), hasMore: feed.shown.hasMore, ...(feed.backward ? { backward: true, appends: typeof feed.pages[0]?.param !== 'number' } : {}), ...(within ? { within } : {}), ...(list ? { list } : {}), ...(given ? { given } : {}) };
   };
   // The pages on screen now, which may be more than when the Pages object was handed out.
   feedLookups.push((pages) => {
@@ -477,12 +571,12 @@ export function createPages(host: PagesHost) {
     // The feed's own later pages read the same object again: the item is not theirs.
     const except = (key: number) => feed.pages.some((page) => !page.given && page.key === key);
     if (nested.via === 'root') return { parent: null, key: list, except };
-    let entity: unknown = first.good.data;
-    for (const key of nested.path) entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
+    const entity = entityAt(nested, first.good.data);
     if (typeof entity !== 'object' || entity === null) return undefined;
-    // Without key fields the parent's object is known only by where the parent's query has it.
+    // Without key fields the parent's object is known only by where the parent's query has it:
+    // for a derived route, where its result noted it (see routes.ts); otherwise, found where a view shows it.
     if (!nested.keys.length) {
-      let place = places.get(entity);
+      let place = nested.note ? { key: nested.note.key, path: nested.note.route.path } : places.get(entity);
       if (!place) {
         place = optimism.placeOf(feed.client, entity);
         if (place) places.set(entity, place);
@@ -501,10 +595,24 @@ export function createPages(host: PagesHost) {
   const listKey = (feed: Feed): string | undefined => {
     const first = feed.shown?.sources[0];
     if (!first) return undefined;
-    let entity: unknown = unguarded(first.good.data);
-    for (const key of feed.nested!.path) entity = typeof entity === 'object' && entity !== null ? unguarded((entity as Record<string, unknown>)[key]) : undefined;
+    const entity = entityAt(feed.nested!, first.good.data, true);
     if (typeof entity !== 'object' || entity === null) return undefined;
     return listField(feed, entity, first.page.param);
+  };
+
+  /**
+   * Where a nested feed's list sits in its parent's data: the entity at the path of the pages
+   * operation (`nested.path`) in a page's data (page one's is the parent's object wrapped
+   * under that path, see `wrap`), and in that entity the field the page function reads (see
+   * `listField`). The one place that walks the path; `raw` reads past the development guard.
+   */
+  const entityAt = (nested: Nested, data: unknown, raw = false): unknown => {
+    let entity = raw ? unguarded(data) : data;
+    for (const key of nested.path) {
+      entity = typeof entity === 'object' && entity !== null ? (entity as Record<string, unknown>)[key] : undefined;
+      if (raw) entity = unguarded(entity);
+    }
+    return entity;
   };
 
   /**
@@ -556,9 +664,10 @@ export function createPages(host: PagesHost) {
 
   /** The entity a nested feed's page is read from; in development, checked to be the one the parent handed over. */
   const entityOf = (feed: Feed, nested: Nested, page: Page, data: unknown): unknown => {
-    let value = data;
-    for (const key of nested.path) value = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
-    if (page.given) return value;
+    const value = entityAt(nested, data);
+    // Through a derived route, each answer was checked as it came (see `strayed`): page one read
+    // through the path is the entity the path leads to now, and the pages after it are its.
+    if (page.given || nested.via === 'path') return value;
     const fix = viaFix(nested);
     if (value == null) {
       throw new Error(`nogql: ${feed.artifact.name} found no ${nested.type} ${keyText(nested, nested.source)} ${viaText(nested)} for a later page ` +
@@ -625,6 +734,32 @@ export function createPages(host: PagesHost) {
     });
   };
 
+  /**
+   * Page one has new data, from where (see `reconcile`): `answer`, a result for its own
+   * query key (its request, or the cache updating it); `handed`, a new object the parent
+   * handed over in a render that committed; `render`, the parent's object in a render that
+   * has not committed yet (what that render shows, see `handedOver`).
+   */
+  type Origin = 'answer' | 'handed' | 'render';
+
+  /**
+   * What happens to the pages after page one when page one has new data: `keep`, they are
+   * still the ones it leads to (the same members, see `sameMembers`: only fields of its
+   * items changed); `refresh`, they are older than it and asked for again, while the list
+   * on screen stays until they are in. The one place that decides it, for every origin;
+   * each caller applies the verdict to what it holds (a stamp, the feed, a render's list).
+   * A page one handed over while its own request runs is not compared: that answer decides.
+   */
+  const reconcile = (feed: Feed, pageOne: Page, next: Page, origin: Origin, callbacks: Callbacks = feed.callbacks): 'keep' | 'refresh' => {
+    if (origin !== 'answer' && pageOne.running !== undefined) return 'refresh';
+    return sameMembers(feed, pageOne, next, callbacks) ? 'keep' : 'refresh';
+  };
+
+  /** Page one: the page nearest the feed's start, which a nested feed's parent hands over. */
+  const isPageOne = (feed: Feed, page: Page): boolean => page === feed.pages[0];
+  /** Whether the feed has pages after page one, which a change of page one may make older. */
+  const hasLaterPages = (feed: Feed): boolean => feed.pages.length > 1;
+
   /** What `valueOf` made the page's value of, right after it did. */
   const sourceOf = (page: Page): Source => ({ page, good: page.good!, data: page.memo!.data, raw: page.memo!.value });
 
@@ -652,7 +787,7 @@ export function createPages(host: PagesHost) {
         // inserted or removed does not change how many the page was asked for.
         const server = listAt(good.data, path) ?? items;
         const count = lookahead(page.param, sources[index + 1]?.page.param, server.length);
-        const ahead = new Set(server.slice(server.length - count).map((item) => itemKey(keys, item)));
+        const ahead = new Set(aheadOf(server, count, feed.backward).map((item) => itemKey(keys, item)));
         items.forEach((item, at) => {
           const key = itemKey(keys, item);
           if (key === undefined) return;
@@ -695,12 +830,13 @@ export function createPages(host: PagesHost) {
         if (!seen) seenIn.set(path.join('.'), (seen = new Set()));
         const own = new Set<string>();
         // The items the next page was asked for again (one more than shown) are not an overlap.
-        const ahead = items.length - lookahead(page.param, feed.pages[index + 1]?.param, items.length);
-        for (const [at, item] of items.entries()) {
+        const count = lookahead(page.param, feed.pages[index + 1]?.param, items.length);
+        const ahead = new Set(aheadOf(items, count, feed.backward));
+        for (const item of items) {
           const key = itemKey(keys, item);
           if (key === undefined) continue;
           if (seen.has(key)) return true;
-          if (at < ahead) own.add(key);
+          if (!ahead.has(item)) own.add(key);
         }
         for (const key of own) seen.add(key);
       }
@@ -710,7 +846,8 @@ export function createPages(host: PagesHost) {
 
   /**
    * In development: a later page that came back holding every item of the first one, in
-   * order, at its start, is a page answered with more items than its own request could
+   * order, at its start (at its end for a `{ previous }` feed, whose later pages come before
+   * page one in the list), is a page answered with more items than its own request could
    * return: a cache resolver that merges pages (Graphcache's `relayPagination()`) answers
    * each page's query with every page so far. Said once per feed.
    */
@@ -727,12 +864,13 @@ export function createPages(host: PagesHost) {
     if (!first.length || first.includes(undefined)) return;
     const merged = feed.pages.slice(1).findIndex((page) => {
       const items = itemsOf(page);
-      return items.length > first.length && first.every((key, index) => items[index] === key);
+      const offset = feed.backward ? items.length - first.length : 0;
+      return items.length > first.length && first.every((key, index) => items[offset + index] === key);
     });
     if (merged < 0) return;
     feed.warnedMerged = true;
     console.warn(
-      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its start: more items than its own ` +
+      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its ${feed.backward ? 'end' : 'start'}: more items than its own ` +
         'request could return. A cache resolver that merges pages (Graphcache\'s relayPagination()) answers each page with every ' +
         'page so far, and startPages() chains pages by their own cursors: remove that resolver from the field the feed reads.',
     );
@@ -756,7 +894,7 @@ export function createPages(host: PagesHost) {
     if (process.env.NODE_ENV !== 'production') warnMergedPages(feed);
     // The list is consistent as it is, each object once: it shows while the pages are asked for again.
     show(feed, now);
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, overlap: true };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, overlap: true };
     // Nobody waits on it: a failure shows in `feed.error`.
     refresh.promise.catch(() => {});
     feed.refresh = refresh;
@@ -826,6 +964,9 @@ export function createPages(host: PagesHost) {
   type Why = Omit<RequestTag, 'id'>;
   /** A `<Later>` in a page's rows retrying: the page is asked again (`refetch: retry`). */
   const RETRY: Why = { reason: 'refetch', cause: { name: 'retry' } };
+  /** Why a page `loadMore()` (or `loadPrevious()`) asked for is sent: `page`, with the direction of a `{ previous }` feed. */
+  const pageWhy = (feed: Feed, param: unknown): Why =>
+    ({ reason: 'page', cause: { name: feed.artifact.name, param, ...(feed.backward ? { direction: 'previous' as const } : {}) } });
   const asking = <T,>(feed: Feed, why: Why | undefined, start: () => T): T =>
     because({ ...(why ?? currentReason() ?? { reason: 'mount', cause: { name: feed.artifact.name } }), page: true }, start);
 
@@ -895,21 +1036,28 @@ export function createPages(host: PagesHost) {
   const request = (feed: Feed, page: Page, requestPolicy: RequestPolicy, why?: Why) => {
     page.running ??= clock;
     asking(feed, why, () => {
-      if (page.held) {
-        // Held page one (see `open`): from now on its own subscription gets what it asks.
+      if (page.held && feed.parts) {
+        // Held page one (see `open`) of a feed with parts: from now on its own subscription gets
+        // what it asks, parts and all (a held page hears only of the parts `awaitResult` read).
         close(page);
         page.held = false;
         if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
         return;
       }
+      // Held page one without parts stays held: the answer reaches it as every answer to its request
+      // does (`onAnswer`), and no subscription of it outlives the feed. A subscription would: a call
+      // site rendered before the feed's cleanup ran (Preact, after an unmount) would read its last
+      // answer as if a cache had it, and ask nothing.
       if (page.given && !page.subscription) {
         // Page one of a nested feed, asked for through the pages operation (`refetch(feed)`):
         // from now on it shows what that request gets, until the parent hands over a newer one.
         if (feed.active) subscribe(feed, page, { ...feed.context, requestPolicy });
         return;
       }
-      // The subscription gets the result too; urql shares a request that is in flight.
-      void feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      // The subscription gets the result too; urql shares a request that is in flight. A held page
+      // hears of it as it reaches the runtime (`carried` tells `onAnswer`'s listeners).
+      const sent = feed.client.query(feed.query, page.variables, { ...feed.context, requestPolicy }).toPromise();
+      if (page.held) void sent.then((result) => void carried(feed.client, result), () => {});
     });
   };
 
@@ -919,7 +1067,7 @@ export function createPages(host: PagesHost) {
    * refetch asks for it, so the refetch could not complete otherwise. A page `loadMore()`
    * asked for again settles that call too (`deliver`), and the error shows in `feed.error`.
    */
-  const fail = (feed: Feed, page: Page, failure: CombinedError) => {
+  const fail = (feed: Feed, page: Page, failure: CombinedError, result: OperationResult) => {
     const error = queryError(feed.artifact, feed.query, failure);
     feed.failedKeys.add(page.key);
     const index = feed.pages.indexOf(page);
@@ -931,7 +1079,15 @@ export function createPages(host: PagesHost) {
       page.failed = error;
     }
     if (feed.refresh) feed.refresh.error ??= error;
-    if (!feed.refresh?.asked || page.more) feed.error = error;
+    // A `refetch(feed)` waiting on it rejects with it instead; `feed.retry()` does again what failed.
+    if (!feed.refresh?.asked || page.more) feed.error = feedError(feed.artifact, feed.query, error, duringOf(result, page));
+  };
+
+  /** What the feed was doing when a page's request failed: the reason the request carries (see `FeedFailure`). */
+  const duringOf = (result: OperationResult, page: Page): FeedFailure => {
+    const tag = tagOf(result.operation);
+    if (!tag) return page.more ? 'page' : 'refetch';
+    return tag.reason === 'refetch' && tag.cause?.name === 'poll' ? 'poll' : tag.reason;
   };
 
   const receive = (feed: Feed, page: Page, received: OperationResult) => {
@@ -965,14 +1121,26 @@ export function createPages(host: PagesHost) {
     // page that has some was sent for no earlier than what the cache holds (Graphcache hands
     // out the same data as a new object when the subscription opens, after a `refetch(feed)`
     // started), and the request running for it is still on its way.
-    const answers = page.running !== undefined && (!page.good || fromNetwork(result));
-    const sent = answers ? page.running! : page.good ? page.sent : page.opened;
+    // An answer to a request sent before the client's last write as of the running refresh
+    // is not the refresh's (see ledger.ts): the page waits for the request the refresh sent,
+    // or, when none is on its way, it is behind the refresh and asked again.
+    const refresh = feed.refresh;
+    const older = !!refresh && fromNetwork(result) && !answeredSince(feed.client, result, refresh.since);
+    const answers = page.running !== undefined && (!page.good || fromNetwork(result)) && !(older && page.running >= refresh!.stamp);
+    let sent = answers ? page.running! : page.good ? page.sent : page.opened;
+    if (older) sent = Math.min(sent, refresh!.stamp - 1);
     if (answers) page.running = undefined;
     clock++;
-    if (page === feed.pages[0]) host.release(feed.client, page.key);
+    if (isPageOne(feed, page)) host.release(feed.client, page.key);
     // The errors a page's parts brought are its rows' `<Later>`'s to show (see parts.ts), not the page's.
     const error = feed.parts ? pageError(result.error) : result.error;
-    if (error && feed.partial && result.data != null) {
+    // Through a derived route: the path may lead to no entity now, or to another one.
+    const astray = result.data != null && (!error || feed.partial) ? strayed(feed, page, result.data) : undefined;
+    if (astray) {
+      // The pages stay; the error says why until a refetch of the feed or of the parent.
+      feed.strayed = true;
+      fail(feed, page, astray, result);
+    } else if (error && feed.partial && result.data != null) {
       // `partial`: data that came with errors is what the page shows.
       if (page.good?.data !== result.data) {
         page.good = result;
@@ -983,12 +1151,13 @@ export function createPages(host: PagesHost) {
     } else if (error && (answers || !page.good || result.data !== page.good.data)) {
       // A result with an error never replaces what a page has, and never adds a page,
       // whatever data comes with it: an exchange may hand the page's own data back.
-      fail(feed, page, error);
+      fail(feed, page, error, result);
     } else if (page.good && result.data === page.good.data) {
       // The same result again, from the cache (a partially failed first page included).
       page.failed = undefined;
     } else if (result.data != null) {
-      const before = page.good && page === feed.pages[0] && feed.pages.length > 1 && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
+      // Page one as it was, for `reconcile`: a `refetch(feed)` asks for every page anyway.
+      const before = page.good && isPageOne(feed, page) && hasLaterPages(feed) && !feed.refresh ? { ...page, memo: undefined, plain: undefined } : undefined;
       page.good = result;
       page.given = false;
       page.sent = stamp(result.data, moved(feed, before, page, sent));
@@ -1002,23 +1171,53 @@ export function createPages(host: PagesHost) {
   };
 
   /**
-   * When page one's new data counts as sent, for the pages after it (see `sameMembers`):
-   * a cache update that changed its members (a normalized cache adding or removing an item)
-   * makes them older than it, and they are asked for again; one that answers a request but
-   * has the same members (only fields changed) leaves them as they are. A `refetch(feed)`
-   * asks for them all anyway.
+   * A page's answer through a derived route (`via: 'path'`) that does not lead to page one's
+   * entity: no entity at the path now (a nullable step came back null), or, for a later page,
+   * one whose key fields differ from page one's (`viewer.currentProject` is another project
+   * now). Checked in production too: nothing else tells a moved relation from the same one.
+   * Page one read through the path (`refetch(feed)`) is the entity the path leads to now. An
+   * entity without key fields cannot be told apart: a new page-one object restarts the pages
+   * after it, as for any feed.
+   */
+  const strayed = (feed: Feed, page: Page, data: unknown): CombinedError | undefined => {
+    const nested = feed.nested;
+    if (nested?.via !== 'path') return undefined;
+    const entity = entityAt(nested, data, true);
+    const parent = nested.note?.parent ?? "the parent's query";
+    const fix = `The pages it has stay; refetch(feed) or a refetch of ${parent} reads the list again from page one.`;
+    if (typeof entity !== 'object' || entity === null) {
+      return new CombinedError({ networkError: new Error(
+        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+          `to no ${nested.type} now. ${fix}`) });
+    }
+    const first = feed.pages[0]!;
+    const source = isPageOne(feed, page) || !first.good ? undefined : (entityAt(nested, first.good.data, true) as Record<string, unknown> | null);
+    const read = (object: unknown, key: string) => (object as Record<string, unknown>)[key];
+    if (nested.keys.length && source && nested.keys.some((key) => !Object.is(read(entity, key), read(source, key)))) {
+      return new CombinedError({ networkError: new Error(
+        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+          `to ${nested.type} ${keyText(nested, entity)} now, not to ${keyText(nested, source)}, whose list's first page it has: its pages would ` +
+          `be another ${nested.type}'s. ${fix}`) });
+    }
+    return undefined;
+  };
+
+  /**
+   * When page one's new data counts as sent, for the pages after it (see `reconcile`): kept,
+   * as old as before (they stay); refreshed, as new as now (they are older, and asked for
+   * again). A cache update that changed its members (a normalized cache adding or removing
+   * an item) refreshes them; one that answers a request with the same members keeps them.
    */
   const moved = (feed: Feed, before: Page | undefined, page: Page, sent: number): number => {
     if (!before) return sent;
-    let same: boolean;
+    let verdict: 'keep' | 'refresh';
     try {
-      same = sameMembers(feed, before, page, feed.callbacks);
+      verdict = reconcile(feed, before, page, 'answer');
     } catch {
       // A callback that throws: the next settle throws it where it is caught.
       return sent;
     }
-    if (same) return Math.min(sent, before.sent);
-    return Math.max(sent, clock);
+    return verdict === 'keep' ? Math.min(sent, before.sent) : Math.max(sent, clock);
   };
 
   /**
@@ -1108,7 +1307,7 @@ export function createPages(host: PagesHost) {
       // A failed page waits for `loadMore()` or `refetch(feed)`; the list on screen stays.
       if (page.failed) return;
       if (!page.good) {
-        if (page.running === undefined) request(feed, page, policy, page.more ? { reason: 'page', cause: { name: feed.artifact.name, param: page.param } } : consistency(feed, index, 'order'));
+        if (page.running === undefined) request(feed, page, policy, page.more ? pageWhy(feed, page.param) : consistency(feed, index, 'order'));
         return; // the rest is checked once this page is in
       }
       const before = pages[index - 1];
@@ -1129,7 +1328,7 @@ export function createPages(host: PagesHost) {
         const added = pageFor(feed, param);
         added.more = wanted;
         pages.push(added);
-        open(feed, added, { reason: 'page', cause: { name: feed.artifact.name, param }, after: tagOf(page.good.operation)?.id });
+        open(feed, added, { ...pageWhy(feed, param), after: tagOf(page.good.operation)?.id });
         return;
       }
       // What a page being refreshed says about the next one waits for the refresh.
@@ -1256,14 +1455,24 @@ export function createPages(host: PagesHost) {
     const nested = feed.nested;
     if (!nested || nested.source === source) return;
     nested.source = source;
+    if (feed.strayed) {
+      // The parent read its entity again: the pages its route failed to reach are asked again.
+      feed.strayed = false;
+      feed.error = NO_ERROR;
+      for (const later of feed.pages) {
+        if (!later.failed) continue;
+        later.failed = undefined;
+        later.sent = -1;
+      }
+    }
     const page = feed.pages[0]!;
     const fresh = resultFor(feed, nested, source);
     // The same response data with the parent's overlays as they are now: the render showed it.
     if (page.given && page.good === fresh) return;
     const view = viewOf(feed, page, fresh);
-    const same = page.running === undefined && sameMembers(feed, page, view, feed.callbacks);
+    const verdict = reconcile(feed, page, view, 'handed');
     close(page);
-    if (same) {
+    if (verdict === 'keep') {
       // The same members in another object (a normalized cache hands the parent what
       // `refetch(feed)` brought for page one, or patched an item's field; a parent refetch
       // that brought the same items): the chain stays as it is.
@@ -1294,7 +1503,7 @@ export function createPages(host: PagesHost) {
     return view;
   };
 
-  const startFeed = (client: Client, artifact: OperationArtifact, query: DocumentInput, callbacks: Callbacks, partial: boolean, source?: PagesSource): Feed => {
+  const startFeed = (client: Client, artifact: OperationArtifact, query: DocumentInput, callbacks: Callbacks, partial: boolean, backward: boolean, source?: PagesSource): Feed => {
     const feed: Feed = {
       client,
       artifact,
@@ -1314,6 +1523,7 @@ export function createPages(host: PagesHost) {
       again: false,
       thrown: undefined,
       overlapped: false,
+      backward,
       parts: !!artifact.parts?.length && typeof window !== 'undefined',
       nested: artifact.feed && source ? { ...artifact.feed, source: source.value, results: new WeakMap(), shown: new WeakMap(), wrapped: new WeakMap() } : undefined,
     };
@@ -1332,8 +1542,8 @@ export function createPages(host: PagesHost) {
   };
 
   /** Whether a feed was loaded with the variables these callbacks ask for. */
-  const matches = (feed: Feed | undefined, client: Client, query: DocumentInput, callbacks: Callbacks): feed is Feed => {
-    if (!feed || feed.client !== client || feed.query !== query) return false;
+  const matches = (feed: Feed | undefined, client: Client, query: DocumentInput, callbacks: Callbacks, backward: boolean): feed is Feed => {
+    if (!feed || feed.client !== client || feed.query !== query || feed.backward !== backward) return false;
     const [first, ...rest] = feed.pages;
     const [variables, param] = callbacks.variables(undefined);
     if (!first || createRequest(query, variables).key !== first.key || !sameParam(param, first.param)) return false;
@@ -1432,22 +1642,69 @@ export function createPages(host: PagesHost) {
   const loadMore = (site: Site): Promise<void> => {
     const feed = site.feed;
     if (!feed) return Promise.resolve();
+    if (feed.lost) {
+      // No route to read later pages by (see `routeOf`): the feed says so, and sends nothing.
+      const lost = feedError(feed.artifact, feed.query, feed.lost, 'page');
+      if (feed.shown?.hasMore && feed.error !== lost) {
+        feed.error = lost;
+        site.update();
+      }
+      return Promise.resolve();
+    }
     const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
     if (pending) return pending.promise;
     const wanted = deferred();
-    const failed = feed.pages.filter((page) => page.failed);
-    if (failed.length) {
+    if (askFailed(feed, wanted, (page) => pageWhy(feed, page.param))) {
       // Pages that failed to refresh are asked again first; the list stays until they are in.
-      feed.error = NO_ERROR;
-      for (const page of failed) {
-        page.failed = undefined;
-        if (feed.active) request(feed, page, 'network-only', { reason: 'page', cause: { name: feed.artifact.name, param: page.param } });
-      }
-      failed[0]!.more = wanted;
     } else {
       if (!feed.shown?.hasMore) return Promise.resolve();
       feed.error = NO_ERROR;
       feed.wanted = wanted;
+    }
+    settleOutside(feed);
+    site.update();
+    return wanted.promise;
+  };
+
+  /** Asks the pages that failed again, the first of them settling `wanted`; false when none failed. */
+  const askFailed = (feed: Feed, wanted: Deferred, why: (page: Page) => Why): boolean => {
+    const failed = feed.pages.filter((page) => page.failed);
+    if (!failed.length) return false;
+    feed.error = NO_ERROR;
+    for (const page of failed) {
+      page.failed = undefined;
+      if (feed.active) request(feed, page, 'network-only', why(page));
+    }
+    failed[0]!.more = wanted;
+    return true;
+  };
+
+  /**
+   * `feed.retry()`: does again what failed (`feed.error.during`), and nothing when nothing
+   * did. A page `loadMore()` asked for is asked again as `loadMore()` asks; a refresh
+   * (`refetch(feed)`, `pollInterval`) runs again from page one, once: under a poll it is no
+   * second timer, the poll's ticks go on as before; a page the feed or the cache asked again
+   * (`consistency`, `mutation`, `cache`, `stale`) is asked again. Never rejects: a failure
+   * shows in `feed.error` again.
+   */
+  const retry = (site: Site): Promise<void> => {
+    const feed = site.feed;
+    const during = feed?.error?.during;
+    if (!feed || !during) return Promise.resolve();
+    if (during === 'page') return loadMore(site);
+    const again: Why = { reason: 'refetch', cause: { name: 'retry' } };
+    if (during === 'refetch' || during === 'poll') {
+      const done = because(again, () => refetchPages(site, 'network-only'));
+      site.update();
+      return done.catch(() => {});
+    }
+    const pending = feed.wanted ?? feed.pages.find((page) => page.more)?.more;
+    if (pending) return pending.promise;
+    const wanted = deferred();
+    if (!askFailed(feed, wanted, () => again)) {
+      // The page that failed was never on screen and was dropped: the feed ends before it.
+      feed.error = NO_ERROR;
+      wanted.resolve();
     }
     settleOutside(feed);
     site.update();
@@ -1464,22 +1721,37 @@ export function createPages(host: PagesHost) {
     const feed = site.feed;
     // A skipped feed sent nothing, and has nothing to refresh.
     if (!feed || feed.skipped) return Promise.resolve();
-    if (feed.refresh) {
+    if (feed.lost) {
+      feed.error = feedError(feed.artifact, feed.query, feed.lost, 'refetch');
+      site.update();
+      return Promise.reject(feed.lost);
+    }
+    const since = lastWrite(feed.client);
+    const replaced = feed.refresh;
+    if (replaced && replaced.since >= since) {
       // One the feed started itself (overlapping pages) is this call's from now on.
-      feed.refresh.asked = true;
-      return feed.refresh.promise;
+      replaced.asked = true;
+      return replaced.promise;
     }
     // A tick of its own: data already in, even when no result advanced the clock since (a
     // feed whose subscriptions have not opened yet), is from before it.
-    const refresh: Refresh = { ...deferred(), stamp: ++clock, policy, error: undefined, asked: true };
+    const refresh: Refresh = { ...deferred(), stamp: ++clock, since, policy, error: undefined, asked: true };
+    // The client wrote since the running one started: what it waits for may not show the
+    // write. This one replaces it, and its callers wait for this one (as `refetch(query)`).
+    if (replaced) refresh.promise.then(replaced.resolve, replaced.reject);
     feed.refresh = refresh;
     feed.error = NO_ERROR;
+    feed.strayed = false;
     for (const page of feed.pages) {
       page.failed = undefined;
       // A request of the page on its way (a fetch elsewhere, the cache asking again: urql
       // handed the page's result out again as stale) is shared, as `refetch(query)` shares
-      // one: its answer counts as the refresh's, and nothing more is sent for the page.
-      if (page.running !== undefined && requestOnItsWay(feed.client, page.key)) page.running = refresh.stamp;
+      // one, when it was sent after the client's last write: its answer counts as the
+      // refresh's, and nothing more is sent for the page. One the replaced refresh sent is
+      // asked again now; urql forwards it although the key is on its way (see ledger.ts).
+      if (page.running === undefined) continue;
+      if (requestOnItsWay(feed.client, page.key)) page.running = refresh.stamp;
+      else if (replaced) page.running = undefined;
     }
     settleOutside(feed);
     return refresh.promise;
@@ -1511,8 +1783,8 @@ export function createPages(host: PagesHost) {
       if (stopped || !visible()) return;
       last = now();
       const running = feed.refresh || feed.wanted || feed.pages.some((page) => page.more || page.running !== undefined);
-      if (site.feed !== feed || !feed.active || feed.skipped || feed.thrown || running) return schedule(interval);
-      const refresh: Refresh = { ...deferred(), stamp: ++clock, policy: 'network-only', error: undefined, poll: true };
+      if (site.feed !== feed || !feed.active || feed.skipped || feed.lost || feed.thrown || running) return schedule(interval);
+      const refresh: Refresh = { ...deferred(), stamp: ++clock, since: lastWrite(feed.client), policy: 'network-only', error: undefined, poll: true };
       feed.refresh = refresh;
       for (const page of feed.pages) page.failed = undefined;
       busy = true;
@@ -1546,14 +1818,48 @@ export function createPages(host: PagesHost) {
     };
   };
 
+  /**
+   * The route a parent's result noted on the object a feed read again by its path starts
+   * from (see routes.ts), or why there is none: the object did not come from a result of a
+   * query that selects page one (data made in code, `mock()`, a copy, a server component's
+   * props), and the feed cannot read later pages. Never a search for another way.
+   */
+  const routeOf = (artifact: OperationArtifact, value: unknown): { note: RouteNote } | { lost: CombinedError } => {
+    const original = optimism.unpatched(unguarded(value));
+    const note = noteOf(original, artifact.name);
+    if (note) return { note };
+    const type = artifact.feed!.type;
+    return {
+      lost: new CombinedError({
+        networkError: new Error(
+          `nogql: ${artifact.name} cannot read later pages: they read the ${type} again by the path the parent's query took to it, and ` +
+            `the ${type} it was given was not handed out by a query that selects its first page (data made in code or with mock(), ` +
+            `a copy such as { ...object }, or a server component's props), so there is no path to take. Pass the object a query ` +
+            `handed out, or give the call a way to read the ${type} by its key: refetchFrom, or refetch in nogql.config.ts.`,
+        ),
+      }),
+    };
+  };
+
+  /** The document of a feed whose route is lost (see `routeOf`): nothing is ever sent with it. */
+  const lostDocuments = new WeakMap<OperationArtifact, DocumentInput>();
+  const lostDocument = (artifact: OperationArtifact): DocumentInput => {
+    let document = lostDocuments.get(artifact);
+    if (!document) lostDocuments.set(artifact, (document = { kind: 'Document', definitions: [], documentId: artifact.name } as unknown as DocumentInput));
+    return document;
+  };
+
   const startPages = (
     artifact: OperationArtifact,
     variables: PageVariables,
     page: PageCallback,
-    next: NextCallback,
+    then: PagesThen,
     options?: PagesOptions,
     source?: PagesSource,
   ): Pages<unknown> => {
+    const direction = directionOf(then);
+    if (!direction) throw new Error('nogql: startPages() takes the function of the page after one, or { next } or { previous }, after the page function.');
+    const { next, backward } = direction;
     const client = host.useClient('startPages');
     const [, setVersion] = host.useState(() => 0);
     const [site] = host.useState<Site>(() => {
@@ -1565,6 +1871,7 @@ export function createPages(host: PagesHost) {
           if (created.mounted) setVersion((version) => version + 1);
         },
         loadMore: () => loadMore(created),
+        retry: () => retry(created),
         last: undefined,
         previous: undefined,
       };
@@ -1574,17 +1881,25 @@ export function createPages(host: PagesHost) {
     const crashed = site.feed?.thrown ?? site.draft?.thrown;
     if (crashed) throw crashed.error;
     const partial = !!options?.partial;
-    const query = host.toDocument(artifact);
-    const callbacks: Callbacks = { variables, page, next };
+    // A feed read again by the path its parent's query took: the route that query noted on page one's object.
+    const routed = artifact.feed?.via === 'path' && source ? routeOf(artifact, source.value) : undefined;
+    const note = routed && 'note' in routed ? routed.note : undefined;
+    if (note) artifact = note.route.pages;
+    const query = routed && !note ? lostDocument(artifact) : host.toDocument(artifact);
+    // Later pages are sent with the values the parent's request was sent with, never computed again.
+    const own = variables;
+    const callbacks: Callbacks = { variables: note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables, page, next };
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
-    let feed = matches(site.feed, client, query, callbacks) ? site.feed : matches(site.draft, client, query, callbacks) ? site.draft : undefined;
+    let feed = matches(site.feed, client, query, callbacks, backward) ? site.feed : matches(site.draft, client, query, callbacks, backward) ? site.draft : undefined;
     if (!feed) {
-      feed = startFeed(client, artifact, query, callbacks, partial, source);
+      feed = startFeed(client, artifact, query, callbacks, partial, backward, source);
+      if (feed.nested) feed.nested.note = note;
+      if (routed && 'lost' in routed) feed.lost = routed.lost;
       owners.set(feed, site);
       site.draft = feed;
     }
-    feed.partial = partial;
+    // `partial` is set as the render commits (below): a render a transition leaves pending must not change it.
     feed.stableUnder = options?.stableUnder;
     const current = feed;
     // What this render made of the feed, committed with it: a render React does not commit
@@ -1603,6 +1918,8 @@ export function createPages(host: PagesHost) {
 
     host.useLayoutEffect(() => {
       current.callbacks = rendered.callbacks;
+      // `partial` too is the committed render's: what the pages keep of an answer with errors.
+      current.partial = partial;
       if (rendered.shown) show(current, rendered.shown);
       return () => {};
     }, [current, rendered]);
@@ -1616,8 +1933,9 @@ export function createPages(host: PagesHost) {
       site.mounted = true;
       activate(current);
       // Preact runs effects after paint: an overlay that changed what the pages show since
-      // the render (a mutation's result) could not re-render a site that was not mounted.
-      if (patchedAnew(current)) site.update();
+      // the render (a mutation's result), or an error `loadMore()` set meanwhile (see `routeOf`),
+      // could not re-render a site that was not mounted.
+      if (patchedAnew(current) || (current.lost && site.last?.error !== current.error)) site.update();
       return () => {
         site.mounted = false;
         deactivate(current);
@@ -1648,7 +1966,7 @@ export function createPages(host: PagesHost) {
       // Every root field of the first page is excluded: nothing is sent, and there are no pages.
       site.previous = undefined;
       rendered.complete = true;
-      return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false);
+      return handOutPages(site, { values: [], hasMore: false, sources: [] }, false, NO_ERROR, false, partial, backward);
     }
 
     // The first page suspends, like `startQuery()`; later pages arrive through their subscriptions.
@@ -1678,7 +1996,7 @@ export function createPages(host: PagesHost) {
           site.previous = { client, feed: owner, shown: kept, variables: before, error: previous?.error ?? committed?.error };
           void thrown.then(() => site.update());
           rendered.complete = true;
-          return handOutPages(site, kept, true, site.previous.error, true);
+          return handOutPages(site, kept, true, site.previous.error, true, partial, backward);
         }
         throw thrown;
       }
@@ -1717,7 +2035,7 @@ export function createPages(host: PagesHost) {
     // A nested feed's parent shown for its query's previous arguments (`keepPrevious`): so is the feed.
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
     rendered.complete = true;
-    return handOutPages(site, shown, loading, feed.error, false, !!feed.refresh?.overlap || parentStale);
+    return handOutPages(site, shown, loading, feed.error, false, partial, backward, !!feed.refresh?.overlap || parentStale);
   };
 
   /**
@@ -1730,27 +2048,42 @@ export function createPages(host: PagesHost) {
     const view = viewOf(feed, first, resultFor(feed, nested, value));
     valueOf(feed, view, callbacks);
     const hasMore = callbacks.next(chainOf(feed, view, callbacks), view.param) != null;
-    if (!before || feed.pages.length === 1 || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
-    // The same page one as the feed has (its members, see `sameMembers`): the pages after it are still its own.
-    const same = first.running === undefined && sameMembers(feed, first, view, callbacks);
-    return (same && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
+    if (!before || !hasLaterPages(feed) || !hasMore) return listOf(feed, callbacks, [sourceOf(view)], hasMore);
+    // The same page one as the feed has (see `reconcile`): the pages after it are still its own.
+    const keep = reconcile(feed, first, view, 'render', callbacks) === 'keep';
+    return (keep && consistent(feed, callbacks, view)) || repatched(feed, before, callbacks);
+  };
+
+  /** A `{ previous }` feed's values in list order (the chain's reversed), the same array for the same list. */
+  const reversed = new WeakMap<readonly unknown[], readonly unknown[]>();
+  const inListOrder = (values: readonly unknown[]): readonly unknown[] => {
+    let found = reversed.get(values);
+    if (!found) reversed.set(values, (found = values.length > 1 ? [...values].reverse() : values));
+    return found;
   };
 
   /** The `Pages` object for a list: the one handed out last when nothing changed. */
-  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: CombinedError | undefined, previous: boolean, checking = false): Pages<unknown> => {
-    const last = site.last;
+  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: FeedError | undefined, previous: boolean, partial: boolean, backward: boolean, checking = false): Pages<unknown> => {
+    const last = site.last as (Pages<unknown> & PreviousPages<unknown>) | undefined;
     // Data of earlier arguments: the development check does not check the arguments of reads on it.
     for (const value of shown.values) markStale(value, previous);
     const stale = previous || checking;
-    if (last && last.pages === shown.values && last.hasMore === (!previous && shown.hasMore) && last.loading === loading && last.error === error &&
+    const values = backward ? inListOrder(shown.values) : shown.values;
+    const more = !previous && shown.hasMore;
+    if (last && last.pages === values && (backward ? last.hasPrevious : last.hasMore) === more && last.loading === loading && last.error === error &&
       handed.get(last)?.stale === stale) {
       return last;
     }
-    const pages: Pages<unknown> = { pages: shown.values, hasMore: !previous && shown.hasMore, loading, error, loadMore: site.loadMore };
+    // A `{ previous }` feed: the pages in list order, and the members of its direction.
+    const pages = (backward
+      ? { pages: values, hasPrevious: more, loading, error, loadPrevious: site.loadMore, retry: site.retry } satisfies PreviousPages<unknown>
+      : { pages: values, hasMore: more, loading, error, loadMore: site.loadMore, retry: site.retry } satisfies Pages<unknown>) as Pages<unknown>;
     const feed = site.feed ?? site.draft;
-    // Page one handed over by the parent: its errors as the parent's query has them.
-    const errors = feed?.partial
-      ? shown.sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
+    // Page one handed over by the parent: its errors as the parent's query has them. In the
+    // order of the pages handed out (list order, for a `{ previous }` feed).
+    const sources = backward ? [...shown.sources].reverse() : shown.sources;
+    const errors = partial && feed
+      ? sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
       : [];
     handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale });
     sites.set(pages, site);
@@ -1758,8 +2091,98 @@ export function createPages(host: PagesHost) {
     return pages;
   };
 
+  /**
+   * A feed outside rendering (`api.live()` of a feed definition): the same chain of pages
+   * as `startPages()`, started at once, its first page subscribed to rather than awaited;
+   * `update` is called whenever what it shows may have changed, and `read()` says what.
+   */
+  const runPages = (
+    client: Client,
+    artifact: OperationArtifact,
+    callbacks: Callbacks,
+    partial: boolean,
+    context: Partial<OperationContext> | undefined,
+    update: () => void,
+    backward = false,
+  ): PagesRun => {
+    const query = host.toDocument(artifact);
+    const feed = startFeed(client, artifact, query, callbacks, partial, backward);
+    if (context) feed.context = context;
+    const run: Site = {
+      mounted: true,
+      feed,
+      draft: undefined,
+      update: () => {
+        if (run.mounted) update();
+      },
+      loadMore: () => loadMore(run),
+      retry: () => retry(run),
+      last: undefined,
+      previous: undefined,
+    };
+    owners.set(feed, run);
+    const unwatch = watch(feed);
+    activate(feed);
+    let view: PagesView | undefined;
+    const read = (): PagesView => {
+      // What a callback threw while the feed settled: the reader gets it.
+      if (feed.thrown) throw feed.thrown.error;
+      const first = feed.pages[0]!;
+      let shown: Shown | undefined;
+      if (feed.skipped) shown = { values: [], hasMore: false, sources: [] };
+      else if (first.good) {
+        const before = feed.shown;
+        const now = consistent(feed, feed.callbacks);
+        if (now) {
+          const same = before && before.hasMore === now.hasMore && before.values.length === now.values.length &&
+            before.values.every((value, index) => value === now.values[index]);
+          shown = same ? before : now;
+        } else if (before) {
+          shown = repatched(feed, before, feed.callbacks);
+        } else {
+          // The first page is in, so the feed has been consistent at least with that page alone.
+          valueOf(feed, first, feed.callbacks);
+          shown = listOf(feed, feed.callbacks, [sourceOf(first)], feed.callbacks.next(chainOf(feed, first, feed.callbacks), first.param) != null);
+        }
+        show(feed, shown);
+        for (const value of shown.values) markStale(value, false);
+      }
+      const errors = partial && shown ? (backward ? [...shown.sources].reverse() : shown.sources).flatMap((source) => errorEntries(feed.query, source.good.error)) : [];
+      const next: PagesView = {
+        values: shown && (backward ? inListOrder(shown.values) : shown.values),
+        hasMore: !!shown?.hasMore,
+        backward,
+        loading: shown ? !!feed.wanted || feed.pages.some((page) => !!page.more) : !first.failed,
+        error: feed.error,
+        errors: errors.length ? Object.freeze(errors) : NO_ERRORS,
+        stale: !!feed.refresh?.overlap,
+      };
+      // The same view when nothing changed: signals compare with `===`.
+      if (view && view.values === next.values && view.hasMore === next.hasMore && view.loading === next.loading && view.error === next.error &&
+        view.stale === next.stale && (view.errors === next.errors || (!view.errors.length && !next.errors.length))) {
+        return view;
+      }
+      return (view = next);
+    };
+    return {
+      key: feed.pages[0]!.key,
+      read,
+      loadMore: run.loadMore,
+      retry: run.retry,
+      refetch: (policy) => refetchPages(run, policy),
+      adopt: (target) => void sites.set(target, run),
+      stop: () => {
+        if (!run.mounted) return;
+        run.mounted = false;
+        deactivate(feed);
+        unwatch();
+      },
+    };
+  };
+
   return {
     startPages,
+    runPages,
     /** `errorsOf` for a `Pages` object: the errors of the pages it shows (with `partial`); undefined for anything else. */
     errorsOf(target: unknown): readonly QueryErrorEntry[] | undefined {
       return typeof target === 'object' && target !== null ? handed.get(target)?.errors : undefined;

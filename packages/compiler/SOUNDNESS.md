@@ -184,15 +184,16 @@ by themselves; any other kind may (QA12 #2; it listed the kinds that may, and mi
 | --- | --- |
 | Identifiers, literals, `this`, types, a function or arrow (made, not run), JSX | anything |
 | `( )`, `as`, `satisfies`, `!`, `typeof`, `void`, `!x`, `? :`, `&&`, `\|\|`, `??`, `,`, `===`, `!==`, `=`, `&&=`, `\|\|=`, `??=` | anything |
-| Object and array literals, `{ ...o }`, blocks, `if`, loops, `switch`, `try`, `return`, `break`, `const` | anything |
+| Object and array literals, blocks, `if`, loops, `switch`, `try`, `return`, `break`, `const` | anything |
 | A template's `${x}`, `+`, `-`, `*`, `<`, shifts, bitwise operators, unary `-`, `~`, `++`, a computed key | a primitive (not a symbol where it becomes a number or a string); an object runs its `valueOf` or `toString` |
 | `/`, `%`, `**` | numbers; a bigint only by a literal that is not zero |
-| `==`, `!=` | `null` or `undefined` on one side; otherwise primitives |
-| `[...x]`, `f(...x)`, `for (... of x)`, `const [a] = x` | a list, a string, a library's `Set`, `Map` or what their methods return (`QUIET_ITERABLES`) |
+| `==`, `!=` | `null` or the global `undefined` on one side (a binding named `undefined` is not it: `isGlobalObject`); otherwise primitives |
+| `[...x]`, `f(...x)`, `for (... of x)`, `const [a] = x` | a list (the library's `Array`, not a class of the project that extends it), a string, a library's `Set`, `Map` or what their methods return (`QUIET_ITERABLES`) |
 | `const { a } = x` | what is there by its type, not by `x!` or an element of a list (as `readOfMissing`) |
 | `'k' in x` | an object by its type, or proved one by `typeof x === 'object'` (and `x &&`) to its left |
-| A property read or assignment | anything, but a getter or setter of the project runs (`accessorMayThrow`) |
-| A call, `new`, a tag | as `callMayThrow` |
+| A property read or assignment: `o.p`, `o['p']`, `o[key]`, `{ ...o }`, `const { p, ...rest } = o`, `({ p } = o)` | anything, but a getter or setter of the project runs: the one of each property named (by a constant's key too), any of the type's where the key is not known, an object's own for a spread or a rest element, not a class's, which are its prototype's (`accessorMayThrow`, `propertiesMayThrow`; QA13 #1, #2) |
+| A call, `new`, a tag | as `callMayThrow`: the function's code, and a parameter's default where the call leaves the argument out or may pass `undefined` by its type (`defaultsMayThrow`, QA13 #5) |
+| A hook of React's or Preact's that does not suspend (`useState`, `useMemo`, `useRef`, `useEffect`, ... not `use()`), imported from the library | what it runs during the call: `useMemo`'s function, `useState`'s initializer, `useReducer`'s `init`, `useSyncExternalStore`'s snapshot (`libraryHook`, QA13 #6) |
 
 What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, `using`, `for await`, a pattern in a
 `catch`, `with`, and the kinds above on anything else, including a value typed `any` or `unknown`, or a type parameter
@@ -203,6 +204,12 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   `in` on a proxy (`InOperator`) compiles by this.
 - **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
+- **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
+  the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
+  compiles by this.
+- **A hook throws only outside a render**, where the program is broken either way: React's and Preact's own hooks that
+  do not suspend are quiet when their arguments are, and what they run during the call is walked. A hook of the
+  project's is followed as any function; one declared without code, or `use()`, may throw.
 
 The oracle matrix holds the family: `throwCells` runs each kind that may throw (12) before the value, in the cell, in a
 function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they

@@ -17,7 +17,9 @@
  * `needs` says the fixture needs a value there.
  *
  * A function that reads a live query itself gets `mockLive(current, mock<Todo>({ ... }))`
- * with what it and the children it hands the data to read.
+ * with what it and the children it hands the data to read, and what the functions it renders
+ * or calls read of the same live query themselves (`readers`). A definition that returns an
+ * object gets one of its members (`mockLive(current, { todo: mock<Todo>({ ... }), me: mock<User>({ ... }) })`).
  */
 import {
   getNamedType,
@@ -47,11 +49,13 @@ import { modulesNamingFunction } from './scope.ts';
  * A field of the fixture: a printed value, or an object of fields; in a list when `list`. A
  * custom scalar's value is `scalar`; a leaf the schema lets be null is `nullable`. An object
  * selected with arguments the operation sends as variables is printed as a function of them
- * (`args`).
+ * (`args`). A `mock` is an object of schema data in a `mock<On>(...)` call: a member of what a
+ * live query's definition returns.
  */
 type Value =
   | { kind: 'leaf'; text: string; list: number; scalar?: true; nullable?: true; boolean?: true }
-  | { kind: 'object'; fields: Map<string, Value>; list: number; nullable?: true; args?: FieldArgs };
+  | { kind: 'object'; fields: Map<string, Value>; list: number; nullable?: true; args?: FieldArgs }
+  | { kind: 'mock'; on: string; fields: Map<string, Value>; list: number };
 
 /**
  * The arguments of a field that its operations send as variables, in the order the schema
@@ -85,6 +89,11 @@ export interface Fixture {
    */
   needs?: string[];
   /**
+   * For a live query: the functions the component renders or calls that read it themselves,
+   * whose reads the fixture has too (a test that renders the component renders them).
+   */
+  readers?: { component: string; file: string }[];
+  /**
    * The object types the fixture could be printed as instead, where the component reads
    * a value of an interface or union: each one a `--type` (`types` in the API) to print.
    * Left out when it reads none.
@@ -104,31 +113,127 @@ export function fixturesOf(compiler: Compiler, name: string, options: FixtureOpt
   for (const file of modulesNamingFunction(compiler, name)) {
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
+    // What the function reads of each live query itself, by the definition: one `mockLive()` call each.
+    const lives = new Map<string, LiveGroup>();
     for (const fragment of analysis.fragments.values()) {
       const owner = analysis.ownerOf(fragment);
       // A callback written in the component (`onSelect={(x) => x.author.name}`) is not a
       // parameter of it: what it reads is part of the fixture of the data it is called with.
       if (owner.function !== name || owner.calledBy) continue;
-      // What the function reads of a live query itself: the call that puts the fixture in it.
-      const live = fragment.consumer ? analysis.liveFixtureOf(fragment) : undefined;
-      if (fragment.consumer && !live) continue;
-      out.push(fixtureOf(compiler, fragment, options, name, live));
+      if (fragment.consumer) {
+        const live = analysis.liveFixtureOf(fragment);
+        if (!live) continue;
+        const group = lives.get(fragment.consumer) ?? { live: live.live, list: live.list, first: fragment, parts: [], readers: [] };
+        lives.set(fragment.consumer, group);
+        group.parts.push({ fragment, path: live.path, partList: live.partList });
+        continue;
+      }
+      out.push(fixtureOf(compiler, fragment, options, name));
     }
+    if (!lives.size) continue;
+    readersBelow(compiler, file, name, lives);
+    for (const group of lives.values()) out.push(liveFixture(compiler, group, options, name));
   }
   return out.sort((a, b) => (a.fragment < b.fragment ? -1 : a.fragment > b.fragment ? 1 : 0));
 }
 
+/** What a function and the functions below it read of one live query (see `fixturesOf`). */
+interface LiveGroup {
+  /** The live query as the function names it. */
+  live: string;
+  /** Whether its data is a list (a feed's pages). */
+  list: boolean;
+  first: FragmentIR;
+  /** Each fragment, with where in what the definition returns it reads. */
+  parts: { fragment: FragmentIR; path: readonly string[]; partList: boolean }[];
+  readers: { component: string; file: string }[];
+}
+
+/**
+ * Adds what the functions a function renders or calls, and those below them, read of the
+ * live queries it reads itself: a test that renders it renders them, on the same live query.
+ */
+function readersBelow(compiler: Compiler, file: string, name: string, lives: Map<string, LiveGroup>): void {
+  const queue = [{ file, name }];
+  const seen = new Set([`${file}#${name}`]);
+  for (let index = 0; index < queue.length; index++) {
+    const entry = queue[index]!;
+    const analysis = compiler.analyze(entry.file);
+    for (const reference of analysis?.screenOf(entry.name)?.references ?? []) {
+      const key = `${reference.file}#${reference.name}`;
+      if (reference.definition || seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ file: reference.file, name: reference.name });
+      const below = compiler.analyze(reference.file);
+      if (!below) continue;
+      for (const fragment of below.fragments.values()) {
+        const owner = below.ownerOf(fragment);
+        const group = fragment.consumer !== undefined ? lives.get(fragment.consumer) : undefined;
+        if (!group || owner.function !== reference.name || owner.calledBy) continue;
+        const live = below.liveFixtureOf(fragment);
+        if (!live) continue;
+        group.parts.push({ fragment, path: live.path, partList: live.partList });
+        if (!group.readers.some((reader) => reader.component === reference.name && reader.file === reference.file)) {
+          group.readers.push({ component: reference.name, file: reference.file });
+        }
+      }
+    }
+  }
+}
+
+/** The `mockLive()` call of a live query: every part read of what its definition returns, each in a `mock()` of its type. */
+function liveFixture(compiler: Compiler, group: LiveGroup, options: FixtureOptions, component: string): Fixture {
+  const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap(), types: new Set(), needs: [], ids: new Map(), idOf: new WeakMap() };
+  const parts = new Map<string, { on: string; fields: Map<string, Value>; path: readonly string[]; list: boolean }>();
+  for (const part of group.parts) {
+    // A member it reads nothing of is a mock of its type all the same: mockLive() takes all of what the definition returns.
+    const key = part.path.join('.');
+    let root = parts.get(key);
+    if (!root) {
+      root = { on: part.fragment.on, fields: new Map(), path: part.path, list: part.partList };
+      parts.set(key, root);
+      context.spread.set(root.fields, new Set());
+    }
+    context.spread.get(root.fields)!.add(part.fragment.name);
+    collect(context, part.fragment.set, root.fields, [part.fragment.name], part.fragment.file, part.path);
+  }
+  const whole = parts.get('');
+  let value: Value;
+  if (whole) {
+    // What the definition returns whole: a list of one item is read like each item of its list.
+    value = { kind: 'mock', on: whole.on, fields: whole.fields, list: group.list ? 1 : 0 };
+  } else {
+    // An object of what the definition returns (`{ todo, me }`), each member read in a `mock()` of its type.
+    const top = new Map<string, Value>();
+    for (const part of parts.values()) {
+      let into = top;
+      for (const key of part.path.slice(0, -1)) {
+        const existing = into.get(key);
+        const fields = existing?.kind === 'object' ? existing.fields : new Map<string, Value>();
+        into.set(key, { kind: 'object', fields, list: 0 });
+        into = fields;
+      }
+      into.set(part.path.at(-1)!, { kind: 'mock', on: part.on, fields: part.fields, list: part.list ? 1 : 0 });
+    }
+    value = { kind: 'object', fields: top, list: group.list ? 1 : 0 };
+  }
+  return {
+    component,
+    fragment: group.first.name,
+    file: group.first.file,
+    on: group.first.on,
+    code: `mockLive(${group.live}, ${print(value, '')})`,
+    ...(group.readers.length ? { readers: group.readers } : {}),
+    ...(context.types.size ? { types: [...context.types].sort() } : {}),
+    ...(context.needs.length ? { needs: context.needs } : {}),
+  };
+}
+
 /** The fixture of one fragment of a function (see `fixturesOf`). */
-export function fixtureOf(
-  compiler: Compiler,
-  fragment: FragmentIR,
-  options: FixtureOptions = {},
-  component?: string,
-  live?: { live: string; list: boolean },
-): Fixture {
+export function fixtureOf(compiler: Compiler, fragment: FragmentIR, options: FixtureOptions = {}, component?: string): Fixture {
   const analysis = compiler.analyze(fragment.file);
-  const slot = live ? undefined : analysis?.fixtureSlotOf(fragment);
-  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0, live, slot?.boxes);
+  const slot = analysis?.fixtureSlotOf(fragment);
+  const { code, types, needs } = printFixture(compiler, fragment, options, slot?.list ?? 0, slot?.boxes);
   return {
     component: component ?? analysis?.ownerOf(fragment).function ?? '',
     fragment: fragment.name,
@@ -173,22 +278,11 @@ function printFixture(
   fragment: FragmentIR,
   options: FixtureOptions,
   list: number,
-  live?: { live: string; list: boolean },
   boxes?: readonly string[],
 ): { code: string; types: string[]; needs: string[] } {
   const root = new Map<string, Value>();
   const context: Collecting = { compiler, options, typeOf: new WeakMap(), spread: new WeakMap([[root, new Set([fragment.name])]]), types: new Set(), needs: [], ids: new Map(), idOf: new WeakMap() };
   collect(context, fragment.set, root, [fragment.name], fragment.file, []);
-  const scalarsOf = (value: Value) => {
-    const scalars = scalarPaths(value, []);
-    return scalars.length ? `, { scalars: [${scalars.map(quote).join(', ')}] }` : '';
-  };
-  if (live) {
-    // A list of one item, read through the fragment like each item of the definition's list.
-    const value: Value = { kind: 'object', fields: root, list: live.list ? 1 : 0 };
-    const code = `mockLive(${live.live}, mock<${fragment.on}${live.list ? '[]' : ''}>(${print(value, '')}${scalarsOf(value)}))`;
-    return { code, types: [...context.types].sort(), needs: context.needs };
-  }
   const value: Value = { kind: 'object', fields: root, list: 0 };
   let code = `mock<${fragment.on}>(${print(value, '')}${scalarsOf(value)})`;
   // In the lists, Maps, Sets and records the parameter holds it in (`new Map([['key', [mock<Todo>({ ... })]]])`).
@@ -197,6 +291,12 @@ function printFixture(
   // A component that takes the signal of its data (a live query's `data`) gets it in a signal of @preact/signals.
   const signal = compiler.analyze(fragment.file)?.takesSignal(fragment);
   return { code: signal ? `signal(${code})` : code, types: [...context.types].sort(), needs: context.needs };
+}
+
+/** The `mock()` option that says which values are custom scalars' (see `scalarPaths`), or nothing. */
+function scalarsOf(value: Value): string {
+  const scalars = scalarPaths(value, []);
+  return scalars.length ? `, { scalars: [${scalars.map(quote).join(', ')}] }` : '';
 }
 
 /** The paths of field names (lists left out) to each custom scalar's value that `mock()` would otherwise take for schema data. */
@@ -493,6 +593,11 @@ const quote = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\
  */
 function print(value: Value, indent: string, echo: ReadonlySet<string> = new Set()): string {
   if (value.kind === 'object' && value.args) return printFunction(value, value.args, indent);
+  if (value.kind === 'mock') {
+    // A list of one item, read like each item of the list.
+    const inner: Value = { kind: 'object', fields: value.fields, list: value.list };
+    return `mock<${value.on}${value.list ? '[]' : ''}>(${print(inner, indent)}${scalarsOf(inner)})`;
+  }
   let text: string;
   if (value.kind === 'leaf') text = value.text;
   else {
@@ -516,7 +621,9 @@ function print(value: Value, indent: string, echo: ReadonlySet<string> = new Set
  * A field selected with arguments the operation sends as variables, as a function of them:
  * `({ id }) => ({ id, ... })`. A feed's page field ends: its first page (the page function's
  * default) has the rows, with `hasNextPage: true`, and every later page has none, its
- * `hasNextPage` false and its `next`/`endCursor` null, so "load more" ends after one page.
+ * `hasNextPage` false and its `next`/`endCursor` null, so "load more" ends after one page. A
+ * feed read from its end (`{ previous }`) ends the same way through `hasPreviousPage` and
+ * `startCursor`: page one is the newest, and `loadPrevious()` gets an empty page that has none before it.
  */
 function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, indent: string): string {
   const plain: Value = { kind: 'object', fields: value.fields, list: value.list };
@@ -535,7 +642,7 @@ function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, inden
   return `${head} (${later} ? ${lastPage} : ${firstPage})`;
 }
 
-/** A feed's first page (more after it) or its last (no rows, nothing after it), read off the fixture's value. */
+/** A feed's first page (more after it, or before it) or its last (no rows, nothing past it), read off the fixture's value. */
 function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
   if (which === 'last' && value.list) return { kind: 'leaf', text: '[]', list: 0 };
   if (value.kind === 'leaf') {
@@ -543,9 +650,9 @@ function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
   }
   const fields = new Map<string, Value>();
   for (const [key, field] of value.fields) {
-    if (field.kind === 'leaf' && field.boolean && /^has(Next|More)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
-    else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor)$/i.test(key) && !field.list) {
-      fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^next/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
+    if (field.kind === 'leaf' && field.boolean && /^has(Next|More|Previous)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
+    else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor|previous|previousPage|previousCursor|startCursor)$/i.test(key) && !field.list) {
+      fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^(next|previous)/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
     } else if (field.kind === 'object' && !field.args) fields.set(key, pageOf(field, which, next));
     else fields.set(key, field);
   }
@@ -625,7 +732,7 @@ function sampleTest(name: string, type: GraphQLInputType, depth = 0): string {
  */
 function pageVariables(compiler: Compiler, operation: OperationIR): Map<string, string | undefined> {
   const analysis = compiler.analyze(operation.file);
-  if (!analysis?.isPages(operation)) return new Map();
+  if (!analysis?.isFeed(operation)) return new Map();
   const paged = operation.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr));
   const text = analysis.sourceText.slice(operation.start, operation.end);
   const first = /\(\s*[\w$]+\s*,\s*[\w$]+\s*(?::[^=()]*?)?=\s*([^,()]+?)\s*\)\s*=>/.exec(text)?.[1];

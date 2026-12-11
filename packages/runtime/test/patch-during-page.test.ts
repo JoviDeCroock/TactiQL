@@ -11,6 +11,11 @@
  * value from the moment it shows at all, and keeps it once the mutation succeeds; a failed
  * mutation takes it back. Every text the feed shows is recorded (a MutationObserver): a
  * value from before the patch that flashes counts.
+ *
+ * Each case twice: as `Feed.tsx` writes it, and as a `{ previous }` feed over the list's
+ * mirror (`History`, written here beside it: `todoHistory`, the todos reversed, read from
+ * its end, two a page), read back the forward way. Its page 2 is the mirror's earlier page,
+ * the one before `t2`: the same todos 3 and 4, so the same screens.
  */
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -39,11 +44,32 @@ const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-during-page-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The fixture compiled by tsrs, its modules written as an app's build would. */
+/**
+ * `Feed.tsx` as a `{ previous }` feed over the mirror: the list read from its end, its pages
+ * and their edges read the other way round, so it shows what `Feed` shows.
+ */
+const HISTORY = `import { startMutation, startPages, type Todo } from './graphql';
+
+export function History({ out }: { out: Record<string, unknown> }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.todoHistory({ last: 2, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : undefined) },
+  );
+  const mutation = startMutation();
+  const todos: Todo[] = [...feed.pages].reverse().flatMap((page) => [...page.edges].reverse().map((edge) => edge.node));
+  out.more = () => feed.loadPrevious();
+  out.archiveLater = () => mutation.archive({ id: 't3' }, { patch: { __typename: 'Todo', id: 't3', done: true } });
+  out.archiveFirst = () => mutation.archive({ id: 't1' }, { patch: { __typename: 'Todo', id: 't1', done: true } });
+  return todos.map((todo) => \`\${todo.text}:\${todo.done ? 'x' : 'o'}\`).join(' ');
+}
+`;
+
+/** The fixture compiled by tsrs, its modules written as an app's build would; `History` beside `Feed`. */
 async function compile(out: string) {
   const root = join(scratch, 'tsrs');
   mkdirSync(root, { recursive: true });
   cpSync(fixture, root, { recursive: true });
+  writeFileSync(join(root, 'src', 'History.tsx'), HISTORY);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', signals: true });
   const compiler = await Compiler.create(config);
   try {
@@ -51,7 +77,7 @@ async function compile(out: string) {
     compiler.update({ created: [config.output] });
     const { diagnostics } = compiler.check();
     mkdirSync(out, { recursive: true });
-    for (const file of ['graphql.ts', 'Feed.tsx']) {
+    for (const file of ['graphql.ts', 'Feed.tsx', 'History.tsx']) {
       const path = join(root, 'src', file);
       const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
       const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
@@ -66,6 +92,14 @@ async function compile(out: string) {
 const out = join(scratch, 'app');
 const diagnostics = await compile(out);
 const { Feed } = (await import(pathToFileURL(join(out, 'Feed.ts')).href)) as { Feed: unknown };
+const { History } = (await import(pathToFileURL(join(out, 'History.ts')).href)) as { History: unknown };
+
+/** The feed as written, and as a `{ previous }` feed: its page operation, and the variable its page 2 sends `t2` in. */
+const feeds = [
+  { label: '', component: Feed, operation: 'Feed_feedPagesQuery', cursor: 'after' },
+  { label: ' (a { previous } feed)', component: History, operation: 'History_feedPagesQuery', cursor: 'before' },
+] as const;
+type FeedUnderTest = (typeof feeds)[number];
 
 const caches: [string, () => Exchange[]][] = [
   ['document cache', () => [cacheExchange]],
@@ -95,14 +129,15 @@ function gate() {
  * answer held too), then lets them answer in `first`'s order. Returns every text the feed
  * showed from the moment page 2 did, and what it shows at the end.
  */
-async function run(exchanges: Exchange[], call: 'archiveLater' | 'archiveFirst', first: 'page' | 'mutation', fails: boolean) {
+async function run(feed: FeedUnderTest, exchanges: Exchange[], call: 'archiveLater' | 'archiveFirst', first: 'page' | 'mutation', fails: boolean) {
   const server = createServer();
   const page = gate();
   const mutation = gate();
   let flight = 0;
+  const pageTwo = (request: { operation: string; variables: Record<string, unknown> }) => request.operation === feed.operation && request.variables[feed.cursor] === 't2';
   server.hold = (request) => {
     flight++;
-    const held = request.operation === 'Feed_feedPagesQuery' && request.variables.after === 't2' && !page.released
+    const held = pageTwo(request) && !page.released
       ? page.promise
       : request.operation.endsWith('archiveMutation') && !mutation.released ? mutation.promise : undefined;
     return (held ?? Promise.resolve()).then(() => void flight--);
@@ -119,12 +154,12 @@ async function run(exchanges: Exchange[], call: 'archiveLater' | 'archiveFirst',
     if (text().includes('todo 3')) seen.push(text());
   });
   try {
-    await act(async () => screen.render(h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(Feed as never, { out: calls })))));
+    await act(async () => screen.render(h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(feed.component as never, { out: calls })))));
     await until(() => expect(text()).toBe('todo 1:o todo 2:o'));
     observer.observe(container as never, { childList: true, subtree: true, characterData: true });
     let more!: Promise<unknown>;
     await act(async () => void (more = (calls.more as () => Promise<unknown>)()));
-    await until(() => expect(server.requests.some((request) => request.variables.after === 't2')).toBe(true));
+    await until(() => expect(server.requests.some(pageTwo)).toBe(true));
     let done!: Promise<unknown>;
     await act(async () => void (done = (calls[call] as () => Promise<unknown>)().catch(() => 'failed')));
     await until(() => expect(server.requests.some((request) => request.operation.endsWith('archiveMutation'))).toBe(true));
@@ -148,10 +183,10 @@ describe('a patch while a feed\'s later page is on its way', () => {
     expect(diagnostics).toEqual([]);
   });
 
-  for (const [cacheName, exchanges] of caches) {
+  for (const feed of feeds) for (const [cacheName, exchanges] of caches) {
     for (const order of orders) {
-      it(`${cacheName}: a patch of a todo page 2 shows, ${order.name}`, async () => {
-        const { seen, now } = await run(exchanges(), 'archiveLater', order.first, order.fails);
+      it(`${cacheName}: a patch of a todo page 2 shows, ${order.name}${feed.label}`, async () => {
+        const { seen, now } = await run(feed, exchanges(), 'archiveLater', order.first, order.fails);
         const done = order.fails ? 'o' : 'x';
         expect(now).toBe(`todo 1:o todo 2:o todo 3:${done} todo 4:o`);
         if (!order.fails) {
@@ -169,8 +204,8 @@ describe('a patch while a feed\'s later page is on its way', () => {
       });
     }
 
-    it(`${cacheName}: a patch of a todo page 1 shows stays while page 2 answers`, async () => {
-      const { seen, now } = await run(exchanges(), 'archiveFirst', 'page', false);
+    it(`${cacheName}: a patch of a todo page 1 shows stays while page 2 answers${feed.label}`, async () => {
+      const { seen, now } = await run(feed, exchanges(), 'archiveFirst', 'page', false);
       expect(now).toBe('todo 1:x todo 2:o todo 3:o todo 4:o');
       expect(seen.filter((shown) => shown.startsWith('todo 1:o'))).toEqual([]);
     });

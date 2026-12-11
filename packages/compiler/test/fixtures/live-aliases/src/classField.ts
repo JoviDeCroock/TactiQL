@@ -7,3 +7,11 @@ export class Store {
     return this.todo.data.value?.done;
   }
 }
+
+// A class field holding its data signal: out of sight too.
+export class DataStore {
+  data = current.data;
+  get note() {
+    return this.data.value?.note;
+  }
+}

@@ -4,6 +4,7 @@ type Query {
   todos(limit: Int): [Todo!]!
   todo(id: ID!): Todo
   todoPages(first: Int!, after: String): TodoConnection!
+  todoHistory(last: Int!, before: String): TodoConnection!
   mentions(first: Int): [Related!]!
   maybeTodos(limit: Int): [Todo]!
 }
@@ -15,7 +16,7 @@ type CreatePayload { todo: Todo errors: [String!]! }
 union Related = User | Team
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
-type PageInfo { hasNextPage: Boolean! endCursor: String }
+type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
 type Mutation {
   toggleTodo(id: ID!): Todo
   setDone(id: ID!, done: Boolean!): Todo

@@ -139,7 +139,8 @@ how the cache learns about a mutation.
   object and the cache has the same field with other arguments; it keeps nothing of the
   response and does not ask again. nogql shows such an answer as loading, not as a
   failure, and asks the network once more when no mutation runs (reason `stale`, cause
-  `empty`); an answer to that request without data fails.
+  `empty`); an answer to that request without data fails. A mutation the app sends with
+  `client.mutation` counts as running too, until its result or until the app lets go of it.
 - **A query another query's answer left without its data**: when an answer moves what a
   query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
   again by itself, and in the pass of a query's answer it drops that ask when the read

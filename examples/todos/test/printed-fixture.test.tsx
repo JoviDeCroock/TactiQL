@@ -18,30 +18,30 @@ async function until(done: () => boolean) {
 }
 
 // $ nogql print --fixture AllTodos
-// AllTodos in src/AllTodos.tsx starts AllTodosQuery, AllTodos_deleteTodoMutation, AllTodos_feedPagesQuery, AllTodos_onSubmit_addTodoMutation, TodoItem_toggleTodoMutation: <Provider value={mockClient(fixture)}><AllTodos /></Provider>, or connect(mockClient(fixture)) where it gets its api
+// AllTodos in src/AllTodos.tsx starts AllTodos_deleteTodoMutation, AllTodos_onSubmit_addTodoMutation, TodoItem_toggleTodoMutation, feeds_allTodosPagesQuery, useViewerQuery: <Provider value={mockClient(fixture)}><AllTodos /></Provider>, or connect(mockClient(fixture)) where it gets its api
 // import { mockClient, type ClientFixture } from './graphql.testing';
 const fixture = {
   query: {
-    viewer: { avatar: 'avatar', id: '1', name: 'name' },
     todoPages: ({ after }) => (after ? { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } : {
       edges: [{
         cursor: 'cursor',
         node: {
-          id: '1',
-          author: { id: '2', avatar: 'avatar', name: 'name' },
+          id: '3',
+          author: { id: '3', avatar: 'avatar', name: 'name' },
           status: 'OPEN',
           text: 'text',
         },
       }],
       pageInfo: { endCursor: 'endCursor', hasNextPage: true },
     }),
+    viewer: { avatar: 'avatar', id: '4', name: 'name' },
   },
   mutation: {
     deleteTodo: false,
     // one answer for every text; per value: addTodo: ({ text }) => (text === 'text' ? { ... } : { ... })
-    addTodo: ({ text }) => ({ author: { id: '3' }, id: '2', status: 'OPEN', text }),
+    addTodo: ({ text }) => ({ author: { id: '1' }, id: '1', status: 'OPEN', text }),
     // one answer for every id; per value: toggleTodo: ({ id }) => (id === '2' ? { ... } : { ... })
-    toggleTodo: ({ id }) => ({ author: { id: '4' }, id, status: 'OPEN', text: 'text' }),
+    toggleTodo: ({ id }) => ({ author: { id: '2' }, id, status: 'OPEN', text: 'text' }),
   },
 } satisfies ClientFixture;
 // (end of what it prints)
