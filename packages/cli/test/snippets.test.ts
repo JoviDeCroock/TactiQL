@@ -160,9 +160,10 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   // Samples of <Later>: the example's server answers @defer, its SDL does not declare it.
   const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
   writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later }));
-  // Next.js is not installed next to the example: the types of what the samples import from it.
+  // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
+  writeFileSync(join(dir, 'root', 'libraries.d.ts'), LIBRARY_TYPES);
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
@@ -212,6 +213,45 @@ const NEXT_TYPES = `declare module 'next/cache' {
 declare module 'next/headers' {
   export function cookies(): Promise<{ get(name: string): { value: string } | undefined }>;
   export function headers(): Promise<Headers>;
+}
+`;
+
+/**
+ * What the samples use of libraries that read fields by name, trimmed from their published types: lodash 4's
+ * shorthands, TanStack Table 8's column definitions, and a chart typed to take any rows.
+ */
+const LIBRARY_TYPES = `declare module 'lodash' {
+  type Many<T> = T | readonly T[];
+  type PropertyName = string | number | symbol;
+  type PartialShallow<T> = { [P in keyof T]?: T[P] extends object ? object : T[P] };
+  type IterateeShorthand<T> = PropertyName | [PropertyName, any] | PartialShallow<T>;
+  type ListIterator<T, TResult> = (value: T, index: number, collection: List<T>) => TResult;
+  type ListIteratee<T> = ListIterator<T, unknown> | IterateeShorthand<T>;
+  interface List<T> {
+    readonly length: number;
+    readonly [n: number]: T;
+  }
+  type GetFieldType<T, P> = P extends \`\${infer Left}.\${infer Right}\`
+    ? Left extends keyof T ? GetFieldType<NonNullable<T[Left]>, Right> : undefined
+    : P extends keyof T ? T[P] : undefined;
+  export function sortBy<T>(collection: List<T> | null | undefined, ...iteratees: Array<Many<ListIteratee<T>>>): T[];
+  export function get<TObject, TPath extends string>(data: TObject, path: TPath): string extends TPath ? any : GetFieldType<TObject, TPath>;
+}
+declare module '@tanstack/react-table' {
+  interface IdentifiedColumnDef<TData> {
+    id?: string;
+    header?: string;
+  }
+  type AccessorKeyColumnDef<TData> = IdentifiedColumnDef<TData> & { accessorKey: (string & {}) | keyof TData };
+  type AccessorFnColumnDef<TData> = IdentifiedColumnDef<TData> & { accessorFn: (row: TData, index: number) => unknown };
+  export type ColumnDef<TData> = AccessorKeyColumnDef<TData> | AccessorFnColumnDef<TData>;
+  export function useReactTable<TData>(options: { data: TData[]; columns: ColumnDef<TData>[]; getCoreRowModel: () => unknown }): {
+    getRowModel(): { rows: { id: string; original: TData }[] };
+  };
+  export function getCoreRowModel(): () => unknown;
+}
+declare module 'charts' {
+  export function BarChart(props: { data: any[]; dataKey: string }): null;
 }
 `;
 

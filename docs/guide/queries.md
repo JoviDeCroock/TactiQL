@@ -692,6 +692,76 @@ into the query of every provider. See [Data through context](#data-through-conte
   item of the list. `nogql check` notes it (NOGQL1342); see
   [Guards the query keeps, and those it cannot](costs.md#guards-the-query-keeps-and-those-it-cannot).
 
+## Libraries that read fields by name
+
+A library reads fields of the data you hand it in one of two ways: through a callback, which the
+compiler follows like any function, or by name, a string such as `'text'` in
+`sortBy(todos, 'text')`. The compiler tells which from the library's declared types.
+
+**A string where the library's type says it names a key of the data** (`keyof T`, a path of `T`,
+lodash's shorthands, TanStack Table's `accessorKey`) names a field, and that field is fetched.
+A dotted string is a path (`'author.name'`). The key and the data may meet in different
+statements, as column definitions do: the type argument ties them.
+
+```tsx
+// src/SortedTodos.tsx
+import { get, sortBy } from 'lodash';
+import { startQuery } from './graphql';
+export function SortedTodos() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <ul>{sortBy(todos, 'text').map((todo) => <li key={todo.id}>{get(todo, 'author.name')}</li>)}</ul>;
+}
+
+// src/TodoTable.tsx
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { startQuery, type Todo } from './graphql';
+const columns: ColumnDef<Todo>[] = [{ accessorKey: 'status', header: 'Status' }];
+export function TodoTable() {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
+  return <p>{table.getRowModel().rows.length} todos</p>;
+}
+```
+
+```graphql
+query SortedTodosQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
+```
+
+A string there that is known only when the program runs (`sortBy(todos, column)` with
+`column: string`) is an error (NOGQL1013): write the names out, or a union of them
+(`column: 'text' | 'status'`), which fetches each.
+
+**Data handed where the library's type lets it read anything** (`any`, `unknown`, `object`, an
+index signature, a list of those) is an error: no type says which fields it reads. A chart whose
+`data` is typed `any[]`:
+
+```tsx error NOGQL1352
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={[...todos]} dataKey="status" />;
+}
+```
+
+Hand it the fields it needs as plain objects; the strings it is given then name fields of those:
+
+```tsx
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={todos.map((todo) => ({ status: todo.status }))} dataKey="status" />;
+}
+```
+
+The language's own functions that only compare or keep a value (`Object.is`, `Array.isArray`,
+`Object.freeze`, a `Set`, a `Map`, `includes`), React's hooks and `console.log` stay quiet
+(NOGQL1096 warns about a log that would lack fields).
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
