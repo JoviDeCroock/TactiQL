@@ -511,7 +511,7 @@ export function TodoLines({ limit }: { limit: number }) {
   count: NOGQL1360, a warning), and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it
-  ([pagination](pagination.md#a-list-read-from-its-end-previous)). `nogql print` says which
+  ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `nogql print` says which
   (here with `refetch: false` beside the insert of `add` above):
 
 ```text
