@@ -154,6 +154,8 @@ describe('nogql init in an app that uses urql', () => {
     expect(stdout).toContain("connect({ url, fetchOptions, session: (await cookies()).get('session-id')?.value })");
     expect(stdout).toContain("connect({ url: '/graphql', session })");
     expect(init(urqlApp('not-next'), '--dry-run').stdout).not.toContain('session-id');
+    // No Graphcache: nothing about keys.
+    expect(init(urqlApp('no-graphcache'), '--dry-run').stdout).not.toContain('Graphcache keeps');
   });
 
   it('run again, writes nothing', () => {

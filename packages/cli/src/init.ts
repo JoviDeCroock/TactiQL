@@ -5,6 +5,7 @@ import {
   dependsOnGraphcache,
   generatedFiles,
   introspectSchema,
+  keylessInSchema,
   loadConfig,
   resolveConfig,
   scalarsHint,
@@ -65,6 +66,14 @@ const NEXT_SESSION_STEP =
   '    and the browser\'s client of that session: connect({ url: \'/graphql\', session }), the same random id (never the token). ' +
   'Without it, what the server rendered before a sign-in, a sign-out or another account cannot say whose it is, and is asked again ' +
   '("nogql agents server-components").';
+
+/** The step for a Graphcache project whose schema has object types without a key (see `keylessInSchema`). */
+function keylessStep(names: readonly string[], run: string): string {
+  const shown = names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+  return `Graphcache keeps an object without a key inside the one that holds it: ${shown} ${names.length > 1 ? 'have' : 'has'} no id. ` +
+    `When "${run} check" notes one a screen selects, give it key fields in the config, keys: { ${names[0]}: ['<field>'] }, or null for none ` +
+    "(the keys row of the config table in the guide's setup.md).";
+}
 
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
 const SIGNALS_PACKAGES = ['@preact/signals', '@preact/signals-react', '@preact/signals-core'];
@@ -633,6 +642,8 @@ export async function initProject(context: Context, options: InitOptions): Promi
     }
   }
 
+  // Graphcache keeps an object without a key inside the one that holds it: the types that may be one.
+  const keyless = graphcache ? keylessInSchema(model, config) : [];
   const component = views ? firstComponent(model, generated) : undefined;
   const componentFile = component && relative(cwd, join(dirname(config.output), `${component.name}.tsx`));
   // The project's own nogql, in a form that never downloads the unrelated npm package named nogql.
@@ -646,6 +657,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     ...(snapshot ? [`${kept ? 'Commit' : `Once a screen reads data: "${run} codegen --snapshot", and commit`} ${relative(cwd, snapshot.file)} with each change: ` +
       `the pull request's diff shows what the change costs on the network, and "${run} diff" says it in words.`] : []),
     ...(deps.next ? [NEXT_SESSION_STEP] : []),
+    ...(keyless.length ? [keylessStep(keyless, run)] : []),
     options.agents
       ? `Run "${run} check" after every change, in this package (the one that depends on @nogql/cli).`
       : `Run "${run} check" after every change, in this package (the one that depends on @nogql/cli); "${run} init --agents" adds the guide for coding agents to AGENTS.md.`,

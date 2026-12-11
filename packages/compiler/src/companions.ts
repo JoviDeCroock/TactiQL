@@ -118,13 +118,11 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
 }
 
 /**
- * The object types the documents select that have no key fields and that the config's `keys`
- * does not name, sorted: Graphcache keeps each inside the object that holds it. Each type an
- * interface or union can be counts (an `Actor` may be a `Mannequin`); the types Graphcache
- * embeds without a word do not (`PageInfo`, a name that ends in `Connection` or `Edge`), nor
- * what a mutation or subscription returns.
+ * Whether an object type without key fields, not named in the config's `keys`, is one the
+ * keyless note names: not a root, nor what a mutation or subscription returns, nor a type
+ * Graphcache embeds without a word (`PageInfo`, a name that ends in `Connection` or `Edge`).
  */
-export function keylessSelected(model: SchemaModel, documents: readonly string[], keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): string[] {
+function keylessCounts(model: SchemaModel, keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): (name: string) => boolean {
   const roots = [model.queryType, model.mutationType, model.subscriptionType];
   const results = new Set<string>();
   for (const root of [model.mutationType, model.subscriptionType]) {
@@ -132,6 +130,17 @@ export function keylessSelected(model: SchemaModel, documents: readonly string[]
     if (isObjectType(type)) for (const field of Object.values(type.getFields())) results.add(getNamedType(field.type).name);
   }
   const quiet = (name: string) => roots.includes(name) || results.has(name) || name === 'PageInfo' || name.endsWith('Connection') || name.endsWith('Edge');
+  return (name) => !quiet(name) && !Object.hasOwn(configured, name) && !keysOf(name).length;
+}
+
+/**
+ * The object types the documents select that have no key fields and that the config's `keys`
+ * does not name, sorted: Graphcache keeps each inside the object that holds it. Each type an
+ * interface or union can be counts (an `Actor` may be a `Mannequin`); see `keylessCounts` for
+ * the ones that do not.
+ */
+export function keylessSelected(model: SchemaModel, documents: readonly string[], keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): string[] {
+  const counts = keylessCounts(model, keysOf, configured);
   const found = new Set<string>();
   for (const document of documents) {
     const info = new TypeInfo(model.schema);
@@ -140,12 +149,21 @@ export function keylessSelected(model: SchemaModel, documents: readonly string[]
         const type = info.getType() && getNamedType(info.getType()!);
         if (!type) return;
         for (const each of model.possibleTypes(type.name)) {
-          if (!quiet(each) && !Object.hasOwn(configured, each) && !keysOf(each).length) found.add(each);
+          if (counts(each)) found.add(each);
         }
       },
     }));
   }
   return [...found].sort();
+}
+
+/**
+ * The schema's object types the keyless note could name (see `keylessCounts`), sorted, by the
+ * config's `keyFields` and `keys`: what `nogql init` names before any operation selects one.
+ */
+export function keylessInSchema(model: SchemaModel, config: { readonly keyFields: readonly string[]; readonly keys: Readonly<Record<string, readonly string[] | null>> }): string[] {
+  const counts = keylessCounts(model, (type) => keyFieldsOf(model, config.keyFields, type, config.keys), config.keys);
+  return Object.values(model.schema.getTypeMap()).filter((type) => isObjectType(type) && !type.name.startsWith('__') && counts(type.name)).map((type) => type.name).sort();
 }
 
 /** The note `nogql check` prints once for them, in a project that uses Graphcache. */
