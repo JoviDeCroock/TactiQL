@@ -76,8 +76,9 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in (on a server whose api streams, a query in parts with its first part: see [`<Later>` on the server](later.md#what-later-does-while-the-page-runs)), and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](queries.md#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `preload(definition, arg, { signal }?)` | for a feed definition, its first page (see [`definePages()`](pagination.md#a-list-defined-outside-components-definepages)). Starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in (on a server whose api streams, a query in parts with its first part: see [`<Later>` on the server](later.md#what-later-does-while-the-page-runs)), and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](queries.md#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
 | `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise: the answer to a request sent after this client's last mutation as of the call, not one urql shares from before it); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts. On a server whose api streams, a query in parts answers with its first part, and the objects get each part when it comes (see [`<Later>` on the server](later.md#what-later-does-while-the-page-runs)) |
+| `pages(definition, arg, options?)` | a feed definition's pages, read with `for await`: one request per page as the loop asks for it (`network-only` unless `requestPolicy` says otherwise), until the second function returns `null`; leaving the loop requests nothing more, and a failed page rejects as `fetch` does |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `flags[key]`, `'wide' in flags`, `settings.page?.limit`, and `this.limit`, `this.#limit` or `#limit in this` where the function is an arrow in a method, an accessor or a field of a class or an object literal) are copied at the call, so calls in flight at once each get their own (an argument that is an input object or a list is copied as deep as its input type goes, a type that holds itself included, so changing it while the request is in flight changes neither what is sent nor what the result is read with; an object it uses whole, `Object.keys(flags)`, passed to a function or with a method called on it (`this.#describe()`), is the object itself: a condition on its properties fetches the field regardless, and an argument read from it is an error that says to read it into a `const` before the call) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
@@ -87,7 +88,7 @@ query queries_todoQuery($id: ID!) {
 ```ts
 // src/report.ts
 import type { Client } from '@urql/core';
-import { connect } from './graphql';
+import { connect, definePages } from './graphql';
 
 export async function openTexts(client: Client): Promise<string[]> {
   const api = connect(client);
@@ -100,19 +101,15 @@ export async function openTexts(client: Client): Promise<string[]> {
 }
 
 // Every page of a connection, each after the cursor of the one before (examples/todos/src/report.ts).
+const everyTodo = definePages(
+  (query, after: string | null = null) => query.todoPages({ first: 50, after }),
+  (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+);
+
 export async function allTexts(client: Client): Promise<string[]> {
-  const api = connect(client);
   const texts: string[] = [];
-  let after: string | null = null; // typed: the call's result depends on it
-  for (;;) {
-    const page = await api.query((query) => {
-      const { edges, pageInfo } = query.todoPages({ first: 50, after });
-      return { texts: edges.map((edge) => edge.node.text), more: pageInfo.hasNextPage, next: pageInfo.endCursor };
-    });
-    texts.push(...page.texts);
-    if (!page.more) return texts;
-    after = page.next;
-  }
+  for await (const page of connect(client).pages(everyTodo)) texts.push(...page.edges.map((edge) => edge.node.text));
+  return texts;
 }
 
 export async function firstAdded(client: Client): Promise<string> {
@@ -121,7 +118,7 @@ export async function firstAdded(client: Client): Promise<string> {
 }
 ```
 
-- Cancelling: `preload`, `fetch` and `query` take `{ signal }` (an `AbortSignal`; urql's
+- Cancelling: `preload`, `fetch`, `pages` and `query` take `{ signal }` (an `AbortSignal`; urql's
   `context.fetchOptions.signal` works too). When it aborts, the promise rejects with its
   reason (an `AbortError`) at once and the request is let go: urql tears it down when no
   component or watcher reads it too, which aborts the fetch, and an answer that comes anyway
@@ -283,7 +280,8 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   `data` is what its callback returns on the empty root, with that argument (another such
   argument gives what the callback returns for it).
 - Readers may read a field with an argument or under a condition that reads any signal
-  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`): the live
+  (`todo.comments({ first: size.value })`, `details.value && todo.author?.name`), or pass a
+  signal's value to a function that does (`firstComments(todo, size.value + 1)`): the live
   query computes every variable of its operation where it runs and follows the signals they
   read as it follows the argument. When one changes it runs again, once per batch, and an
   answer for the old variables is dropped. Meanwhile the argument's data stays, with
@@ -339,6 +337,59 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   data. Preact's `@preact/signals` needs nothing.
 - Costs: as for any definition, every run fetches what every reader reads. A live query
   lives as long as its module; what it has fetched stays in urql's cache.
+- Hot updates (the Vite plugin in `serve`): a module that runs again (it was edited, or what
+  it imports was: the definition's module changes when a reader does) disposes the live
+  queries and feeds of its previous run, and a module that leaves the graph disposes its
+  own. Modules the update runs again, up to the one that accepts it (a component with Fast
+  Refresh), read the new ones. A module-level effect of a module it does not run again still
+  reads the old one: the data it last had, `loading` false, nothing requested any more. Make
+  that module accept the update too (`import.meta.hot.accept()`, with
+  `import.meta.hot.dispose(stop)` for the effect), or reload the page.
+
+A feed definition ([`definePages()`](pagination.md#a-list-defined-outside-components-definepages)) as
+signals is a live feed: `pages`, `hasMore`, `loading` and `error`, with `loadMore()`,
+`retry()` and `dispose()`.
+
+```tsx
+// src/liveFeeds.ts
+import { computed, signal } from '@preact/signals-core';
+import { client } from './client';
+import { connect, definePages, type Status } from './graphql';
+
+export const todoPages = definePages(
+  (query, offset = 0, filter: { status: Status } = { status: 'OPEN' }) => query.todos({ status: filter.status, limit: 10, offset }),
+  (page, offset) => (page.length === 10 ? offset + 10 : null),
+);
+export const status = signal<Status>('OPEN');
+/** The todos of the status chosen, page by page: a new status starts again at page one. */
+export const shown = connect(client).live(todoPages, computed(() => ({ status: status.value })));
+
+// src/TodoPages.tsx
+import { shown } from './liveFeeds';
+
+export function TodoPages() {
+  return (
+    <section>
+      <ul>{shown.pages.value.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      {shown.hasMore.value && <button onClick={() => void shown.loadMore()}>More</button>}
+      {shown.error.value && <button onClick={() => void shown.retry()}>Retry</button>}
+    </section>
+  );
+}
+```
+
+- It runs the same chain of pages as `startPages()`: `loadMore()` (one promise while a page
+  loads), `refetch(shown)` (every loaded page again, the list kept until they are in),
+  `error` with `during` and `retry()`, `insert: { into: shown }` and `remove: { from: shown }`.
+  `pages` is empty until the first page is in.
+- Lazy and shared as a live query: the first subscriber starts page one (from the cache or a
+  preload when there), and the last one leaving stops it a microtask later; the pages it
+  showed stay readable, and the next subscriber starts again at page one. A read nobody
+  watches starts nothing. A new argument, client or variable starts again at page one;
+  with `{ keepPrevious: true }` the previous pages stay meanwhile, with `isStale(shown)` true.
+- The compiler follows `shown.pages.value` as it follows a live query's `data.value`, under
+  the same rules and errors (NOGQL1145 to NOGQL1148). `mockLive(shown, [page])` puts pages
+  in it for a test.
 
 ### Sign-in and sign-out: `connect(signal)`
 
