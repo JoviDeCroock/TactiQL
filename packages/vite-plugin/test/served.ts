@@ -11,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync,
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
+import { touch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the projects resolve the runtime, `@urql/core` and `graphql`. */
@@ -31,14 +32,20 @@ export interface StepOptions {
    * that fix it compare everything).
    */
   only?: readonly string[];
+  /**
+   * Files it writes (from the root) that the tool's watcher never reports, as when one is
+   * written while the watcher looks away (Rollup adds its directories again after each
+   * build, and takes a file it finds then as one that was always there): the tool is not
+   * told, so nothing is compared after it. The next step's edit, of any module, must bring
+   * them in.
+   */
+  unreported?: readonly string[];
 }
 export interface Scenario {
   readonly name: string;
   readonly steps: readonly Step[];
   /** The tools it runs with, when not all (one that cannot resolve what it needs). */
   readonly tools?: readonly Tool[];
-  /** Why the operations snapshot a dev server keeps is not compared after its steps: a known difference with a check of the whole project, there on main too. */
-  readonly snapshotDiffers?: string;
 }
 export type Tool = 'vite' | 'rollup' | 'esbuild';
 
@@ -592,6 +599,11 @@ export interface Live {
   snapshot?(): string | undefined;
   /** Waits until an edit will be seen (a watcher that starts watching late). */
   ready?(): Promise<void>;
+  /**
+   * Keeps these files (absolute) from the tool's watcher from now on (see
+   * `StepOptions.unreported`); a tool that is only told (esbuild's `rebuild()`) is not told.
+   */
+  hide?(files: readonly string[]): void;
   /** After an edit of these files (from the root): builds again, for a tool that is told to (esbuild's `rebuild()`). */
   after?(files: readonly string[]): Promise<void>;
   close(): Promise<void>;
@@ -615,7 +627,7 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
     if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, coldManifest(reference)));
-    if (live.snapshot && !scenario.snapshotDiffers && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
+    if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
   const step = async (label: string, options: StepOptions = {}) => {
@@ -637,9 +649,12 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
   await step('(start)');
   for (const [label, apply, options] of scenario.steps) {
     await live.ready?.();
+    if (options?.unreported) live.hide?.(options.unreported.map((file) => join(root, file)));
     const before = stamps(root);
     await apply(root);
     const after = stamps(root);
+    // The tool is not told of an unreported step: what it serves is not compared.
+    if (options?.unreported) continue;
     await live.after?.([...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file)));
     await step(label, options);
   }
@@ -649,6 +664,9 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
+
+/** A module that reads a field of the viewer definition, which nothing imports. */
+const VIEWER_READER = (read: string) => `import { startQuery } from '../graphql';\nimport { viewer } from '../queries';\n\nexport const read = () => startQuery(viewer).${read};\n`;
 
 const DETAIL_ONLY: StepOptions = { only: ['src/pages/DetailPage.tsx'] };
 
@@ -867,7 +885,6 @@ export const scenarios: Scenario[] = [
     // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in and under a name it is
     // given (indexed under the built-ins that make it, `Compiler.filesSpelling`): a module that starts to.
     name: 'a module the caller does not import starts defining a member of the object it calls: by a name it is given, then render',
-    snapshotDiffers: 'the dev server lists the read in src/proto/patch.ts the view reaches through the member; a whole check finds the operations including its fragment by walking up importers (operationsIncluding), which do not reach the view',
     steps: [
       ['an instance of a class, an object with another render, a view calling the method, a module keeping the instance', (root) => {
         write(root, 'src/proto/renderers.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  readonly kind = 'base';\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport const noted = {\n  render(todo: Todo): unknown {\n    return todo.note;\n  },\n};\nexport const shared = new Base();\n");
@@ -1151,8 +1168,34 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // A module the watcher never reported (written as Rollup adds src again after a build): the session
+    // finds it at the next build, whatever starts it, and a module whose output it changes is compiled
+    // again although its own text is the one the tool has (Rollup's cache).
+    name: 'a module the watcher never reported, found at the next build',
+    steps: [
+      ['viewer/ViewerBio.ts reads the bio of the viewer definition; nothing imports it, and the watcher does not report it', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('bio')), { unreported: ['src/viewer/ViewerBio.ts'] }],
+      ['queries.ts, which defines the viewer query, is saved again unchanged', (root) => touch([join(root, 'src/queries.ts')])],
+      ['viewer/ViewerSince.ts reads the avatar the same way, unreported too', (root) => write(root, 'src/viewer/ViewerSince.ts', VIEWER_READER('avatar({ size: 8 })')), { unreported: ['src/viewer/ViewerSince.ts'] }],
+      ["AuthorBadge, a todo's author, reads user.handle too", (root) => replace(root, 'src/users/AuthorBadge.tsx', '{user.name}', '{user.name}{user.handle}')],
+    ],
+  },
+  {
+    // Rollup unwatches a module a build no longer bundles, and its watcher then ignores the path inside the
+    // directories it watches: a module that leaves the bundle and then starts reading a definition must still be
+    // seen (the Rollup plugin keeps naming it: it was a dependency of the module that imported it).
+    name: 'a module leaves the bundle, then starts reading a definition',
+    steps: [
+      ['viewer/ViewerBio.ts exports a constant; main imports it', (root) => {
+        write(root, 'src/viewer/ViewerBio.ts', 'export const bio = true;\n');
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './viewer/ViewerBio';");
+      }, { same: true }],
+      ['main no longer imports it; it stays in the project', (root) => replace(root, 'src/main.tsx', "\nimport './viewer/ViewerBio';", ''), { same: true }],
+      ['it reads the bio of the viewer definition', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('bio'))],
+      ['and the avatar instead', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('avatar({ size: 8 })'))],
+    ],
+  },
+  {
     name: 'a document changes through a project reference',
-    snapshotDiffers: "after shared/show.ts changes, the dev server finds the reads of the operations made again in their modules and their fragments' (fieldModules) only, which leaves out show.ts, whose parameter is a structural type",
     steps: [
       ['the project references shared/, whose show() takes { text }; DetailPage calls it', (root) => {
         write(root, 'shared/tsconfig.json', JSON.stringify({ extends: '../tsconfig.base.json', compilerOptions: { composite: true, noEmit: false, emitDeclarationOnly: true, outDir: 'dist' }, include: ['*.ts'] }, null, 2) + '\n');

@@ -11,6 +11,7 @@ import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
+import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
@@ -31,18 +32,22 @@ function edit(root: string, file: string, from: string, to: string): void {
   writeFileSync(path, text.replace(from, to));
 }
 
-function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
+async function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
   const quiet = () => {};
-  return createServer({
+  const server = await createServer({
     root,
     configFile: false,
     logLevel: 'silent',
     ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
     appType: 'custom',
     plugins: [nogql(), ...plugins],
-    server: { middlewareMode: true, ws: false },
+    // Polling (see watching.ts): what the watcher reports does not wait on the machine's file events.
+    server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
+  // An edit before the watcher has the file is never reported (see `watched`).
+  expect(await watched(server.watcher, projectFiles(root), 20_000), `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`).toBe(true);
+  return server;
 }
 
 /** The document a module's compiled output embeds. */
@@ -259,12 +264,14 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     // failed in its own resolution then (the nogql error came first): the compiler lists where the file could appear.
     const root = project('appears');
     const reloaded: string[] = [];
+    let created = false;
     const record: Plugin = {
       name: 'record-hot-updates',
       enforce: 'post',
-      hotUpdate({ type, file, modules }) {
-        // (The server's start writes the generated module, a create of its own: not this one.)
-        if (type === 'create' && file.endsWith('/src/contactLine.ts') && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
+      hotUpdate({ modules }) {
+        // Any update after the file is created: the compiler finds a file the project's directories hold that it
+        // has not seen whatever change it hears of, and a late event of the copy (macOS's under load) can come first.
+        if (created && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
       },
     };
     writeFileSync(join(root, 'src', 'later.ts'), [
@@ -289,6 +296,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(before).toContain('NOGQL1160');
       expect(before).toContain("the module './contactLine' it is imported from does not resolve");
       writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
+      created = true;
       for (const started = Date.now(); !reloaded.includes('src/later.ts') && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
       expect(reloaded).toContain('src/later.ts');
       const after = await transformed();

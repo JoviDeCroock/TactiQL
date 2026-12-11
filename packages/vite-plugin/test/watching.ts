@@ -1,0 +1,78 @@
+/**
+ * How the tests watch files: by polling, not by the operating system's events. On macOS
+ * those come from fseventsd, which the whole machine shares: with other processes writing
+ * many files it reported no edit for seconds (a watch test of 10 s took 95), and the
+ * watchers drop some on top (Rollup's chokidar drops an FSEvents change within 50 ms of the
+ * last one of the file, and the events of a stream fseventsd asks to rescan). Polling sees
+ * an edit within `POLL` ms whatever else the machine does. Every test that waits on a
+ * watcher takes its options from here.
+ */
+import { readdirSync, utimesSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+
+/** How often a watcher looks at the files, in ms. */
+export const POLL = 50;
+
+/** Vite's dev server (`server.watch`), and Vitest's through it. */
+export const viteWatch = { usePolling: true, interval: POLL };
+
+/** Rollup's `watch` (its chokidar). */
+export const rollupWatch = { chokidar: { usePolling: true, interval: POLL } };
+
+/** Rolldown's `watch`, and `build.watch` of Vite 8, which builds with Rolldown. */
+export const rolldownWatch = { watcher: { usePolling: true, pollInterval: POLL } };
+
+/**
+ * For a watcher in a child process: chokidar's (Vite, Vitest, Rollup) and watchpack's (Next's
+ * route watcher and webpack). Next's own compiles poll through `watchOptions.pollIntervalMs`
+ * in its config.
+ */
+export const pollingEnv: Record<string, string> = { CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
+
+/** Touches files and directories, their contents unchanged: a save that changes nothing. */
+export function touch(paths: Iterable<string>): void {
+  const now = new Date();
+  for (const path of paths) {
+    try {
+      utimesSync(path, now, now);
+    } catch {
+      // Gone since: nothing to touch.
+    }
+  }
+}
+
+/**
+ * Waits until a chokidar watcher (Vite's `server.watcher`) has each path in its set. A
+ * polling watcher reads a directory it is given some time after (Vite adds the project's
+ * after its first `ready`), and takes a file it finds then as one that was always there: an
+ * edit made before is never reported. False after `timeout` ms.
+ */
+export async function watched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>, timeout = 60_000): Promise<boolean> {
+  const wanted = [...paths];
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (!unwatched(watcher, wanted).length) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** The paths a chokidar watcher does not have in its set (see `watched`), for a failure's message. */
+export function unwatched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>): string[] {
+  const set = watcher.getWatched();
+  return [...paths].filter((path) => !(set[dirname(path)] ?? []).includes(basename(path)));
+}
+
+/**
+ * The files at a project's root and under its `src`: what a watcher has before a test edits
+ * the project. Not nogql's generated modules (`src/graphql.ts`, `src/graphql.testing.ts`),
+ * which no test edits: the plugin writes them as the server starts, and a polling watcher
+ * that reads `src` just before one is created and starts polling it just after never has it.
+ */
+export function projectFiles(root: string): string[] {
+  const generated = [join(root, 'src', 'graphql.ts'), join(root, 'src', 'graphql.testing.ts')];
+  const files: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isFile()) files.push(join(root, entry.name));
+  for (const entry of readdirSync(join(root, 'src'), { withFileTypes: true, recursive: true })) if (entry.isFile()) files.push(join(entry.parentPath, entry.name));
+  return files.filter((file) => !generated.includes(file));
+}

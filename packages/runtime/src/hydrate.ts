@@ -8,7 +8,7 @@ import type { Client } from '@urql/core';
 import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
 import { processUniqueId } from './clock.ts';
-import { fileVisitor, isSharedClient, isVisitorClient, serverOnlyOptions, settled, sharedRender, takeHydration } from './hydration.ts';
+import { fileVisitor, isSharedClient, isVisitorClient, restOfHydration, serverOnlyOptions, settled, sharedRender, takeHydration } from './hydration.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -107,7 +107,10 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
 export async function Hydrate({ api, url, children }: HydrateProps): Promise<ReactNode> {
   const extra = forHtmlPass(api.client, currentRender());
   await settled(api.client);
-  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...extra, render: renderId(), children });
+  const payload = takeHydration(api.client, url);
+  // First parts (a server that streams): their rest follows as a promise, which React streams when it resolves.
+  const rest = restOfHydration(api.client, payload.results);
+  return createElement(HydrateClient, { ...payload, ...extra, ...(rest ? { rest } : {}), render: renderId(), children });
 }
 
 /**
@@ -115,5 +118,7 @@ export async function Hydrate({ api, url, children }: HydrateProps): Promise<Rea
  * is in when it renders; preloads still on their way are left out.
  */
 export function HydrateNow({ api, url, children }: HydrateProps): ReactNode {
-  return createElement(HydrateClient, { ...takeHydration(api.client, url), ...forHtmlPass(api.client, currentRender()), children });
+  const payload = takeHydration(api.client, url);
+  const rest = restOfHydration(api.client, payload.results);
+  return createElement(HydrateClient, { ...payload, ...forHtmlPass(api.client, currentRender()), ...(rest ? { rest } : {}), children });
 }

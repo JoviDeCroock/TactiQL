@@ -1,9 +1,10 @@
 /**
  * `nogql check --watch`: a check when it starts, then one per change, printing what
  * changed; it follows the config file; Ctrl-C ends it with the exit code of the last check.
+ * With `--poll` it has no file system events and finds an edit by looking.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,12 +19,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
 
 /** A watch running in a copy of the fixture, and what it printed. */
-function watching(name: string, json: boolean) {
+function watching(name: string, json: boolean, options: readonly string[] = []) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
   writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@nogql/runtime', backend: 'typescript' }));
   rmSync(join(root, 'nogql.config.ts'));
-  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : [])], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
+  const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
   let stdout = '';
   let stderr = '';
   child.stdout!.on('data', (chunk) => (stdout += chunk));
@@ -52,8 +53,17 @@ describe('nogql check --watch', { timeout: 240_000 }, () => {
       const viewer = (line: Record<string, unknown>) => (line.operations as { name: string; file: string; id: string }[]).find((operation) => operation.name === 'queries_viewerQuery');
       expect(viewer(first)).toMatchObject({ file: 'src/queries.ts' });
 
+      // Events that change nothing, as the copy's own arrive late on a busy machine: a module, the config and the
+      // tsconfig saved with the same bytes, the directory touched. No check, no line: what `changed` lists differs
+      // from what the last check read.
+      for (const file of ['src/queries.ts', 'nogql.config.json', 'tsconfig.json']) writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
+      const now = new Date();
+      utimesSync(join(watch.root, 'src'), now, now);
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
-      const broken = await watch.until(() => watch.lines().find((line) => !line.ok));
+      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      // The next line after the first, of the one file that changed.
+      expect(at).toBe(1);
+      const broken = watch.lines()[at]!;
       expect(broken.changed).toEqual(['src/broken.ts']);
       expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1001', file: 'src/broken.ts' })]);
 
@@ -71,6 +81,27 @@ describe('nogql check --watch', { timeout: 240_000 }, () => {
 
       watch.child.kill('SIGINT');
       // The last check had an error.
+      expect(await watch.exited).toBe(1);
+      expect(watch.output().stderr).toBe('');
+    } finally {
+      watch.child.kill('SIGKILL');
+    }
+  });
+
+  it('--poll: no file system event at all, and an edit of a module it never heard of is checked', async () => {
+    const watch = watching('poll', true, ['--poll', '100']);
+    try {
+      const first = await watch.until(() => watch.lines()[0]);
+      expect(first).toMatchObject({ ok: true, changed: [] });
+      // A save of the same bytes: its time changes, what it holds does not. No line.
+      const contact = join(watch.root, 'src', 'contact.ts');
+      writeFileSync(contact, readFileSync(contact));
+      // An existing module edited: only its time says so.
+      writeFileSync(contact, BROKEN);
+      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      expect(at).toBe(1);
+      expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'NOGQL1001', file: 'src/contact.ts' })] });
+      watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
       expect(watch.output().stderr).toBe('');
     } finally {

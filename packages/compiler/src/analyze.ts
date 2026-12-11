@@ -406,9 +406,9 @@ const COMPUTED = '[]';
 /** The parameter path segment for any element of a list (`props.columns[i].cell`, `columns.map((column) => column.cell)`). */
 export const ELEMENT = '[*]';
 /** The index name (`membersNamed`) of what sets an object's prototype: `Object.setPrototypeOf(r, P)`, `r.__proto__ = P`. */
-const PROTOTYPE = '__proto__';
+export const PROTOTYPE = '__proto__';
 /** The index name of a write of a member whose name the compiler cannot tell (`Object.defineProperty(r, key, ...)`). */
-const ANY_MEMBER = '\0any';
+export const ANY_MEMBER = '\0any';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 const CALLS_DEEP = 8;
 /**
@@ -23447,14 +23447,33 @@ export class ModuleAnalysis {
     this.membersNamed('');
     const entries = [...this.members!.values()].flat();
     this.prefetchTypes(entries.flatMap((entry) => (entry.value ? [entry.value] : [])));
-    const names: string[] = [];
+    const names = new Set<string>();
+    const holds = (entry: Member) => {
+      const found = this.memberFunctions(entry);
+      return found.fns.length > 0 || found.params.length > 0 || !!found.unknown;
+    };
     for (const [name, list] of this.members!) {
-      if (list.some((entry) => {
-        const found = this.memberFunctions(entry);
-        return found.fns.length > 0 || found.params.length > 0 || !!found.unknown;
-      })) names.push(name);
+      if (name !== ANY_MEMBER && name !== PROTOTYPE) {
+        if (list.some(holds)) names.add(name);
+        continue;
+      }
+      // A member written under a name the compiler cannot tell, or a prototype set: a call runs it when its
+      // receiver's type admits the object's (`memberImplementations`), so the call names a member of that type
+      // (or of the prototype's). An object of a type that names none, or `any`: the name itself, which no text holds.
+      for (const entry of list) {
+        // An object that never leaves its binding: no call elsewhere receives it.
+        if (entry.local?.() || (name === ANY_MEMBER && !holds(entry))) continue;
+        // The object's type, the prototype's, and the object as the built-in returns it (`Object.assign({}, props)`:
+        // `{} & typeof props`; `Object.setPrototypeOf` returns `any`, which says nothing).
+        const types = [this.holderType(entry), ...(name === PROTOTYPE && entry.value ? [this.withoutNullish(this.typeAt(entry.value))] : [])];
+        const returned = name === ANY_MEMBER && entry.member.kind === this.kind.CallExpression ? this.withoutNullish(this.typeAt(entry.member)) : undefined;
+        const propertyNames = (type: Sync.Type | undefined) => (type && !this.isLoose(type) ? this.checker.getPropertiesOfType(type).map((property) => property.name) : []);
+        const named = [...types, returned].flatMap(propertyNames);
+        if (!named.length || types.some((type) => type && this.isLoose(type))) names.add(name);
+        for (const each of named) names.add(each);
+      }
     }
-    return names;
+    return [...names];
   }
 
   /**

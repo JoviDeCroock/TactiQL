@@ -2,7 +2,9 @@
  * `nogql check --watch`: checks the project, then again on every change, printing what
  * changed. Changes are found the way a dev server finds them (`BuildSession.changed`): the
  * project's files, the tsconfig and what it extends, the schema, the config file and the
- * modules it imports, packages that appear.
+ * modules it imports, packages that appear. The file system's events say when to look; every
+ * `poll` ms (1 s by default) the session also looks at the time of every file it knows, so an
+ * event that comes late or never (a busy machine, a network volume) costs at most that long.
  */
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -22,6 +24,8 @@ export interface WatchContext {
 export interface WatchOptions {
   /** Ends the watch (SIGINT by default). */
   signal?: AbortSignal;
+  /** `--poll`: no file system events; the session looks every this many ms. */
+  poll?: number;
 }
 
 /** Directories whose changes are never the project's. */
@@ -39,6 +43,8 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     if (!context.json) context.log(message);
   };
   await session.start(config.root, { serve: false, production: false });
+  // The time of every module, for `rebuild()` to look at: a module whose event never comes.
+  session.watchProjectFiles();
   let last = new Map<string, string>();
   let errors = 0;
 
@@ -93,6 +99,8 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
     pending.clear();
     if (reported.length) session.changed(reported);
     else session.rebuild();
+    // Modules created since, and all of them after the config restarted the session.
+    session.watchProjectFiles();
     const configError = session.lastChanged.some((file) => session.config.configFiles.includes(file)) ? session.configError : undefined;
     const changed = session.lastChanged.filter((file) => file !== session.config.output);
     if (changed.length || configError) check(changed, configError);
@@ -104,7 +112,7 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
   const root = session.config.root;
   let watcher: FSWatcher | undefined;
   try {
-    watcher = watch(root, { recursive: true }, (_, name) => {
+    if (options.poll === undefined) watcher = watch(root, { recursive: true }, (_, name) => {
       if (!name) return;
       const file = join(root, name.toString());
       if (IGNORED.test(relative(root, file).split(sep).join('/')) || file === session.config.output) return;
@@ -118,7 +126,7 @@ export async function checkWatch(context: WatchContext, options: WatchOptions = 
   }
   const poll = setInterval(() => {
     if (!timer) flush();
-  }, 1000);
+  }, options.poll ?? 1000);
 
   return new Promise<number>((resolve) => {
     const stop = () => {

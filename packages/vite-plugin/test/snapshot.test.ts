@@ -11,6 +11,7 @@ import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
+import { viteWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
@@ -52,7 +53,7 @@ function serve(root: string): Promise<ViteDevServer> {
     logLevel: 'silent',
     appType: 'custom',
     plugins: [nogql()],
-    server: { middlewareMode: true, ws: false },
+    server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
 }

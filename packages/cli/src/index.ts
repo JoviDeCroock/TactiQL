@@ -134,13 +134,15 @@ const COMMANDS: Record<string, Command> = {
     example: 'nogql diff --base origin/main --markdown',
   },
   check: {
-    usage: 'nogql check [files...] [--fix | --watch]',
+    usage: 'nogql check [files...] [--fix | --watch [--poll [ms]]]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
       '--watch checks the project again on every change (its files, the tsconfig, the schema, the config) and prints\n' +
       'what changed and a summary line; --json: one line per check, the envelope plus changed (the files) and\n' +
       'configError (a config that did not load: the last one is used). Ctrl-C ends it, exit code 1 if the last check had errors.\n' +
+      'It follows the file system\'s events and also looks at every file\'s time once a second, for an event that comes late\n' +
+      'or never. --poll [ms]: no file system events, only looking, every ms (1000 by default): for a network volume.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
       'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
       'code is that check\'s. A fix of the config file (NOGQL1147) regenerates the schema module.\n' +
@@ -454,7 +456,8 @@ export async function main(argv: string[]): Promise<void> {
   let context: Context | undefined;
   try {
     const { values, positionals } = parseArgs({
-      args: argv,
+      // A bare `--poll` (no number after it) looks every second.
+      args: argv.map((arg, index) => (arg === '--poll' && !/^\d+$/.test(argv[index + 1] ?? '') ? '--poll=1000' : arg)),
       allowPositionals: true,
       options: {
         config: { type: 'string' },
@@ -470,6 +473,7 @@ export async function main(argv: string[]): Promise<void> {
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
         watch: { type: 'boolean' },
+        poll: { type: 'string' },
         fixture: { type: 'string' },
         type: { type: 'string' },
         check: { type: 'boolean' },
@@ -729,6 +733,7 @@ async function run(
     base?: string | undefined;
     markdown?: boolean | undefined;
     failOn?: string | undefined;
+    poll?: string | undefined;
   },
 ): Promise<number> {
   switch (command) {
@@ -788,6 +793,8 @@ async function run(
       if (options.watch) {
         if (args.length) throw new UsageError('--watch checks the whole project: pass no files.');
         if (options.fix) throw new UsageError('--fix and --watch do not go together: run check --fix once, then --watch.');
+        const poll = options.poll === undefined ? undefined : Number(options.poll);
+        if (poll !== undefined && !(Number.isInteger(poll) && poll >= 50)) throw new UsageError(`--poll takes a number of milliseconds, at least 50 (got "${options.poll}").`);
         await load(context, options.config);
         const watching = context;
         return checkWatch({
@@ -808,8 +815,9 @@ async function run(
             operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
             durationMs: Math.round(performance.now() - started),
           }),
-        });
+        }, { poll });
       }
+      if (options.poll !== undefined) throw new UsageError('--poll goes with --watch: nogql check --watch --poll.');
       const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;

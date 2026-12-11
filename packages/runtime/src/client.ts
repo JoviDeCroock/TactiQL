@@ -19,12 +19,13 @@ import {
 import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
-import { createClient, isClient, refuseInSharedCache, trackDefinition, type ConnectOptions } from './hydration.ts';
+import { createClient, isClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
+import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import { now } from './clock.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
-import { answerOnItsWay, because, becauseUnless, operationOf, tagOf, tagRequests } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -305,16 +306,22 @@ export function completeResult(source: ResultSource, asked?: RequestPolicy, acce
  * The first answer of a query with parts (`artifact.parts`, see parts.ts): its first payload
  * from the network (`hasNext: true`, every field outside the parts), or a final answer. A
  * cache's copy of a first payload is not one (urql's document cache keeps the first payload
- * of a stream torn down midway: nothing more comes to it). The request stays read here until
+ * of a stream torn down midway: nothing more comes to it), unless a server sent it (a first part
+ * of `stream: true`, whose rest follows in the page). The request stays read here until
  * its response is complete, or until `stop()` (a reader of the call site took over): letting
  * go after the first payload would tear the stream down. What comes after its answer, while it
  * reads, goes to `later` (a call site without a hook of its own hears of the parts there).
  */
-export function firstPart(source: ResultSource, asked?: RequestPolicy, later?: (result: OperationResult) => void): { promise: Promise<OperationResult | undefined>; stop(): void } {
+export function firstPart(
+  source: ResultSource,
+  asked?: RequestPolicy,
+  later?: (result: OperationResult) => void,
+  accept: (result: OperationResult) => boolean = () => true,
+): { promise: Promise<OperationResult | undefined>; stop(): void } {
   const own = operationOf(source);
   const answers = (result: OperationResult) =>
-    !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) &&
-    (finalAnswer(result) || (!!result.hasNext && !result.stale && result.data != null && result.operation.context.meta?.cacheOutcome !== 'hit'));
+    !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result) &&
+    (finalAnswer(result) || (!!result.hasNext && !result.stale && result.data != null && (result.operation.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result))));
   let subscription: { unsubscribe(): void } | undefined;
   let stopped = false;
   const stop = () => {
@@ -369,6 +376,28 @@ export function firstResult(source: ResultSource, signal: AbortSignal | undefine
     });
     // Answered while subscribing (the cache had it): let go of it now.
     if (done) subscription.unsubscribe();
+  });
+}
+
+/**
+ * On a server that streams (`connect({ stream: true })`), the first answer of a query with
+ * parts: its first part (see `firstPart`), as `firstResult` gives the complete one. The rest of
+ * the response is read on, until it ended (its last part, a failure, a cut stream), or until
+ * `signal` aborts: the objects of the first part get the parts' fields as they come (see
+ * `place` in parts.ts), and `<Hydrate>` sends them.
+ */
+function firstPartResult(source: ResultSource, signal: AbortSignal | undefined, accept: (result: OperationResult) => boolean): Promise<OperationResult> {
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+  const { promise, stop } = firstPart(source, undefined, undefined, accept);
+  if (!signal) return promise as Promise<OperationResult>;
+  return new Promise((resolve, reject) => {
+    // Aborted, before the first part or after it: the rest is let go of (urql tears the request
+    // down when nothing else reads it), and a call still waiting rejects.
+    signal.addEventListener('abort', () => {
+      stop();
+      reject(abortReason(signal));
+    }, { once: true });
+    void promise.then((result) => resolve(result as OperationResult));
   });
 }
 
@@ -1056,7 +1085,11 @@ export function connect(client: Client | ConnectOptions): Api {
     // From the network: an answer to a request sent after this client's last write as of the
     // call, not one urql shares from before it (see ledger.ts).
     const since = context?.requestPolicy === 'network-only' ? lastWrite(client) : 0;
-    let result = carried(client, await firstResult(because({ reason, cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal, (answer) => answeredSince(client, answer, since)));
+    // On a server that streams, an operation with parts answers with its first part (see `firstPartResult`).
+    const inParts = !!artifact.parts?.length && streams(client);
+    if (inParts) followParts(client);
+    const first = inParts ? firstPartResult : firstResult;
+    let result = carried(client, await first(because({ reason, cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal, (answer) => answeredSince(client, answer, since)));
     optimism.fetched(client, key, result);
     // Requested before a mutation (or event) that changed one of its types settled, or
     // answered with an older request's response (a normalized cache hands it to the latest
@@ -1072,7 +1105,11 @@ export function connect(client: Client | ConnectOptions): Api {
       result = carried(client, shared ?? (await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, ask), signal, (answer) => answeredSince(client, answer, patched))));
       optimism.fetched(client, key, result);
     }
-    if (result.error) throw result.error;
+    // An operation with parts: the errors its parts brought are their `<Later>`'s (see parts.ts).
+    const failed = inParts ? pageError(result.error) : result.error;
+    if (failed) throw failed;
+    // Its `<Later>` waits on the parts of these objects, which get their fields as they come.
+    if (inParts) place(client, key, artifact, result.data, () => {}, false, result);
     return guardData(result.data, artifact, sent);
   };
 
@@ -1113,7 +1150,10 @@ export function connect(client: Client | ConnectOptions): Api {
       }
       // Not in the cache, or kept there with an error: ask the network, whatever the
       // client's default policy is (a preload exists to fetch; `cache-only` would not).
-      const request = firstResult(because({ reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal)
+      // On a server that streams, an operation with parts is in with its first part (see `firstPartResult`).
+      const inParts = !!compiled.artifact.parts?.length && streams(client);
+      if (inParts) followParts(client);
+      const request = (inParts ? firstPartResult : firstResult)(because({ reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal, () => true)
         .then(
           // A result with any error is not kept as a preload: the render asks again, whatever
           // its policy, and follows the first-load rule (a failure throws to its boundary).

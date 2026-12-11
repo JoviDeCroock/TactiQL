@@ -16,7 +16,8 @@ nogql check [files...]           analyze the project, or the given modules, what
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
                                  every diagnostic's fix, say what changed, and exit as the check after it
 nogql check --watch              check the project again on every change: prints the diagnostics that changed and a
-                                 summary line; --json: one line per check (the envelope plus changed, configError?)
+                                 summary line; --json: one line per check (the envelope plus changed, configError?);
+                                 --poll [ms]: no file system events, look every ms (1000) instead
 nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
                                  --fixture <Component>: a mock() to paste
@@ -33,7 +34,11 @@ nogql agents [topic]             print the guide for coding agents, or one topic
 `check --watch` follows what a dev server follows (the project's files, files created and
 deleted, the tsconfig and what it extends, the schema, the config and what it imports); a
 config that does not load is reported and the last one stays (`configError` in `--json`).
-Ctrl-C ends it, with exit code 1 when the last check had errors, else 0.
+Ctrl-C ends it, with exit code 1 when the last check had errors, else 0. It follows the file
+system's events, and once a second it also looks at the time of every file it knows: an event
+that comes late or never (a busy machine) delays a check by a second at most. On a volume that
+sends no events (a network share, some containers), `--poll` stops listening for them and only
+looks, every second or every `--poll <ms>`.
 
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below

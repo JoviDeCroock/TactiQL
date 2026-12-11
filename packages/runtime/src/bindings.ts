@@ -53,9 +53,9 @@ import {
   type CompiledFeedDefinition,
   networkAnswer,
 } from './client.ts';
-import { isRestored } from './hydration.ts';
+import { isRestored, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { followParts, pageError, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -108,7 +108,17 @@ export interface UrqlHooks {
    * itself until the result of the request is in (`awaitResult`).
    */
   suspense?: boolean;
+  /**
+   * Whether a server's render can stream a `<Later>`'s part after the rest of the page, with
+   * what the browser hydrates it from (`connect({ stream: true })`): React's (`<Hydrate>` sends
+   * each part with its HTML). Without it (Preact: no `<Hydrate>` yet) a server renders the
+   * complete result, whatever the api says.
+   */
+  streamsOnServer?: boolean;
 }
+
+/** Development: a call site that renders the complete result though its api says `stream: true` (see `streamsOnServer`), said once. */
+let saidNoStream = false;
 
 /**
  * What compiled code calls in place of `mutation.field(args, options)`:
@@ -1051,9 +1061,19 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const partial = !!options?.partial;
     const keep = !!options?.keepPrevious;
     // Its response arrives in parts (`@defer`, see parts.ts).
-    // A response in parts shows its first part only in the browser: a server renders the HTML
-    // from the complete result (and `<Hydrate>` sends that), so the browser hydrates all of it.
-    const parts = !!artifact.parts?.length && typeof window !== 'undefined';
+    // A response in parts shows its first part in the browser, and on a server whose renderer
+    // streams (`connect({ stream: true })`): its `<Later>` suspends there until the part came,
+    // and the HTML of the part follows the rest of the page's. Any other server renders the
+    // HTML from the complete result (and `<Hydrate>` sends that), so the browser hydrates all of it.
+    const parts = !!artifact.parts?.length && (typeof window !== 'undefined' || (!!hooks.streamsOnServer && streams(client)));
+    if (!parts && artifact.parts?.length && !hooks.streamsOnServer && !saidNoStream && process.env.NODE_ENV !== 'production' && streams(client)) {
+      saidNoStream = true;
+      console.warn(
+        `nogql: ${artifact.name} is rendered on the server by Preact, whose render renders the complete result: Preact has no ` +
+          '<Hydrate> yet to send each part with its HTML, so the api\'s stream: true is for React only. Remove it from the api ' +
+          'this Preact render uses (api.fetch and api.preload there would answer with a first part).',
+      );
+    }
     // Seen from its first payload on (what Graphcache says of `hasNext` is not enough, see parts.ts).
     if (parts) followParts(client);
     const skipped = skippedBy(artifact, variables);
@@ -1282,7 +1302,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // the network, in the browser (see parts.ts): a refetch, a poll, a re-ask after a mutation,
     // new arguments with `keepPrevious` and a server's render show what they bring once complete.
     const inParts = result.operation?.key === key && !!result.hasNext;
-    const firstPart = inParts && parts && result.operation!.context.meta?.cacheOutcome !== 'hit' && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
+    // A first part a server sent (`stream: true`) is one too, though the client's cache hands it out.
+    const firstPart = inParts && parts && (result.operation!.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result)) && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
     // Graphcache reads a response in parts that ended without a part as `partial` (the part's
     // fields missing): all of it that comes, an answer (its <Later> says the part did not arrive).
     const ended = !!parts && cachePartial(result) && result.operation?.key === key && partsEnded(client, key);

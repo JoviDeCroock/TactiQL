@@ -2041,9 +2041,23 @@ async function streamsTheFirstPartFirst(server: Server): Promise<void> {
 }
 
 /**
- * Each `<Later>` page's HTML, once the stream has finished, has the part and no pending
- * fallback, asking once (the server component, or the HTML pass), and the script `<Hydrate>`
- * sends has the part for the browser; its Flight payload (what a soft navigation fetches) has the
+ * Whether the element with this id shows once a streamed HTML document finished: it is in it,
+ * and not in the fallback of a Suspense boundary whose content a later script reveals (React's
+ * `$RC("B:n", ...)`).
+ */
+function showsOnceStreamed(html: string, id: string): boolean {
+  const at = html.indexOf(`id="${id}"`);
+  if (at < 0) return false;
+  const before = html.slice(0, at);
+  const opened = [...before.matchAll(/<!--\$\?--><template id="(B:\d+)"><\/template>/g)].at(-1);
+  if (!opened || before.slice(opened.index).includes('<!--/$-->')) return true;
+  return !html.includes(`$RC("${opened[1]}"`);
+}
+
+/**
+ * Each `<Later>` page's HTML, once the stream has finished, has the part and shows no pending
+ * fallback (a streamed shell's is replaced by the part), asking once (the server component, or
+ * the HTML pass), and the script `<Hydrate>` sends has the part for the browser; its Flight payload (what a soft navigation fetches) has the
  * part too. (Development's client does not run in happy-dom: Turbopack's chunks need
  * `document.currentScript`. `hydratesLater` runs the browser on next start.)
  */
@@ -2053,7 +2067,8 @@ async function laterInPayloads(server: Server): Promise<void> {
     await clear(server);
     const html = await (await fetch(server.url + later.path)).text();
     expect(html, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li><li>Ship it</li></ul>`);
-    expect(html, later.path).not.toContain(`id="${later.pending}"`);
+    // A streamed shell may hold the pending fallback: the part's segment replaces it ($RC).
+    expect(showsOnceStreamed(html, later.pending), later.path).toBe(false);
     if (later.by === 'html') expect(html, later.path).toMatch(/Looks good[^<]*<\/script>|<script>[^<]*Looks good/);
     expect((await log(server)).map((entry) => [entry.operation, entry.credentials, entry.payloads]), later.path).toEqual([[later.operation, later.by === 'server', 2]]);
     await clear(server);
@@ -2576,9 +2591,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await nothingOfTheServersOptions(server);
   });
 
-  // The HTML waits for the complete result: the rule until server streaming lands (AR-1 builds it; later-rules.md, "On the server").
-  // AR-1's acceptance test, with the other expected failures of '<Later> streamed'.
-  it.fails('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+  // Next.js streams: a server api's query in parts answers with its first part (later-rules.md, "Next.js streams by default").
+  it('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
     await streamsTheFirstPartFirst(server);
   });
 
@@ -2595,17 +2609,17 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await streamedLoadWorks(server, browser);
   });
 
-  // The rule until server streaming lands (see above): AR-1's acceptance tests.
-  it.fails('<Later> streamed: the shell hydrates before the part\'s HTML arrived (a slow part), then the part, the browser asking nothing', async () => {
+  // The shell hydrates from the first part; the part follows with its rest, nothing asked in the browser.
+  it('<Later> streamed: the shell hydrates before the part\'s HTML arrived (a slow part), then the part, the browser asking nothing', async () => {
     await slowPartHydrates(server, browser);
   });
 
-  it.fails('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
+  it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
     await navigationStreams(server);
   });
 
-  // A server's result whose part failed is a failed result: the page is the error page. AR-1's, with server streaming.
-  it.fails('<Later>: a part that fails shows the <Later> fallback in the HTML and after hydration, asking nothing in the browser', async () => {
+  // A part that failed is its <Later>'s: the page streams, and the fallback shows in the HTML and after hydration.
+  it('<Later>: a part that fails shows the <Later> fallback in the HTML and after hydration, asking nothing in the browser', async () => {
     await failedPartShows(server, browser);
   });
 
@@ -3156,9 +3170,8 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     }
   });
 
-  // The HTML waits for the complete result: the rule until server streaming lands (AR-1 builds it; later-rules.md, "On the server").
-  // AR-1's acceptance test, with the other expected failures of '<Later> streamed'.
-  it.fails('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
+  // Next.js streams: a server api's query in parts answers with its first part (later-rules.md, "Next.js streams by default").
+  it('<Later> streamed: the HTML streams the first part, then the part (a server component\'s api.fetch, a client component\'s preload, and the HTML pass)', async () => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {
       await streamsTheFirstPartFirst(server);
@@ -3176,7 +3189,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     }
   });
 
-  it.fails('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
+  it('<Later> streamed: a navigation\'s payload streams the first part, then the part', async () => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {
       await navigationStreams(server);
@@ -3185,7 +3198,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     }
   });
 
-  it.fails('<Later>: a part that fails shows the <Later> fallback in the HTML', async () => {
+  it('<Later>: a part that fails shows the <Later> fallback in the HTML', async () => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {
       await failedPartShows(server);

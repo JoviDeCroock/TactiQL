@@ -95,7 +95,10 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` sends the results of the definitions the request's api fetched and
   preloaded (`void api.preload(definition, arg)` for one only the client components read);
   the tab's client takes them before its children render, so they render with no request
-  and do not suspend, whatever the request policy (the policy applies from then on). The
+  and do not suspend, whatever the request policy (the policy applies from then on). A
+  reader above it (a client layout around the `<Hydrate>` that runs the same query) renders
+  before that and asks the network itself, once, whether the server streams or not: put the
+  `<Hydrate>` above it. The
   rule: a `<Hydrate>` gives its children the newest result its request has for each query,
   and a result newer than what the tab's client holds replaces it for every reader. So a
   `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones

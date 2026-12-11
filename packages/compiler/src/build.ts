@@ -127,6 +127,13 @@ export class BuildSession {
   /** When the compiler started reading the project (`start`, a restart): a file written before is as it read it. */
   private startedAt = -Infinity;
   /**
+   * What each file held when the session last took it into account (the project's files as
+   * the compiler read them when it started, then each file `changed` took): a reported change
+   * that leaves a file so changes nothing. Not what the checker holds now, which a tool's
+   * `transform` can bring up to date before the file's own change is reported.
+   */
+  private accounted = new Map<string, string>();
+  /**
    * Results compiled ahead of the `transform` of the same text that follows (by `cacheKey`
    * when the cache misses, by `affected` for a module whose output changed): a module is
    * compiled once per change. Dropped on any change.
@@ -180,6 +187,7 @@ export class BuildSession {
     this.seen.clear();
     this.prepared.clear();
     for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
+    this.account(this.compiler);
     this.missing = this.compiler.missingPackages();
     this.snapshotTracker = undefined;
     this.snapshotChanges.clear();
@@ -297,12 +305,14 @@ export class BuildSession {
    * build read).
    */
   changed(reported: readonly { file: string; event: 'create' | 'update' | 'delete' }[]): string[] {
+    this.lastChanged = [];
     const compiler = this.compiler;
     if (!compiler) return [];
-    // A file written before the compiler started read it as it is: a watcher may report the write
-    // after it started (macOS's events arrive late under load). A file created or deleted counts
-    // whenever it was written (one moved in keeps its time).
-    const changes = reported.filter((change) => change.event !== 'update' || !((mtime(change.file) ?? Infinity) < this.startedAt));
+    // What differs from what the session took into account, not what was reported: a watcher may report a
+    // write from before the compiler started, after it did (macOS's events arrive up to seconds late under
+    // load), or a save of the same bytes. A file it never took counts when it is there and was written since
+    // the compiler started (a file moved in keeps its time: it is in the project's files when it is a module).
+    const changes = reported.filter((change) => this.differs(change.file));
     const known = new Set(reported.map((change) => change.file));
     const membership = compiler.membership();
     for (const file of membership.created) if (!known.has(file)) changes.push({ file, event: 'create' });
@@ -330,6 +340,7 @@ export class BuildSession {
     const deleted: string[] = [];
     let schema = false;
     for (const { file, event } of changes) {
+      this.takeAccount(file);
       if (event === 'delete') {
         this.forget(file);
         this.seen.delete(file);
@@ -408,6 +419,7 @@ export class BuildSession {
     this.snapshotReached.clear();
     this.notesOf.clear();
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
+    this.account(compiler);
     this.missing = compiler.missingPackages();
     if (file !== undefined) this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
     return handed.sort();
@@ -662,6 +674,51 @@ export class BuildSession {
   private remember(file: string): void {
     const time = mtime(file);
     if (time !== undefined) this.seen.set(file, time);
+  }
+
+  /** Takes the project's files as the compiler read them, and the files it reads besides, into account (see `accounted`). */
+  private account(compiler: Compiler): void {
+    this.accounted.clear();
+    for (const file of compiler.projectFiles()) {
+      const text = compiler.sourceTextOf(file);
+      if (text !== undefined) this.accounted.set(file, digestText(text));
+    }
+    for (const file of this.seen.keys()) if (!this.accounted.has(file)) this.takeAccount(file);
+  }
+
+  /** Takes a file as it is now into account (see `accounted`); a file gone is forgotten. */
+  private takeAccount(file: string): void {
+    const text = readText(file);
+    if (text === undefined) this.accounted.delete(file);
+    else this.accounted.set(file, digestText(text));
+  }
+
+  /**
+   * Whether a file a watcher reported differs from what the session took into account (see
+   * `accounted`), or from what the checker holds of it (a tool's `transform` of text the file no
+   * longer has). A directory, and where a missing package would appear, always do: what is in
+   * them is the project's files and packages, which `changed` looks at.
+   */
+  private differs(file: string): boolean {
+    if (this.missing.includes(file) || isDirectory(file)) return true;
+    const text = readText(file);
+    const held = this.compiler!.sourceTextOf(file);
+    if (held !== undefined && held !== text) return true;
+    const before = this.accounted.get(file);
+    if (before !== undefined) return text === undefined || digestText(text) !== before;
+    return text !== undefined && !((mtime(file) ?? Infinity) < this.startedAt);
+  }
+}
+
+function digestText(text: string): string {
+  return createHash('sha256').update(text).digest('base64');
+}
+
+function isDirectory(file: string): boolean {
+  try {
+    return statSync(file).isDirectory();
+  } catch {
+    return false;
   }
 }
 

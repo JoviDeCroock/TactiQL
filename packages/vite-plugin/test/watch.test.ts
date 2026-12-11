@@ -10,6 +10,7 @@ import { build } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
+import { rolldownWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, '.scratch', `watch-${process.pid}`);
@@ -52,7 +53,7 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       mode: 'development',
       plugins: [nogql()],
       build: {
-        watch: {},
+        watch: rolldownWatch,
         outDir: 'dist',
         minify: false,
         lib: { entry: ['src/name.ts', 'src/contact.ts', 'src/card.ts', 'src/settings.ts'], formats: ['es'] },

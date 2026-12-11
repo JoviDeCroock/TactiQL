@@ -17,6 +17,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRolldown from '../src/rolldown.ts';
 import nogqlRollup from '../src/rollup.ts';
+import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-incremental-')));
@@ -183,6 +184,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       external,
       plugins: [nogqlRolldown({ root, config }), output.plugin],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      watch: rolldownPolling,
     }) as unknown as Watcher;
     try {
       await follows(root, builds(watcher, () => output.code));
@@ -199,6 +201,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       external,
       plugins: [nogqlRollup({ root, config }), typescript, output.plugin],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      watch: rollupPolling,
     }) as unknown as Watcher;
     try {
       await follows(root, builds(watcher, () => output.code));

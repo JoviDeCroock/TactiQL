@@ -501,8 +501,13 @@ export class SnapshotTracker {
       const part = kept.get(operation.name);
       return !part || [operation.file, ...operation.dependencies, ...fieldModules([operation])].some((file) => !part.files.has(file));
     });
-    const reads = found.length ? readIndex(this.compiler, fieldModules(found), { operations: found }) : new Map();
+    // Their reads found again where a read can land in them: their modules and their fragments', and the
+    // modules their output depends on (a function given its data in another module, whose parameter is a
+    // structural type, reads it there), as a whole check finds them reading every module.
     const depends = this.dependsOf();
+    const sources = new Set(this.compiler.sourceFiles());
+    const readers = [...fieldModules(found), ...found.flatMap((operation) => depends(operation.file).files.filter((file) => sources.has(file)))];
+    const reads = found.length ? readIndex(this.compiler, readers, { operations: found }) : new Map();
     const places = placesOf(this.compiler);
     for (const operation of fresh) {
       const part = kept.get(operation.name);

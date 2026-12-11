@@ -1465,6 +1465,11 @@ export class Compiler implements AnalysisHost {
     return this.filesInSnapshot ??= this.program.getSourceFileNames();
   }
 
+  /** The text of a file as the checker has it now (an overlay included), or undefined when it is no file of the program. */
+  sourceTextOf(file: string): string | undefined {
+    return this.program.getSourceFile(file)?.text;
+  }
+
   /** Source files of the project that may contain selections. */
   sourceFiles(): string[] {
     return this.programFiles()

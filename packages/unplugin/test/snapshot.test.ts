@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import nogqlEsbuild from '../src/esbuild.ts';
 import { nogql } from '../src/index.ts';
 import nogqlRollup from '../src/rollup.ts';
+import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-snapshot-')));
@@ -37,6 +38,16 @@ function edit(root: string, file: string, from: string, to: string): void {
 
 const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
 const written = (root: string) => statSync(join(root, SNAPSHOT)).mtimeMs;
+
+/** Whether a condition holds within `timeout` ms, looked at every 25 ms. */
+async function eventually(condition: () => boolean, timeout = 60_000): Promise<boolean> {
+  const deadline = Date.now() + timeout;
+  while (!condition()) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
+}
 
 /** Rollup reads neither TypeScript nor imports without extensions. */
 const typescript: RollupPlugin = {
@@ -84,9 +95,10 @@ describe('the operations snapshot in watch mode', { timeout: 180_000 }, () => {
     }
   });
 
-  it('Rollup watch mode: written after the build, and the write starts no other build', async () => {
+  it('Rollup watch mode: written after the build, and the watcher reports no write of it', async () => {
     const root = project('rollup');
-    // What the watcher follows, as the build ends.
+    const file = join(root, SNAPSHOT);
+    // What the watcher follows, as each build ends.
     let watched: string[] = [];
     const watching: RollupPlugin = {
       name: 'watching',
@@ -99,25 +111,43 @@ describe('the operations snapshot in watch mode', { timeout: 180_000 }, () => {
       external,
       plugins: [nogqlRollup({ root, config }), typescript, watching],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      // Polling (see watching.ts): what it reports does not wait on the machine's file events.
+      watch: rollupPolling,
     });
-    const events: string[] = [];
+    /** The files the watcher reported, in order, and the builds that ended. */
+    const changes: string[] = [];
+    let ends = 0;
     let failure: unknown;
-    const ended = new Promise<void>((resolve) => {
-      watcher.on('event', (event) => {
-        events.push(event.code);
-        if (event.code === 'ERROR') failure = event.error;
-        if ('result' in event && event.result) void event.result.close();
-        if (event.code === 'END' || event.code === 'ERROR') resolve();
-      });
+    watcher.on('change', (id) => void changes.push(id));
+    watcher.on('event', (event) => {
+      if (event.code === 'ERROR') failure = event.error;
+      if ('result' in event && event.result) void event.result.close();
+      if (event.code === 'END' || event.code === 'ERROR') ends++;
     });
+    /** Waits for a build to end after `since` had. */
+    const built = async (since: number) => expect(await eventually(() => ends > since || !!failure)).toBe(true);
+    const reported = async (path: string) => expect(await eventually(() => changes.includes(path)), `the watcher reports ${path}`).toBe(true);
     try {
-      await ended;
+      await built(0);
       expect(failure).toBeUndefined();
       expect(snapshot(root)).toContain('# queries_viewerQuery · query');
-      // A build the write started would have begun by now (Rollup's watcher waits 0ms after a change by default,
-      // chokidar a little more): one build only.
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      expect(events.filter((code) => code === 'START')).toEqual(['START']);
+      // An edit that changes it: written again after that build.
+      const before = snapshot(root);
+      let since = ends;
+      edit(root, 'src/contact.ts', 'return user?.name;', 'return user?.email;');
+      await reported(join(root, 'src/contact.ts'));
+      await built(since);
+      expect(failure).toBeUndefined();
+      expect(await eventually(() => snapshot(root) !== before)).toBe(true);
+      // Then a save of a module, after the write: once the watcher has reported it, it has
+      // reported any write that came before, and none names the snapshot.
+      since = ends;
+      touch([join(root, 'src/name.ts')]);
+      await reported(join(root, 'src/name.ts'));
+      await built(since);
+      expect(changes.filter((path) => path === file)).toEqual([]);
+      expect(watched).not.toContain(file);
+      expect(watched.filter((path) => file.startsWith(`${path}/`))).toEqual([]);
     } finally {
       await watcher.close();
     }
