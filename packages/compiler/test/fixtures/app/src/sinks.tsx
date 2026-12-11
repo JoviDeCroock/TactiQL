@@ -27,8 +27,8 @@ export function Nested() {
   return [summary(q.todos({ limit: 2 })), todo && describe({ who: todo.author, count: 1 })];
 }
 
-// Places that read nothing typed select nothing.
-declare function log(value: unknown): void;
+// Places that read nothing typed select nothing (console.log prints what was fetched; a library typed `unknown`
+// would be NOGQL1352).
 function first<T>(items: readonly T[]): T | undefined {
   return items[0];
 }
@@ -36,7 +36,7 @@ function first<T>(items: readonly T[]): T | undefined {
 export function Loose() {
   const q = startQuery();
   const todos = q.todos({ limit: 3 });
-  log(todos);
+  console.log(todos);
   return first(todos)?.done;
 }
 

@@ -79,6 +79,8 @@ The **Takes** column says which of three things a place uses:
 | `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is NOGQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
+| `libraryKeys` | 3 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
+| `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is NOGQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
@@ -100,6 +102,7 @@ These places take the checker's one function and have no fixture for a value of 
 - `valueBodies`
 - `unreadUse`
 - `registryHandedOut`, `nestedExpected`, `passCallbacks`: these read the checker's one declared type.
+- `libraryKeys`, `libraryReadsAnything`: the checker's one library function's declared types.
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
@@ -134,6 +137,40 @@ Before this round:
   `fieldWritesRingDeep.ts`'s eight hoisted `$n` silently. With two ways down (`child`, `other`), a summary named the
   object of every path through the ring: a ring of 12 ran out of memory, and with a callback, 150,000 summaries were
   asked at 8.
+
+## Libraries that read fields by name
+
+Code outside the project (a package, the language's library, a `declare`) has no body to follow.
+What it reads of schema data handed to it is taken from its declared parameter types, one rule per
+kind of type, and what the types cannot answer is a diagnostic:
+
+| The parameter's type | What is selected | Fixture |
+| --- | --- | --- |
+| Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is NOGQL1013; a field with arguments NOGQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those | Nothing: NOGQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+
+The rule ties key and data through the type parameter, so they may meet in different statements
+(`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`).
+
+Quiet where the declared type says "anything" but the code only compares, keeps, converts or prints
+the reference (`QUIET_ANY_CALLEES` in `analyze.ts`, an explicit list of the language's built-ins;
+there is no list for third-party libraries):
+
+- `Object.is`, `Array.isArray`, `Object.freeze`, `isFrozen`, `seal`, `isSealed`,
+  `preventExtensions`, `isExtensible`, `getPrototypeOf`; `String`, `Number`, `Boolean`, `isNaN`,
+  `isFinite`; `alert`, `confirm`, `queueMicrotask`; `register`, `unregister` (a
+  `FinalizationRegistry`'s);
+- `console.*`: prints what was fetched; NOGQL1096 warns when nothing else reads the data;
+- React's and Preact's hooks that do not suspend (`useMemo`, `useEffect`, ... their dependency lists);
+- `.call()`, `.apply()`, `.bind()`, `Reflect.apply()`, `Reflect.construct()`: the data goes to the
+  function they run, followed or refused as that function;
+- NOGQL1351's functions (`JSON.stringify`, `Object.keys`, ...): that code says it.
+- a declared type guard or assertion (`isComment(value: unknown): value is Comment`): it tells what the
+  value is, and a read it guards is selected on the type it narrows to.
+
+`new Set(todos)`, `set.has`, `map.set`, `includes`, `indexOf`, a `WeakMap`'s key and a JSX `key`
+take a type parameter or a primitive, not "anything", and read no field.
 
 ## The write rule: what is followed and what is assumed
 

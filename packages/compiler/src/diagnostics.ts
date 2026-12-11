@@ -158,6 +158,7 @@ export const codes = {
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
   wholeRead: 'NOGQL1351',
+  libraryAny: 'NOGQL1352',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1960,9 +1961,9 @@ const entries = {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
-      'The compiler selects the fields code reads. postMessage(), console.log() and other functions that take any value ' +
-      'read every field the object has at runtime (JSON.stringify() and Response.json() are NOGQL1351, ' +
-      'an error whatever else reads the data). When nothing else reads a ' +
+      'The compiler selects the fields code reads. console.log() prints every field the object has at runtime ' +
+      '(JSON.stringify() and Response.json() are NOGQL1351, and a library typed to take any value, postMessage() ' +
+      'included, is NOGQL1352: errors whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -1978,12 +1979,12 @@ const entries = {
       },
       {
         id: 'pass-typed',
-        when: 'The data is handed to a function that takes any value',
+        when: 'The data is logged whole, where a function typed with its fields can take it',
         title: 'Pass it where it is typed with the fields it needs',
-        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(todo)}>Send</button>;\n}',
-        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(todo);\n}\n' +
-          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
-        setup: 'declare function send(body: unknown): void;\n{{recipe}}',
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => console.log(todo)}>Log</button>;\n}',
+        after: 'function logTodo(todo: { id: string; text: string }) {\n  console.log(todo);\n}\n' +
+          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && logTodo(todo)}>Log</button>;\n}',
+        setup: '{{recipe}}',
         reads: ['Todo.text'],
       },
     ],
@@ -3647,6 +3648,38 @@ const entries = {
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+    ],
+  },
+  NOGQL1352: {
+    title: 'Schema data is handed to a library typed to read any field',
+    rule: 'Hand it the fields it needs as a plain object',
+    explanation:
+      'The compiler selects the fields code reads, and follows data handed to a library by the library\'s types: a parameter ' +
+      'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
+      'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
+      'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
+      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
+      'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
+    recipes: [
+      {
+        id: 'map-to-fields',
+        when: 'A list is handed to a library typed any[]',
+        title: 'Map the list to plain objects of the fields it needs',
+        before: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos);',
+        after: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos.map((todo) => ({ text: todo.text, done: todo.done })));',
+        setup: 'declare function plot(rows: any[]): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'hand-the-fields',
+        when: 'One object is handed to a library typed unknown or object',
+        title: 'Hand it an object of the fields it needs',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && track(todo);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && track({ id: todo.id, text: todo.text });",
+        setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },
