@@ -214,7 +214,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s row
   let built: Awaited<ReturnType<typeof build>>;
   beforeAll(async () => {
     built = await build(framework, feeds, 'Feeds');
-  }, 300_000);
+  }, compileLimit(1));
 
   it('what the compiler hands the runtime: the part at every row of the page, in each operation the rows come in', () => {
     const { compiled } = built;
@@ -263,7 +263,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s row
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
 
     it('a row\'s part that failed on page two: its fallback, page one and the row stay', async () => {
       const { server, comments, view, stop } = await mount('Feed');
@@ -279,7 +279,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s row
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
 
     it('a nested feed: page one comes with the viewer\'s query, its part under that query\'s label; page two with the pages query', async () => {
       const { server, comments, log, view, stop } = await mount('Nested');
@@ -306,7 +306,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s row
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
   });
 });
 
@@ -360,7 +360,7 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
     built = await build('preact', liveView, 'Live', { files: live, config: { signals: true } });
     queries = await import(pathToFileURL(join(built.out, 'queries.ts')).href);
     session = (await import(pathToFileURL(join(built.out, 'client.ts')).href)).client;
-  }, 300_000);
+  }, compileLimit(1));
 
   it('what the compiler hands the runtime: the part in the live query\'s operation, $parts on the data it reads', () => {
     expect(built.compiled).toContain('$parts={[{ label: "Live_Comments", of: current, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
@@ -396,7 +396,7 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
 
     it('another todo selected: its text with its first payload, its comments with their part', async () => {
       const { server, comments, view, stop } = await mount();
@@ -411,7 +411,7 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
 
     it('a part that failed: the fallback, the todo stays; retry asks once more and shows the part', async () => {
       const { server, comments, view, stop } = await mount();
@@ -427,7 +427,7 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       } finally {
         stop();
       }
-    }, 60_000);
+    }, compileLimit(1));
   });
 });
 
@@ -464,7 +464,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose
   let built: Awaited<ReturnType<typeof build>>;
   beforeAll(async () => {
     built = await build(framework, refetching, 'Refetching');
-  }, 300_000);
+  }, compileLimit(1));
 
   it.each(Object.keys(CACHES) as Cache[])('rejects and keeps the comments on screen, never the fallback; the next refetch shows (%s)', async (cache) => {
     const handles = built.page.handles as unknown as { refetch: () => Promise<void>; failed: number; renders: number };
@@ -491,14 +491,14 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a refetch whose
     } finally {
       view.unmount();
     }
-  }, 60_000);
+  }, compileLimit(1));
 });
 
 describe.each<Framework>(['react', 'preact'])('<Later> compiled: a response in parts older than the answer on screen (%s)', (framework) => {
   let built: Awaited<ReturnType<typeof build>>;
   beforeAll(async () => {
     built = await build(framework, refetching, 'Superseded');
-  }, 300_000);
+  }, compileLimit(1));
 
   it('every payload of it is dropped: the newer answer stays, on screen and in the cache; mounting again sends nothing (QA11 #3)', async () => {
     const handles = built.page.handles as unknown as { refetch: () => Promise<void>; rename: (text: string) => Promise<unknown>; texts: string[] };
@@ -548,5 +548,5 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a response in p
       log.stop();
       view.unmount();
     }
-  }, 60_000);
+  }, compileLimit(1));
 });
