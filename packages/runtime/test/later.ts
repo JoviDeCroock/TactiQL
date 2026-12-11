@@ -774,7 +774,8 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         reset();
         const server = createDeferServer();
         const comments = gate();
-        server.hold = (request) => (request === 0 ? comments.promise : undefined);
+        // The first load's part waits, and the re-ask's (request 2, sent at once, see below); the mutation's (1) does not.
+        server.hold = (request) => (request === 1 ? undefined : comments.promise);
         const client = clientOf(server);
         const log = requestLog(client);
         view.render(page(client));
@@ -790,8 +791,32 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         expect(shownTexts.filter((text) => text.startsWith('comments') && text !== 'comments hello')).toEqual([]);
         // Once its first part showed, the page is a view: urql's document cache asks it again after
         // a mutation of its types (the result cannot patch a field the part has not brought yet), and
-        // that answer shows once complete. It is asked once the mutation settled, on its own time: waited for.
-        await until(() => expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+$/)]));
+        // that answer shows once complete. It is sent as the mutation settles, beside the first load's
+        // response still coming (ledger.ts, rule 2): whichever of the two answers last is from before the other.
+        await until(() => expect(log.sent).toEqual([expect.stringMatching(/^query TodoPageQuery \(mount\)/), 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+/)]));
+        log.stop();
+      });
+
+      it('a refetch() after a mutation that settled while the first load is still in parts sends its own request at once and resolves (QA11 2)', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = (request) => (request === 0 ? comments.promise : undefined);
+        const client = clientOf(server);
+        const log = requestLog(client);
+        view.render(page(client));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+        await shown.mutate!(renameTodo, 'renameTodo', { id: 't1', text: 'renamed' }, { refetch: false });
+        const before = server.requests.filter((request) => request.operation === 'TodoPageQuery').length;
+        let settled = 'waiting';
+        const done = shown.refetch!().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
+        // urql forwards nothing of a key whose response still says more comes: the ledger forwards
+        // it all the same, the response from before the write still coming (ledger.ts, rule 2).
+        await until(() => expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length - before).toBe(1));
+        await until(() => expect(settled).toBe('resolved'));
+        await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
+        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(refetch\)/)]);
+        comments.release();
         log.stop();
       });
 

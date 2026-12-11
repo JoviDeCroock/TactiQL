@@ -77,6 +77,7 @@ it.each([
     await older;
     expect(warn.mock.calls.filter(([message]) => String(message).includes(SAID))).toHaveLength(said);
     if (said) expect(String(warn.mock.calls.find(([message]) => String(message).includes(SAID))![0])).toContain("add afterCacheExchange() from '@nogql/runtime' right after the cache");
+    if (said) expect(String(warn.mock.calls.find(([message]) => String(message).includes(SAID))![0])).toMatch(/^nogql: the user can see data from before the mutation/);
   } finally {
     for (const release of held.splice(0)) release();
     stop();

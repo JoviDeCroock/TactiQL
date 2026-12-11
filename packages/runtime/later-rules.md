@@ -45,6 +45,23 @@ Every rule has a test; a new rule comes with one.
 - An optimistic value or a mutation's result never writes a field a part has not brought: the part shows once it came. — later.ts › mutations and values no query handed out › a mutation between parts
 - On the server (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is used only complete; the browser hydrates it without a request. — later-server.test.ts (all four)
 
+## A mutation while a response in parts is coming
+
+One rule for both caches and both bindings (ledger.ts, rules 1 and 2). `later-mutation-compiled.test.ts` runs the
+compiler's own page on both caches, in React and Preact.
+
+- The mutation's result shows and stays: the query is asked again at once, beside the response from before it
+  (urql's document cache asks it; Graphcache reads its cache again, and nogql asks the network beside it); what of
+  the earlier response comes after the newer answer passed, every payload of it, is dropped before the cache stores
+  it, and the part shows from whichever response brings it. — later-mutation-compiled.test.ts › a mutation between
+  the parts (both caches); later.ts › mutations and values no query handed out › a mutation between parts
+- An older response in parts that answers after a newer answer replaces nothing, on screen or in the cache, and a
+  page mounted again shows the newer one without a request. — later-mutation-compiled.test.ts › an older response in
+  parts that arrives after a newer answer
+- `refetch()` after such a mutation sends its own request at once and settles with its answer: never a promise that
+  waits for good. — later.ts › mutations and values no query handed out › a refetch() after a mutation that settled
+  while the first load is still in parts; later-mutation-compiled.test.ts › refetch() after a mutation (both caches)
+
 ## What `retry` sends
 
 - Every cache: one `network-only` request of the query (a feed: of the row's page), sent at once, not shared with an ask of the key already on its way; its answer shows once complete. — later.ts › a part that does not arrive (both); later.ts › a feed's rows › a row whose part failed; later-live.test.ts › a part that failed
