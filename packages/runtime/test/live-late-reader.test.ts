@@ -4,6 +4,7 @@
 import { effect, type Signal } from '@preact/signals-core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { cleanUp, project } from './live-build.ts';
 import { until } from './scenarios.ts';
 
@@ -64,4 +65,4 @@ it.each([
     fixture.close();
     cleanUp();
   }
-}, 60_000);
+}, compileLimit(5));

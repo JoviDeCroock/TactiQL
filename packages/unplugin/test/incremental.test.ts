@@ -13,6 +13,7 @@ import * as esbuild from 'esbuild';
 import { watch as rolldownWatch } from 'rolldown';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin, type RollupCache } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRolldown from '../src/rolldown.ts';
 import nogqlRollup from '../src/rollup.ts';
@@ -152,7 +153,7 @@ const typescript: RollupPlugin = {
 
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
-describe('incremental builds', { timeout: 180_000 }, () => {
+describe('incremental builds', { timeout: compileLimit(6) }, () => {
   it('esbuild context().rebuild()', async () => {
     const root = project('esbuild');
     const context = await esbuild.context({

@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { BuildSession, type BackendName } from '@nogql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 import { depsProject, describeFailure, documentsIn, documentsSent, eventually, holds, membershipSteps, scratch, typeSteps, type Operation, type Step } from './deps.ts';
 
@@ -30,7 +31,7 @@ const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !
 describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depends on, on %s', (backend) => {
   const config = { schema: 'schema.graphql', backend };
 
-  it('the session reports exactly the modules whose output a change alters', { timeout: 120_000 }, async () => {
+  it('the session reports exactly the modules whose output a change alters', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`session-${backend}`);
     const src = (file: string) => join(root, 'src', file);
     const session = new BuildSession({ config });
@@ -56,7 +57,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('the dev server serves the new document, and keeps modules whose output did not change', { timeout: 180_000 }, async () => {
+  it('the dev server serves the new document, and keeps modules whose output did not change', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`dev-${backend}`);
     /** The modules the plugin tells the dev server to update, for each changed file. */
     const updates = new Map<string, Set<string>>();
@@ -95,7 +96,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('the dev server does not keep a transform that started before a change it was told of', { timeout: 180_000 }, async () => {
+  it('the dev server does not keep a transform that started before a change it was told of', { timeout: compileLimit(1) }, async () => {
     const root = depsProject(`dev-race-${backend}`);
     const list = join(root, 'src', 'list.ts');
     const row = join(root, 'src', 'row.ts');
@@ -144,7 +145,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('vite build --watch builds the new document', { timeout: 180_000 }, async () => {
+  it('vite build --watch builds the new document', { timeout: compileLimit(3) }, async () => {
     const root = depsProject(`build-watch-${backend}`);
     let code = '';
     let failure: unknown;
@@ -223,7 +224,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       } finally {
         child.kill();
       }
-    }, 240_000);
+    }, compileLimit(7));
 
     it('runs, sharing the module cache on disk, with the new documents', () => {
       const root = project(`vitest-run-${backend}`);
@@ -241,6 +242,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
         // Every read was in the document it was sent with.
         expect(JSON.stringify(last), JSON.stringify(last)).not.toContain('"error"');
       }
-    }, 240_000);
+    }, compileLimit(13));
   });
 });

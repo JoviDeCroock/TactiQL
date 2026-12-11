@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, fieldModules, guardedFields, operationFields, readIndex, resolveConfig, why, type BackendName, type FieldRow } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'guards-qa');
@@ -30,7 +31,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
     await session.start(root, { serve: true, production: false });
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => {
     compiler.close();
     session.close();

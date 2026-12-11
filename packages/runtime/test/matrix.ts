@@ -427,13 +427,7 @@ export function matrixScenarios(view: View, bindings: any) {
       const held = gate();
       let other: { unsubscribe(): void } | undefined;
       try {
-        if (frames) {
-          // A frame asked for before the hold (the test before this one) is painted by Preact's
-          // fallback timer, 35 ms and then a task (preact/hooks), and runs the effects queued
-          // with it, this feed's too: past these none is left that the test did not ask.
-          await wait(40);
-          await wait(0);
-        }
+        // No frame of the test before this one is left: each test's frames run when it ends (preact-frames.ts).
         view.render(bounded(client, h(Feed, { id: 'A' })));
         await until(() => expect(view.text()).toBe('A:ok::false'));
         // The feed is active once its page's subscription holds the page's operation open: at
@@ -650,8 +644,15 @@ export function matrixScenarios(view: View, bindings: any) {
         const read = returns[shape as keyof typeof returns];
         const def = { artifact: query, arity: 1, variables: (id: string) => [{ id }, id], read };
         let failures = 2;
-        responses.A = (id) => (failures-- > 0 ? networkError() : healthy(id));
+        // Pending: the preload's answer waits for the first render. view.render() only schedules
+        // it, and on a busy machine the answer came first: the render then asked again.
+        const rendered = gate();
+        responses.A = async (id) => {
+          if (when === 'pending' && failures === 2) await rendered.promise;
+          return failures-- > 0 ? networkError() : healthy(id);
+        };
         function Definition({ id }: { id: string }) {
+          rendered.release();
           const value = bindings.startQuery(def, id, polling ? { pollInterval: 5000 } : undefined);
           return h('span', null, typeof value === 'object' ? value.name : value);
         }

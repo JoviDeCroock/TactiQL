@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, droppedIn, resolveConfig, type BackendName, type LinkedOperation, type WhyDroppedGuard } from '../src/index.ts';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -28,7 +29,7 @@ describe.each<[string, BackendName]>([['guards', 'typescript'], ['guards', 'tsrs
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(3));
   afterAll(() => compiler.close());
 
   /** Every guard a note is made of, with its operation. */

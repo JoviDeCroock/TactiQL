@@ -5,6 +5,7 @@ import { Client, cacheExchange, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { OperationArtifact, Pages } from '../src/index.ts';
 import { until } from './scenarios.ts';
 
@@ -113,5 +114,5 @@ describe.each(['React StrictMode', 'Preact'] as const)('%s', (framework) => {
       container.remove();
       release();
     }
-  }, 7_000);
+  }, compileLimit(1));
 });

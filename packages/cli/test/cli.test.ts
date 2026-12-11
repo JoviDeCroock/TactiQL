@@ -7,6 +7,7 @@ import { format } from 'node:util';
 import { Compiler, registry, TOPIC_NAMES, type Topic } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
@@ -107,10 +108,10 @@ function nogqlProcess(...args: string[]) {
 const position = { line: expect.any(Number), column: expect.any(Number), offset: expect.any(Number) };
 
 // The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
-// the others answer from the compiler it left, in about a second each. The limits are the
-// shared ones (vitest.shared.ts).
+// the others answer from the compiler it left, in about a second each, under the shared limit
+// (vitest.shared.ts).
 describe('nogql CLI', () => {
-  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', async () => {
+  it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(7) }, async () => {
     const { status, json } = await nogql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
