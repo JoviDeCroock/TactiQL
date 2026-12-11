@@ -160,7 +160,6 @@ describe('example app, compiled by the vite plugin', () => {
       'query details_todoDetailsQuery',
       'query feeds_allTodosPagesQuery',
       'query pageQueries_todoCommentsQuery',
-      'query report_allTexts_pageQuery',
       'query useViewerQuery',
       'subscription LatestTodo_todoAddedSubscription',
       'subscription LatestTodo_todoAddedSubscription2',
