@@ -616,9 +616,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
  *   sizes (the modules that list the file are compiled again, and nothing else is);
  * - a leaf component: its page and the hook whose query spreads its fragment, the same at
  *   both sizes;
- * - a component every feature renders, or a field no query selected before (which every
- *   mutation result of the type selects with `mutationResults: 'shared'`): proportional to
- *   the modules whose documents change;
+ * - a field no query selected before: with urql's document cache its page's query and the
+ *   hook's, the same at both sizes (no mutation result carries it: no query it would spare a
+ *   request holds it alone); with Graphcache every mutation result of the type selects it too;
+ * - a component every feature renders, or that field with Graphcache: proportional to the
+ *   modules whose documents change;
  * - a global declaration file: a cold compile of every module (each may read it).
  */
 const sessionRoots: string[] = [];
@@ -632,11 +634,11 @@ interface Measured {
   edits: Partial<Record<keyof typeof EDITS, EditCost>>;
 }
 
-async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[]): Promise<Measured> {
+async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[], graphcache = false): Promise<Measured> {
   const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
   sessionRoots.push(root);
   generate(root, features);
-  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
   await session.start(root, { serve: true, production: false });
   try {
     const counts = countEditRequests(session.compiler!);
@@ -658,6 +660,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
   let small: Measured;
   let large: Measured;
+  /** The field no query selected, with Graphcache: every mutation result of the type selects it. */
+  let smallGraphcache: Measured;
+  let largeGraphcache: Measured;
 
   it('measures the app at 40 and at 160 features', { timeout: compileLimit(49) }, async () => {
     small = await measure(backend, 40, [...edits, 'global']);
@@ -669,6 +674,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
     console.log(`checker requests on ${backend}, 40 and 160 features (handing out every module: ${small.handOut}, ${large.handOut})\n${rows.join('\n')}`);
   });
 
+  it('measures the field no query selected with Graphcache, at 40 and at 160 features', { timeout: compileLimit(30) }, async () => {
+    smallGraphcache = await measure(backend, 40, ['sharedField'], true);
+    largeGraphcache = await measure(backend, 160, ['sharedField'], true);
+    console.log(`checker requests on ${backend} with Graphcache, 40 and 160 features: sharedField ${smallGraphcache.edits.sharedField!.requests}, ${largeGraphcache.edits.sharedField!.requests}`);
+  });
+
   it('an edit that changes no document costs the same whatever the size of the app', () => {
     for (const name of ['utility', 'hook'] as const) {
       expect([small.edits[name]!.affected, large.edits[name]!.affected], name).toEqual([[], []]);
@@ -678,21 +689,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   });
 
   it('a leaf component: its page and the hook that spreads its fragment, the same whatever the size of the app', () => {
-    for (const measured of [small, large]) expect(measured.edits.leaf!.affected).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
-    expect(Math.abs(large.edits.leaf!.requests - small.edits.leaf!.requests)).toBeLessThanOrEqual(20);
+    for (const name of ['leaf', 'sharedField'] as const) {
+      for (const measured of [small, large]) expect(measured.edits[name]!.affected, name).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
+      expect(Math.abs(large.edits[name]!.requests - small.edits[name]!.requests), name).toBeLessThanOrEqual(20);
+    }
   });
 
-  it('a component every feature renders, or a field every mutation result then selects: proportional to the modules that change', () => {
+  it('a component every feature renders, or a field every mutation result then selects (Graphcache): proportional to the modules that change', () => {
     // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
     expect(small.edits.widely!.affected).toEqual(sorted([...hooks(40), ...pages(40)]));
     expect(large.edits.widely!.affected).toEqual(sorted([...hooks(160), ...pages(160)]));
-    expect(small.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
-    expect(large.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
-    for (const name of ['widely', 'sharedField'] as const) {
+    expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
+    expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
+    for (const [name, at] of [['widely', [small, large]], ['sharedField', [smallGraphcache, largeGraphcache]]] as const) {
       const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
       // Four times the modules: within a quarter of four times the requests.
-      expect(perModule(large) / perModule(small), name).toBeGreaterThan(0.75);
-      expect(perModule(large) / perModule(small), name).toBeLessThan(1.25);
+      expect(perModule(at[1]) / perModule(at[0]), name).toBeGreaterThan(0.75);
+      expect(perModule(at[1]) / perModule(at[0]), name).toBeLessThan(1.25);
     }
   });
 
