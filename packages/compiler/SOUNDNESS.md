@@ -111,7 +111,7 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count). A summary that used that assumption is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`). | Linear, also with every function of the ring as an entry. | `writes`, `writesEach`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts` |
+| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count), and what the rounds of its own summary found so far (`ringRounds`). A summary that used that is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`), and in the round it was made. A function whose summary reaches itself is summarized in rounds until a round finds no more; `RING_DEPTH` (4) steps below a parameter it writes anything, so the rounds end (closed, not cut off). | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
 | `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. | `callbacks` (counts `calleeBodies`) |
@@ -125,6 +125,11 @@ Before this round:
   - A call reached inside a ring was cached as not throwing.
   - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
 - **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
+- **`fieldWrites`, a ring that hands a deeper object each round** (`walkB(p)` -> `walkA(box)` -> `walkB(box.child)`):
+  what the ring writes one step down was the assumption for a function in progress, which the rule does not count.
+  `fieldWritesRingDeep.ts`'s eight hoisted `$n` silently. With two ways down (`child`, `other`), a summary named the
+  object of every path through the ring: a ring of 12 ran out of memory, and with a callback, 150,000 summaries were
+  asked at 8.
 
 ## The write rule: what is followed and what is assumed
 
@@ -137,7 +142,7 @@ the function itself, and what each call there writes. A guard is widened by any 
 
 | What the call runs | What it writes | Pinned by |
 | --- | --- | --- |
-| A project function | Its summary (`fieldWrites`): under each parameter on the argument, under `this` on the receiver, a module binding by name. | `writeAxesErrors.ts`, `fieldWritesRingLeak.ts` |
+| A project function | Its summary (`fieldWrites`): under each parameter on the argument, under `this` on the receiver, a module binding by name. | `writeAxesErrors.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | A callback it is handed and runs | What the callback writes under its parameters, on what the helper runs it with (`HandedRun`): called directly, through a property, with `.call`, handed on to another project function or an array method, in a loop, later (after an `await`, in a closure, in a generator). | `callbackParamWrites.ts`, `callbacksRunErrors.ts` |
 | Every function the callee may be | The callee's functions as reads find them (`valueCallees`), not the checker's one; a `const` of a call's returned function; `f.bind(self, a)` (bound arguments first). | `callbackNeighbours.ts`, `boundWriteErrors.ts`, the matrix's `writes_*` cells |
 | A function the compiler cannot follow: typed any, an element of a list, a property a library type declares, one a parameter of another function holds | Any property of each object it is handed (`unfollowedWrites`). | `callbackNeighbours.ts` `StoredThenRun`, the matrix's `writes_anyTyped_*`, `writes_unresolved_*` |
@@ -152,9 +157,11 @@ the function itself, and what each call there writes. A guard is widened by any 
   anything costs false errors in ordinary code (`fixtures/app` `argumentObjects.tsx`), and refuses the fixtures that pin
   the check (`verify.ts`, `verifyExact.ts`). (`callbackNeighboursCaught.ts` `AnyHelper`.)
 - **A ring of functions:** a function in progress is assumed to write anything under its parameters, which the rule
-  does not count (`assumed`): its own summary finds its writes. Open: a ring that hands a deeper object each round
-  (`walkA(box)` -> `walkB(box.child)` -> `walkA`), entered at the member, hoists `p.child.n`. Its summary has the head's
-  writes on `box` only, not on `box.child`. Also on main before this round.
+  does not count (`assumed`), plus what the rounds of its summary found so far: its summary is made again until a round
+  finds no more. Four steps below a parameter (`RING_DEPTH`), what a ring writes or runs a callback with is anything
+  there, so a ring that hands a deeper object each round (`walkB(box.child)`) writes every object below `p`: a read
+  five steps down is refused too (`fieldWritesRingDeep.ts`). A ring writing under another property than the one read
+  compiles (`fieldWritesRingDeepFine.ts`).
 - **A setter, a parameter's default, `arguments`**: the development check (`callbacksCaught.ts`).
 
 The oracle matrix holds the family: `writeCells` (`test/oracleCells.ts`) puts two writer callbacks in every container and

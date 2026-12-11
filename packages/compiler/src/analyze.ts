@@ -606,11 +606,14 @@ export interface HandedRun {
   readonly args: readonly (HandedArg | undefined)[];
   /** May run after the function returns: inside a function it makes, after it first suspends, in a generator. */
   readonly later?: true;
+  /** A function anywhere below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`): one the compiler cannot follow. */
+  readonly deep?: true;
 }
 
+/** `deep`: anything below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`). */
 export type HandedArg =
-  | { readonly param: number; readonly path: readonly string[] }
-  | { readonly binding: string; readonly path: readonly string[] };
+  | { readonly param: number; readonly path: readonly string[]; readonly deep?: true }
+  | { readonly binding: string; readonly path: readonly string[]; readonly deep?: true };
 
 export interface FieldWrite {
   readonly names: PropertyNames;
@@ -1403,6 +1406,18 @@ let fieldWritesDepth = 0;
  * the write rule does not count as a write) would hide what that one writes (fieldWritesRingLeak.ts).
  */
 const fieldsInProgress = new Set<string>();
+/**
+ * What a function whose summary reaches itself (a ring) is found to write so far, by its key: what its recursive calls
+ * write in the next round of its summary, until a round finds no more (see `fieldWrites`).
+ */
+const ringRounds = new Map<string, FieldWrites>();
+/**
+ * How deep below a parameter a ring's summary names what it writes: a ring that hands a deeper object each round
+ * (`walk(box.child)`) writes anything below this depth, so that its rounds end (closed, not cut off).
+ */
+const RING_DEPTH = 4;
+/** Rounds of a ring's summary before it writes anything under each object it is handed (closed): never reached in practice. */
+const RING_ROUNDS = 32;
 
 /**
  * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
@@ -9037,7 +9052,8 @@ export class ModuleAnalysis {
       const bound = run.path.length ? undefined : this.boundOf(value);
       const before = bound?.args ?? [];
       const unbound = before.findIndex((arg) => arg.kind === k.SpreadElement);
-      const writers = run.path.length ? { fns: this.functionsAt(value, run.path), unknown: false } : this.writersOf(bound?.fn ?? value, container);
+      // A function below the depth a ring's summary keeps: one the compiler does not follow.
+      const writers = run.deep ? { fns: [], unknown: true } : run.path.length ? { fns: this.functionsAt(value, run.path), unknown: false } : this.writersOf(bound?.fn ?? value, container);
       if (writers.unknown) {
         // A function the compiler cannot follow, run with what the call was given: it may write any of it.
         const given = [...before, ...run.args.flatMap((passed) => {
@@ -9069,13 +9085,15 @@ export class ModuleAnalysis {
             }
             const passed = run.args[index - before.length];
             if (!passed) continue;
-            const path = [...passed.path, ...target.path];
+            // Anything below the depth a ring's summary keeps: any name there.
+            const path = passed.deep ? passed.path : [...passed.path, ...target.path];
+            const names = passed.deep ? ANY_NAMES : write.names;
             if ('binding' in passed) {
-              add(write.names, undefined, call, site, when, { inner: write.text, place: { root: passed.binding, path } });
+              add(names, undefined, call, site, when, { inner: write.text, place: { root: passed.binding, path } });
               continue;
             }
             for (const { receiver, path: below } of this.argumentsFor(callee, args, { param: passed.param, path })) {
-              add(write.names, receiver, call, site, when, { inner: write.text, path: below });
+              add(names, receiver, call, site, when, { inner: write.text, path: below });
             }
           }
         }
@@ -9404,44 +9422,109 @@ export class ModuleAnalysis {
         assumed: true,
       }));
       writes.push({ names: ANY_NAMES, target: { self: [] }, ...later, text, assumed: true });
-      return { writes, callsNow: [], pending: new Set([key]) };
+      // And what the rounds of its summary found so far (a ring: see below).
+      const round = ringRounds.get(key);
+      for (const write of round?.writes ?? []) if (!write.assumed) writes.push(write);
+      return { writes, callsNow: [], ...(round?.runs ? { runs: round.runs } : {}), pending: new Set([key]) };
     }
     this.fieldComputing.add(key);
     fieldsInProgress.add(key);
     fieldWritesDepth++;
     try {
-      const { sites, pending: used } = this.fieldSitesIn(fn);
-      const pending = new Set(used);
-      pending.delete(key);
-      const merged = new Map<string, FieldWrite>();
-      for (const site of sites) {
-        // Assigning a binding changes no object (see `checkHoist` for the binding itself).
-        if (site.binding) continue;
-        const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
-          !!(fn as Ast.FunctionDeclaration).asteriskToken;
-        const target = this.writeTarget(fn, site, later);
-        if (target === 'new') continue;
-        const id = JSON.stringify([target ?? null, later, !!site.assumed]);
-        const before = merged.get(id);
-        if (before) {
-          merged.set(id, { ...before, names: this.unionNames(before.names, site.names) });
-          continue;
+      // A function whose summary reaches itself (a ring: `walkB` -> `walkA` -> `walkB(box.child)`) is summarized in
+      // rounds: its recursive calls write what the round before found (the first, nothing more than the assumed
+      // above), until a round finds no more. Below `RING_DEPTH` it writes anything (closed), so that the rounds end.
+      for (let round = 0; ; round++) {
+        const { sites, pending: used } = this.fieldSitesIn(fn);
+        const pending = new Set(used);
+        const merged = new Map<string, FieldWrite>();
+        for (const site of sites) {
+          // Assigning a binding changes no object (see `checkHoist` for the binding itself).
+          if (site.binding) continue;
+          const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
+            !!(fn as Ast.FunctionDeclaration).asteriskToken;
+          const target = this.writeTarget(fn, site, later);
+          if (target === 'new') continue;
+          const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
+          this.mergeWrite(merged, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
         }
-        const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
-        merged.set(id, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
+        let runs = this.runsIn(fn, pending);
+        let writes = [...merged.values()];
+        // What it hands on may come back to it (a ring): its own unfinished summary is not a reason to drop this one.
+        const ring = pending.delete(key);
+        if (ring) {
+          const before = ringRounds.get(key);
+          const next = this.ringRound(fn, writes, runs, before, round >= RING_ROUNDS);
+          if (round < RING_ROUNDS && (!before || !this.sameRound(before, next))) {
+            ringRounds.set(key, next);
+            // What its callees in the ring made of the round before is made again.
+            for (const [other, summary] of provisionalWrites) if (summary.pending?.has(key)) provisionalWrites.delete(other);
+            continue;
+          }
+          writes = [...next.writes];
+          runs = [...(next.runs ?? [])];
+        }
+        const out: FieldWrites = { writes, callsNow: this.callsNowIn(fn), ...(runs.length ? { runs } : {}), ...(pending.size ? { pending } : {}) };
+        if (!pending.size) this.fieldSummaries.set(key, out);
+        else provisionalWrites.set(fn, out);
+        return out;
       }
-      const runs = this.runsIn(fn, pending);
-      // What it hands on may come back to it (a ring): its own unfinished summary is not a reason to drop this one.
-      pending.delete(key);
-      const out: FieldWrites = { writes: [...merged.values()], callsNow: this.callsNowIn(fn), ...(runs.length ? { runs } : {}), ...(pending.size ? { pending } : {}) };
-      if (!pending.size) this.fieldSummaries.set(key, out);
-      else provisionalWrites.set(fn, out);
-      return out;
     } finally {
       this.fieldComputing.delete(key);
       fieldsInProgress.delete(key);
+      ringRounds.delete(key);
       if (--fieldWritesDepth === 0) provisionalWrites.clear();
     }
+  }
+
+  /** Adds a write to `merged`: one to the same object, at the same time, adds its names. */
+  private mergeWrite(merged: Map<string, FieldWrite>, write: FieldWrite): void {
+    const id = JSON.stringify([write.target ?? null, !!write.later, !!write.assumed]);
+    const before = merged.get(id);
+    merged.set(id, before ? { ...before, names: this.unionNames(before.names, write.names) } : write);
+  }
+
+  /**
+   * A round of a ring's summary (see `fieldWrites`): what it found, with what the rounds before found, a write
+   * below `RING_DEPTH` written as one of any name at that depth (which changes all below it, see `pathWritten`), a
+   * function run or an object handed below it as anything there (see `HandedRun`). `close`: too many rounds, it
+   * writes anything under each object it is handed (never reached: the depth bounds what a round can find).
+   */
+  private ringRound(fn: FnNode, writes: readonly FieldWrite[], runs: readonly HandedRun[], before: FieldWrites | undefined, close: boolean): FieldWrites {
+    const merged = new Map<string, FieldWrite>();
+    const cap = (write: FieldWrite): FieldWrite => {
+      const target = write.target;
+      if (!target) return write;
+      const path = 'self' in target ? target.self : target.path;
+      if (path.length <= RING_DEPTH) return write;
+      const capped = path.slice(0, RING_DEPTH);
+      return { ...write, names: ANY_NAMES, target: 'self' in target ? { self: capped } : { ...target, path: capped } };
+    };
+    for (const write of [...(before?.writes ?? []), ...writes]) this.mergeWrite(merged, cap(write));
+    if (close) {
+      const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
+      fn.parameters.forEach((parameter, param) =>
+        this.mergeWrite(merged, { names: ANY_NAMES, target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) }, text }));
+      this.mergeWrite(merged, { names: ANY_NAMES, target: { self: [] }, text });
+    }
+    const capArg = (arg: HandedArg | undefined): HandedArg | undefined =>
+      arg && arg.path.length > RING_DEPTH ? { ...arg, path: arg.path.slice(0, RING_DEPTH), deep: true } : arg;
+    const found = new Map<string, HandedRun>();
+    for (const run of [...(before?.runs ?? []), ...runs]) {
+      const deep = run.path.length > RING_DEPTH;
+      const capped: HandedRun = { ...run, path: deep ? run.path.slice(0, RING_DEPTH) : run.path, args: run.args.map(capArg), ...(deep ? { deep: true as const } : {}) };
+      found.set(JSON.stringify(capped), capped);
+    }
+    return { writes: [...merged.values()], callsNow: [], ...(found.size ? { runs: [...found.values()] } : {}) };
+  }
+
+  /** Whether two rounds of a ring's summary found the same (see `ringRound`): the text of a write aside. */
+  private sameRound(a: FieldWrites, b: FieldWrites): boolean {
+    const shape = (summary: FieldWrites) => JSON.stringify([
+      summary.writes.map((write) => JSON.stringify([write.target ?? null, !!write.later, !!write.assumed, [...write.names.names].sort(), !!write.names.index, !!write.names.any])).sort(),
+      (summary.runs ?? []).map((run) => JSON.stringify(run)).sort(),
+    ]);
+    return shape(a) === shape(b);
   }
 
   /**
@@ -9661,9 +9744,13 @@ export class ModuleAnalysis {
               const through = run.args.map((inner) => {
                 if (!inner || 'binding' in inner) return inner;
                 if (spread >= 0 && spread <= inner.param) return undefined;
-                return handed(args[inner.param], inner.path);
+                const outer = handed(args[inner.param], inner.path);
+                return outer && inner.deep ? { ...outer, deep: true as const } : outer;
               });
-              push({ index: passed.index, path: [...passed.path, ...run.path], args: through, ...(run.later ? { later: true as const } : later) });
+              push({
+                index: passed.index, path: [...passed.path, ...run.path], args: through,
+                ...(run.later ? { later: true as const } : later), ...(run.deep ? { deep: true as const } : {}),
+              });
             }
           }
         });

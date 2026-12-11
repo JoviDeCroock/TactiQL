@@ -2589,6 +2589,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
   });
 
+  it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
+    // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
+    // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
+    // the ring's summary named one step more and missed the next. Now a ring's summary is made in rounds until a round
+    // finds no more, and four steps down it writes anything (a ring of two ways down ran out of memory at 12 functions).
+    expect(errors('fieldWritesRingDeep.ts')).toEqual(
+      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} NOGQL1004`));
+    expect(exported('fieldWritesRingDeep.ts')).toHaveLength(8);
+    // A ring that reads only, or writes under another property than the one read: the value sent is the one read.
+    const box = () => ({ n: 1, child: { n: 2 }, other: { n: 3, other: { n: 4 } } });
+    for (const name of exported('fieldWritesRingDeepFine.ts')) {
+      const { sent } = await run('fieldWritesRingDeepFine.ts', name, box());
+      expect([name, sent]).toEqual([name, [{ operation: `fieldWritesRingDeepFine_${name}Query`, variables: { n: 2 } }]]);
+    }
+  });
+
   it('takes a call to throw when what it runs throws however deep, or in a ring of functions that call each other', () => {
     // Was (stack/trio13): DeepBefore and Answer compiled, hoisting `1n / d` past the call. A call five functions down was
     // taken not to throw past four; Answer's `request(n, d)`, reached while RingBefore's walk was still in `request`, was

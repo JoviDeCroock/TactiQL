@@ -332,6 +332,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
         `function run${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  if (depth > 0) { run${a}(box, depth - 1, done); run${b}(box, depth - 1, done); } else done(box);\n}`) +
         Array.from({ length: n }, (_, i) => `export function Ran${i}(p: Box) {\n  const q = startQuery();\n  run${i}(p, 3, (box) => { box.n += 1; });\n  return q.todos({ limit: p.n }).length;\n}\n`).join(''),
     },
+    // A ring that hands a deeper object each round, two ways down (`fieldWrites` in rounds, to a depth): ran out of
+    // memory at 12 (each summary named the object of every path through the ring).
+    deepWrites: {
+      counted: 'fieldSitesIn',
+      module: (n) => `import { startQuery } from './graphql';\ntype Box = { n: number; child: Box; other: Box };\n` + ring(n, (i, a, b) =>
+        `function step${i}(box: Box, depth: number): void {\n  box.n += 1;\n  if (depth > 0) { step${a}(box.child, depth - 1); step${b}(box.other, depth - 1); }\n}`) +
+        Array.from({ length: n }, (_, i) => `export function Ringed${i}(p: Box) {\n  const q = startQuery();\n  step${i}(p, 3);\n  return q.todos({ limit: p.child.other.child.child.child.n }).length;\n}\n`).join(''),
+    },
+    // The same with a callback the ring runs with the deeper object (`runsIn`): 150,000 summaries asked at 8.
+    deepRuns: {
+      counted: 'runsIn',
+      module: (n) => `import { startQuery } from './graphql';\ntype Box = { n: number; child: Box; other: Box };\n` + ring(n, (i, a, b) =>
+        `function run${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  done(box);\n  if (depth > 0) { run${a}(box.child, depth - 1, done); run${b}(box.other, depth - 1, done); }\n}`) +
+        Array.from({ length: n }, (_, i) => `export function Ran${i}(p: Box) {\n  const q = startQuery();\n  run${i}(p, 3, (box) => { box.n += 1; });\n  return q.todos({ limit: p.child.other.child.child.child.n }).length;\n}\n`).join(''),
+    },
     // Whether a call between the query start and a hoisted value may throw (`callMayThrow`).
     throws: {
       counted: 'bodyMayThrow',
