@@ -1437,6 +1437,10 @@ const FOLLOWING = Symbol('following');
 const THROWS: Throwing = { throws: true, low: Infinity };
 const QUIET: Throwing = { throws: false, low: Infinity };
 /** A library's iterables whose iterator does not throw (see `codeMayThrow`): what spreads and `for...of` may take as a list. */
+/** React's and Preact's own hooks that do not suspend (not `use()`): see `libraryHook`. */
+const HOOKS_THAT_DO_NOT_THROW = new Set(['useState', 'useReducer', 'useRef', 'useMemo', 'useCallback', 'useContext', 'useId', 'useEffect',
+  'useLayoutEffect', 'useInsertionEffect', 'useDeferredValue', 'useTransition', 'useSyncExternalStore', 'useImperativeHandle', 'useDebugValue']);
+const HOOK_MODULES = new Set(['react', 'preact/hooks', 'preact/compat']);
 const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'SetIterator', 'MapIterator', 'ArrayIterator', 'StringIterator', 'NodeList', 'NodeListOf', 'HTMLCollection', 'HTMLCollectionOf', 'URLSearchParams', 'Headers', 'FormData', 'DOMTokenList', 'FileList']);
 
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
@@ -6120,7 +6124,8 @@ export class ModuleAnalysis {
     if (walking >= 0) return { throws: false, low: walking };
     const index = this.throwingWalk.push(key) - 1;
     const mark = [...this.throwingWaiting.keys()].length;
-    // Its parameters' defaults and patterns run as its code does, when it is called (QA12 #3).
+    // Its parameters' patterns run as its code does, when it is called (QA12 #3); their defaults where a call leaves the
+    // argument undefined, as that call is walked (`defaultsMayThrow`, QA13 #5).
     const fn = body.parent;
     const roots = fn && (this.isFunctionBoundary(fn)) ? [...(fn as Ast.SignatureDeclaration).parameters, body] : [body];
     let found: Throwing;
@@ -6272,6 +6277,10 @@ export class ModuleAnalysis {
           pattern((node as Ast.VariableDeclaration).name, (node as Ast.VariableDeclaration).initializer);
           break;
         case k.Parameter:
+          pattern((node as Ast.ParameterDeclaration).name, undefined);
+          // Its default runs only where a call leaves the argument undefined: walked for that call (`defaultsMayThrow`).
+          if (mode === 'body') return visit((node as Ast.ParameterDeclaration).name);
+          break;
         case k.BindingElement:
           pattern((node as Ast.ParameterDeclaration).name, undefined);
           break;
@@ -6521,25 +6530,28 @@ export class ModuleAnalysis {
     if (predicate?.kind === k.TypePredicate && (predicate as Ast.TypePredicateNode).assertsModifier) out = THROWS;
     else if (!declaration || !handle) out = this.skipOuter(call.expression).kind !== k.SuperKeyword ? THROWS : QUIET;
     else if (handle.path === this.host.generatedPath) out = QUIET;
+    else if (call.kind === k.CallExpression && this.libraryHook(call)) out = this.hookMayThrow(call, this.libraryHook(call)!);
     else if (isExternalPath(handle.path)) out = this.quietLibraryCall(call, declaration) ? QUIET : THROWS;
     else {
       // A value that may be any of several functions (`run(n)` of `run = flag ? quiet : check`, a parameter, a `let`
       // written elsewhere): each of them, not the one the checker names; one the compiler cannot follow may throw.
       const values = call.kind === k.CallExpression ? this.valueCandidates(call) : undefined;
       // Declared without code (`declare function`, `declare class`, a method of an interface, a function type): anything.
-      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration : undefined;
-      const bodies = values === 'unknown' ? undefined : values ? values.map((value) => value.body) : [fn?.body];
-      if (!bodies || bodies.some((body) => !body)) out = THROWS;
+      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : declaration.kind === k.Constructor ? declaration as Ast.SignatureDeclaration : undefined;
+      const fns = values === 'unknown' ? undefined : values ?? [fn];
+      if (!fns || fns.some((each) => !(each as FnNode | undefined)?.body)) out = THROWS;
       else {
         let low = Infinity;
-        for (const body of bodies) {
-          const found = this.bodyMayThrow(body!);
-          if (found.throws) {
-            low = Infinity;
-            out = THROWS;
-            break;
+        for (const each of fns as readonly Ast.SignatureDeclaration[]) {
+          for (const found of [this.bodyMayThrow((each as FnNode).body!), this.defaultsMayThrow(call, each)]) {
+            if (found.throws) {
+              low = Infinity;
+              out = THROWS;
+              break;
+            }
+            low = Math.min(low, found.low);
           }
-          low = Math.min(low, found.low);
+          if (out.throws) break;
         }
         if (!out.throws) out = low === Infinity ? QUIET : { throws: false, low };
       }
@@ -6549,6 +6561,97 @@ export class ModuleAnalysis {
     return out;
   }
 
+
+  /**
+   * For `callMayThrow`: which of React's or Preact's own hooks that do not suspend a call is (`HOOKS_THAT_DO_NOT_THROW`),
+   * imported from the library (`import { useMemo } from 'react'`, `React.useMemo` of `import * as React`), not by its name
+   * alone: a project's hook of that name is followed as any function is. `use()` is not one. By this file's import.
+   */
+  private libraryHook(call: Ast.CallExpression): string | undefined {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    let local: Ast.Node;
+    let name: string;
+    if (callee.kind === k.Identifier) [local, name] = [callee, (callee as Ast.Identifier).text];
+    else if (callee.kind === k.PropertyAccessExpression && (callee as Ast.PropertyAccessExpression).expression.kind === k.Identifier) {
+      [local, name] = [(callee as Ast.PropertyAccessExpression).expression, (callee as Ast.PropertyAccessExpression).name.text];
+    } else return undefined;
+    const symbol = this.symbolAt(local);
+    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Alias)) return undefined;
+    const handle = symbol.declarations[0];
+    if (!handle || handle.path !== this.sourceFile.path) return undefined;
+    let node: Ast.Node | undefined = handle.resolve();
+    if (node?.kind === k.ImportSpecifier) {
+      if (local !== callee) return undefined;
+      const specifier = node as Ast.ImportSpecifier;
+      name = (specifier.propertyName ?? specifier.name).text;
+    } else if (node?.kind === k.NamespaceImport || node?.kind === k.ImportClause) {
+      if (local === callee) return undefined;
+    } else return undefined;
+    while (node && node.kind !== k.ImportDeclaration) node = node.parent;
+    const from = node && this.skipOuter((node as Ast.ImportDeclaration).moduleSpecifier);
+    if (!from || from.kind !== k.StringLiteral || !HOOK_MODULES.has((from as Ast.StringLiteral).text)) return undefined;
+    return HOOKS_THAT_DO_NOT_THROW.has(name) ? name : undefined;
+  }
+
+  /**
+   * For `callMayThrow`: a library hook that does not suspend throws only outside a render, where the program is broken
+   * either way (SOUNDNESS.md). What it runs during the call is walked as a call: `useMemo`'s function, `useState`'s
+   * initializer (a function it is given), `useReducer`'s `init`, `useSyncExternalStore`'s snapshots. Its arguments are
+   * walked where they are written.
+   */
+  private hookMayThrow(call: Ast.CallExpression, hook: string): Throwing {
+    const runs = hook === 'useMemo' || hook === 'useState' ? [0] : hook === 'useReducer' ? [2] : hook === 'useSyncExternalStore' ? [1, 2] : [];
+    let low = Infinity;
+    for (const index of runs) {
+      const argument = call.arguments[index] && this.skipOuter(call.arguments[index]);
+      if (!argument) continue;
+      // `useState(1)`: a value, not run. One whose type may be a function is.
+      if (hook === 'useState' && !this.isFunctionLiteral(argument) && !this.facts.callSignaturesOf(this.typeAt(argument)).length) continue;
+      const fns = this.isFunctionLiteral(argument) ? { fns: [argument as FnNode], unknown: false, params: [] } : this.functionsCalled(argument);
+      if (fns.unknown || fns.params.length) return THROWS;
+      for (const fn of fns.fns) {
+        const body = (this.implementationOf(fn) ?? fn).body;
+        if (!body) return THROWS;
+        const found = this.bodyMayThrow(body);
+        if (found.throws) return THROWS;
+        low = Math.min(low, found.low);
+      }
+      if (!fns.fns.length) return THROWS;
+    }
+    return low === Infinity ? QUIET : { throws: false, low };
+  }
+
+  /**
+   * For `callMayThrow`: the defaults of a function's parameters that this call runs, those whose argument it leaves out
+   * or may pass undefined by its type (`first(2, seed)` with `seed: string` runs none; a spread before it may leave any
+   * out). A tag's arguments are its strings, then each substitution. (QA13 #5)
+   */
+  private defaultsMayThrow(call: Ast.CallExpression | Ast.NewExpression | Ast.TaggedTemplateExpression, fn: Ast.SignatureDeclaration): Throwing {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const defaults = fn.parameters.flatMap((parameter, index) => (parameter.initializer ? [{ initializer: parameter.initializer, index }] : []));
+    if (!defaults.length) return QUIET;
+    const args: readonly Ast.Node[] = call.kind === k.TaggedTemplateExpression ? this.argumentsOf(call as Ast.TaggedTemplateExpression)
+      : (call as Ast.CallExpression).arguments ?? [];
+    const spread = args.findIndex((argument) => argument.kind === k.SpreadElement);
+    const undefinedFlags = TypeFlags.Undefined | TypeFlags.Void | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter |
+      TypeFlags.IndexedAccess | TypeFlags.Conditional;
+    const run = defaults.filter(({ index }) => {
+      if (spread >= 0 && spread <= index) return true;
+      const argument = args[index];
+      if (!argument || argument.kind === k.OmittedExpression) return true;
+      // A string of a tag's is there.
+      if (call.kind === k.TaggedTemplateExpression && index === 0) return false;
+      const type = this.typeAt(argument);
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      return members.some((member) => !!(member.flags & undefinedFlags));
+    });
+    if (!run.length) return QUIET;
+    const roots = run.map(({ initializer }) => initializer);
+    this.prefetchMembers(roots);
+    return this.codeMayThrow(roots, 'body');
+  }
 
   /**
    * For `callMayThrow`: a function of the language that cannot throw on what it is given: `Math`'s of numbers,

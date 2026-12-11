@@ -2857,6 +2857,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
   });
 
+  it('runs a parameter\'s default where the call leaves its argument out or may pass undefined, not wherever it is called (QA13 #5)', () => {
+    // Was (88e34511): AlwaysGiven refused, as `second`'s default was taken to run on each call of `second`, also
+    // `first`'s, which passes the argument. Leaving it out (OmittedAndGiven, a getter's, a tag's call), passing what may
+    // be undefined, or a spread that may be short runs it: refused, as before.
+    expect(errors('throwingDefaults.ts')).toEqual(['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} NOGQL1015`));
+    const document = (name: string) => compile('throwingDefaults.ts').operations.find((operation) => operation.name === `throwingDefaults_${name}Query`)?.document;
+    expect([document('AlwaysGiven'), document('TaggedGiven')]).toEqual([expect.stringContaining('$limit'), expect.stringContaining('$limit')]);
+  });
+
+  it('takes React\'s and Preact\'s own hooks that do not suspend not to throw, and walks what they run during the call (QA13 #6)', () => {
+    // Was (88e34511): each of libraryHooks.tsx refused, a hook taken as a library function that may throw.
+    expect(errors('libraryHooks.tsx')).toEqual([]);
+    const quiet = compile('libraryHooks.tsx').operations;
+    expect(quiet).toHaveLength(4);
+    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
+    // What useMemo or useState runs may throw; so may use(), a project's hook, a global one declared without code.
+    expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} NOGQL1015`));
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
