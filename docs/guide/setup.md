@@ -1,0 +1,353 @@
+# Setup and build
+
+Install NoGQL in an app, configure it, and build with Vite, another bundler or Next.js.
+
+## Setup
+
+To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
+`pnpm build`, then `pnpm --filter nogql-example-todos dev`.
+
+To use NoGQL in an existing React and Vite app, install the packages from a checkout.
+The `@nogql` packages are currently distributed from source. From the app directory,
+with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+
+```sh
+git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx nogql init
+```
+
+Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
+`npm ci` works from a fresh clone. `nogql init` finds the schema (or introspects an
+endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
+Vite plugin and prints every decision it took and the first component to write; `--dry-run`
+writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
+urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql).
+
+Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
+`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
+`pnpm exec nogql` is "command not found" (or `pnpm --filter <app> exec nogql ...`).
+
+```ts
+// nogql.config.ts
+import { defineConfig } from '@nogql/compiler';
+
+export default defineConfig({
+  schema: 'schema.graphql',
+  output: 'src/graphql.ts', // generated; must be included by your tsconfig
+  persisted: true,
+});
+```
+
+```ts
+// vite.config.ts
+import nogql from '@nogql/vite-plugin';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+export default defineConfig({ plugins: [nogql(), react()] });
+```
+
+Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and render
+components that call `startQuery()` under a `QueryBoundary` from the generated module
+(`nogql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
+which shows a first load that fails, with a retry ([Errors](queries.md#errors)). Subscriptions need
+urql's `subscriptionExchange` in the client. A component rendered under another client (a
+`Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
+it showed, held or polled on the previous client stays on screen or is sent to it, its first
+load suspends and a failure goes to its boundary, also with `keepPrevious`. A `QueryBoundary`
+that shows the previous client's error starts its tree over too; an error of the client still
+above stays until its retry. For Preact, set
+`runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
+functions.
+
+The compiler runs on the TypeScript 7 type checker: the project's `typescript` when it is 7.1
+or newer, otherwise `tsrs`, which `@nogql/compiler` depends on. An app on TypeScript 5 keeps
+its TypeScript, its `tsc` and its lint: the generated module and the compiled code
+type-check under 5.x. `backend` in the config picks one.
+
+| Config | Default | |
+| --- | --- | --- |
+| `schema` | | GraphQL SDL file(s) |
+| `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
+| `tsconfig` | `tsconfig.json` | |
+| `backend` | the project's `typescript` 7.1 or newer, else `tsrs` | Type checker to run on |
+| `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
+| `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
+| `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
+| `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
+| `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
+| `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
+| `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
+| `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](mutations.md#the-cache)) |
+| `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](testing.md#what-a-test-reads); `[]` turns that off |
+| `snapshot` | kept when `nogql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
+| `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
+| `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](mutations.md#the-cache)) |
+
+Paths in the config resolve against the config file's directory, also when the CLI is
+pointed at it with `--config path/to/nogql.config.ts`.
+
+### Without Vite
+
+`@nogql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack:
+it generates the schema module when the build starts, compiles the modules, fails the
+build on a diagnostic and writes the persisted manifest.
+
+```ts fragment
+// build.mjs
+import nogql from '@nogql/unplugin/esbuild';
+import { build } from 'esbuild';
+
+await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugins: [nogql()] });
+
+// rolldown.config.ts: import nogql from '@nogql/unplugin/rolldown'; plugins: [nogql()]
+// (also '@nogql/unplugin/rollup', '/webpack' and '/rspack')
+```
+
+Options: `config` (the config file), `root` (where to look for it; the bundler's working
+directory by default) and `production` (for `stripDocuments: 'production'`; by default
+webpack's and Rspack's `mode`, esbuild's `define` of `process.env.NODE_ENV`, else
+`NODE_ENV`). In watch mode, a change to any file also recompiles the modules whose output
+it changes (see [Build caches](#build-caches)), and a module created in the project (where
+the tsconfig's `include` looks) or deleted from it counts as a change though nothing
+imports it.
+
+Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources first:
+
+```sh
+nogql transform --out-dir build/src           # every module of the project, with source maps
+nogql transform src/App.tsx --stdout          # one module
+tsc -p tsconfig.json --noEmit && esbuild build/src/main.tsx --bundle --outdir dist
+```
+
+It writes every module of the project under the directory, keeping their paths relative
+to the root, and writes nothing when there is an error. A compiled TypeScript module
+starts with `// @ts-nocheck`: its reads use response keys the generated types do not
+name, so type-check the sources, not the output. `nogql persist` writes the manifest.
+
+### Next.js
+
+```ts fragment
+// next.config.ts
+import { withNogql } from '@nogql/next';
+
+export default withNogql({ /* your Next.js config */ });
+```
+
+`@nogql/next` compiles the project with Turbopack (`next dev`, `next build`) and with
+webpack (`--webpack`). Next.js builds server components and client components as two
+graphs; a definition a server component fetches holds what client components read of its
+data, so both must get the same documents. With webpack, every compiler Next.js makes
+shares one nogql compiler. Turbopack runs `@nogql/next/loader` in worker processes, each
+with a compiler of the whole project. Both write the persisted manifest, with the
+operations of both graphs: `next build` to `persisted.manifest` and to
+`<distDir>/nogql/persisted-operations.json`, `next dev` to the second only (its path is
+`process.env.NOGQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
+Options: `config`, `root` (the directory `next` runs in), `verify` (on in `next dev`) and
+`buildManifest` (instead of that path). For the app router, set `serverComponents: true` in the config
+([Server components](server.md#server-components)).
+
+A route directory created in the first seconds after a webpack `next dev` (`--webpack`)
+says it is ready can answer 404 until the server restarts, with or without nogql: more
+often on a busy machine, and when Next.js adds the build directory's types to
+`tsconfig.json` as it starts (a new `distDir`). Restart `next dev`. It has not been seen
+with Turbopack.
+
+#### Build caches
+
+A module's compiled output depends on other files. A query's document holds what the
+modules reading its data read (a definition's readers, a context's readers, a hook's
+callers) and the fragments of the components it renders; and what the compiler makes of
+any of those modules is what the type checker says about it, which can come from any file
+it imports, values or types: the constant a key is (`user[key]`), an interface a helper
+takes, a `Pick<Todo, ...>` alias, a constant argument folded into the document, a union
+of field names. So the output of a module depends on:
+
+- every project file reachable through imports from it and from each module whose reads
+  its operations hold, and the files that declare globals or augment modules;
+- every module that imports one of the modules whose callers, readers, providers or
+  writers its operations hold (a new caller of a hook is one);
+- with `mutationResults: 'shared'` (the default), what the project's queries select on
+  the types a mutation returns: its document holds those fields, so it changes when that
+  list does, whichever module the change is in;
+- for a call on a value whose type several modules may implement (`cell.render()`, and
+  `query.todo()` on the generated types), every module writing a member of that name, and
+  any module that starts writing one (a subclass, an object of that shape): a module that
+  never writes a member of that name cannot change what the call runs;
+- every module of the project, for a mutation that inserts its result into lists (what
+  the lists' readers read is compared with what it writes);
+- the schema, the generated module, the tsconfig with what it `extends` (packages in
+  `node_modules` included) and the projects it `references` (which say what the
+  project's files are and how imports resolve), and `nogql.config.*` with the project
+  modules it imports;
+- what any import resolves to: a file created or deleted (an import saved before its
+  file, an `index.ts` or a `.d.ts` that appears, a file earlier in the resolution order)
+  and a package that appears in `node_modules` are changes of every module.
+
+The compiler records these as it analyzes: everything it asks about another module goes
+through one place, which notes the module, so a new kind of input cannot be left out.
+That bounds what a change can alter. After a change, the plugins compile again the modules
+within the bound (and the operations a module importing the changed file can start
+feeding), and report only those whose output did change: a dev server updates those
+modules and nothing else.
+
+An edit costs what it changes, not the size of the app. What each module's queries and
+fragments select is kept from one edit to the next (type and field names, nothing of the
+type checker's) and computed again only for the modules a change can alter; the shared
+fields of a type are put together from those, and a mutation or subscription whose
+document read them is compiled again when one of those lists changes. On
+the bench's app (`packages/compiler/bench`), saving a utility module or a leaf component
+costs the same number of type checker requests at 200 modules as at 800 (about 250); a
+component every page renders costs in proportion to the documents that change; a global
+`.d.ts`, the schema, the config or the tsconfig costs as much as compiling every module
+again. `node packages/compiler/bench/edit-profile.ts --edit leaf` says where an edit's requests
+go. A cache that keys a module by its own text alone would serve an
+old document. The plugins take part in each cache, nothing to configure:
+
+| Tool | Cache | How it stays correct |
+| --- | --- | --- |
+| Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. Files it does not watch (a tsconfig in `node_modules` the project extends, a package the project imports that is not installed yet) are polled. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
+| Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
+| webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
+| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
+
+A change of `nogql.config.*` (or of a module it imports) while a dev server, a watcher or
+`nogql check --watch` runs loads it again, writes the generated module and compiles every
+module again; a config that does not load (a syntax error, a `refetch` that does not fit
+the schema) is reported and the last one that loaded stays in use. A different `backend`
+takes a restart. The tools that do not follow changes at all: `nogql check`, `print`,
+`why`, `transform` and `persist` without `--watch`, and builds without watch mode, which
+read everything when they start.
+
+An import whose case differs from the file's name (`./todorow` for `TodoRow.tsx`) is
+NOGQL1260 rather than corrected: on a case-insensitive volume it works, but the module is
+then known by two names, and on a case-sensitive one it does not resolve. The checker
+keeps the name it met first, which names the module's fragments, so a dev server or
+watcher starts it again when a module that had such an import changes.
+
+`nogql transform --json` lists each module's `dependencies` (the files above) and
+`dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
+(a task runner caching a build, a custom transform cache) must key on every source of the
+TypeScript project and the schema, not on one module.
+
+## Persisted operations
+
+Every operation has a stable id (SHA-256 of its document), sent to urql as
+`documentId`. The same reads always produce the same document and id. Documents select
+`__typename` in every selection set below the root, inline fragments included, as urql
+adds it there: urql's formatting leaves them as they are, so a server gets the text that
+the manifest has. (Adding it to inline fragments changed the ids of operations that have
+them, once.) The compiled module holds the text urql sends, byte for byte, and the
+manifest's text and the id are of those bytes: urql prints a document again before sending
+it, with one line break between definitions and none at the end, a line break before each
+string value, and a field's arguments on lines of their own past 80 characters, so the
+compiler emits that form (`nogql print` shows the readable one). A server that checks that a
+text hashes to its id (automatic persisted queries) accepts it, by GET or POST, with the
+document cache or Graphcache. (This changed every id once.)
+
+While the documents are kept, urql sends the text and no id: its fetch body carries
+`documentId` only when the document has no text, and its development build rejects such a
+document. To send ids in development, use `@urql/exchange-persisted` with
+`generateHash: persistedHash` (below), which sends the id and, when the server does not
+know it, the text. With
+`persisted` set, builds and `nogql persist` write the `{ id: document }` manifest for
+your server. `stripDocuments` removes the query text from the compiled modules, so
+clients send ids only, for queries, mutations and subscriptions alike (urql sends a
+`documentId` and no `query`):
+
+| `stripDocuments` | Vite dev server | Production build | Development build |
+| --- | --- | --- | --- |
+| `false` (default) | kept | kept | kept |
+| `'production'` | kept | stripped | kept |
+| `true` | kept | stripped | stripped |
+
+A build is a production build when Vite's `isProduction` is true (`vite build`, which
+sets `NODE_ENV=production` unless it is set to something else; SSR builds included);
+with `@nogql/unplugin` when the `production` option, webpack's or Rspack's `mode`,
+esbuild's `define` of `process.env.NODE_ENV` or else `NODE_ENV` says so; for
+`nogql transform` when `NODE_ENV` is `production`. A stripped operation only runs where
+`NODE_ENV` is `production`: urql's development build checks each operation against its
+document, so the runtime throws there, naming `NODE_ENV` and the fix. Prefer
+`'production'`.
+
+The manifest is every operation of the project, `{ id: document }` ordered by operation
+name, the same file byte for byte whichever tool writes it: `nogql persist`, and each
+build (Vite, Rollup, Rolldown, esbuild, webpack, Rspack, both `next build` bundlers) when
+it ends without errors, operations of modules it does not bundle included (but for a
+module with an error, which `nogql persist` refuses). It goes to
+`persisted.manifest`. When that path is inside the build's output
+directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
+an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
+write it to the path. A dev server never writes it: Vite's writes no manifest (it keeps
+the documents), and `next dev` writes its own, which follows the code as you edit it, to
+`<distDir>/nogql/persisted-operations.json`; `next build` writes that file too. So a
+server reads the manifest of the build that is running from
+`process.env.NOGQL_MANIFEST`, which `withNogql` sets to that path (relative to the
+project directory, where `next dev` and `next start` run):
+
+```ts fragment
+// app/graphql/route.ts: answers operations sent by id from the build's own manifest
+import { readFileSync } from 'node:fs';
+
+export async function POST(request: Request) {
+  const { documentId, query, variables } = await request.json();
+  // Read per request: `next dev` rewrites it as you edit.
+  const manifest: Record<string, string> = JSON.parse(readFileSync(process.env.NOGQL_MANIFEST!, 'utf8'));
+  const document = query ?? manifest[documentId];
+  if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
+  return Response.json(await execute(document, variables)); // your GraphQL server
+}
+```
+
+To send ids while keeping documents for a normalized cache, use
+`@urql/exchange-persisted` with `generateHash: persistedHash`. With
+`fragmentArguments: 'native'` the id is the native document's, so a server must serve it
+from the manifest: one that registers the text a client sends on a miss would get the
+inline document under it.
+
+### A Grafast server
+
+The manifest has the shape `@grafserv/persisted` takes as `persistedOperations`: an
+object from id to document. With it, a Grafserv server knows every operation of the build
+before the first request, answers ids, and can refuse any other document. Gra*fast* plans
+an operation the first time it runs it and reuses that plan for later requests, so each
+operation of the app is planned once per server process.
+
+```ts fragment
+// graphile.config.ts: answer the build's operations by id
+import { readFileSync } from 'node:fs';
+import { PersistedPlugin } from '@grafserv/persisted';
+
+const preset: GraphileConfig.Preset = {
+  plugins: [PersistedPlugin],
+  grafserv: {
+    // `persisted.manifest` of nogql.config.ts, written by the client's build
+    persistedOperations: JSON.parse(readFileSync('persisted-operations.json', 'utf8')),
+    // Stripped documents send `documentId`; `@urql/exchange-persisted` sends the hash extension.
+    hashFromPayload: (request) => request.documentId ?? request.extensions?.persistedQuery?.sha256Hash,
+    // The dev server sends document text: refuse it in production only.
+    allowUnpersistedOperation: process.env.NODE_ENV !== 'production',
+  },
+};
+
+export default preset;
+```
+
+The client must send ids for this: set `stripDocuments: 'production'`, or keep the
+documents and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`).
+`persistedOperations` is read when the server starts: deploy the server with the manifest
+of the client build it serves, and restart it when that manifest changes.
+
+---
+
+Next: [Reading data](queries.md) · [All guides](README.md)
