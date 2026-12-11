@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { BuildSession } from '@nogql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -56,7 +57,7 @@ function serve(root: string): Promise<ViteDevServer> {
   });
 }
 
-describe('the operations snapshot in development', { timeout: 180_000 }, () => {
+describe('the operations snapshot in development', { timeout: compileLimit(1) }, () => {
   it('the dev server writes it at start and after a reader changes', async () => {
     const root = project('dev');
     const server = await serve(root);

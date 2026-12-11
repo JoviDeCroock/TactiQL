@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -12,7 +13,7 @@ const file = (name: string) => join(root, 'src', name);
  * Seconds alone, much longer while the rest of the suite runs in parallel: done once here,
  * under a limit that only catches a hang, so no test's time depends on how busy the machine is.
  */
-const COLD_START = 240_000;
+const COLD_START = compileLimit(6);
 
 describe('key fields and typenames', () => {
   let compiler: Compiler;

@@ -8,6 +8,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import type { Client } from '@urql/core';
 import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { painted } from './preact-frames.ts';
 import { temporaryId, type OperationArtifact } from '../src/index.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import {
@@ -156,7 +157,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
    */
   const shown = async (expected: string) => {
     await until(() => expect(text()).toBe(expected));
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Preact runs a mount's effects after its frame.
+    await painted();
   };
   const mutationOf = (log: RequestLog) => log.find((entry) => entry.kind === 'mutation')!;
   /** The query the mutation asked again. */

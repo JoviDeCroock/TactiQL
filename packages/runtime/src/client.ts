@@ -998,7 +998,7 @@ export function connect(client: Client | ConnectOptions): Api {
     // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts):
     // one of the key on its way, sent after the latest patch (a mutation's re-ask), is shared,
     // its answer taken and nothing sent (see ledger.ts).
-    if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data)) {
+    if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data, artifact)) {
       const patched = optimism.patches(client);
       const onItsWay = answerOnItsWay(client, key, patched);
       const shared = onItsWay && (await untilAborted(onItsWay, signal));

@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 
 /** The view library's again: the oracle's startQuery answers at once, and no key is temporary, so it never reads the client. */
-const again = createAgain(() => undefined as never);
+const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
@@ -1771,6 +1771,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('compiles a call that runs every implementation again when a type a module writing one imports changes', () => {
+    // The writer's class is a ShapePainter only as dispatchShapeKind.ts says: an edit there, which writes no member of
+    // the name, changes what the caller runs (was: the writer's imports were not among its dependencies after 6d00724f).
+    const kind = file('dispatchShapeKind.ts');
+    const original = readFileSync(kind, 'utf8');
+    const before = compile('dispatchShapeCaller.ts');
+    const compiler = compilerOf('dispatchShapeCaller.ts');
+    expect(before.diagnostics).toEqual([]);
+    expect(before.depends.files).toContain(kind);
+    expect(compiler.writesMember(kind, before.depends.names)).toBe(false);
+    expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).not.toMatch(/\btags\b/);
+    try {
+      compiler.update({ overlay: { [kind]: original.replace("'other'", "'painter'") } });
+      expect(compiler.changes(before.depends, new Set([kind]), new Set())).toBe(true);
+      expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).toMatch(/\btags\b/);
+    } finally {
+      compiler.update({ overlay: { [kind]: original } });
+    }
+  });
+
   it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
     // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was NOGQL1018 at each).
     expect(compile('helpersPassedTwice.ts').diagnostics).toEqual([]);
@@ -2579,6 +2599,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // each summary used to walk every one (a feed's request -> answer -> retry closures did the same).
     const { value, sent } = await run('fieldWritesRing.ts', 'Ringed', { n: 1 });
     expect([value, Object.values(sent[0]!.variables!)]).toEqual([[1, 8], [1]]);
+  });
+
+  it("counts what a ring's function writes through the ring when its summary was made while the ring was in progress", () => {
+    // Was (80792dc6): Both compiled with $n, silently. `member`'s summary made while `head` was being summarized has, for
+    // what `head` writes, the assumption made for a function in progress (not counted as a write); it was used again after
+    // `head` was done, in the same summary of `both`. Before 80792dc6, and now: NOGQL1004 at both.
+    expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
+  });
+
+  it('takes a call to throw when what it runs throws however deep, or in a ring of functions that call each other', () => {
+    // Was (stack/trio13): DeepBefore and Answer compiled, hoisting `1n / d` past the call. A call five functions down was
+    // taken not to throw past four; Answer's `request(n, d)`, reached while RingBefore's walk was still in `request`, was
+    // taken not to throw and kept so. Now each function's code is walked once, and a ring gets its answer when its walk ends.
+    expect(errors('throwingRings.ts')).toEqual(['28:35 NOGQL1015', '41:33 NOGQL1015', '51:34 NOGQL1015']);
+    // A ring that throws nowhere: the value is a variable of the query, as before.
+    const quiet = compile('throwingRings.ts').operations.find((operation) => operation.name === 'throwingRings_QuietRingBeforeQuery');
+    expect(quiet?.document).toContain('$limit');
   });
 
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {

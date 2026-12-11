@@ -42,7 +42,14 @@ function createTestClient(respond: (variables: Record<string, unknown>) => Execu
             streams.push(stream);
             if (operation.kind === 'mutation' || operation.kind === 'query') {
               Promise.resolve().then(() => {
-                sink.next(respond(stream.variables ?? {}));
+                // A respond that throws must fail the render, not leave it waiting for good.
+                let result: ExecutionResult;
+                try {
+                  result = respond(stream.variables ?? {});
+                } catch (error) {
+                  result = { errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }] } as never;
+                }
+                sink.next(result);
                 sink.complete();
               });
             }
