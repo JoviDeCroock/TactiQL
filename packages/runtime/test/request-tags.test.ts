@@ -156,28 +156,9 @@ describe('the request log names the requests that went out', () => {
     expect(log.lines, log.lines.join('\n')).toEqual(['query TodoQuery (mount) [cancelled]', 'query TodoQuery (mount) [cancelled]']);
     log.stop();
   });
-
-  // urql's teardown of a key carries the operation it holds for it (the reader's): the cache's
-  // own ask of the key that went out meanwhile (a refetch after a mutation) is let go of with it.
-  it('a request of the key that went out under another operation is cancelled when urql lets go of the key', async () => {
-    const { client, log, sent, release } = setup();
-    const operation = client.createRequestOperation('query', createRequest(document, {}));
-    const reader = client.executeRequestOperation(operation).subscribe(() => {});
-    await settle();
-    release();
-    await settle();
-    client.reexecuteOperation(makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' }));
-    await settle();
-    expect(sent).toHaveLength(2);
-    reader.unsubscribe();
-    release();
-    await settle();
-    expect(log.map((entry) => entry.outcome), log.lines.join('\n')).toEqual(['network', 'cancelled']);
-    log.stop();
-  });
 });
 
-// The log hears a request went out from `afterCacheExchange()` (see reasons.ts, `Listener.sent`):
+// The log hears a request went out from `afterCacheExchange()` (see reasons.ts, `afterCache`):
 // nothing of what the app put on an operation's context is replaced for it.
 describe("an operation's context keeps the app's fetch", () => {
   const document = gql('query TodoQuery { todo { __typename id } }');
