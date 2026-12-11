@@ -284,6 +284,9 @@ export interface TransformOptions {
   hot?: boolean;
 }
 
+/** Strings in the order of their UTF-16 code units, whatever the locale. */
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * The persisted manifest (`{ id: document }`) of these operations, as every tool writes
  * it: ordered by operation name, two-space indented, with a final newline. Throws when
@@ -297,7 +300,9 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
     if (operation.test) continue;
     const other = named.get(operation.name);
     if (other && other.id !== operation.id) {
-      throw new Error(`nogql: two operations are named "${operation.name}" (${name(other.file)} and ${name(operation.file)}). Rename one of the functions or modules.`);
+      // Named in the order of their files, whatever order the operations came in.
+      const [first, second] = [name(other.file), name(operation.file)].sort();
+      throw new Error(`nogql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
     }
     named.set(operation.name, operation);
   }
@@ -1006,6 +1011,9 @@ export class Compiler implements AnalysisHost {
         }
       }
       if (!sources.length || listType === undefined) continue;
+      // In the order of the files and the places they are in, not the order the project's
+      // modules were analyzed in: the reader a message names is the first one's.
+      sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
       // A connection: its nodes are the items.
       if (listType !== check.type) sources = nodesOf(sources, listType);
       if (!sources.length) continue;
