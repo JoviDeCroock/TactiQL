@@ -2950,8 +2950,10 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   fields always (of each member, for a union's object); `nogql print` says so on the field
   (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
   part. A read outside under another condition does not count: in `open ? <Later><Title
-  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A `<Later>`
-  that defers nothing is NOGQL1345.
+  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A component
+  inside `<Later>` whose fields all come with the first part is spread without `@defer` (a part of
+  its own would be a payload for nothing); a `<Later>` all of whose components are so defers
+  nothing, NOGQL1345, which names where its fields are read outside it.
 - `<Later>` shows its children when every field the part brings is on its object. A part with a
   field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
   component's) cannot be told by its fields: that `<Later>` shows its children once the whole
@@ -2987,6 +2989,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   and shows its answer once complete. With `partial: true`, a nullable field that failed is
   `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
   shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
+  The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
+  refresh like any other, so the part on screen stays, `refetch()` rejects, the request log says
+  so, and `isStale` and `errorsOf` speak of the data on screen and the result it came from.
 - **Leaving the page midway** ends the response with its last reader; coming back asks once
   (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
   midway, which is no answer.
@@ -3030,6 +3035,17 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   settle (a fixture's field may be a promise), after the rest; a field that throws fails its
   part. `mockClient(fixture, { defer: false })` never splits.
 
+**In Next.js** (webpack and Turbopack, `next dev` and `next build`): the HTML does not stream
+the first part yet. A server component's `api.fetch`, a preload for `<Hydrate>` and the HTML pass
+use the response once complete, so nothing below them is sent until the part came. The browser
+hydrates the part from what the server sent, without a request or a recoverable error. A soft
+navigation renders it from the server's payload; a client component's query the server did not
+preload is asked in the browser, which shows `pending`, then the part. `<Link>`'s default
+prefetch of a dynamic route holds no data. A full prefetch (`prefetch={true}`), and with Cache
+Components a runtime prefetch of a `'use cache: private'`, end once the part came and hold it.
+A `'use cache'` around `api.fetch` stores the result once complete, never half: a request it
+answers asks nothing and shows no `pending`. (`examples/next/e2e/next.test.ts`, `<Later>`.)
+
 ## The same object again, by its key
 
 A component given an object can read it again in a request of its own: `startQuery(todo)`. The
@@ -3067,12 +3083,16 @@ fragment Details_todo on Todo { id text }
 - The object is asked the way later pages of `startPages(board, ...)` are: `node(id:)` when the
   type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
   Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
-  fits; a type with no key at all is NOGQL1348 too: read it from the object itself.
+  fits; a type with no key at all is NOGQL1348 too: read it from the object itself. A union whose
+  every member has the key and implements Node is asked by `node(id:)` with a fragment per member
+  (`startQuery(item)`, `item: SearchResult`); a union with a member that cannot be asked so is
+  NOGQL1348, naming that member.
 - One request per object shown: two components mounted with the same object share it. Behind a
   guard (`{todo.done && <Details todo={todo} />}`, even on query data) a row asks only when it
   shows the part: this is the way to fetch a part only where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
   notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
-  read), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
+  read, and for a definition's list rendered where `api.fetch(definition)` gives it, as a server
+  component's rows), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
   a row hands it two different objects). Reading `todo` itself asks it with the list, in one
   request.
@@ -3080,7 +3100,9 @@ fragment Details_todo on Todo { id text }
   component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
   those of the component's own query. The object may come from either side of `??` or `?:`,
-  in parentheses or with `!` (`startQuery(primary ?? secondary)`).
+  in parentheses or with `!` (`startQuery(primary ?? secondary)`). The compiled call evaluates it
+  once, as written, the options after it: its key is read off that value (`startQuery(holder.todo)`
+  runs a getter once).
 - `startQuery(todo, { keepPrevious: true })` keeps the previous data of the same object only.
   Handed another object, the component suspends until that one is in (or shows what the cache
   has of it), as without the option: one object's data never shows under another.
@@ -3095,6 +3117,11 @@ fragment Details_todo on Todo { id text }
   new row asks once more as well. An updater for the mutation, even an empty one
   (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; nogql's own refetch rule still
   asks the list. urql's document cache asks nothing more.
+- In Next.js, rows that a server component's list hands to a client component calling
+  `startQuery(todo)` are asked by the HTML pass, one request per row, all at once. The browser
+  hydrates them without a request; after a soft navigation it asks once per row, since the
+  navigation's payload has the list but not what the HTML pass asked. Reading `todo` itself in
+  the row fetches it with the list (`examples/next/e2e/next.test.ts`, `startQuery(todo)`).
 - More, for coding agents: `nogql agents again`.
 
 ## A part that may come later
@@ -4169,7 +4196,11 @@ was aborted), and `superseded` when it went to the network and its answer came a
 answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
 to the network (a superseded one too), in order, what the cache answered and what urql let
-go of left out. `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+go of left out. With `afterCacheExchange()` on the client (`connect(options)` puts it there)
+the log hears what the cache forwards and which request each network answer answers: every
+request the server sees has an entry in `log.sent` and every entry there is one (an
+operation sent again under an entry answered already, a hook subscribing again after a
+mutation emptied the cache, gets an entry of its own, `detail` `sent again`). `log.lines` gives every entry as one line in a stable form, with `[cache]`,
 `[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far, and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
@@ -4284,10 +4315,16 @@ how the cache learns about a mutation.
   ```
 
   Right after the cache: an exchange between them that holds operations (an async
-  `mapExchange`, an auth exchange refreshing a token) goes after it. Without it nogql cannot
-  see what the cache forwards and asks nothing (the readers wait, as on urql alone); in
+  `mapExchange`, an auth exchange refreshing a token) goes after it. `connect(options)` finds
+  the cache wherever it is in your list, by what it does (urql's `cacheExchange`, or the
+  exchange that forwards a query marked as a miss of its cache, as Graphcache does), not by
+  where it is. Listed above the cache, the exchange sees its own query come back from the
+  cache: development says the line once, and nogql leaves the exchange out on that client
+  (above the cache it would drop what the cache has stored already). Without it nogql cannot
+  see what the cache forwards and asks nothing (the readers wait, as on urql alone), nor tell
+  which request an answer is for: the user can see data from before a mutation. In
   development it says which line to add, once, when a reader still waits on such an ask a
-  few seconds later. `nogql init` writes the line into a client it makes, and names the file
+  few seconds later or when such an answer comes. `nogql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
 
 ## Coming from Relay
@@ -4689,12 +4726,12 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`; a `switch` on one as `if` or `?:`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
 | NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
-| NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
+| NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too, or is a key field (warning); the message names where | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
 | NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
-| NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
+| NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, a union with a member that does not implement Node, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
-| NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`): undefined whatever is selected | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
+| NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`), also through a `const` holding it, a function returning it, `?:` or `Promise.all([...])`: undefined whatever is selected (a warning for a `let` set again, which may hold either) | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |
 | NOGQL2002 | Fragment spreads itself | Start a query per level, passing the id down |
 | NOGQL2003 | The generated document is not valid GraphQL | At a read: read it as the help says (a field with a different type on each union member). At the operation: a compiler bug, `nogql print` it and report it |

@@ -321,7 +321,7 @@ query details_todoDetailsQuery($id: ID!) {
     author {
       #@ read at src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails
       id  # key
-      #@ read at src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails
+      #@ read at src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails · fetched whatever "feed.hasMore" says (query data, and a query cannot depend on its own answer) in src/TodoDetails.tsx › AuthorTodos · fetched whatever "todo.author.id === viewer?.id" says (query data, and a query cannot depend on its own answer) in src/TodoDetails.tsx › TodoDetails
       name
       #@ read at src/TodoDetails.tsx › AuthorTodos › feed
       todoPages(after: null, first: 2) {  # first page of TodoDetails_AuthorTodos_feedPagesQuery

@@ -177,6 +177,11 @@ export const ways: Way[] = [
   { name: 'helper', defs: (fn) => `function apply(read: ${fn}, todo: Todo) { return read(todo); }`, body: (c, u) => `return ${u(`apply(${c.one}, todo)`)};` },
   { name: 'returned', body: (c, u) => `const chosen = () => ${c.one};\n  return ${u('chosen()(todo)')};` },
   { name: 'returnedGiven', defs: (fn) => `function given(read: ${fn}) { return read; }`, body: (c, u) => `return ${u(`given(${c.one})(todo)`)};` },
+  // A tagged template: a call of its tag with the strings, then each substitution (QA12 #1).
+  {
+    name: 'tagged',
+    body: (c, u) => `const read = ${c.one};\n  const tag = (_strings: TemplateStringsArray, given: Todo) => read(given);\n  return ${u('tag`${todo}`')};`,
+  },
   ];
 
 export interface Cell {
@@ -194,6 +199,110 @@ export function cells(only?: readonly string[]): Cell[] {
     const source = `import { startQuery, type Todo, type User } from '../graphql';\n\n${c.defs}\n${w.defs?.(kind.fn) ?? ''}\n\nexport function Cell(flag: boolean) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n  ${body}\n}\n`;
     return [{ name: `${kind.name}_${c.name}_${w.name}`, kind, source }];
   })));
+}
+
+/**
+ * What may throw × where it runs (QA12 #2, #3): code of each kind runs before a value that may throw (`1n / divisor`),
+ * in the cell, in a function the cell calls, in the default of a parameter of one, in a ring of two. The query computes
+ * the value where it starts, ahead of the code: where the code may throw (`throwing`), its error would be replaced by the
+ * value's, so the compiler must refuse the cell (NOGQL1015); where it cannot (`quiet`, the same kinds on what they cannot
+ * throw on), it must compile. A throwing cell that compiles is a kind of code the throw rule does not know.
+ */
+export interface ThrowKind {
+  name: string;
+  /** The type of `value`. */
+  type: string;
+  /** Statements that use `value`. */
+  code: string;
+}
+
+export const throwingKinds: ThrowKind[] = [
+  { name: 'in', type: '{ n: number } | number', code: "void ('n' in (value as object));" },
+  { name: 'instanceof', type: 'object', code: 'void (value instanceof Date);' },
+  { name: 'template', type: '{ toString(): string }', code: 'void `${value}`;' },
+  { name: 'unaryPlus', type: '{ valueOf(): number }', code: 'void +value;' },
+  { name: 'looseEquals', type: 'object | number', code: 'void (value == 1);' },
+  { name: 'objectPattern', type: '{ x: number } | null', code: 'const { x } = value!;\n  void x;' },
+  { name: 'arrayPattern', type: 'Iterable<number>', code: 'const [first] = value;\n  void first;' },
+  { name: 'spread', type: 'Iterable<number>', code: 'void [...value];' },
+  { name: 'forOf', type: 'Iterable<number>', code: 'for (const _ of value) break;' },
+  { name: 'delete', type: '{ x?: number }', code: 'delete value.x;' },
+  { name: 'bigintPower', type: 'bigint', code: 'void (2n ** value);' },
+  { name: 'libraryCall', type: 'string', code: 'void JSON.parse(value);' },
+];
+
+export const quietKinds: ThrowKind[] = [
+  { name: 'template', type: 'string', code: 'void `${value}`;' },
+  { name: 'spread', type: 'readonly number[]', code: 'void [...value];' },
+  { name: 'setSpread', type: 'Set<number>', code: 'void [...value];' },
+  { name: 'forOf', type: 'readonly number[]', code: 'for (const _ of value) break;' },
+  { name: 'mapForOf', type: 'Map<string, number>', code: 'for (const [key, n] of value) void [key, n];' },
+  { name: 'objectPattern', type: '{ x: number }', code: 'const { x } = value;\n  void x;' },
+  { name: 'tuplePattern', type: '[number, string]', code: 'const [n, s] = value;\n  void [n, s];' },
+  { name: 'nullEquals', type: '{ x: number } | null', code: 'void (value == null);' },
+  { name: 'arithmetic', type: 'number', code: 'void (value * 2 + 1 > 3);' },
+  { name: 'stringPlus', type: 'string', code: 'void (value + 1);' },
+  { name: 'objectSpread', type: '{ x: number }', code: 'void { ...value };' },
+  { name: 'not', type: 'unknown', code: 'void (!value && typeof value);' },
+];
+
+/** Where the code runs: `defs` (module level) and the cell's statements, for a kind of code. */
+const throwPlaces: { name: string; defs: (k: ThrowKind) => string; body: string }[] = [
+  { name: 'direct', defs: () => '', body: 'CODE' },
+  { name: 'helper', defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n}`, body: 'helper(value);' },
+  {
+    name: 'default',
+    defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n  return 0;\n}\nfunction withDefault(value: ${k.type}, done = helper(value)) {\n  return done;\n}`,
+    body: 'withDefault(value);',
+  },
+  {
+    name: 'ring',
+    defs: (k) => `function ringA(value: ${k.type}, depth: number): void {\n  if (depth > 0) ringB(value, depth - 1);\n  else {\n    ${k.code}\n  }\n}\nfunction ringB(value: ${k.type}, depth: number): void {\n  ringA(value, depth);\n}`,
+    body: 'ringA(value, 1);',
+  },
+];
+
+export const throwing: Kind = { name: 'throwing', a: '', b: '', fn: '', use: (v) => v, expect: [] };
+export const quiet: Kind = { name: 'quiet', a: '', b: '', fn: '', use: (v) => v, expect: [] };
+
+export function throwCells(): Cell[] {
+  return ([[throwing, throwingKinds], [quiet, quietKinds]] as const).flatMap(([kind, list]) => list.flatMap((k) => throwPlaces.map((place) => ({
+    name: `${kind.name}_${k.name}_${place.name}`,
+    kind,
+    source: `import { startQuery } from '../graphql';\n\n${place.defs(k)}\n\n` +
+      `export function Cell(value: ${k.type}, divisor: bigint) {\n  const q = startQuery();\n  ${place.body.replace('CODE', k.code)}\n` +
+      '  return q.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length;\n}\n',
+  }))));
+}
+
+/**
+ * Who writes × how the writer is reached: the same containers holding two callbacks that write the object they are given
+ * (`A` the `n` of it, `B` its `m`), the same ways running one (or each) on the cell's `target`, and one of the two values
+ * read as an argument of the query started before (`_n`, `_m`: a cell each). Whichever candidate runs may write it, so
+ * the value sent may be stale: the compiler must refuse the program. A cell that compiles is a writer it did not see.
+ */
+export const writes: Kind = {
+  name: 'writes',
+  a: 'void ((todo as Box).n += 1)',
+  b: 'void ((todo as Box).m += 1)',
+  fn: '(todo: Todo) => void',
+  use: (v) => v,
+  expect: [],
+};
+
+export function writeCells(): Cell[] {
+  return containersFor(writes).flatMap((c) => ways.flatMap((w) => {
+    const body = w.body(c, writes.use);
+    if (body === undefined) return [];
+    // The way runs the writer on `target` (its `todo`), and goes on: the read comes after.
+    const runs = body.replace(/(^|\n  )return /g, '$1void ').replace(/\btodo\b/g, 'target');
+    return ['n', 'm'].map((name) => ({
+      name: `writes_${c.name}_${w.name}_${name}`,
+      kind: writes,
+      source: `import { startQuery, type Todo, type User } from '../graphql';\n\ntype Box = Todo & { n: number; m: number };\n${c.defs}\n${w.defs?.(writes.fn) ?? ''}\n\n` +
+        `export function Cell(flag: boolean, target: Box) {\n  const q = startQuery();\n  ${runs}\n  return q.todos({ limit: target.${name} }).length;\n}\n`,
+    }));
+  }));
 }
 
 /**
@@ -268,4 +377,81 @@ export function componentCells(): Cell[] {
       return [{ name: `renders_${reader.name}_${c.name}_${way.name}`, kind: renders, source, extension: 'tsx' as const }];
     }));
   });
+}
+
+/**
+ * A mutation's promise (QA12 #4, #5): how it is held (`holders`: the call itself, a const, a function returning it, either
+ * side of a conditional, a type assertion, `Promise.all([...])`) × how its result is read (`promiseReads`). Awaited, in
+ * `.then` or `['then']`, the result's `author { name }` is selected; read off the promise itself it is undefined at run
+ * time, so NOGQL1350 refuses it. No cell may compile with neither.
+ */
+export const promised: Kind = { name: 'promise', a: '', b: '', fn: '', use: (v) => v, expect: [/\bauthor\b[^}]*\bname\b/] };
+
+export function promiseCells(): (Cell & { awaited: boolean })[] {
+  const holders = [
+    { name: 'call', promise: 'mutation.addTodo({ text })' },
+    { name: 'const', defs: 'const pending = mutation.addTodo({ text });', promise: 'pending' },
+    { name: 'returned', defs: 'const send = () => mutation.addTodo({ text });', promise: 'send()' },
+    { name: 'returnedBlock', defs: 'function send() {\n    return mutation.addTodo({ text });\n  }', promise: 'send()' },
+    { name: 'conditional', promise: "(flag ? mutation.addTodo({ text }) : mutation.addTodo({ text: 'other' }))" },
+    { name: 'asserted', promise: '(mutation.addTodo({ text }) as Promise<Todo>)' },
+    { name: 'all', promise: 'Promise.all([mutation.addTodo({ text })])', index: '[0]!' },
+  ];
+  const reads = [
+    { name: 'member', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}.author?.name;` },
+    { name: 'bracket', awaited: false, body: (p: string, i: string) => `// @ts-expect-error: read off the promise\n  return ${p}${i}['author']?.name;` },
+    { name: 'pattern', awaited: false, body: (p: string, i: string) => i ? `// @ts-expect-error: read off the promise\n  const [{ author }] = ${p};\n  return author?.name;` : `// @ts-expect-error: read off the promise\n  const { author } = ${p};\n  return author?.name;` },
+    { name: 'awaited', awaited: true, body: (p: string, i: string) => `return (await ${p})${i}.author?.name;` },
+    { name: 'separate', awaited: true, body: (p: string, i: string) => `const result = await ${p};\n  return result${i}.author?.name;` },
+    { name: 'awaitedPattern', awaited: true, body: (p: string, i: string) => i ? `const [{ author }] = await ${p};\n  return author?.name;` : `const { author } = await ${p};\n  return author?.name;` },
+    { name: 'then', awaited: true, body: (p: string, i: string) => `return ${p}.then((result) => result${i}.author?.name);` },
+    { name: 'bracketThen', awaited: true, body: (p: string, i: string) => `return ${p}['then']((result) => result${i}.author?.name);` },
+  ];
+  return holders.flatMap((holder) => reads.map((read) => ({
+    name: `promise_${holder.name}_${read.name}`,
+    kind: promised,
+    awaited: read.awaited,
+    source: "import { startMutation, type Todo } from '../graphql';\n\n" +
+      `export async function Cell(flag: boolean, text: string) {\n  const mutation = startMutation();\n  ${holder.defs ? `${holder.defs}\n  ` : ''}${read.body(holder.promise, holder.index ?? '')}\n}\n`,
+  })));
+}
+
+/**
+ * The object `startQuery(object)` asks again (QA12 #9 and the union question), written each way a component may hold it: a
+ * prop, a member, an element, in parentheses, asserted, either side of `?:` and `??`; and a union whose members all
+ * implement Node. The query it makes selects what is read of the result, or the compiler refuses.
+ */
+export const asked: Kind = { name: 'again', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+
+export function againCells(): Cell[] {
+  const forms = [
+    { name: 'prop', object: 'todo' },
+    { name: 'member', object: 'holder.todo' },
+    { name: 'element', object: "holder['todo']" },
+    { name: 'heldMember', defs: 'const held = { todo };', object: 'held.todo' },
+    { name: 'heldElement', defs: 'const held = { todo };', object: "held['todo']" },
+    { name: 'heldConditional', defs: 'const held = { todo };', object: '(flag ? todo : held.todo)' },
+    { name: 'list', object: 'todos[0]!' },
+    { name: 'parenthesized', object: '(todo)' },
+    { name: 'asserted', object: '(todo as Todo)' },
+    { name: 'nonNull', object: 'other!' },
+    { name: 'conditional', object: '(flag ? todo : holder.todo)' },
+    { name: 'nullish', object: '(other ?? todo)' },
+  ];
+  const props = '{ todo, todos, other, holder, flag }: { todo: Todo; todos: Todo[]; other: Todo | null; holder: { todo: Todo }; flag: boolean }';
+  const cells: Cell[] = forms.map((form: { name: string; object: string; defs?: string }) => ({
+    name: `again_${form.name}`,
+    kind: asked,
+    extension: 'tsx',
+    source: "import { startQuery, type Todo } from '../graphql';\n\n" +
+      `export function Cell(${props}) {\n  ${form.defs ? `${form.defs}\n  ` : ''}const more = startQuery(${form.object});\n  return <span>{more.text}{String(more.done)}</span>;\n}\n`,
+  }));
+  cells.push({
+    name: 'again_union',
+    kind: { ...asked, expect: [/on Todo[^}]*\btext\b/, /on User[^}]*\bname\b/] },
+    extension: 'tsx',
+    source: "import { startQuery, type SearchResult } from '../graphql';\n\n" +
+      "export function Cell({ item }: { item: SearchResult }) {\n  const more = startQuery(item);\n  return <span>{more.__typename === 'Todo' ? more.text : more.name}</span>;\n}\n",
+  });
+  return cells;
 }

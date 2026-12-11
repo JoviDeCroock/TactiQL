@@ -12,6 +12,7 @@ import { pipe, subscribe } from 'wonka';
 import { afterCacheExchange, connect, toDocument, type OperationArtifact } from '../src/index.ts';
 import { type View, gate, quiet, until } from './scenarios.ts';
 import { holdFailures } from '../src/bindings.ts';
+import { requestLog } from '../src/testing.ts';
 
 const query: OperationArtifact = {
   kind: 'query',
@@ -369,9 +370,15 @@ export function matrixScenarios(view: View, bindings: any) {
       let release!: () => void;
       const held = new Promise<void>((resolve) => (release = resolve));
       responses.A = partial;
+      const log = requestLog(client);
       try {
         view.render(bounded(client, h(Definition, { id: 'A' })));
         await until(() => expect(view.text()).toBe('A:bad nick'));
+        // Graphcache may ask a partial read again by itself (as the first answer passes, before it
+        // shows): once the client has the answer of every request sent, nothing is on its way (urql
+        // would hand a request of the key on its way to the query below instead of sending it, its
+        // answer not held).
+        await until(() => expect(log.filter((entry) => entry.outcome === 'network').length).toBe(requests.length));
         // Every request from now on waits, and its answer says so.
         responses.A = async (id) => {
           await held;
@@ -388,6 +395,7 @@ export function matrixScenarios(view: View, bindings: any) {
         // It took the answer of the request on its way: nothing more was sent.
         expect(requests.length).toBe(before);
       } finally {
+        log.stop();
         release();
       }
     });

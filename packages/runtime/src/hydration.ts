@@ -36,7 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
-import { afterCacheExchange, isAfterCache } from './reasons.ts';
+import { withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -318,18 +318,6 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward }) => {
     return merge([served$, forwarded$, pushed.source]);
   };
 };
-
-/**
- * The exchanges with `afterCacheExchange()` right after the cache, unless they have it: after
- * urql's `cacheExchange`, else after the first exchange (the cache, in the order urql's docs
- * give: `[cacheExchange(...), ..., fetchExchange]`), or in front of a lone one (no cache).
- */
-function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
-  if (exchanges.some(isAfterCache)) return [...exchanges];
-  const cache = exchanges.indexOf(cacheExchange);
-  const at = cache > -1 ? cache + 1 : Math.min(1, exchanges.length - 1);
-  return [...exchanges.slice(0, Math.max(0, at)), afterCacheExchange(), ...exchanges.slice(Math.max(0, at))];
-}
 
 /**
  * A urql client with the exchanges of hydration around the user's: one in front that sees

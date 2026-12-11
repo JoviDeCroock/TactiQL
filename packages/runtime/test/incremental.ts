@@ -102,6 +102,8 @@ export function createDeferServer(options: { format?: Format } = {}) {
     failComments: (_request: number, _todo: string): boolean => false,
     /** A todo's note fails (a nullable field of a part: null and an error). */
     failNote: (_request: number, _todo: string): boolean => false,
+    /** The whole response, computed when asked (the data as it is then), reaches the client once this settles: a late response. */
+    late: (_request: number): Promise<void> | undefined => undefined,
     /** The response's stream ends after this many payloads, without `hasNext: false` (a connection cut). */
     cutAfter: (_request: number): number | undefined => undefined,
     /** A client behind urql's document cache (or the exchange given, or none). */
@@ -153,12 +155,14 @@ export function createDeferServer(options: { format?: Format } = {}) {
       if (server.format === 'single') {
         const result = await execute({ ...args, schema: plainSchema, document: withoutDefer(args.document) });
         sent.push(result);
+        await server.late(number);
         return Response.json(result);
       }
       const run = server.format === 'legacy' ? legacyExecuteIncrementally : experimentalExecuteIncrementally;
       const result = await run(args as never);
       if (!('initialResult' in result)) {
         sent.push(result);
+        await server.late(number);
         return Response.json(result as ExecutionResult);
       }
       const cut = server.cutAfter(number);
@@ -188,6 +192,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
         },
       });
       const type = events ? 'text/event-stream; charset=utf-8' : 'multipart/mixed; boundary="-"; deferSpec=20220824';
+      await server.late(number);
       return new Response(stream, { headers: { 'Content-Type': type } });
     },
   };

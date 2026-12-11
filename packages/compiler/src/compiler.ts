@@ -31,7 +31,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
-import { emptyParts, labelsTwice, operationParts, partKeys, type OperationPart } from './later.ts';
+import { emptyPartsOf, labelsTwice, operationParts, partKeys, type EmptyPart, type OperationPart } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { forgetWalks } from './scope.ts';
@@ -2930,8 +2930,17 @@ export class Compiler implements AnalysisHost {
     // those of modules only tests import. Its module's importers say which.
     if (this.isTest(operation.file)) this.usesOf(owner.file).importers.add(operation.file);
     const test = this.testOnly(operation.file);
+    // `<Later>` parts the first part already has every field of (see later.ts): spread without `@defer`.
+    let empty: EmptyPart[] = [];
+    let deferred: ReadonlySet<string> = new Set();
     try {
-      result = (test ? this.linker : this.appLinker).link(operation, this.config.fragmentArguments);
+      const linker = test ? this.linker : this.appLinker;
+      result = linker.link(operation, this.config.fragmentArguments);
+      if (operation.operation === 'query' && result.document.includes('@defer') && !result.problems.length) {
+        empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type));
+        deferred = new Set(operationParts(this.schema.schema, result.document).map((part) => part.label));
+        if (empty.length) result = linker.link(operation, this.config.fragmentArguments, new Set(empty.map((part) => part.label)));
+      }
       // What the document holds of other modules: their fragments, as their analyses say.
       for (const fragment of result.fragments) this.linkUsesOf()!.analyses.add(fragment.file);
       // And those whose fragment was left out for an error: fixing it puts the fragment back.
@@ -3003,13 +3012,29 @@ export class Compiler implements AnalysisHost {
           }
           seen.add(part.label);
         }
-        for (const label of emptyParts(result.document)) {
-          const found = siteOf(label);
-          if (!found) continue;
-          diagnostics.push(found.analysis.diagnostic('warning', codes.laterDefersNothing, found.site.element.start, found.site.element.end,
-            `<Later> defers nothing for this site in ${operation.name}: every field ${found.site.fragment} selects is also read outside <Later>, ` +
-            'so it comes with the first part. Read the slow fields only inside <Later>, or render the component without <Later>.', { recipe: 'component-inside' }));
+      }
+    }
+    // A `<Later>` all of whose sites the first part has: it defers nothing (one with a site that brings
+    // something does defer, and its other sites are simply in the first part).
+    if (empty.length) {
+      const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
+      const sitesOf = (label: string) => {
+        for (const file of new Set(files)) {
+          const analysis = this.analysisOf(file);
+          const site = analysis?.laterSites.find((candidate) => candidate.label === label);
+          if (analysis && site) return { analysis, site };
         }
+        return undefined;
+      };
+      const emptyLabels = new Set(empty.map((part) => part.label));
+      for (const part of empty) {
+        const found = sitesOf(part.label);
+        if (!found) continue;
+        const { analysis, site } = found;
+        const others = analysis.laterSites.filter((other) => other.later.start === site.later.start && deferred.has(other.label));
+        if (!others.every((other) => emptyLabels.has(other.label))) continue;
+        diagnostics.push(analysis.diagnostic('warning', codes.laterDefersNothing, site.element.start, site.element.end,
+          laterDefersNothing(operation.name, site.fragment, part), { recipe: 'component-inside' }));
       }
     }
     // What tests read of an app operation's data: only what its document has (see test-reads.ts).
@@ -3670,6 +3695,21 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
+   * The notes of what `check(files)` checked: those of its operations, and those of the operations elsewhere
+   * that these modules' reads are part of (`fed`) where they land in these modules. A definition's
+   * (`defineQuery`) list rendered here as rows that each read their object again is NOGQL1349 here,
+   * where the definition's own module may not be checked.
+   */
+  checkedNotes(checked: CheckResult, files?: readonly string[]): Diagnostic[] {
+    const own = this.notes(checked.operations);
+    if (!files) return own;
+    const named = new Set(files.map((file) => this.analyze(file)?.file ?? file));
+    const fed = this.notes(checked.fed).filter((note) => named.has(note.file) &&
+      !own.some((other) => other.code === note.code && other.file === note.file && other.start === note.start));
+    return [...own, ...fed];
+  }
+
+  /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
    * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
    * the line before (or at the end of their line). Errors are always shown.
@@ -3846,4 +3886,27 @@ function casedSpecifier(specifier: string, written: string, real: string): strin
     segments[segment] = on.toLowerCase().startsWith(part.toLowerCase()) ? on.slice(0, part.length) : part;
   }
   return segments.join('/');
+}
+
+/**
+ * NOGQL1345: a `<Later>` whose every site the first part already has. Says why: the reads outside
+ * `<Later>` of its fields (and where), or, when it selects nothing else, the key fields the compiler adds.
+ */
+function laterDefersNothing(operation: string, fragment: string, part: EmptyPart): string {
+  const keys = part.fields.filter((field) => field.key).map((field) => field.name);
+  const by = new Map<string, string[]>();
+  for (const field of part.fields) {
+    if (field.key) continue;
+    const where = field.by === undefined ? `in ${operation} itself` : `by ${field.by}`;
+    by.set(where, [...(by.get(where) ?? []), field.name]);
+  }
+  const list = (names: readonly string[]) => names.join(', ');
+  const reasons = [
+    ...[...by].map(([where, names]) => `${list(names)} ${names.length > 1 ? 'are' : 'is'} also read outside <Later>, ${where}`),
+    // A key the compiler adds itself is no read outside, and said only when nothing else is there.
+    ...(keys.length && !by.size ? [`${list(keys)} ${keys.length > 1 ? 'are key fields' : 'is a key field'}, which the compiler selects with every object`] : []),
+  ];
+  const why = reasons.length ? reasons.join('; ') : 'it selects only __typename, which the compiler selects with every object';
+  return `<Later> defers nothing in ${operation}: everything ${fragment} selects comes with the first part (${why}). ` +
+    'Read the slow fields only inside <Later>, or render the component without <Later>.';
 }

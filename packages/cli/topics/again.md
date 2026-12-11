@@ -40,7 +40,8 @@ fragment Details_todo on Todo { id text }
   Details' own query.
 - The object is asked by `node(id:)` when its type implements `Node`, else by the Query field the
   config's `refetch` names (`refetch: { Board: 'board' }`). A type with neither, or with no key, is
-  NOGQL1348, with the config line when a Query field fits.
+  NOGQL1348, with the config line when a Query field fits. A union is asked by `node(id:)`, a fragment
+  per member, when every member implements `Node`; NOGQL1348 names a member that does not.
 - It is a hook: in a callback of a list it is NOGQL1348. Render each item with a component of its
   own. A hook of the project may call it (`function useMore(todo: Todo) { return startQuery(todo); }`).
 
@@ -78,7 +79,8 @@ function Details({ todo }: { todo: Todo }) {
 
 - Without a guard, in every row, it is one request per row, each as its row mounts: `nogql check`
   and a dev server (Vite, Next.js, the unplugin's watch modes) note it (NOGQL1349), once, on the
-  compile that brings it. Reading `todo` itself in the part instead asks it with the list.
+  compile that brings it, a definition's list too (`api.fetch(definition)` in a server component).
+  Reading `todo` itself in the part instead asks it with the list.
 - The operations snapshot and `nogql diff` say it on the operation: `# asked once per item of todos
   that renders Details`; a parent that hands two different objects per row to it says `asked 2
   times (todo, todo.parent) per item of todos`. A change to that line is a change of cost.

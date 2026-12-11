@@ -22,7 +22,7 @@ import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { onSuperseded } from './ledger.ts';
-import { listen, nameOf, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 /**
@@ -505,7 +505,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           entry.outcome = 'cache';
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
           if (print) settle(sent);
-        } else entry.outcome = outcome;
+        } else {
+          // Where nogql sees what the cache forwards, an operation it never saw go out was answered by the cache.
+          entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;
+        }
         if (print) settle(entry);
       }
     },
@@ -517,6 +520,34 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
         entry.outcome = 'cancelled';
         entry.detail = `${entry.detail ? `${entry.detail}, ` : ''}the cache sent nothing: not asked, two queries undo each other's data`;
         if (print) settle(entry as RequestEntry);
+      });
+    },
+    // What the cache forwarded, as `afterCacheExchange()` saw it: a request. An operation sent
+    // again under a tag whose entry was answered already (a hook that subscribes again after a
+    // mutation emptied the cache) is a request of its own: an entry of its own.
+    forwarded(operation) {
+      const tag = tagOf(operation);
+      if (!tag || cleared.has(tag.id)) return;
+      const entry = latest(tag.id);
+      if (!entry) return void out.add(tag.id);
+      if (entry.outcome === undefined || entry.outcome === 'cancelled') return void wentOut.add(entry);
+      const again = add(operation, tag, 'sent again');
+      wentOut.add(again);
+      repeated.set(tag.id, again);
+    },
+    // A network answer below the cache, with the operation of its own request: Graphcache hands
+    // it out under the latest operation of the key, which may be a read of the cache.
+    answered(result) {
+      const tag = tagOf(result.operation);
+      const entry = tag && !cleared.has(tag.id) ? latest(tag.id) : undefined;
+      if (!entry || !wentOut.has(entry)) return;
+      // Once the answer came out of the cache (`result`, which tells the cache's own asks apart):
+      // an entry it gave to another operation's reader is still this request's.
+      queueMicrotask(() => {
+        if (entry.outcome !== undefined && entry.outcome !== 'cache' && entry.outcome !== 'cancelled') return;
+        const writable = entry as { outcome?: RequestEntry['outcome']; detail?: string };
+        writable.outcome = result.data == null ? 'failed' : 'network';
+        if (print) settle(entry);
       });
     },
     // Logged as the cache's before it was known to be a mutation's (Graphcache asks while it writes the result).
@@ -542,9 +573,36 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
   const reasked = new WeakSet<RequestEntry>();
   const asking = new WeakSet<RequestEntry>();
+  /** Tags `afterCacheExchange()` saw forwarded before their entry was made, entries it saw forwarded, and each tag's latest entry when it was sent again. */
+  const out = new Set<number>();
+  const wentOut = new WeakSet<RequestEntry>();
+  const repeated = new Map<number, RequestEntry>();
+  const latest = (id: number) => repeated.get(id) ?? byId.get(id);
   /** The first entry of this key before `id` that asked the network and is waiting for its answer. */
   const waitingFor = (key: number, id: number) =>
     [...byId.values()].find((entry) => entry.id < id && !entry.outcome && asking.has(entry) && keyOf.get(entry) === key);
+  /** A new entry for the operation, kept (or printed once ready). */
+  const add = (operation: Operation, tag: NonNullable<ReturnType<typeof tagOf>>, again?: string): RequestEntry => {
+    const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
+    const detail = [tag.detail ? named(tag.detail) : undefined, again].filter(Boolean).join(', ');
+    const entry: RequestEntry = {
+      id: ++next,
+      kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
+      operation: nameOf(operation),
+      variables: operation.variables as Record<string, unknown>,
+      reason: tag.reason,
+      ...(tag.cause ? { cause: tag.cause } : {}),
+      ...(after !== undefined ? { after } : {}),
+      ...(detail ? { detail } : {}),
+    };
+    if (operation.kind === 'query' && again) keyOf.set(entry, operation.key);
+    if (!print) log.push(entry);
+    else {
+      unprinted.push({ entry, ready: false });
+      queueMicrotask(() => settle(entry));
+    }
+    return entry;
+  };
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
     if (!tag || cleared.has(tag.id)) return;
@@ -554,17 +612,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       return;
     }
     if (byId.has(tag.id)) return;
-    const after = tag.after === undefined ? undefined : byId.get(tag.after)?.id;
-    const entry: RequestEntry = {
-      id: ++next,
-      kind: operation.kind === 'query' && tag.page ? 'page' : (operation.kind as RequestEntry['kind']),
-      operation: nameOf(operation),
-      variables: operation.variables as Record<string, unknown>,
-      reason: tag.reason,
-      ...(tag.cause ? { cause: tag.cause } : {}),
-      ...(after !== undefined ? { after } : {}),
-      ...(tag.detail ? { detail: named(tag.detail) } : {}),
-    };
+    const entry = add(operation, tag);
+    if (out.delete(tag.id)) wentOut.add(entry);
     const answered = early.get(tag.id);
     if (answered) {
       entry.outcome = answered;
@@ -582,12 +631,6 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (print) settle(dropped);
     }
     if (operation.context.requestPolicy === 'network-only' && !tag.reasked) asking.add(entry);
-    if (!print) log.push(entry);
-    else {
-      unprinted.push({ entry, ready: entry.outcome !== undefined });
-      if (entry.outcome !== undefined) printReady();
-      else queueMicrotask(() => settle(entry));
-    }
   })(client.operations$);
   // An answer older than one shown already was dropped before any cache stored it (see ledger.ts).
   const stopSuperseded = onSuperseded(client, (operation) => {
@@ -615,7 +658,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
-    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled').map(lineOf) },
+    // Where nogql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
+    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },
     parts: { get: () => [...partLines] },
     lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });
