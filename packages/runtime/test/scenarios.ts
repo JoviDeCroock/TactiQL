@@ -8,7 +8,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, introspectionFromSchema, parse } from 'graphql';
 import { afterEach, describe as vitestDescribe, expect, it as vitestIt } from 'vitest';
 import { afterCacheExchange, type OperationArtifact, type Pages, type PreviousPages } from '../src/index.ts';
-import { holdFailures } from '../src/bindings.ts';
+import { failureHoldsStarted, holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { forwardView, mirrorWith, unmirrored } from './mirror.ts';
@@ -2061,11 +2061,12 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
         const client = makeClient(server);
         server.fail = 1;
         // A failure is held for the renders of its moment (React may render again after
-        // yielding); a remount after that asks again. Held briefly here.
-        holdFailures(20);
+        // yielding); a remount after that asks again. Not held here once its hold has
+        // started (a task after the render pass that got it).
+        holdFailures(-1);
         view.render(app(client, h(Component, { limit: 2 })));
         await until(() => expect(view.text()).toContain('The server is down'));
-        await sleep(30);
+        await failureHoldsStarted();
         view.unmount();
         view.render(app(client, h(Component, { limit: 2 })));
         await until(() => expect(view.text()).toBe(name === 'query' ? 't1,t2' : 't1,t2 +'));

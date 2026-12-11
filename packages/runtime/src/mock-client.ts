@@ -112,6 +112,13 @@ export interface MockClientOptions {
    * field may be a promise, or a function returning one), after the fields outside the parts.
    */
   defer?: boolean;
+  /**
+   * Called, once per message, with each answer the fixture cannot give: a field the operation
+   * selects that it lacks, a value of the wrong shape. The request fails with the same error.
+   * By default it is thrown as an unhandled rejection, which fails the test run at its first
+   * use and names it, wherever the screen shows the failed request (a part's fallback, a retry).
+   */
+  onFixtureError?: (error: Error) => void;
 }
 
 const NETWORK = Symbol.for('nogql.mockNetworkError');
@@ -232,8 +239,17 @@ const named = (type: string) => type.replace(/[[\]!]/g, '');
 /** Executes documents over a fixture, as a server would execute them over its data. */
 class Executor {
   private readonly table: SchemaTable;
-  constructor(table: SchemaTable) {
+  private readonly report: (error: FixtureError) => void;
+  constructor(table: SchemaTable, report: (error: FixtureError) => void = () => {}) {
     this.table = table;
+    this.report = report;
+  }
+
+  /** A mistake of the fixture: said at once (see `onFixtureError`), and the request fails with it. */
+  private fail(message: string): FixtureError {
+    const error = new FixtureError(message);
+    this.report(error);
+    return error;
   }
 
   private matches(condition: string | undefined, typename: string): boolean {
@@ -320,13 +336,15 @@ class Executor {
     const name = nodes[0]!.name!.value;
     if (name === '__typename') return typename;
     const type = this.table.types[typename]?.[name];
-    if (type === undefined) throw new FixtureError(`nogql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (nogql codegen).`);
+    if (type === undefined) throw this.fail(`nogql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (nogql codegen).`);
     const at = names.join('.');
     if (!(name in source)) {
-      throw new FixtureError(
-        `nogql: ${run.name} selects ${at} (${typename}.${name}), and the mock client's fixture has no "${name}" there. ` +
-          `Add ${name} to the ${typename} at ${at.split('.').slice(0, -1).join('.') || 'the root'}: ` +
-          '`nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
+      // Where, by field names and list positions: `thread.related[0].author`.
+      const where = shownPath(path, names);
+      throw this.fail(
+        `nogql: the fixture for ${run.name} has no \`${where}\` (${typename}.${name}), which the operation selects. ` +
+          `Add ${name} to the ${typename} at ${shownPath(path.slice(0, -1), names.slice(0, -1)) || 'the root'}, or run ` +
+          '`nogql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.',
       );
     }
     const args = this.argumentsOf(run, typename, nodes[0]!);
@@ -360,7 +378,7 @@ class Executor {
     if (value === null || value === undefined) return null;
     if (type.startsWith('[')) {
       if (!Array.isArray(value)) {
-        throw new FixtureError(`nogql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
+        throw this.fail(`nogql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
       }
       const item = type.slice(1, -1);
       try {
@@ -376,7 +394,7 @@ class Executor {
     const composite = !!this.table.types[declared] || !!this.table.possibleTypes[declared];
     if (!composite) return value; // a scalar or an enum, custom scalars included: a leaf as it is given
     if (typeof value !== 'object' || Array.isArray(value)) {
-      throw new FixtureError(`nogql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
+      throw this.fail(`nogql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
     }
     const typename = this.typenameOf(run, declared, value, at);
     const selections = nodes.flatMap((node) => node.selectionSet?.selections ?? []);
@@ -394,16 +412,24 @@ class Executor {
     const candidates = this.table.possibleTypes[declared] ?? [declared];
     if (typeof given === 'string') {
       if (!candidates.includes(given)) {
-        throw new FixtureError(`nogql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
+        throw this.fail(`nogql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
       }
       return given;
     }
     if (candidates.length === 1) return candidates[0]!;
-    throw new FixtureError(
+    throw this.fail(
       `nogql: the fixture's object at ${at} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
         `give it __typename ('${candidates[0]}', say).`,
     );
   }
+}
+
+/** A response path by field names, with list positions: `thread.related[0].author`. */
+function shownPath(path: readonly (string | number)[], names: readonly string[]): string {
+  let field = 0;
+  let out = '';
+  for (const step of path) out += typeof step === 'number' ? `[${step}]` : `${out ? '.' : ''}${names[field++] ?? step}`;
+  return out;
 }
 
 const listed = (names: readonly string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`);
@@ -464,7 +490,14 @@ function asyncIterable(value: unknown): AsyncIterable<unknown> | undefined {
  * Use the generated `mockClient` of `graphql.testing.ts`, which passes the schema's table.
  */
 export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unknown, unknown>, options: MockClientOptions = {}): Client {
-  const executor = new Executor(table);
+  // A fixture's mistake fails the test where it is made, not where the screen shows the failed request.
+  const said = new Set<string>();
+  const executor = new Executor(table, (error) => {
+    if (said.has(error.message)) return;
+    said.add(error.message);
+    if (options.onFixtureError) options.onFixtureError(error);
+    else void Promise.reject(error);
+  });
 
   /** The result of an operation over a root of the fixture: once, or once per event of a subscription. */
   const answer = async (operation: Operation, root: object, kind: 'query' | 'mutation' | 'subscription', rootType: string, emit: (result: OperationResult) => void, live: () => boolean, onEnd: (end: () => void) => void) => {

@@ -147,11 +147,13 @@ it('leaves a query alone only where the patch shows what a request would bring, 
     const kept = carried(returned, after);
     for (const id of MEMBERS) if (!kept.has(id)) after.members[id] = structuredClone(before.members[id]!);
     const document = `query Q { ticket(id: "t1") ${text(read)} }`;
+    const shapes = nullableShapes(schema, document, keyFields);
+    // What a compiled query carries: its lists, and what it selects under its nullable links.
     const query = {
       typenames: ['Member', 'Ticket'],
       ...compactPlaces(queryPlaces(schema, document, keyFields)),
+      ...(shapes ? { nullable: shapes } : {}),
     };
-    const shapes = nullableShapes(schema, document, keyFields);
     const mutation: OperationArtifact = {
       kind: 'mutation',
       name: 'Update',

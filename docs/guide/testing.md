@@ -61,7 +61,12 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a
   server's response. A field the operation selects and the fixture lacks fails the request,
-  naming the operation, the path and the field.
+  naming the operation, the path and the field (``the fixture for TodoPageQuery has no
+  `todo.comments[0].body` ``), and fails the test where the fixture is first used, whatever the
+  screen shows of the failed request (a part's fallback, a retry): the mock client throws it
+  as an unhandled rejection, which Vitest reports with the test that was running. So does a
+  value of the wrong shape. A test of that failure takes it instead:
+  `mockClient(fixture, { onFixtureError: (error) => ... })`.
 - A field with arguments is a plain value, which answers every argument, or a function of
   the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
   and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
@@ -273,7 +278,8 @@ after?, outcome?, detail? }`, where:
 - `kind` is `query`, `page`, `mutation` or `subscription`;
 - `operation` is the operation's name; for a mutation it is the field, as the code calls
   it;
-- `id` counts from 1 in this log, and `after` refers to an entry of this log (none when
+- `id` counts from 1 in this log, and from 1 again after `clear()`, so a step of a test that
+  clears the log first reads `after 1`; `after` refers to an entry of this log (none when
   that one came before the log started, or `clear()` removed it);
 - `detail` is free text that may change between versions.
 
@@ -286,14 +292,16 @@ variables, before any answer (a request it sent was aborted; an exchange that se
 regardless turns it into `network` once the answer comes), and `superseded` when it went to the network and its answer came after the
 answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
-to the network (a superseded one too), in order, what the cache answered and what urql let
-go of left out. With `afterCacheExchange()` on the client (`connect(options)` puts it there)
+to the network (a superseded one too, and a subscription from the moment it is sent, with an
+event or not), in order, what the cache answered and what urql let go of left out. With `afterCacheExchange()` on the client (`connect(options)` puts it there)
 the log hears what the cache forwards and which request each network answer answers: every
 request the server sees has an entry in `log.sent` and every entry there is one (an
 operation sent again under an entry answered already, a hook subscribing again after a
-mutation emptied the cache, gets an entry of its own, `detail` `sent again`). `log.lines` gives every entry as one line in a stable form, with `[cache]`,
+mutation emptied the cache, gets an entry of its own, `detail` `sent again`). Each line names its reason (`query TodoQuery (call)`, `query TodoQuery (call: preload)` for
+`api.preload`), but a mutation's, which is always the code's call (`mutation toggleTodo`).
+`log.lines` gives every entry as one line in a stable form, with `[cache]`,
 `[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
-`log.clear()` forgets the entries so far, and `log.stop()` stops listening.
+`log.clear()` forgets the entries so far (the next one is `id` 1), and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
 ```ts fragment
