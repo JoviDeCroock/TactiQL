@@ -14,7 +14,7 @@ sign out.
    that follows it.
 2. [`src/App.tsx`](src/App.tsx#L18-L35): components run on the session's client (the
    Provider gets the signal's value), or nothing while signed out.
-3. [`test/rules.test.tsx`](test/rules.test.tsx): the README's rules for `connect(signal)`, one
+3. [`test/rules.test.tsx`](test/rules.test.tsx): the [guide's rules](../../docs/guide/definitions.md#sign-in-and-sign-out-connectsignal) for `connect(signal)`, one
    test each, with `requestLog` saying `client` for the new account's first request.
 
 The main screen, [`src/Notes.tsx`](src/Notes.tsx): what it reads is merged into the query of

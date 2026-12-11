@@ -7,11 +7,14 @@
  * - the test files changed since the base (committed, staged, unstaged or new);
  * - the tests that import a changed source module, directly or not (`vitest related`);
  * - the tests that read a changed file by path, which no import shows (`readersOf` below):
- *   a fixture project, a project under a test directory, an example, the README, the agents'
- *   guide and topics, the docs; also where the test builds the path at run time from a name
+ *   a fixture project, a project under a test directory, an example, the README, the guide
+ *   (docs/guide), the agents' guide and topics, the docs; also where the test builds the path at run time from a name
  *   it hands a helper or a loop, or reaches it through a helper of its own;
- * - the contract tests, always: the CLI's commands and the README's and the guide's
- *   snippets compiled as written, which a change anywhere in the compiler can move.
+ * - the contract tests, always: the CLI's commands and the config, which a change anywhere in
+ *   the compiler can move (the snippets of the README, the guide and the agents' guide are
+ *   compiled by snippets.test, which runs when one of them changes);
+ * - the link check of the README and the guide, when any markdown file or skill changes: a
+ *   heading or a file they link to may have moved.
  *
  * A change to how tests run (a vitest config, a package's manifest or tsconfig, the lockfile)
  * concerns every test: it says so, and `pnpm test` is the run for it. A changed file no test
@@ -33,7 +36,7 @@ const args = process.argv.slice(2);
 const list = args.includes('--list');
 const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
 
-/** Always run: they compile what the README, the guide and the CLI promise, which any compiler change can move. */
+/** Always run: the CLI's commands and the config, which any compiler change can move. */
 const CONTRACT = ['packages/cli/test/cli.test.ts', 'packages/compiler/test/config.test.ts'];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
@@ -108,7 +111,8 @@ function textOf(test) {
  * - an example: the example's own tests, and a test naming `examples/<name>` or walking every
  *   example (`readdirSync(examples)`: examples.test, fields, fixtures, scope, test-modules and
  *   the todos example's fixtures.test);
- * - the README, the agents' guide and its topics, the skills, the docs: their names;
+ * - the README, the guide (docs/guide), the agents' guide and its topics, the skills, the docs
+ *   site: their names;
  * - anything else: its file name.
  */
 function readersOf(file) {
@@ -135,7 +139,8 @@ function readersOf(file) {
   if (file === 'packages/cli/agents.md') return named(['agents.md', 'agentGuide']);
   if (file.startsWith('packages/cli/topics/')) return named(["'topics'", 'topics/']);
   if (file.startsWith('skills/')) return named(['skills']);
-  if (file.startsWith('docs/')) return named(["'docs'", 'docs/']);
+  if (file.startsWith('docs/guide/')) return named(["'docs', 'guide'", 'docs/guide']);
+  if (file.startsWith('docs/')) return named(['docs/src', "'docs', 'src'"]);
   return named([file.slice(file.lastIndexOf('/') + 1)]);
 }
 
@@ -166,6 +171,8 @@ for (const file of changed) {
     continue;
   }
   const readers = readersOf(file);
+  // The README and the guide link to headings and files across the repository.
+  if (file.endsWith('.md') || file.startsWith('skills/')) add('packages/cli/test/guide-links.test.ts', `links to ${file}`);
   // A helper module of the tests is both imported and, through textOf, read.
   if (isModule(file) && exists(file) && (!readers || /\/test\/[^/]+$/.test(file))) sources.push(file);
   if (!readers) continue;

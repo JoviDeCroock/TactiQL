@@ -126,7 +126,7 @@ const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfi
 /**
  * Next.js adds its build directory's types to tsconfig.json when `next dev` starts, and
  * webpack's `next dev` can miss a route directory created while it does (404 until a restart,
- * with or without nogql: see the README's Next.js section). Written before it starts, there is
+ * with or without nogql: see the Next.js section of docs/guide/setup.md). Written before it starts, there is
  * nothing to add.
  */
 function includeTypesOf(distDir: string): void {

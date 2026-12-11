@@ -1,0 +1,217 @@
+# Adopting NoGQL
+
+Moving an urql, Graphcache or Relay app over, one screen at a time.
+
+## Adopting NoGQL in an app that uses urql
+
+Move one screen and keep the rest of the app on urql: NoGQL runs on urql, so the screen runs on
+the app's own client. In the app's directory, with the tarballs packed as in [Setup](setup.md#setup):
+
+```sh
+npm install ./vendor/nogql/nogql-runtime.tgz
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx nogql init            # --dry-run first shows what it would do, and writes nothing
+```
+
+The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,
+which `@nogql/compiler` brings, and what it generates type-checks under 5.x. `nogql init`
+prints every decision it takes. It finds the schema (else `nogql init --schema <url>`
+introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
+nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
+`tsconfig.app.json` is followed; a `baseUrl` in it, which TypeScript 7 dropped, the compiler does
+not follow, and init says what to write instead: `paths`), adds `nogql()` to `vite.config.ts` when the edit is
+unambiguous and prints the two lines otherwise, adds the generated files to the
+`globalIgnores([...])` of an ESLint config that has one (as create-vite's does; ESLint's default
+settings warn about their `/* eslint-disable */` otherwise) and says to elsewhere, and finds the app's urql `Provider` and
+client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
+`graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
+the app already has, and prints the first component to write, on the schema's first query
+field. Run again, it writes nothing. Once the first screen reads data, `nogql codegen
+--snapshot` writes the operations snapshot, `nogql.operations.graphql`, which `nogql codegen`
+and the Vite plugin keep from then on; commit it, and a pull request shows what a change
+costs ([What a change costs](costs.md#what-a-change-costs)).
+
+One screen before and after ([`examples/adopt-urql`](../../examples/adopt-urql/README.md) runs both,
+on one client, with tests):
+
+```tsx fragment
+// Before: src/BookDetails.tsx on urql
+const BookQuery = gql`
+  query Book($id: ID!) {
+    book(id: $id) { id title year author { id name } }
+  }
+`;
+
+export function BookDetails({ id }: { id: string }) {
+  const [{ data, fetching, error }] = useQuery<BookData>({ query: BookQuery, variables: { id } });
+  if (fetching) return <p>Loading book…</p>;
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data?.book) return <p>Not found</p>;
+  return <h2>{data.book.title} ({data.book.year}), by {data.book.author.name}</h2>;
+}
+```
+
+```tsx fragment
+// After: src/BookDetails.tsx on NoGQL, rendered inside <QueryRoot> under the same Provider
+import { startQuery } from './graphql';
+
+export function BookDetails({ id }: { id: string }) {
+  const query = startQuery();
+  const book = query.book({ id });
+  if (!book) return <p>Not found</p>;
+  return <h2>{book.title} ({book.year}), by {book.author.name}</h2>;
+}
+```
+
+- **Shared**: the client of the `Provider` above the screen, so its exchanges (an auth
+  exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
+  what the urql screens fetched answers the NoGQL query without a request when it has every
+  field, and the other way round; spread the generated `graphcache` into the app's
+  `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
+  `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
+  forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)); without it, a
+  NoGQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
+  to objects the cache lacks) shows its loading state for good in production, and the line that
+  fixes it is `exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]`.
+  With urql's document
+  cache each query is its own document, as two `useQuery` documents are.
+- **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
+  every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
+  applies the result and the app's `updates`, and NoGQL queries read the cache as `useQuery`
+  does. **A NoGQL mutation, and `useQuery` screens**: the same, the other way round; under the
+  document cache NoGQL also refetches its own queries that can hold the type in a list
+  ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
+- **Going back**: delete the component (and `QueryRoot`, `nogql.config.ts`, the generated
+  files and the `nogql()` line); nothing else of the app was changed.
+
+## Coming from urql and Graphcache
+
+nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
+how the cache learns about a mutation.
+
+- **Instead of `cache.invalidate` and `updates`**: what follows is urql's document cache
+  (`cacheExchange` from `@urql/core`). Every query carries the object types its response
+  can contain, so a mutation that returns a `Todo` refetches every query and loaded page
+  that can contain one in a list, also a list that was empty; a mounted query that only
+  holds that `Todo` by key, with every field it reads in the result, is patched instead
+  ([the cache](mutations.md#the-cache)). `nogql print` lists each operation's
+  `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
+  changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }`; `refetch: false` sends
+  nothing more. For anything else, `refetch(query)` where the query starts, and
+  `optimistic` and `insert` for what should show before the server answers.
+- **Graphcache keeps working**: every selection has its key fields, so a mutation result
+  updates the objects it returns, and its `updates`, `optimistic` and `resolvers` configs
+  apply as before. It does not refetch by type: a list it does not update (an added or
+  removed item) needs `insert`/`remove`, `updates` or `refetch()`. A count or a list on a parent object
+  (`viewer.openCount`) refreshes only when the mutation's result selects it or a
+  [`patch`](mutations.md#objects-the-result-does-not-return-patch) writes it (the patch's queries are asked
+  again with either cache).
+- **`relayPagination()` and `startPages()` do not combine**: Graphcache answers each
+  page's query with every page merged, so the pages `startPages()` chains by their cursors
+  no longer hold what it asked for. Use `startPages()` on a field without
+  `relayPagination()`, and drop that field's resolver when moving a feed over.
+- **A request already on its way**: urql sends no query of a query and variables it has on
+  its way; whoever asks again gets that request's answer. nogql keeps that, except where the
+  answer would predate a mutation: a mutation's refetch is sent also while a request from
+  before it is on its way (urql 6.0.4 would drop it: nogql asks urql for the key once with
+  `cache-first`, which lets go of it, and then sends the `network-only` ask), and
+  `refetch(query)` and `api.fetch()` take a request on its way only when it was sent after this
+  client's last mutation. Requests on their way are told apart one by one: an older answer
+  that comes first leaves the newer request shareable, and with `afterCacheExchange()` an
+  older answer that comes after a newer one is dropped (`superseded`).
+- **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
+  sends 20 requests after each mutation that returns its type. Keep
+  feeds that grow long on fields a frequent mutation does not return, or use Graphcache
+  for them, which updates objects in place without requests.
+- **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
+  by another field adds it to the list (`['id', 'slug']`: each type selects the names it
+  has), and `keyFields: false` selects only what the code reads (Graphcache then warns
+  about objects without a key). There is no per-type setting yet. The generated
+  `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](mutations.md#the-cache)): drop the
+  hand-written `() => null` lines.
+- **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
+  `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
+  Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query
+  it has only in part (a nullable field it lacks is `null`); nogql shows that only to a
+  query with `partial: true` (see [The cache](mutations.md#the-cache)).
+- **A query sent while a mutation runs**: Graphcache (9.0.3) answers it with `null` data
+  and no error when the response comes after the mutation's, the mutation returns an
+  object and the cache has the same field with other arguments; it keeps nothing of the
+  response and does not ask again. nogql shows such an answer as loading, not as a
+  failure, and asks the network once more when no mutation runs (reason `stale`, cause
+  `empty`); an answer to that request without data fails.
+- **A query another query's answer left without its data**: when an answer moves what a
+  query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
+  again by itself, and in the pass of a query's answer it drops that ask when the read
+  misses: nothing is sent, and urql has already handed the last result out again as stale,
+  so its readers would wait for good. nogql sees what the cache forwards through an exchange
+  of its own right after the cache, `afterCacheExchange()` (`connect(options)` puts it there
+  by itself; a client you make takes one line, below). When the cache asks a query again,
+  someone reads it, and by the end of that dispatch the ask has no result, the exchange did
+  not see the cache forward it and nothing of its key is on its way, nogql asks the query
+  once, `network-only` (reason `stale`, cause `dropped`; the log marks the cache's ask
+  `cancelled`, "the cache sent nothing: asked as #n"). Every such drop is asked, also a
+  second one minutes later and one after an ask that failed, with two exceptions: not while a
+  mutation is on its way (the cache sends what its optimistic data held back once it
+  settles), and not for two queries whose answers undo each other's data (the drop comes in
+  the dispatch caused by the answer nogql asked for, of a query whose own last answer came
+  from such an ask too): development names the loop, the log marks the ask `cancelled`
+  ("not asked, two queries undo each other's data"), and the readers keep what they show.
+  `context.fetchOptions` stays yours: nogql neither reads nor replaces it. The same exchange,
+  with either cache, drops a network answer whose request was sent before the request of an
+  answer it passed already for the same query and variables, before the cache stores it: a
+  slow refresh from before a mutation that answers after the mutation's refetch did never
+  replaces it, on screen or in the cache (the request log's outcome `superseded`).
+
+  ```ts fragment
+  import { afterCacheExchange } from '@nogql/runtime';
+
+  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+  ```
+
+  Right after the cache: an exchange between them that holds operations (an async
+  `mapExchange`, an auth exchange refreshing a token) goes after it. `connect(options)` finds
+  the cache wherever it is in your list, by what it does (urql's `cacheExchange`, or the
+  exchange that forwards a query marked as a miss of its cache, as Graphcache does), not by
+  where it is. Listed above the cache, the exchange sees its own query come back from the
+  cache: development says the line once, and nogql leaves the exchange out on that client
+  (above the cache it would drop what the cache has stored already). Without it nogql cannot
+  see what the cache forwards and asks nothing (the readers wait, as on urql alone), nor tell
+  which request an answer is for: the user can see data from before a mutation. In
+  development it says which line to add, once, when a reader still waits on such an ask a
+  few seconds later or when such an answer comes. `nogql init` writes the line into a client it makes, and names the file
+  of a Graphcache client of yours that lacks it.
+
+## Coming from Relay
+
+The concepts carry over; most of the API is the code you already write. Relay's
+compiler reads GraphQL in your components; nogql's reads your components and writes the
+GraphQL.
+
+| Relay | nogql |
+| --- | --- |
+| `useFragment(graphql\`fragment … on Issue\`, ref)` | A parameter or prop typed `Issue`: what the function reads is its fragment |
+| `useLazyLoadQuery` | `startQuery()`, then read fields off it |
+| `loadQuery` + `usePreloadedQuery` | `defineQuery()` + `api.preload(definition, arg)` in the route or on hover, `startQuery(definition, arg)` in the component |
+| Fragment arguments (`@argumentDefinitions`, `@arguments`) | Props: `<Avatar user={user} size={128} />` specializes the fragment |
+| `@refetchable` + `useRefetchableFragment` | `refetch(query)`; new variables are state in the component that starts the query, `keepPrevious: true` and `isStale()` keep the old data on screen |
+| `usePaginationFragment` (`@connection`) | `startPages(issue, (issue, after = null) => issue.comments({ first, after }), next)`: page one in the parent's query, later pages through `node(id:)`, the config's `refetch` or `refetchFrom` ([Pagination](pagination.md#a-list-that-belongs-to-something)) |
+| A paginated root query | `startPages((query, after = null) => query.issues({ first, after }), next)` |
+| `@include` / `@skip` | `if` and `?:` around reads become `@include` |
+| `@alias`, response key clashes | Automatic: the same field with other arguments gets its own response key; narrowing (`node.__typename === 'Issue'`) is a type condition |
+| Type refinement on interfaces and unions | `if (actor.__typename === 'Bot')` selects `... on Bot` |
+| `commitMutation` / `useMutation` | `startMutation()`, with `useAction()` for pending and error state |
+| `optimisticResponse` | `{ optimistic: { ... } }`, also on payload wrappers |
+| `@appendEdge`, `@deleteEdge`, `ConnectionHandler` | `insert: { into: feed, value }` and `remove: issue` on the mutation call |
+| `useSubscription` + `requestSubscription` | `subscription.issueCommentAdded({ issueId }, reducer)` |
+| Suspense, error boundaries | `QueryBoundary` from the generated module, `partial: true`, `errorsOf()` ([Errors](queries.md#errors)) |
+| `@required(action: THROW)` | A null check where you read it: `if (!issue.author) throw ...`; nothing bubbles a null to the parent fragment, and there is no `LOG` |
+| Store updaters (`updater`, `commitLocalUpdate`) | Per call, by what changes: the result updates the objects it returns; `patch` writes objects it does not return and the root's own values ([`patch`](mutations.md#objects-the-result-does-not-return-patch)); `insert` / `remove` change lists; `api.accept(result)` takes a result that came from elsewhere (a server action); data without a key is refetched. With Graphcache, its `updates` config keeps working beside these |
+| Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](mutations.md#client-state)) |
+| `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](later.md#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](later.md#a-part-that-may-come-later)) |
+| Persisted queries | `persisted: true` ([Persisted operations](setup.md#persisted-operations)) |
+| `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](testing.md#testing)) |
+
+---
+
+Next: [The CLI and coding agents](cli.md) · [All guides](README.md)

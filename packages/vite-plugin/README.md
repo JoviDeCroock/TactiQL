@@ -8,4 +8,4 @@ npm install -D @nogql/vite-plugin
 
 `nogql init` adds it to `vite.config.ts`: `plugins: [nogql(), react()]`.
 
-The documentation is the [NoGQL README](https://github.com/JoviDeCroock/NoGQL#readme).
+The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

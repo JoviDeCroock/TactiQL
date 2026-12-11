@@ -280,7 +280,7 @@ describe.each(caches)('what arrives after the switch: %s', (name, cache) => {
   });
 });
 
-describe("the README's session (Sign-in and sign-out) under <Hydrate>", () => {
+describe("the guide's session (Sign-in and sign-out) under <Hydrate>", () => {
   const fetch = async () => Response.json({ data: { viewer: user('Alice') } });
   const show = async (tree: unknown) => {
     const container = document.createElement('div');
