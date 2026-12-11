@@ -164,8 +164,8 @@ describe('rolldown', () => {
 });
 
 describe('webpack and Rspack', () => {
-  // Neither is a dependency of this repository: the transform runs with the context their
-  // loaders give it (unplugin's `addWatchFile` is the loader's `addDependency`).
+  // The transform alone, with the context their loaders give it (unplugin's `addWatchFile` is
+  // the loader's `addDependency`); webpack.test.ts runs the compilers themselves.
   for (const framework of ['webpack', 'rspack'] as const) {
     it(`${framework}: a module depends on the modules and schema its output does; one with operations is not cached`, async () => {
       const root = join(scratch, `${framework}-cache`);
