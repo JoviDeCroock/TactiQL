@@ -13,14 +13,17 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@nogql/compiler';
 import { withNogql } from '../src/index.ts';
-import nogqlLoader, { optionsVariable, sessionCount, type LoaderOptions } from '../src/loader.ts';
+import nogqlLoader, { optionsVariable, sessionCount, type LoaderOptions, type TracedCall } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-loader-options-')));
 const SNAPSHOT = 'nogql.operations.graphql';
 const config = { schema: 'schema.graphql', snapshot: true };
 const roots: string[] = [];
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 afterAll(() => {
   for (const root of roots) delete process.env[optionsVariable(root)];
   rmSync(scratch, { recursive: true, force: true });
@@ -66,6 +69,8 @@ function ruleOptions(root: string, options: { snapshot?: boolean }): LoaderOptio
 describe("Turbopack's loader, called with options of an earlier config", { timeout: compileLimit(2) }, () => {
   it("runs with withNogql's current options and one session, whichever options a call carries", async () => {
     const root = project('current');
+    const traced = join(scratch, 'current-trace.jsonl');
+    vi.stubEnv('NOGQL_NEXT_LOADER_TRACE', traced);
     const start = vi.spyOn(BuildSession.prototype, 'start');
     // The config now says snapshot: false; a task cached under the config before it (which
     // said nothing of the snapshot) runs first, then the current ones.
@@ -79,6 +84,11 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(start).toHaveBeenCalledTimes(1);
     expect(sessionCount(root)).toBe(1);
     expect(snapshot(root)).toBeUndefined();
+    // NOGQL_NEXT_LOADER_TRACE: each call, the options it carried and those it ran with.
+    const calls = readFileSync(traced, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as TracedCall);
+    // The stale calls carried snapshot: true (the default); every call ran with snapshot: false.
+    expect(new Set(calls.map(({ given, used, current }) => JSON.stringify([given, used, current])))).toEqual(new Set(['[true,false,true]', '[false,false,true]']));
+    expect(calls.filter((call) => call.given).length).toBeGreaterThan(calls.filter((call) => !call.given).length);
   });
 
   it('makes its session again when the config changes, with the new options', async () => {

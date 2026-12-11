@@ -8,11 +8,12 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
+import type { TracedCall } from '@nogql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,7 +26,38 @@ const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
 process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
 const nogqlBin = join(root, 'node_modules', '@nogql', 'cli', 'bin', 'nogql.js');
-const timings: string[] = [];
+/**
+ * How long builds, servers and steps took, printed after the run and written as they come to
+ * `.next-e2e-journal/timings.txt` (a test that times out keeps the steps it finished).
+ */
+const TIMINGS = join(root, '.next-e2e-journal', 'timings.txt');
+mkdirSync(dirname(TIMINGS), { recursive: true });
+writeFileSync(TIMINGS, '');
+const timings = {
+  lines: [] as string[],
+  push(line: string) {
+    this.lines.push(line);
+    appendFileSync(TIMINGS, `${new Date().toISOString()} ${line}\n`);
+  },
+  join(separator: string) {
+    return this.lines.join(separator);
+  },
+};
+/** The test that runs now, for a line of `timings`. */
+const testName = () => `[${expect.getState().currentTestName ?? 'hook'}] `;
+
+/** Runs one step of a test: how long it took goes to `timings`, and an error names the step. */
+async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  appendFileSync(TIMINGS, `${new Date().toISOString()} ${testName()}${name}: started\n`);
+  try {
+    return await run();
+  } catch (error) {
+    throw new Error(`${name}: ${(error as Error).message}`, { cause: error });
+  } finally {
+    timings.push(`${testName()}${name}: ${Date.now() - started}ms`);
+  }
+}
 
 /*
  * What a run owns, and how a run puts back what an earlier one left: a run killed before its
@@ -1420,14 +1452,14 @@ async function freePort(): Promise<number> {
  * `NOGQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
  * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
  */
-function env(distDir: string, { plain = false }: { plain?: boolean } = {}): NodeJS.ProcessEnv {
-  const { NODE_ENV: _, NOGQL_E2E: __, ...rest } = process.env;
+function env(distDir: string, { plain = false, env: extra = {} }: { plain?: boolean; env?: Record<string, string> } = {}): NodeJS.ProcessEnv {
+  const { NODE_ENV: _, NOGQL_E2E: __, NOGQL_NEXT_LOADER_TRACE: ___, ...rest } = process.env;
   const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
   // NOGQL_E2E makes next dev's compiles poll (next.config.ts); WATCHPACK_POLLING its route
   // watcher, which takes no options from the config: on macOS's file events a route added while
   // it ran answered 404 for 30 s with other processes writing many files.
   const polling = plain ? {} : { NOGQL_E2E: '1', WATCHPACK_POLLING: '500' };
-  return { ...rest, ...cacheComponents, ...polling, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
+  return { ...rest, ...cacheComponents, ...polling, ...extra, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
@@ -1443,7 +1475,7 @@ function build(bundler: Bundler, distDir: string): Promise<string> {
     child.stderr.on('data', (chunk) => (output += chunk));
     child.on('close', (code) => {
       restoreTsconfig();
-      timings.push(`next build (${bundler}, ${distDir}): ${Date.now() - started}ms`);
+      timings.push(`${testName()}next build (${bundler}, ${distDir}): ${Date.now() - started}ms`);
       code === 0 ? resolve(output) : reject(new Error(`next build exited with ${code}:\n${output}`));
     });
   });
@@ -1487,7 +1519,7 @@ function freshCacheOf(distDir: string): void {
   writeFileSync(file, stamp);
 }
 
-async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean } = {}, attempt = 1): Promise<Server> {
+async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string, options: { plain?: boolean; keepCache?: boolean; env?: Record<string, string> } = {}, attempt = 1): Promise<Server> {
   const port = await freePort();
   const started = Date.now();
   const args = [nextBin, command, '-p', String(port), ...(command === 'dev' && bundler === 'webpack' ? ['--webpack'] : [])];
@@ -1540,7 +1572,7 @@ async function serve(command: 'start' | 'dev', bundler: Bundler, distDir: string
     if (/EADDRINUSE/.test(output) && attempt < 3) return serve(command, bundler, distDir, options, attempt + 1);
     throw new Error(`next ${command} exited with ${child.exitCode}:\n${output}`);
   }
-  timings.push(`next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
+  timings.push(`${testName()}next ${command} (${bundler}) ready: ${Date.now() - started}ms`);
   return server;
 }
 
@@ -1587,6 +1619,23 @@ async function clear(server: Server): Promise<void> {
 const names = (entries: Logged[]) => entries.map((entry) => entry.operation);
 /** What the log says of each operation, without the text or id it came with. */
 const calls = (entries: Logged[]) => entries.map(({ operation, variables, persisted }) => ({ operation, variables, persisted }));
+
+/**
+ * Requests a page of a dev server, which compiles it first: done once it answered, an error once
+ * the server has printed nothing for a minute while it has not (a compile that stalled).
+ */
+async function compiled(server: Server, path: string): Promise<void> {
+  let done = false;
+  let failed: unknown;
+  void fetch(server.url + path)
+    .then((response) => response.text())
+    .then(
+      () => (done = true),
+      (error: unknown) => ((failed = error), (done = true)),
+    );
+  await untilProgress(() => done, server.output, { quiet: 60_000, cap: 600_000 });
+  if (failed) throw failed;
+}
 
 /** Opens a page in happy-dom, running its scripts, and waits until React has hydrated it. */
 async function open(browser: Browser, url: string, hydrated: (page: BrowserPage) => boolean): Promise<BrowserPage> {
@@ -2487,36 +2536,51 @@ describe('the operations snapshot the example commits', () => {
     // only outputs in its cache (keyed by withNogql's stamp too).
     const file = 'nogql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
+    const snapshot = () => readFileSync(join(root, file), 'utf8');
     const distDir = `.next-e2e-options-${bundler}`;
     rmSync(join(root, distDir), { recursive: true, force: true });
-    const paths = ['/', '/todos/t1', '/search?q=a', '/e2e/faces', '/e2e/policy?policy=network-only', '/e2e/member-meta'];
-    const visit = async (server: Server) => {
-      for (const path of paths) await (await fetch(server.url + path)).text();
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+    // Turbopack: each loader call of a run, with the options it carried and those it ran with
+    // (NOGQL_NEXT_LOADER_TRACE in @nogql/next). It makes a stale call only now and then; the trace
+    // shows what every call ran with. Webpack runs @nogql/unplugin's plugin, made in the process
+    // with the current options (no loader, no trace), which writes the snapshot as it emits: before
+    // the page answers.
+    const turbopack = bundler === 'turbopack';
+    const traceOf = (run: string) => join(JOURNAL, `loader-trace-${bundler}-${run}.jsonl`);
+    const calls = (run: string): TracedCall[] => (existsSync(traceOf(run)) ? readFileSync(traceOf(run), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+    const ranQueries = (run: string) => calls(run).some((call) => call.file === join(root, QUERIES));
+    const runs = async (run: string, options: { plain?: boolean }) => {
+      rmSync(traceOf(run), { force: true });
+      const server = await step(`${run} next dev ready`, () => serve('dev', bundler, distDir, { ...options, keepCache: true, env: { NOGQL_NEXT_LOADER_TRACE: traceOf(run) } }));
+      try {
+        // `/` imports src/queries.ts (its definitions), the module the second run finds changed.
+        await step(`${run} next dev compiled /`, () => compiled(server, '/'));
+        if (turbopack) await step(`${run} next dev ran the loader on ${QUERIES}`, () => untilProgress(() => ranQueries(run), server.output, { quiet: 60_000, cap: 180_000 }));
+        if (options.plain) await step(`${run} next dev wrote the snapshot`, () => untilProgress(() => snapshot() !== committed, server.output, { quiet: 60_000, cap: 180_000 }));
+      } finally {
+        await server.stop();
+      }
+      return calls(run);
     };
     journal(file);
     try {
-      // The example's config as a developer has it: next dev keeps the snapshot current.
-      const first = await serve('dev', bundler, distDir, { plain: true, keepCache: true });
-      try {
-        await visit(first);
-      } finally {
-        await first.stop();
-      }
+      // The example's config as a developer has it: next dev keeps the snapshot current (with the
+      // fixtures' operations, so it changes).
+      const first = await runs('first', { plain: true });
+      expect(first.every((call) => call.used && call.current)).toBe(true);
+      if (turbopack) expect(first.length).toBeGreaterThan(0);
       writeFileSync(join(root, file), committed);
       // Then snapshot: false (the tests' config), and a module every route imports changed.
       const queries = readFileSync(join(root, QUERIES), 'utf8');
       const change = edit(QUERIES, queries, `${queries}\n// Changed between two runs of next dev.\n`);
+      let second: TracedCall[];
       try {
-        const second = await serve('dev', bundler, distDir, { keepCache: true });
-        try {
-          await visit(second);
-        } finally {
-          await second.stop();
-        }
+        second = await runs('second', {});
       } finally {
         change.restore();
       }
+      if (turbopack) timings.push(`${testName()}second next dev: ${second.length} loader calls, ${second.filter((call) => call.given).length} with the first run's options`);
+      // Every call ran with the current options, whichever it carried: none could write the snapshot.
+      expect(second.filter((call) => call.used || !call.current)).toEqual([]);
       expect(readFileSync(join(root, file), 'utf8')).toBe(committed);
     } finally {
       unjournal(file);
@@ -2524,7 +2588,6 @@ describe('the operations snapshot the example commits', () => {
   });
 });
 
-/** A module every route imports (through the definitions it holds). */
 describe('notes on the fixtures', () => {
   // A server component's list always comes from a definition (api.fetch(definition)): the request
   // per row in /e2e/again is noted there too, by nogql check of the page and its row alone.
@@ -2534,6 +2597,7 @@ describe('notes on the fixtures', () => {
   });
 });
 
+/** A module every route imports (through the definitions it holds). */
 const QUERIES = 'src/queries.ts';
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
