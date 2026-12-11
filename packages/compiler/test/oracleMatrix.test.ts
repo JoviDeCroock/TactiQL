@@ -5,7 +5,9 @@
  * the checker's declaration taken for the one function a value runs, or "following found nothing" taken for "nothing
  * to select" (QA9). And schema data handed to a function typed any (`throughCells`): what comes back cannot be followed,
  * so it is refused, naming why the function is typed any. And the candidates as components the cell renders, made and
- * reached the ways the QA rounds found one at a time (`componentCells`). Compiled in one project per backend under
+ * reached the ways the QA rounds found one at a time (`componentCells`). A mutation's promise held and read each way
+ * (`promiseCells`): read off the promise it is refused, read of its result selected (QA12 #4, #5). The object
+ * `startQuery(object)` asks again, written each way, a union's too (`againCells`). Compiled in one project per backend under
  * test/.scratch, about fifteen seconds each.
  */
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
-import { cells, componentCells, componentModules, throughCells, untypedModules } from './oracleCells.ts';
+import { againCells, cells, componentCells, componentModules, promiseCells, throughCells, untypedModules } from './oracleCells.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'soundness');
@@ -29,7 +31,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     for (const name of readdirSync(join(fixture, 'src'))) if (name.endsWith('.ts')) cpSync(join(fixture, 'src', name), join(root, 'src', name));
     for (const [name, text] of Object.entries(untypedModules)) writeFileSync(join(root, 'src', name), text);
     for (const [name, text] of Object.entries(componentModules)) writeFileSync(join(root, 'src', 'cells', name), text);
-    const all = [...cells(), ...throughCells(), ...componentCells()];
+    const promises = promiseCells();
+    const all = [...cells(), ...throughCells(), ...componentCells(), ...promises, ...againCells()];
     const fileOf = (cell: (typeof all)[number]) => join(root, 'src', 'cells', `${cell.name}.${cell.extension ?? 'ts'}`);
     for (const cell of all) writeFileSync(fileOf(cell), cell.source);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
@@ -37,6 +40,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     const unnamed: string[] = [];
     let named = 0;
     let followed = 0;
+    // A mutation's promise: what is read off it is refused (NOGQL1350), what is read of its result is selected.
+    const promiseWrong: string[] = [];
     try {
       for (const cell of all) {
         const result = compiler.transform(fileOf(cell))!;
@@ -46,6 +51,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
         const form = /^through_([a-zA-Z]+)_/.exec(cell.name)?.[1];
         const reason = form && { anyTyped: 'is a value of type any', unresolved: 'does not resolve', noExport: 'has no export', untypedPackage: 'declared without types', untypedNamespace: 'declared without types' }[form];
         const untyped = errors.filter((error) => error.code === 'NOGQL1160');
+        const promise = promises.find((each) => each.name === cell.name);
+        if (promise && (promise.awaited ? errors.length > 0 : !errors.some((error) => error.code === 'NOGQL1350'))) {
+          promiseWrong.push(`${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no NOGQL1350'}`);
+        }
         if (reason && untyped.length) {
           if (untyped.every((error) => error.message.includes(reason))) named++;
           else unnamed.push(cell.name);
@@ -61,11 +70,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     }
     expect(silent).toEqual([]);
     expect(unnamed).toEqual([]);
+    expect(promiseWrong).toEqual([]);
     expect(named).toBe(65);
     // 668 cells of containers × ways, 75 of data through a function typed any, 497 of components (seven readers: a
-    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)): 612 followed, the rest refused.
-    // Fewer followed is a new false error somewhere.
-    expect(all.length).toBe(1240);
-    expect(followed).toBeGreaterThanOrEqual(612);
+    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)), 56 of a mutation's promise (seven
+    // holders × eight reads, five of them awaited), 13 of the object startQuery(object) asks again (three of a prop
+    // holder: { todo: Todo } it cannot trace, refused): 657 followed, the rest refused. Fewer followed is a new false
+    // error somewhere.
+    expect(all.length).toBe(1309);
+    expect(followed).toBeGreaterThanOrEqual(657);
   }, 120_000);
 });
