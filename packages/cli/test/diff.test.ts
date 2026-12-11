@@ -232,7 +232,8 @@ describe('nogql init', () => {
     // Not asked for in the config: a check passes before the first "nogql codegen --snapshot".
     expect(readFileSync(join(root, 'nogql.config.ts'), 'utf8')).not.toContain('snapshot');
     expect(init.stdout).toContain(`- Snapshot: none yet; "nogql codegen --snapshot" writes ${SNAPSHOT} (every request the app sends, field by field)`);
-    expect(init.stdout).toContain(`  - Once a screen reads data: "nogql codegen --snapshot", and commit ${SNAPSHOT} with each change`);
+    // The next steps name the command in the package manager's form that never downloads (this scratch project sits under the repository's pnpm lockfile).
+    expect(init.stdout).toContain(`  - Once a screen reads data: "pnpm exec nogql codegen --snapshot", and commit ${SNAPSHOT} with each change`);
     expect(nogql(root, 'check').stderr).toContain('Note: no operations snapshot: "nogql codegen --snapshot" writes');
     // Once it is there, init says it is kept.
     expect(nogql(root, 'codegen', '--snapshot').status).toBe(0);
