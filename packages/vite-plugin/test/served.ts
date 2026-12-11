@@ -1180,6 +1180,21 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // Rollup unwatches a module a build no longer bundles, and its watcher then ignores the path inside the
+    // directories it watches: a module that leaves the bundle and then starts reading a definition must still be
+    // seen (the Rollup plugin keeps naming it: it was a dependency of the module that imported it).
+    name: 'a module leaves the bundle, then starts reading a definition',
+    steps: [
+      ['viewer/ViewerBio.ts exports a constant; main imports it', (root) => {
+        write(root, 'src/viewer/ViewerBio.ts', 'export const bio = true;\n');
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './viewer/ViewerBio';");
+      }, { same: true }],
+      ['main no longer imports it; it stays in the project', (root) => replace(root, 'src/main.tsx', "\nimport './viewer/ViewerBio';", ''), { same: true }],
+      ['it reads the bio of the viewer definition', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('bio'))],
+      ['and the avatar instead', (root) => write(root, 'src/viewer/ViewerBio.ts', VIEWER_READER('avatar({ size: 8 })'))],
+    ],
+  },
+  {
     name: 'a document changes through a project reference',
     steps: [
       ['the project references shared/, whose show() takes { text }; DetailPage calls it', (root) => {
