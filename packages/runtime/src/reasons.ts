@@ -220,7 +220,12 @@ export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
   // Its wrappers are the inner ones: which answer is new enough is told by what urql itself forwards (see ledger.ts).
   // A response in parts whose stream ended answers with its latest result, which may still say `hasNext` (see `partsEnded`).
-  const ledger = keepLedger(client, { observes: () => observing.has(client), partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key) });
+  // A first part's rest on its way answers a request from before what the app asks again; a cache's own ask of the part waits for it.
+  const ledger = keepLedger(client, {
+    observes: () => observing.has(client),
+    partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key),
+    restComing: (operation) => restComing(client, operation.key) && !tagOf(operation)?.reasked,
+  });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const state: Tagging = {
@@ -527,6 +532,41 @@ const firstErrors = new WeakMap<object, number>();
 export function isPartError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && partErrors.has(error);
 }
+
+/** A part's error as a server sent it (see hydration.ts): the browser's copy is one too. */
+export function markPartError(error: object): void {
+  partErrors.add(error);
+}
+
+/**
+ * The operations of first parts a server sent, as the browser restores them (see hydration.ts):
+ * from the network, as the server read them, though no cache of this client had them before.
+ */
+const restoredParts = new WeakSet<object>();
+
+export function markRestoredPart(operation: Operation): void {
+  restoredParts.add(operation);
+}
+
+/**
+ * The first parts a server sent whose rest is on its way to the client (a later script of the
+ * page, a `<Hydrate>`'s rest, see hydration.ts `awaitRest`), by client and key: what a cache holds
+ * of them lacks the parts, and nobody need ask the network for them (see parts.ts `partsMissing`).
+ */
+const restsComing = new WeakMap<object, Set<number>>();
+
+export function markRestComing(client: object, key: number, coming: boolean): void {
+  let keys = restsComing.get(client);
+  if (!keys) restsComing.set(client, (keys = new Set()));
+  if (coming) keys.add(key);
+  else keys.delete(key);
+}
+
+export const restComing = (client: object, key: number): boolean => !!restsComing.get(client)?.has(key);
+
+/** Whether a result is a first part a server sent (see `markRestoredPart`). */
+export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
+  !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
 
 function markPartErrors(state: Tagging, own: object, result: OperationResult): void {
   const errors = result.error?.graphQLErrors ?? [];

@@ -12,3 +12,19 @@ export const todosOf = {
   variables: (limit) => [{ limit }, limit],
   read: (data) => data.todos_1,
 };
+
+// `defineQuery((query, id: string) => query.todo({ id }))` over a page whose comments come in a
+// part (`@defer`, see test/later.ts): read by the server component page and by `LiveComments`.
+export const todoPage = {
+  artifact: {
+    kind: 'query',
+    id: 'todo-page',
+    name: 'TodoPageQuery',
+    document: `query TodoPageQuery($id: ID!) { viewer { __typename id name } todo(id: $id) { __typename id text ...Comments_todo @defer(label: "TodoPage_Comments") } }
+    fragment Comments_todo on Todo { comments(first: 20) { __typename body id } id }`,
+    parts: [{ label: 'TodoPage_Comments', fragment: 'Comments_todo', path: ['todo'] }],
+  },
+  arity: 1,
+  variables: (id) => [{ id }, id],
+  read: (data) => data,
+};

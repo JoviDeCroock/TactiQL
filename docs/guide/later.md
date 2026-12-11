@@ -88,9 +88,10 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   new when it arrives, so memoized components beside it do not render again. A server that
   answers in one piece never shows `pending`.
 - **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
-  `keepPrevious` with new variables and a server's render show what they bring once the
-  response is complete; a `<Later>` never goes back to `pending` for data on screen. With
-  `keepPrevious`, the previous object and its parts stay until the new one's response is complete.
+  `keepPrevious` with new variables and the render of a server that does not stream show what
+  they bring once the response is complete; a `<Later>` never goes back to `pending` for data
+  on screen. With `keepPrevious`, the previous object and its parts stay until the new one's
+  response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
   under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
   and shows its answer once complete. With `partial: true`, a nullable field that failed is
@@ -113,7 +114,34 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
   request (`query ... (refetch: retry)`).
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
-  only when complete: the HTML has every part, and the browser hydrates it without a request.
+  only when complete, unless the server's api streams (below; under `@nogql/next` it does):
+  the HTML has every part, and the browser hydrates it without a request. That is what a
+  renderer that cannot wait for a suspended boundary needs (`renderToString`).
+  A server whose renderer streams says so on its api: `connect({ url, stream: true })`
+  (React's `renderToPipeableStream` or `renderToReadableStream`). There a query in parts
+  answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
+  route handler, a server action), and its type stays the same: fields under `<Later>` are read
+  inside it. The page's HTML streams with each `<Later>`'s `pending`, and the part's HTML
+  follows when the part came; one that failed renders the `<Later>`'s fallback there. Each part
+  reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
+  also when it runs before the part's HTML arrived, and a failed part shows the same fallback
+  after it, with no request until `retry`. The objects `api.fetch` gave get the part's fields
+  when it comes, all of a part's in one step: serialized at once (`JSON.stringify(await
+  api.fetch(...))` in a route handler) they are the first part, and nothing changes under a
+  copy. In a server component `<Later>` waits for its part, so the payload streams the same way
+  (a navigation too), and `<Hydrate>` sends the first part with a promise of the rest, which
+  the client components under it read when it came; a client component that preloads the query
+  a server component fetched shares its one request. Next.js renders so: under `@nogql/next` a
+  server api streams unless it says `stream: false`. What holds the render (and the request)
+  open is the response: it is read until its last part came, a part failed, the stream was
+  cut, or the call's `signal` aborted. In a render whose output serves other visitors (a
+  prerender, a `'use cache'` scope) the result is complete, as without the setting: a cache
+  never keeps half a result. `stream: true` under a renderer that does not stream sends the
+  first part with `pending` and nothing after: once the page loaded, the browser says so in
+  development, with the fix, and asks for the query, so no `<Later>` stays `pending`. Preact has
+  no `<Hydrate>` yet to send each part with its HTML: a Preact server renders the complete
+  result (`renderToStringAsync`), `stream: true` or not, and says in development that the
+  setting is for React.
 - **Formats**: graphql-js 17's incremental delivery (`pending`, `incremental` by `id`,
   `completed`, as `experimentalExecuteIncrementally` sends it) and the earlier one (parts by
   `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed` and over
@@ -142,12 +170,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   settle (a fixture's field may be a promise), after the rest; a field that throws fails its
   part. `mockClient(fixture, { defer: false })` never splits.
 
-**In Next.js** (webpack and Turbopack, `next dev` and `next build`): the HTML does not stream
-the first part. A server component's `api.fetch`, a preload for `<Hydrate>` and the HTML pass
-use the response once complete, so nothing below them is sent until the part came. The browser
-hydrates the part from what the server sent, without a request or a recoverable error. A soft
-navigation renders it from the server's payload; a client component's query the server did not
-preload is asked in the browser, which shows `pending`, then the part. `<Link>`'s default
+**In Next.js** (webpack and Turbopack, `next dev` and `next build`) a server api streams unless
+it says `stream: false`. A server component's `api.fetch` answers with the first part, and a
+preload for `<Hydrate>` sends it with a promise of the rest: the HTML streams the first part with
+each `<Later>`'s `pending`, and the part's HTML when it came. The shell hydrates before a slow
+part's HTML arrived, and the part after it, without a request or a recoverable error. A soft
+navigation's payload streams the same way and renders the part from it, asking nothing; a
+client component's query the server did not preload is asked in the HTML pass, and in the
+browser after a navigation, which shows `pending`, then the part. A part that failed shows its
+`<Later>`'s fallback in the HTML and after hydration, asking nothing. `<Link>`'s default
 prefetch of a dynamic route holds no data. A full prefetch (`prefetch={true}`), and with Cache
 Components a runtime prefetch of a `'use cache: private'`, end once the part came and hold it.
 A `'use cache'` around `api.fetch` stores the result once complete, never half: a request it
