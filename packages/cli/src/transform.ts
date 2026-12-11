@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
@@ -11,8 +11,10 @@ export interface TransformOptions {
 }
 
 interface Output {
-  /** The module, relative to the project root. */
+  /** The module, relative to the project root (a shared package's outside it starts with `..`). */
   file: string;
+  /** Where it is written under the out dir: relative to the root, or to the directory above it and every module outside it. */
+  path: string;
   /** What it compiled to, or the module as it is when there was nothing to compile. */
   code: string;
   /** The source map of a compiled module. */
@@ -45,12 +47,12 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
         if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(config.tsconfig)}.`);
         return path;
       })
-    // The whole project: its modules, declaration files and the generated schema module.
-    : compiler.projectFiles().filter((file) => !relative(root, file).startsWith('..') && existsSync(file));
-  for (const file of files) {
-    const path = relative(root, file);
-    if (path.startsWith('..') || isAbsolute(path)) throw new UsageError(`${file} is outside the project root ${root}: nogql transform writes modules relative to it.`);
-  }
+    // The whole project: its modules, declaration files and the generated schema module, those of a package
+    // it shares as source outside the root included (a monorepo's), not those of installed packages.
+    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && existsSync(file));
+  // The root is where the config lives, not a fence: a module of the project outside it (a monorepo's shared
+  // package) is written by its path from the directory above both, as tsc's outDir does without a rootDir.
+  const base = files.reduce((above, file) => commonDirectory(above, dirname(file)), root);
 
   const strip = stripsDocuments(config, { serve: false, production: process.env.NODE_ENV === 'production' });
   const diagnostics: Diagnostic[] = [];
@@ -61,12 +63,13 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     const result = /\.d\.[cm]?ts$/.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
-    const path = relative(root, file);
+    const path = relative(base, file);
+    const shown = relative(root, file);
     // What the bundler plugins follow too (see `Compiler.dependencyOf` and `affectedBy`).
     const dependencies = result?.dependencies ?? [];
     const dependents = result ? compiler.affectedBy([file]) : [];
     if (result?.code === undefined) {
-      outputs.push({ file: path, code, map: undefined, compiled: false, dependencies, dependents });
+      outputs.push({ file: shown, path, code, map: undefined, compiled: false, dependencies, dependents });
       continue;
     }
     const typescript = /\.[cm]?tsx?$/.test(file);
@@ -77,7 +80,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     map.file = basename(at);
     // The line in front shifts the generated lines by one.
     if (typescript) map.mappings = `;${map.mappings}`;
-    outputs.push({ file: path, code: typescript ? NO_CHECK + result.code : result.code, map: map.toString(), compiled: true, dependencies, dependents });
+    outputs.push({ file: shown, path, code: typescript ? NO_CHECK + result.code : result.code, map: map.toString(), compiled: true, dependencies, dependents });
   }
 
   const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
@@ -85,7 +88,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   const outDir = options.outDir && resolve(context.cwd, options.outDir);
   if (ok && outDir) {
     for (const output of outputs) {
-      const target = join(outDir, output.file);
+      const target = join(outDir, output.path);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, output.code);
       if (output.map) writeFileSync(`${target}.map`, output.map);
@@ -101,7 +104,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
         compiled: output.compiled,
         dependencies: output.dependencies.map((dependency) => context.display(dependency)),
         dependents: output.dependents.map((dependent) => context.display(dependent)),
-        ...(outDir && ok ? { output: context.display(join(outDir, output.file)), ...(output.map ? { map: context.display(join(outDir, `${output.file}.map`)) } : {}) } : {}),
+        ...(outDir && ok ? { output: context.display(join(outDir, output.path)), ...(output.map ? { map: context.display(join(outDir, `${output.path}.map`)) } : {}) } : {}),
         ...(options.stdout ? { code: output.code } : {}),
       })),
     });
@@ -112,4 +115,13 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     console.log(`Wrote ${outputs.length} module(s) to ${context.display(outDir)}, ${compiled} compiled.`);
   }
   return errors.length ? 1 : 0;
+}
+
+/** The deepest directory both are in. */
+function commonDirectory(a: string, b: string): string {
+  const left = a.split(sep);
+  const right = b.split(sep);
+  let shared = 0;
+  while (shared < left.length && shared < right.length && left[shared] === right[shared]) shared++;
+  return left.slice(0, shared).join(sep) || sep;
 }

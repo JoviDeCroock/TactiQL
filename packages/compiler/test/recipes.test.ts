@@ -46,6 +46,7 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
   'NOGQL1270/drop-flag': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
   'NOGQL1001/pass-by-itself': 'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
+  'NOGQL1007/consume-as-source': 'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
   'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
   'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
   'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',

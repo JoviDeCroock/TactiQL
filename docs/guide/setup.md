@@ -138,7 +138,8 @@ npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.
 ```
 
 It writes every module of the project under the directory, keeping their paths relative
-to the root, and writes nothing when there is an error. A compiled TypeScript module
+to the root (to the directory above the root and the project's other modules, when some are
+outside it: see [Monorepos](#monorepos)), and writes nothing when there is an error. A compiled TypeScript module
 starts with `// @ts-nocheck`: its reads use response keys the generated types do not
 name, so type-check the sources, not the output. `nogql persist` writes the manifest.
 
@@ -262,6 +263,65 @@ watcher starts it again when a module that had such an import changes.
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
+
+### Monorepos
+
+Share packages as source. Each app has its own `nogql.config.ts`, the generated module lives
+in a shared package, and the app reaches the shared libraries through workspace links whose
+`exports` point at their `src/` (or through tsconfig `paths`). A component of a shared package
+is then part of the app's TypeScript program, and the compiler follows it as it follows the
+app's own files.
+
+```text
+acme/
+  pnpm-workspace.yaml     (or "workspaces" in package.json)
+  libs/graphql/           schema.graphql, src/graphql.ts (generated)
+  libs/ui/                src/index.ts, src/TodoCard.tsx
+  apps/web/               nogql.config.ts, vite.config.ts, src/
+  apps/site/              nogql.config.ts, next.config.ts, src/
+```
+
+```json
+{ "name": "@acme/graphql", "exports": { ".": "./src/graphql.ts", "./testing": "./src/graphql.testing.ts" } }
+```
+
+```json
+{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }
+```
+
+```ts fragment
+// apps/web/nogql.config.ts (apps/site's adds serverComponents: true)
+import { defineConfig } from '@nogql/compiler';
+
+export default defineConfig({
+  schema: '../../libs/graphql/schema.graphql',
+  output: '../../libs/graphql/src/graphql.ts',
+});
+```
+
+The app depends on both packages (`"@acme/graphql": "workspace:*"`, `"@acme/ui": "workspace:*"`),
+imports `startQuery` from `@acme/graphql`, and `libs/ui` imports its types from there too
+(`import type { Todo } from '@acme/graphql'`). The Vite and Next.js configs are the ones above,
+with nothing added: Vite serves the libraries because the workspace root is above them, and
+Next.js compiles a linked package's source as it compiles the app's, with no
+`transpilePackages`. In Vite's dev server, a change to a file of `libs/ui` changes the
+app's query. `nogql check` and `nogql print`, run in the app's directory, include the libraries'
+modules, and so does `nogql transform`, which writes them by their path from the directory
+above the app and the libraries (`build/apps/web/src/App.tsx`, `build/libs/ui/src/TodoCard.tsx`).
+
+Every app's config writes the same module: keep `schema`, `scalars`, `runtime` and `signals`
+the same in each, or give each app a generated module of its own.
+
+One config at the root for several apps works when the apps are of one kind: several Vite
+apps, each with `nogql({ config: '../../nogql.config.ts' })`, and a root tsconfig that
+includes every app. A Next.js app with `serverComponents: true` cannot share a config with a
+Vite app: the Vite app's entry would count as a server route.
+
+A package built to `dist/` with `.d.ts` files gives the compiler its types, not its code, so
+schema data passed to one of its components is NOGQL1007: the compiler cannot see what the
+component reads. Either consume the package as source, as above, or have its props list what
+they read, `todo: Pick<Todo, 'id' | 'text'> & { author: Pick<User, 'name'> }`: the fields
+named there are the ones selected where the data is passed.
 
 ## Persisted operations
 

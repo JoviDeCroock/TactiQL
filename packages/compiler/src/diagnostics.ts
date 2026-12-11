@@ -595,7 +595,8 @@ const entries = {
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
       'are not added to the caller\'s query. The same goes the other way: schema data handed to code the compiler cannot ' +
       'see (a function without a body, a callback kept in a ref or a variable and called later, a component held in a ' +
-      'variable, a property of an object stored for later) is typed with the full schema type, so whatever that code reads ' +
+      'variable, a property of an object stored for later, a component of a package built to dist/, whose .d.ts gives the ' +
+      'compiler its types and not its code) is typed with the full schema type, so whatever that code reads ' +
       'would not be fetched. A callback prop called where it is passed in is followed to every function passed for it. A ' +
       'parameter typed with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
@@ -607,6 +608,13 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'consume-as-source',
+        when: 'A component or function of a package built to dist/ (its .d.ts), whose code is not in the program',
+        title: 'Consume the package as source, or have its parameter list the fields it reads',
+        before: '{ "name": "@acme/ui", "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } } }',
+        after: '{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }',
       },
       {
         id: 'type-the-callee',

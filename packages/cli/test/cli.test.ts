@@ -8,6 +8,7 @@ import { Compiler, registry, TOPIC_NAMES, type Topic } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { monorepo } from '../../compiler/test/monorepo-world.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
@@ -965,6 +966,26 @@ describe('nogql transform', () => {
       // A child: its parent.
       { file: 'src/badge.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
     ]);
+  });
+
+  it("compiles a monorepo's shared package outside the root, written by its path from the directory above both", async () => {
+    const root = monorepo();
+    const app = join(root, 'apps', 'web');
+    expect(nogqlIn(app, 'codegen').status).toBe(0);
+    const one = nogqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
+    expect(one.stderr).toBe('');
+    expect(one.status).toBe(0);
+    // Its reads are the query's fragment; with no argument to key, the module is written as it is.
+    expect(one.stdout).toContain('export function TodoCard({ todo }: { todo: Todo })');
+    const all = nogqlIn(app, 'transform', '--out-dir', 'out', '--json');
+    expect(all.status).toBe(0);
+    const files = all.json.files.map((file: { file: string; output: string; compiled: boolean }) => [file.file, file.output, file.compiled]);
+    expect(files).toEqual(expect.arrayContaining([
+      ['src/Shared.tsx', 'out/apps/web/src/Shared.tsx', true],
+      ['../../packages/ui/src/TodoCard.tsx', 'out/packages/ui/src/TodoCard.tsx', false],
+    ]));
+    expect(existsSync(join(app, 'out', 'packages', 'ui', 'src', 'TodoCard.tsx'))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
   });
 
   it('prints one module with --stdout; writes nothing when there are errors', async () => {
