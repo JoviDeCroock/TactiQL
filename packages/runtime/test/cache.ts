@@ -313,6 +313,24 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     expect(text()).toBe('t1:x t2:o t3:o t4:o t5:o');
   });
 
+  // A first load is one render per answer: the render the answer wakes, the same frame once.
+  // Preact renders it twice, @urql/preact's own doing: its `useSource` subscribes in an effect
+  // after the first commit, and its first two values (`fetching: true`, then the cached result)
+  // each set state with a new object, so the mount renders once more with the same data. The
+  // second frame is the first one again (no other content reaches the screen). This `2` turns
+  // red once @urql/preact renders a cached first load once.
+  const rendersOfFirstLoad = view.frames ? 2 : 1; // `frames`: Preact's view only
+  for (const [label, exchange] of [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const) {
+    it(`a first load renders its data once per answer (${label})`, async () => {
+      const server = createServer();
+      start(server.client(exchange()), h(Todos, { key: 'todos' }));
+      await until(() => expect(text()).toBe(ALL));
+      await painted();
+      await painted();
+      expect(seen.texts).toEqual(Array.from({ length: rendersOfFirstLoad }, () => ALL));
+    });
+  }
+
   it('shows a typed patch of a mutation that returns a scalar at once, and refetches the queries it matched', async () => {
     const server = createServer();
     const held = gate();
