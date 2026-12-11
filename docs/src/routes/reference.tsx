@@ -18,17 +18,17 @@ export function Component() {
     </dl>
     <h2>Run a command in your app</h2>
     <dl class="lookup">
-      <dt>npx nogql init</dt><dd>Set up an app that has a schema file. Use <code>codegen</code> afterward to refresh generated files when the schema changes.</dd>
-      <dt>npx nogql check</dt><dd>Check the application’s operations. Add a source path for feedback while editing or <code>--json</code> for tools.</dd>
-      <dt>npx nogql print</dt><dd>Inspect an operation by name or source file. Use <code>--fixture ComponentName</code> to generate test data.</dd>
-      <dt>npx nogql why</dt><dd>Supply a source location such as <code>src/CountryCard.tsx:6</code> to find which operation includes a read.</dd>
-      <dt>npx nogql explain</dt><dd>Supply a diagnostic code for its cause and suggested fix.</dd>
+      <dt>npx --no -- nogql init</dt><dd>Set up an app that has a schema file. Use <code>codegen</code> afterward to refresh generated files when the schema changes.</dd>
+      <dt>npx --no -- nogql check</dt><dd>Check the application’s operations. Add a source path for feedback while editing or <code>--json</code> for tools.</dd>
+      <dt>npx --no -- nogql print</dt><dd>Inspect an operation by name or source file. Use <code>--fixture ComponentName</code> to generate test data.</dd>
+      <dt>npx --no -- nogql why</dt><dd>Supply a source location such as <code>src/CountryCard.tsx:6</code> to find which operation includes a read.</dd>
+      <dt>npx --no -- nogql explain</dt><dd>Supply a diagnostic code for its cause and suggested fix.</dd>
     </dl>
     <h2>Configure the schema</h2>
     <p>In <code>nogql.config.ts</code>, <code>schema</code> locates the SDL, <code>output</code> names the generated module, and <code>tsconfig</code> selects the project to analyze. Paths resolve from the config directory. Use <code>scalars</code> to map custom scalars to TypeScript types. Set <code>keyFields</code> when your API identifies objects by a field other than <code>id</code>.</p>
     <h2>Use NoGQL with a coding agent</h2>
     <p>Install the application skills in the project where the agent works. Select the skills for your task when prompted.</p>
     <Code file="Terminal">{'npx skills add JoviDeCroock/NoGQL'}</Code>
-    <p>For example, ask the agent to “add a Load more button to my reading list” or “find why this screen requests the author’s avatar.” To see the guidance shipped with your installed NoGQL CLI, run <code>npx nogql agents --topics</code>.</p>
+    <p>For example, ask the agent to “add a Load more button to my reading list” or “find why this screen requests the author’s avatar.” To see the guidance shipped with your installed NoGQL CLI, run <code>npx --no -- nogql agents --topics</code>.</p>
   </Guide>;
 }

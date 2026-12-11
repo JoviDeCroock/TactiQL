@@ -25389,7 +25389,7 @@ export class ModuleAnalysis {
         `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
     }
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {
-      return `"${callee}" is declared without a body the compiler can see`;
+      return this.builtPackage(callee, declaration) ?? `"${callee}" is declared without a body the compiler can see`;
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
       // `ref.current(todo)` of `useRef(onSelect)`: a callback kept from an earlier render.
@@ -25407,6 +25407,45 @@ export class ModuleAnalysis {
         `\`new ${callee}().title(todo)\`), or to a function`;
     }
     return `the compiler cannot see the code of "${callee}"`;
+  }
+
+  /**
+   * A component or function of a package built to `dist/`: its declaration is in a `.d.ts` and its parameters
+   * name a schema type, which a library's cannot (lodash's take a `T`), so it is the project's own package,
+   * consumed built. Its code is not in the program; what to do instead, for NOGQL1007.
+   */
+  private builtPackage(callee: string, declaration: NonNullable<Sync.Signature['declaration']>): string | undefined {
+    if (!/\.d\.[cm]?ts$/.test(declaration.path)) return undefined;
+    const node = declaration.resolve() as Ast.SignatureDeclaration | undefined;
+    const source = node?.getSourceFile();
+    const typed = source ? (node!.parameters ?? []).map((parameter) => (parameter.type ? source.text.slice(parameter.type.getStart(source), parameter.type.end) : '')).join(' ') : '';
+    const named = [...typed.matchAll(/\b[A-Z][A-Za-z0-9_]*/g)].map(([name]) => name).find((name) => this.schema.isComposite(name));
+    if (!named) return undefined;
+    const from = this.importedFrom(callee.split('.')[0]!);
+    // The checker's path is case-folded on a case-insensitive volume; the source file keeps the name.
+    return `"${callee}" comes from ${from ? `the package ${from}` : 'a package'} as built code (${basename(source!.fileName)}): its code is not in ` +
+      'the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its package.json ' +
+      '"exports" (or a tsconfig "paths" entry) at its src/, which Vite and Next.js then compile with the app ("Monorepos" in the setup guide). ' +
+      `Or have it declare what it reads: type the parameter with only those fields, like ${this.pickHint(named)}, and a Pick for each object ` +
+      'it reads further (author: Pick<User, \'name\'>).';
+  }
+
+  /** The module an identifier of this module is imported from, as the import names it. */
+  private importedFrom(name: string): string | undefined {
+    const k = this.kind;
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const clause = declaration.importClause;
+      const bindings = clause?.namedBindings;
+      const names = [
+        clause?.name?.text,
+        ...(bindings?.kind === k.NamedImports ? (bindings as Ast.NamedImports).elements.map((element) => element.name.text) : []),
+        ...(bindings?.kind === k.NamespaceImport ? [(bindings as Ast.NamespaceImport).name.text] : []),
+      ];
+      if (names.includes(name) && declaration.moduleSpecifier.kind === k.StringLiteral) return (declaration.moduleSpecifier as Ast.StringLiteral).text;
+    }
+    return undefined;
   }
 
   /**
@@ -25485,6 +25524,7 @@ export class ModuleAnalysis {
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
     if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
+    if (/as built code/.test(reason)) return 'consume-as-source';
     return 'type-with-fields';
   }
 
