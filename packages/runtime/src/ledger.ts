@@ -83,13 +83,12 @@ interface Ledger {
    * `hasNext` (Graphcache, while its cache lacks a deferred field): its latest result answers.
    */
   readonly partsEnded: (key: number) => boolean;
-  readonly restoredPart: (result: OperationResult) => boolean;
   /**
-   * Keys whose latest result is a first part a server sent (a server that streams), until its
-   * rest comes: the server read that response before anything this tab asked (see `ensure`).
-   * A teardown leaves it: the rest comes by the page's script, whoever reads the key.
+   * Whether an ask is the app's own (not a cache's) of a key whose rest a server sends (a first
+   * part a server that streams sent): the server read that response before anything this tab
+   * asked (see `ensure`).
    */
-  readonly restoring: Set<number>;
+  readonly restComing: (operation: Operation) => boolean;
 }
 
 const ledgers = new WeakMap<Client, Ledger>();
@@ -140,19 +139,22 @@ export interface LedgerOptions {
   readonly observes?: () => boolean;
   /** Whether the key's response in parts ended on the network while its results still say `hasNext`. */
   readonly partsEnded?: (key: number) => boolean;
-  /** Whether a result is a first part a server sent, as the browser restored it (see hydration.ts). */
-  readonly restoredPart?: (result: OperationResult) => boolean;
+  /**
+   * Whether the rest of a first part a server sent is on its way for the ask's key, and the ask
+   * is the app's own (see `restComing` in reasons.ts; a cache's own ask of the part waits for it).
+   */
+  readonly restComing?: (operation: Operation) => boolean;
 }
 
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
-export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restoredPart = () => false }: LedgerOptions = {}): LedgerOf {
+export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = { onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key) };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
     tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), asked: new Map(), waiting: new Map(), passed: new Map(),
-    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restoredPart, restoring: new Set(),
+    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing,
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
   ledgers.set(client, ledger);
@@ -190,11 +192,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     return withPromise(pipe(
       source,
       onPush((result) => {
-        if (!result.stale && result.operation.key === operation.key) {
-          ledger.latest.delete(operation.key);
-          if (ledger.restoredPart(result)) ledger.restoring.add(operation.key);
-          else if (!result.hasNext) ledger.restoring.delete(operation.key);
-        }
+        if (!result.stale && result.operation.key === operation.key) ledger.latest.delete(operation.key);
         if (!result.stale && result.operation.key === operation.key && networkAnswer(result)) {
           if (!result.hasNext || ledger.partsEnded(operation.key)) ledger.streaming.delete(operation.key);
           else {
@@ -271,7 +269,7 @@ function ensure(ledger: Ledger, operation: Operation): void {
   if (latest && latest !== operation) return;
   ledger.asked.delete(operation.key);
   // The rest of a first part a server sent answers a request read before this ask: as one from before a write.
-  if (ledger.sent.has(idOf(operation)) || !(fromBefore(ledger, operation.key) || ledger.restoring.has(operation.key))) return;
+  if (ledger.sent.has(idOf(operation)) || !(fromBefore(ledger, operation.key) || ledger.restComing(operation))) return;
   force(ledger, operation);
 }
 
