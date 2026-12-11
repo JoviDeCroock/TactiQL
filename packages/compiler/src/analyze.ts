@@ -24854,6 +24854,97 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /**
+   * The schema data an expression hands on without being it: a copy (`{ ...todo }`, `[...todos]`, what a rest pattern of
+   * it holds, `const { id, ...rest } = todo`) or an object or list literal holding it (`{ item: todo }`, `[todo]`). For
+   * a callee the compiler cannot see into, as the data itself is (see `reportBlind`, `checkIndirectCalls`).
+   */
+  private copiedData(expression: Ast.Node, depth = 0): string[] {
+    const k = this.kind;
+    // (Not through a cast: `todo as any` is NOGQL1160's.)
+    let node = expression;
+    while (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    const carried = depth ? this.carriedAt(node) : [];
+    if (carried.length || depth > 4) return [...carried];
+    const each = (nodes: readonly Ast.Node[]) => [...new Set(nodes.flatMap((child) => this.copiedData(child, depth + 1)))];
+    switch (node.kind) {
+      case k.ObjectLiteralExpression:
+        return each((node as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+          property.kind === k.SpreadAssignment ? [(property as Ast.SpreadAssignment).expression]
+            : property.kind === k.PropertyAssignment ? [(property as Ast.PropertyAssignment).initializer]
+              : property.kind === k.ShorthandPropertyAssignment ? [(property as Ast.ShorthandPropertyAssignment).name as Ast.Node] : []));
+      case k.ArrayLiteralExpression:
+        return each((node as Ast.ArrayLiteralExpression).elements.map((element) =>
+          element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element));
+      case k.Identifier: {
+        // `rest` of `const { id, ...rest } = todo`: the rest of the object.
+        const declaration = this.declarationOf(node);
+        if (declaration?.kind !== k.BindingElement || !(declaration as Ast.BindingElement).dotDotDotToken) return [];
+        const pattern = declaration.parent;
+        if (pattern?.kind !== k.ObjectBindingPattern) return [];
+        const owner = pattern.parent;
+        const source = owner?.kind === k.VariableDeclaration ? (owner as Ast.VariableDeclaration).initializer : owner?.kind === k.Parameter ? (owner as Ast.ParameterDeclaration).name : undefined;
+        if (!source) return [];
+        return source.kind === k.ObjectBindingPattern ? [...this.facts.carried(this.typeAt(source))] : this.copiedData(source, depth + 1);
+      }
+    }
+    return [];
+  }
+
+  /**
+   * Schema data handed through `f.call(self, todo)`, `f.apply(self, [todo])` or `Reflect.apply(f, self, [todo])` to an
+   * `f` the compiler cannot see into (QA13 #9): typed `Function` or `(...args: any[]) => any` is NOGQL1007 (`reportBlind`),
+   * typed any NOGQL1160, as the direct call is. (A function of the project is followed, or NOGQL1055: see `spreadCallees`.)
+   */
+  private checkIndirectCalls(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    // (One already said of the data inside the literal, or of the literal: `{ item: todo }` is reported at `todo`.)
+    const reported = (expression: Ast.Node) => this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+      diagnostic.start < expression.end && diagnostic.end > expression.getStart(this.sourceFile));
+    for (const node of calls) {
+      if (node.kind !== k.CallExpression) continue;
+      const call = node as Ast.CallExpression;
+      // A copy or a literal holding the data, handed to a callee typed `Function` (`consumer({ ...todo })`): a literal
+      // argument is taken apart into what it holds before `sinkInput` sees it.
+      if (call.arguments.length && this.blindCallee(this.skipOuter(call.expression))) {
+        for (const argument of call.arguments) {
+          const value = this.skipOuter(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument);
+          if (value.kind !== k.ObjectLiteralExpression && value.kind !== k.ArrayLiteralExpression) continue;
+          const found = this.copiedData(value);
+          if (found.length && !reported(value)) this.reportBlind(this.skipOuter(call.expression), value, found);
+        }
+        continue;
+      }
+      const member = this.calleeMember(call.expression);
+      if (!member || (member.name !== 'call' && member.name !== 'apply')) continue;
+      const invoked = this.invokedBy(call);
+      if (!invoked) continue;
+      const reflect = member.receiver.kind === k.Identifier && (member.receiver as Ast.Identifier).text === 'Reflect';
+      const handed = invoked.args ?? (reflect ? call.arguments.slice(2, 3) : call.arguments.slice(1, 2));
+      const data = handed.flatMap((expression) => {
+        const value = expression.kind === k.SpreadElement ? (expression as Ast.SpreadElement).expression : expression;
+        const carried = this.carriedAt(value);
+        const found = carried.length ? [...carried] : this.copiedData(value);
+        return found.length ? [{ expression: value, found }] : [];
+      });
+      if (!data.length) continue;
+      const fn = this.skipOuter(invoked.fn);
+      if (this.blindCallee(fn)) {
+        for (const { expression, found } of data) this.reportBlind(fn, expression, found);
+        continue;
+      }
+      if (!(this.typeAt(fn).flags & TypeFlags.Any)) continue;
+      const name = this.shortText(fn);
+      const how = reflect ? 'Reflect.apply()' : `.${member.name}()`;
+      this.report('error', codes.typedAny, call,
+        `"${name}" is typed any here (${this.whyAny(fn)}) and is handed schema data through ${how}, "${this.shortText(data[0]!.expression)}": ` +
+          'typed any, what it reads cannot be followed back to the query, so those fields are not fetched. ' +
+          `Give "${name}" a type that says what it reads (fix the import, declare the module's types, or annotate it), or read the fields before the call and hand those.`,
+        { recipe: 'type-callee' });
+    }
+  }
+
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
   private sinkInput(input: Input, context: SinkContext): void {
     // Landing in a rest parameter of the project's: what the function reads of its items is one
@@ -24865,8 +24956,10 @@ export class ModuleAnalysis {
     const expected = this.expectedAt(context, input.index, input.name, input.expression) ??
       (input.name !== undefined ? this.checker.getContextualType(input.expression as Ast.Expression) : undefined);
     const carried = this.carriedAt(input.expression);
-    // A callee typed `Function` or `(...args: any[]) => any`: whatever else is read of the data, not what it reads.
-    if (carried.length && !context.fn && this.isCallLike(context.node) && this.reportBlind(context.node.expression, input.expression, carried)) return;
+    // A callee typed `Function` or `(...args: any[]) => any`: whatever else is read of the data, not what it reads. A copy
+    // of the data (`{ ...todo }`, a rest pattern's) or an object holding it is the data handed to it (QA13 #9).
+    const handed = carried.length ? carried : !context.fn && this.isCallLike(context.node) ? this.copiedData(input.expression) : [];
+    if (handed.length && !context.fn && this.isCallLike(context.node) && this.reportBlind(context.node.expression, input.expression, handed)) return;
     if (!expected) {
       if (carried.length && this.isCallLike(context.node) && !this.checker.isUnknownSignature(this.signatureOf(context.node))) {
         // A reason that says what to do (a higher-order component, a type guard) is the whole message.
@@ -25984,6 +26077,7 @@ export class ModuleAnalysis {
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
     this.checkUntypedCalls(calls, tags);
+    this.checkIndirectCalls(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);

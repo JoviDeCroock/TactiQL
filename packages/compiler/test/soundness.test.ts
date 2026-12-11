@@ -2810,6 +2810,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 NOGQL1160', '13:10 NOGQL1160']);
   });
 
+  it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
+    // Was (72b29a08): silent for Reflected, Called, Applied, ReflectedAny, Spread and Rest (and Held reported only at `todo`):
+    // the callee's reads were not fetched. One error per function; QA13's controls (Member to AnyCall) as before.
+    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+    expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
+      '8:50 NOGQL1007', '13:40 NOGQL1007', '18:41 NOGQL1007', '23:20 NOGQL1160', '28:29 NOGQL1007', '34:24 NOGQL1007', '39:37 NOGQL1007',
+      '44:34 NOGQL1007', '49:34 NOGQL1007', '54:37 NOGQL1007', '59:33 NOGQL1007', '65:29 NOGQL1160', '70:29 NOGQL1007', '75:20 NOGQL1160',
+    ]);
+    expect(exported('opaqueHandoffErrors.ts')).toHaveLength(14);
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,
