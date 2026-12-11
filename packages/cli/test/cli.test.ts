@@ -402,8 +402,8 @@ describe('nogql CLI', () => {
     const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
     expect(stdout).toContain(
       '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
-        '#   Todo.done: read by ChoicesQuery (may be asked again: not when the patched Todo is the one the result returns: the result carries done, ' +
-        'and its value shows; another Todo is asked)\n' +
+        // ChoicesQuery is asked again for its list whatever the result carries: the result does not carry done for it.
+        '#   Todo.done: read by ChoicesQuery\n' +
         '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
@@ -418,11 +418,11 @@ describe('nogql CLI', () => {
     // A field no query reads makes nothing older.
     expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
-      expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
+      expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: false }),
       expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
     ]);
-    // Each reader, and whether it is asked again: the carried field only the data decides.
-    expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['may'], ['yes', 'yes', 'yes', 'yes']]);
+    // Each reader, and whether it is asked again.
+    expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['yes'], ['yes', 'yes', 'yes', 'yes']]);
   });
 
   it('print <mutation>: a patch\'s nested object with key fields reaches the queries that read it (QA #18)', async () => {

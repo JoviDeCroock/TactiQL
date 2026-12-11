@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
+import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -405,5 +405,20 @@ describe('what a mutation result carries for other queries', () => {
       '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
       "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
     ]);
+  });
+});
+
+// A field the patch writes that the result also carries: only the data says whether its reader is
+// asked again (the patched object may be the one the result returns).
+describe("a patch's field the result carries", () => {
+  it('leaves the reader to the data, unless refetch says otherwise', () => {
+    const reach = { field: 'Todo.done', queries: ['DetailQuery'], carried: true };
+    expect(patchAsks(reach, {}, () => ['Todo'])).toEqual([{
+      query: 'DetailQuery',
+      asked: 'may',
+      why: 'not when the patched Todo is the one the result returns: the result carries done, and its value shows; another Todo is asked',
+    }]);
+    expect(patchAsks(reach, { refetch: { kind: 'false' } }, () => ['Todo'])).toEqual([{ query: 'DetailQuery', asked: 'no', why: 'refetch: false' }]);
+    expect(patchAsks({ ...reach, carried: false }, {}, () => ['Todo'])).toEqual([{ query: 'DetailQuery', asked: 'yes', why: 'patch writes Todo.done' }]);
   });
 });
