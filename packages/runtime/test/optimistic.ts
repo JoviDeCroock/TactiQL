@@ -1742,14 +1742,19 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
         });
 
-        it(`${cacheName}, ${options}: made, its object takes the value's place and the list is asked`, async () => {
+        // Made: the default asks the list to confirm the row; refetch: false leaves it at the start,
+        // the payload's todo in the value's place (the list is next asked by a refetch, a poll, ...).
+        it(`${cacheName}, ${options}: made, its object takes the value's place and the list is ${refetch === false ? 'not asked' : 'asked'}`, async () => {
           const server = createServer();
           start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           const from = server.requests.length;
           await seen.mutate(create, 'createTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false } }, ...(refetch === false ? { refetch } : {}) });
           await until(() => expect(text()).toBe('t6:o t1:o t2:o t3:o t4:o t5:o'));
-          await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
+          if (refetch === false) {
+            await sleep(30);
+            expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
+          } else await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
         });
       }
     }
