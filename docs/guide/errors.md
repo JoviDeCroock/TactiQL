@@ -94,6 +94,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1235 | The source of a nested feed may be null or undefined | Start the feed in a component rendered once the value is there: `{viewer && <Todos user={viewer} />}`, with `startPages(user, …)` in it |
 | NOGQL1250 | The installed Graphcache ignores the generated possibleTypes (warning) | Update `@urql/exchange-graphcache` to 8.1 or newer, or set `graphcache: false` |
 | NOGQL1276 | An insert into a feed the compiler cannot follow to its `startPages()` is not checked (warning) | Provide the context it is read from where the feed starts, hand the feed down as a prop from the component that starts it, or start it in a hook the component calls |
+| NOGQL1150 | A feed definition (`definePages()`) is run for one result, or a definition of one result read page by page | `startPages(feed, arg)`, `api.pages(feed, arg)` for a feed definition; `startQuery`, `api.fetch` for `defineQuery()` |
 | NOGQL1295 | A feed is given both `{ next }` and `{ previous }`: one feed pages one way | Keep one direction; for both ways around an entry, start two feeds from its cursor |
 | NOGQL1296 | An insert into a `{ previous }` feed (read from its end) that does not say which end | Name it: `at: 'end'` for a new item (a message sent), `at: 'start'` for one before the oldest loaded |
 | NOGQL1175 | Nothing is read from a query (warning) | Read the fields the component shows, hand the data to a component that does, or remove the call |
