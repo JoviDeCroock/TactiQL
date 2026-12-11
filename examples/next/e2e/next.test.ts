@@ -1070,6 +1070,44 @@ export default function MixedPage() {
   return <Hydrate api={getApi()} url="/graphql"><h1 id="label">{label()}</h1><Island /></Hydrate>;
 }
 `,
+  // startQuery(todo) in a row: a server component's list, each row (a client component) asking for more of its todo.
+  'again/queries.ts': `import { defineQuery } from '../../../graphql';
+
+/** A few todos, for rows that each ask for more of theirs (startQuery(todo)). */
+export const againTodos = defineQuery((query) => query.todos({ limit: 3 }));
+`,
+  'again/Row.tsx': `'use client';
+import { startQuery, type Todo } from '../../../graphql';
+
+/** A row handed a todo: it asks for more of it, by its key, in a request of its own (the comments: the example server can hold them). */
+export function Row({ todo }: { todo: Todo }) {
+  const more = startQuery(todo);
+  return <li id={\`row-\${todo.id}\`}>{todo.text} by {more.author.name}: {more.comments({ first: 1 }).map((comment) => comment.body).join()}</li>;
+}
+`,
+  'again/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+import { getApi } from '../../../api';
+import { Row } from './Row';
+import { againTodos } from './queries';
+
+export const dynamic = 'force-dynamic';
+
+export default async function AgainPage() {
+  const api = getApi();
+  const todos = await api.fetch(againTodos);
+  return (
+    <Hydrate api={api} url="/graphql">
+      <ul id="rows">{todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>
+    </Hydrate>
+  );
+}
+`,
+  'again/start/page.tsx': `import Link from 'next/link';
+
+export default function AgainStart() {
+  return <main><Link id="to-again" href="/e2e/again" prefetch={false}>rows</Link></main>;
+}
+`,
   // <Later> (a response in parts, @defer): the example server holds the comments on PATCH /graphql?hold.
   'later/queries.ts': `import { defineQuery } from '../../../graphql';
 
@@ -2069,6 +2107,47 @@ async function cachesLater(server: Server): Promise<void> {
   expect(names(await log(server))).toEqual(['queries_laterTodoQuery']);
 }
 
+/**
+ * `startQuery(todo)` in each row of a server component's list (`/e2e/again`): the HTML pass asks
+ * once per row, all at once (the rows' requests all reach the server while the first is held),
+ * and the HTML has each row's answer. With `browser`: the browser hydrates the rows from what
+ * `<Hydrate>` sent, without a request; a soft navigation, whose payload has the list but not the
+ * rows' queries (the HTML pass made them), asks once per row in the browser.
+ */
+async function rowsAskAgain(server: Server, browser?: Browser): Promise<void> {
+  const ROWS = 3;
+  await (await fetch(`${server.url}/e2e/again`)).text();
+  await clear(server);
+  await holdParts(server);
+  let page: ReturnType<typeof streaming> | undefined;
+  try {
+    page = streaming(`${server.url}/e2e/again`);
+    await untilProgress(async () => names(await log(server)).filter((name) => name === 'RowQuery').length === ROWS, server.output, { quiet: 60_000, cap: 180_000 });
+  } finally {
+    await releaseParts(server);
+  }
+  const html = await page.done;
+  expect(html.match(/<li id="row-t\d+">[^<]+<!-- --> by <!-- -->[A-Z][a-z]+<!-- -->: <!-- -->Looks good<\/li>/g)).toHaveLength(ROWS);
+  const entries = await log(server);
+  expect(entries.map((entry) => [entry.operation, entry.credentials])).toEqual([['queries_againTodosQuery', true], ...Array.from({ length: ROWS }, () => ['RowQuery', false])]);
+  expect(new Set(entries.slice(1).map((entry) => entry.variables.id)).size).toBe(ROWS);
+  if (!browser) return;
+  const { page: hydrated, requests } = await load(server, browser, '/e2e/again', (page) => isHydrated($(page, '#row-t1')));
+  expect(requests.browser).toEqual([]);
+  expect(text(hydrated, '#row-t1')).toMatch(/ by [A-Z][a-z]+: Looks good$/);
+  expect(hydrated.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await hydrated.close();
+  const { page: start } = await load(server, browser, '/e2e/again/start', (page) => isHydrated($(page, '#to-again')));
+  await clear(server);
+  browserRequests.length = 0;
+  click(start, '#to-again');
+  await until(() => (text(start, '#rows') ?? '').split('Looks good').length === ROWS + 1, 15_000, () => `${browserRequests} ${start.virtualConsolePrinter.readAsString()}`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(browserRequests).toEqual(Array.from({ length: ROWS }, () => 'RowQuery'));
+  expect(start.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await start.close();
+}
+
 // A test that timed out leaves its server running, and `next dev` refuses a second server in
 // the same directory: stop it before the next test starts.
 afterEach(async () => {
@@ -2159,6 +2238,16 @@ describe('the operations snapshot the example commits', () => {
 });
 
 /** A module every route imports (through the definitions it holds). */
+describe('notes on the fixtures', () => {
+  // For the compiler: keyedNotes (guard-notes.ts) skips the operation of a definition, and a
+  // server component's list always comes from one (api.fetch(definition)), so the request per
+  // row in /e2e/again is noted nowhere: not by nogql check, not in the operations snapshot.
+  it.fails('NOGQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
+    const check = spawnSync(process.execPath, [nogqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
+    expect(check.stdout + check.stderr).toContain('NOGQL1349');
+  });
+});
+
 const QUERIES = 'src/queries.ts';
 
 describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)', (bundler) => {
@@ -2179,7 +2268,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(operations.sort()).toEqual([
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, later's queries, viewer_me.
+      'RowQuery',
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's and later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
       'actions_addKept_addTodoMutation',
@@ -2187,6 +2277,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
       'e2e_nested_page_Later_toggleTodoMutation',
+      'queries_againTodosQuery',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_laterLiveQuery',
@@ -2227,6 +2318,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('<Later>: a prefetch of a dynamic route holds nothing of the data; a full prefetch ends once the part came, and holds it', async () => {
     await prefetchesLater(server);
+  });
+
+  it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once; the browser hydrates without a request, and asks once per row after a soft navigation', async () => {
+    await rowsAskAgain(server, browser);
   });
 
   it('serves two users at once each their own data; a route rendered once and served from the cache holds no credentials', async () => {
@@ -2771,6 +2866,15 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
     try {
       await streamsTheFirstPartFirst(server);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once', async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await rowsAskAgain(server);
     } finally {
       await server.stop();
     }
