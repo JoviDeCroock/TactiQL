@@ -153,7 +153,7 @@ export function SaveTodo({ text }: { text: string }) {
   return (
     <p>
       <button disabled={saving} onClick={() => save(text)}>{saving ? 'Saving…' : 'Save'}</button>
-      {error && <span role="alert">{error.message}</span>}
+      {error && <span role="alert">Could not save. Try again.</span>}
     </p>
   );
 }
@@ -200,7 +200,7 @@ What a value may be, in one place (`optimistic`, `insert.value` and everything i
 | a condition between those, `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`, `a ?? b` | everywhere | each arm alone; the fields of all arms are selected |
 | `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
 | a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
-| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects (one that lacks one of them shows its list until the mutation returns) |
+| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects, found by their key fields (one that lacks one of them shows its list until the mutation returns); a `null` item keeps its place; items without key fields cannot be found, so such a list is an error (NOGQL1074) |
 | query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it, not under a condition (`show && viewer.name` selects it only when `show` is); data a component receives is checked against the component's own reads of it, which every query that renders it selects |
 
 Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
@@ -459,8 +459,14 @@ export function TodoLines({ limit }: { limit: number }) {
   and the object a [list that belongs to something](pagination.md#a-list-that-belongs-to-something)
   belongs to), and the item stays there while the call site shows another list (another
   issue's comments): other readers of that list keep showing it, at the end too, and the
-  call site shows it again when it comes back. A list made in the
-  code (`feed.pages.flatMap(...)`, a filtered copy) is in no query: NOGQL1127.
+  call site shows it again when it comes back. A list a definition returns is named as
+  `startQuery()` or `api.live()` handed it out: `into: timeline` where
+  `timeline = startQuery(timelineQuery, id)` (the definition may read it with `?.` and fall
+  back with `?? []`), a member of what it returns (`into: data.messages`), or
+  `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
+  (and, when the list's object has key fields, in the other lists of that object's field read
+  with the same arguments). A list made in the code (`feed.pages.flatMap(...)`, a filtered
+  copy, a `?? []` written at the call) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting), a context it is provided through (to every provider); where it cannot

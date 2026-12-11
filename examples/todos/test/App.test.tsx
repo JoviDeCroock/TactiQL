@@ -6,7 +6,7 @@
  * requestLog(client) says what each step sends and why.
  */
 import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { lineOf, networkError, requestLog } from '@nogql/runtime/testing';
 import { act, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -26,12 +26,15 @@ function setup() {
   /** Released by the test: a mutation in flight until then. */
   let release = () => {};
   const held = () => new Promise<void>((resolve) => (release = resolve));
+  /** Set by the test: the feed's requests fail. */
+  const offline = { now: false };
   const fixture = {
     query: {
       viewer,
       todos: ({ limit }) => todos.slice(0, limit ?? todos.length),
       openCount: () => todos.filter((todo) => todo.status === 'OPEN').length,
       todoPages: ({ first, after }) => {
+        if (offline.now) throw networkError('offline');
         const start = after ? todos.findIndex((todo) => todo.id === after) + 1 : 0;
         const page = todos.slice(start, start + first);
         return { edges: page.map((node) => ({ cursor: node.id, node })), pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: start + first < todos.length } };
@@ -68,7 +71,7 @@ function setup() {
   const container = document.createElement('div');
   const root = createRoot(container);
   return {
-    todos, client, log, container,
+    todos, client, log, container, offline,
     release: () => act(async () => release()),
     // An entry is an operation started, a cache's answer included: the requests are `network`.
     sent: () => log.sent,
@@ -145,10 +148,41 @@ it('polls the feed: every 30 seconds each loaded page again', async () => {
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   // One tick: both loaded pages again, each tagged as the poll's.
   expect(screen.log.filter((entry) => entry.outcome === 'network').map((entry) => [lineOf(entry).replace(/ after \d+$/, ''), entry.variables.after])).toEqual([
-    ['page AllTodos_feedPagesQuery (refetch: poll)', null],
-    ['page AllTodos_feedPagesQuery (refetch: poll)', 't2'],
+    ['page feeds_allTodosPagesQuery (refetch: poll)', null],
+    ['page feeds_allTodosPagesQuery (refetch: poll)', 't2'],
   ]);
   expect(screen.container.textContent).toContain('Write the compiler again');
+  screen.log.stop();
+  await screen.unmount();
+});
+
+it('a poll that fails shows one Retry, which refreshes at once; the poll goes on', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  const screen = setup();
+  await screen.render(<AllTodos />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  // The feed's own buttons (not Remove, Refresh all or Add here).
+  const buttons = () => [...screen.container.querySelectorAll('button')].map((each) => each.textContent).filter((text) => text === 'Load more' || text === 'Retry');
+  expect(buttons()).toEqual(['Load more']);
+  screen.offline.now = true;
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  // The list stays; the error says a refresh failed, and one button retries it.
+  expect(screen.checked()).toHaveLength(2);
+  expect(screen.container.querySelector('[role=alert]')!.textContent).toMatch(/^Could not refresh: .*offline/);
+  expect(buttons()).toEqual(['Retry']);
+  screen.offline.now = false;
+  screen.todos[0]!.text = 'Write the compiler again';
+  screen.log.clear();
+  const retry = [...screen.container.querySelectorAll('button')].find((each) => each.textContent === 'Retry')!;
+  await act(async () => retry.click());
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  expect(screen.container.textContent).toContain('Write the compiler again');
+  expect(screen.container.querySelector('[role=alert]')).toBeNull();
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page feeds_allTodosPagesQuery (refetch: retry)']);
+  // The next tick comes at its time, once.
+  screen.log.clear();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.sent().map((line) => line.replace(/ after \d+$/, ''))).toEqual(['page feeds_allTodosPagesQuery (refetch: poll)']);
   screen.log.stop();
   await screen.unmount();
 });
@@ -175,12 +209,12 @@ it('toggles a todo in the feed: its pages are patched in place, not asked again 
   await until(() => screen.log.some((entry) => entry.kind === 'mutation' && entry.outcome === 'network' && !!entry.skipped));
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   // No page is asked. The form's viewer is a link from the root: asked, as the rule says of any such link.
-  expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query AllTodosQuery \(mutation: toggleTodo\)/)]);
-  expect(screen.log.find((entry) => entry.operation === 'AllTodosQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User from Query (User only named by the result)');
+  expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query useViewerQuery \(mutation: toggleTodo\)/)]);
+  expect(screen.log.find((entry) => entry.operation === 'useViewerQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User from Query (User only named by the result)');
   expect(screen.log.find((entry) => entry.kind === 'mutation')!.skipped!.map((entry) => `${entry.operation} ${entry.variables.after} ${entry.rule}`)).toEqual([
-    'AllTodos_feedPagesQuery null holds none of its objects',
-    'AllTodos_feedPagesQuery t2 patched',
-    'AllTodos_feedPagesQuery t4 holds none of its objects',
+    'feeds_allTodosPagesQuery null holds none of its objects',
+    'feeds_allTodosPagesQuery t2 patched',
+    'feeds_allTodosPagesQuery t4 holds none of its objects',
   ]);
   expect(screen.checked()).toEqual([false, true, true, false, false]);
   screen.log.stop();
@@ -212,8 +246,8 @@ it('adds at the start of the feed and removes from it at once, while each mutati
   // addTodo returns a Todo (by a User): urql's document cache asks again what holds either.
   expect(screen.sent()).toEqual([
     'mutation addTodo',
-    'page AllTodos_feedPagesQuery (mutation: addTodo) after 8',
-    'query AllTodosQuery (mutation: addTodo) after 8',
+    'page feeds_allTodosPagesQuery (mutation: addTodo) after 8',
+    'query useViewerQuery (mutation: addTodo) after 8',
     'mutation deleteTodo',
   ]);
   screen.log.stop();

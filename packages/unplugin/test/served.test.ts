@@ -3,16 +3,17 @@
  * each scenario (the Vite plugin's `served.ts`), every module of the bundle is what a new
  * session compiles it to, and the manifest on disk is the one a cold build writes.
  */
-import { existsSync, readFileSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import * as esbuild from 'esbuild';
 import { watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '@nogql/compiler';
 import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRollup from '../src/rollup.ts';
 import { errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
-import { rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
+import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -107,6 +108,13 @@ async function rollupLive(root: string): Promise<Live> {
     }
     if ('result' in event && event.result) void event.result.close();
   });
+  /** The changes the watcher reported, and those since the last step began (from the root). */
+  let reports = 0;
+  const reported = new Set<string>();
+  watcher.on('change', (id) => {
+    reports++;
+    reported.add(relative(root, id));
+  });
   /** Whether a build starts within `ms`. */
   const starts = async (since: number, ms: number) => {
     const deadline = Date.now() + ms;
@@ -124,21 +132,23 @@ async function rollupLive(root: string): Promise<Live> {
       return served;
     },
     manifest: () => (error ? null : manifestOf(root)),
+    reports: () => reports,
     hide(files) {
       for (const file of files) hidden.add(file);
     },
     // Rollup's watcher (chokidar) adds the files of a build some time after it ends.
     async ready() {
-      await sleep(1500);
       before = builds;
+      reported.clear();
     },
-    // Under load it can still miss a save made then: when no build starts, the files are
-    // saved again (as a person would), once. A file nogql does not have watched stays unseen.
+    // A save the watcher does not report: a file it does not watch yet as a build ends, or one
+    // created as Rollup adds the project's directories to its watcher again after a build,
+    // which it takes as there from the start (Rollup's own gap: see dependencies.test.ts). The
+    // files are saved again (touched) every 250 ms until it reports one or a build starts; 5 s
+    // for a file nogql does not have watched, which stays unseen.
     async after(files) {
-      if (!files.length || (await starts(before, 4000))) return;
-      const now = new Date();
-      for (const file of files) if (existsSync(join(root, file))) utimesSync(join(root, file), now, now);
-      await starts(before, 4000);
+      const paths = files.flatMap((file) => [join(root, file), dirname(join(root, file))]);
+      for (let round = 0; round < 20 && !files.some((file) => reported.has(file)) && !(await starts(before, 250)); round++) touch(paths);
     },
     async close() {
       await watcher.close();
@@ -216,7 +226,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a watching bundler serv
   describe.each(Object.keys(tools) as (keyof typeof tools)[])('%s', (tool) => {
     it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes(tool)).map((scenario) => [scenario.name, scenario] as const))(
       '%s',
-      { timeout: 240_000 },
+      // At most 13 s each, three runs of the file on a busy machine (load 6 to 22).
+      { timeout: compileLimit(13) },
       async (_, scenario) => {
         const root = makeProject(join(`${tool}-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
         const live = await tools[tool](root);

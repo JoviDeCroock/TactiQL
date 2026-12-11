@@ -8,6 +8,7 @@ import { join, relative } from 'node:path';
 import { SNAPSHOT_FILE, type BackendName } from '@nogql/compiler';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 import { errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
@@ -57,7 +58,10 @@ async function devServer(root: string): Promise<Live> {
     else known.add(path);
     server.watcher.emit(event, path);
   };
+  let reports = 0;
+  for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, () => reports++);
   return {
+    reports: () => reports,
     /** The modules a browser loads, from the entry: as the server hands them out now. */
     async served() {
       const served = new Map<string, string>();
@@ -119,7 +123,8 @@ async function devServer(root: string): Promise<Live> {
 describe.each<BackendName>(['typescript', 'tsrs'])('what the Vite dev server serves, on %s', (backend) => {
   it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes('vite')).map((scenario) => [scenario.name, scenario] as const))(
     '%s',
-    { timeout: 240_000 },
+    // At most 9 s each, three runs of the file on a busy machine (load 6 to 22).
+    { timeout: compileLimit(9) },
     async (_, scenario) => {
       const root = makeProject(join(`vite-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
       // The dev server keeps the operations snapshot current: each step compares it too.

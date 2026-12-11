@@ -1,5 +1,6 @@
 import { gql, type AnyVariables, type Client, type CombinedError, type DocumentInput, type OperationContext } from '@urql/core';
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
+import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';
 
 /**
@@ -120,6 +121,14 @@ export interface OperationArtifact {
    */
   lists?: readonly (readonly string[])[];
   /**
+   * Set on a query that selects page one of nested feeds whose entity has no key lookup
+   * (`feed.via` `path`): for each place, the response keys to the entity, the feed's own
+   * pages operation (by name), the pages operation that walks the same path, and the
+   * variables of that operation the path reads, by the query's variable whose value they
+   * take. Each result notes the entity at the path with them (see routes.ts).
+   */
+  routes?: readonly FeedRoute[];
+  /**
    * Set on a query whose document defers fragment spreads (`<Later>`, `@defer`): one entry per
    * spread, in document order. The response arrives in parts: the first with every field
    * outside them, then one per spread (see parts.ts).
@@ -148,13 +157,21 @@ export interface PartRetry {
   variables: readonly string[];
 }
 
+/** A route of a nested feed whose entity has no key lookup (see `OperationArtifact.routes`). */
+export interface FeedRoute {
+  readonly feed: string;
+  readonly path: readonly string[];
+  readonly bind: Readonly<Record<string, string>>;
+  readonly pages: OperationArtifact;
+}
+
 export type { NullableShape, OptimisticShape };
 
 import { TEMPORARY_KEY } from './again.ts';
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
-export { connect, defineQuery, isDefinition } from './client.ts';
+export { connect, defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 export { afterCacheExchange } from './reasons.ts';
-export type { Api, CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
+export type { Api, CompiledDefinition, CompiledFeedDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 export type { Client } from '@urql/core';
 export type { ConnectOptions } from './hydration.ts';
 export type { AcceptOptions } from './accept.ts';
@@ -166,6 +183,12 @@ export { isTemporaryKey } from './again.ts';
 declare const process: { env: { NODE_ENV?: string } };
 
 const documents = new WeakMap<OperationArtifact, DocumentInput>();
+const artifacts = new WeakMap<object, OperationArtifact>();
+
+/** The artifact a document was made of by `toDocument`. */
+export function artifactOf(document: unknown): OperationArtifact | undefined {
+  return typeof document === 'object' && document !== null ? artifacts.get(document) : undefined;
+}
 
 /**
  * Turns an artifact into a document urql understands. The persisted id rides along as
@@ -190,6 +213,7 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
       ? Object.assign(gql(artifact.document), { documentId: artifact.id })
       : ({ kind: 'Document', definitions: [], documentId: artifact.id } as unknown as DocumentInput);
     documents.set(artifact, document);
+    artifacts.set(document as object, artifact);
   }
   return document as DocumentInput<Data, Variables>;
 }
@@ -255,7 +279,7 @@ export interface EntityRef<Typename extends string = string> {
 /** `remove: { from: feed, value }`: objects hidden from one feed only, by their key fields. */
 export interface RemoveFrom<Typename extends string = string> {
   /** What `startPages()` returned: the list it showed when the mutation was called. */
-  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
   value: EntityRef<Typename> | readonly EntityRef<Typename>[];
 }
 
@@ -265,10 +289,16 @@ export interface Insert {
    * The list: a field read from query data (`issue.comments({ first: 20 })`, `query.todos`),
    * a connection (its `edges` get the object), or what `startPages()` returned.
    */
-  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> } |
+    { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
   /** The object, with every field the list's queries select on its items; `temporaryId()` for its key. */
   value: object;
-  /** `start` (the default) or `end`. On a feed with more pages to load, `end` shows nothing. */
+  /**
+   * `start` (the default) or `end` of the list. A feed shows it only where its end is loaded:
+   * `end` on a feed with more pages to load shows nothing until they are; on a `{ previous }`
+   * feed `end` shows at once (the end of the page it opened with) and `start` once nothing
+   * earlier is left (`hasPrevious` false).
+   */
   at?: 'start' | 'end';
 }
 
@@ -353,10 +383,37 @@ export interface Pages<T> {
   readonly hasMore: boolean;
   /** Whether a later page is being loaded. */
   readonly loading: boolean;
-  /** Why the last `loadMore()` failed; calling `loadMore()` again retries. */
-  readonly error: CombinedError | undefined;
+  /**
+   * What failed last: the request's error, and `during`, what the feed was doing (`page` for
+   * `loadMore()`, `refetch`, `poll`, or the reason a page was asked again, as the request log
+   * names it). Cleared when what failed is asked again.
+   */
+  readonly error: FeedError | undefined;
   /** Loads the next page. Never rejects; does nothing while loading or when there is no next page. */
   loadMore(): Promise<void>;
+  /** Does again what failed (`error.during`); nothing when nothing failed. Never rejects: a failure shows in `error` again. */
+  retry(): Promise<void>;
+}
+
+/**
+ * What `startPages(source, page, { previous })` returns: a feed read toward the start of its
+ * list (a chat opened at its newest message). `pages` are in list order: the page it opened
+ * with (page one) last, the earliest page loaded first. The members mirror `Pages`:
+ * `hasPrevious` for `hasMore`, `loadPrevious()` for `loadMore()`.
+ */
+export interface PreviousPages<T> {
+  /** One entry per loaded page, in list order: what the first callback returned for it. */
+  readonly pages: readonly T[];
+  /** Whether `previous` gave a parameter for a page before the first one in `pages`. */
+  readonly hasPrevious: boolean;
+  /** Whether an earlier page is being loaded. */
+  readonly loading: boolean;
+  /** What failed last, and during what (`page` for `loadPrevious()`); see `Pages.error`. */
+  readonly error: FeedError | undefined;
+  /** Loads the page before the first one. Never rejects; does nothing while loading or when there is none. */
+  loadPrevious(): Promise<void>;
+  /** Does again what failed (`error.during`); nothing when nothing failed. Never rejects. */
+  retry(): Promise<void>;
 }
 
 /**

@@ -4,7 +4,8 @@ import { startPages, type Board, type User } from '../graphql';
 declare function start(): string | null;
 declare const current: User;
 
-// No way to read a Board again: no node(id:), no config entry, no refetchFrom.
+// No way to read a Board again by its key: no node(id:), no config entry, no refetchFrom. Later pages
+// replay the path each parent took (see src/derived/); no parent here selects page one, so there is none.
 export function NoPath({ board }: { board: Board }) {
   const feed = startPages(board, (board, after: string | null = null) => board.todoPages({ first: 10, after }), (page) => page.pageInfo.endCursor);
   return feed.pages.length;

@@ -10,6 +10,7 @@ type Query {
   todoPages(first: Int!, after: String, status: Status): TodoConnection!
   board(name: String!): Board
   boards: [Board!]!
+  pinned: Pinned
 }
 
 """A board has no id: later pages of its lists need the config's refetch or refetchFrom."""
@@ -54,6 +55,8 @@ type User implements Node {
   avatar(size: Int!): String
   todos: [Todo!]!
   todoPages(first: Int!, after: String, status: Status): TodoConnection!
+  """A board the user follows: a nullable step on the way to a Board."""
+  board: Board
 }
 
 type Comment implements Node {
@@ -63,6 +66,9 @@ type Comment implements Node {
 }
 
 union SearchResult = Todo | User
+
+"""What is pinned: a Board is read under a type condition."""
+union Pinned = Board | Todo
 
 input TodoFilter {
   done: Boolean

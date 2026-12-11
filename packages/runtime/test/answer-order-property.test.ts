@@ -16,7 +16,8 @@
  *   first leaves the newer request on its way, to be shared.
  *
  * The document cache and Graphcache, each with `afterCacheExchange()` after the cache, as `connect()`
- * lists it. A fixed seed, so a failure is a case to replay.
+ * lists it; a live query, and a live feed of one page (`refetch(feed)` refreshes its pages:
+ * the screen is its page). A fixed seed, so a failure is a case to replay.
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
@@ -24,7 +25,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
 import { expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { CompiledDefinition } from '../src/client.ts';
+import type { CompiledDefinition, CompiledFeedDefinition } from '../src/client.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { afterCacheExchange, tagOf } from '../src/reasons.ts';
 import { connect, refetch } from '../src/signals.ts';
@@ -42,6 +43,30 @@ const definition: CompiledDefinition = {
   },
   variables: () => [{}, undefined],
   read: (data) => (data as { todo: { text: string } }).todo,
+};
+
+/** A feed of one page of the same todo: the screen is its page. */
+const feedDefinition: CompiledFeedDefinition = {
+  arity: 0,
+  artifact: {
+    kind: 'query',
+    name: 'NewestPagesQuery',
+    id: 'newest-pages-query',
+    document: 'query NewestPagesQuery($after: String) { todos(after: $after) { __typename id text done } }',
+    typenames: ['Todo'],
+  },
+  variables: (param) => [{ after: param ?? null }, param ?? null],
+  read: (data) => (data as { todos: { text: string }[] }).todos[0],
+  next: () => null,
+  pages: true,
+};
+
+/** The feed's page fetched elsewhere: the same request. */
+const feedPage: CompiledDefinition = {
+  arity: 0,
+  artifact: feedDefinition.artifact,
+  variables: () => [{ after: null }, undefined],
+  read: (data) => data,
 };
 
 const bump: OperationArtifact = { kind: 'mutation', name: 'Bump', id: 'bump', document: 'mutation Bump { bump }', typenames: [] };
@@ -74,10 +99,16 @@ const parse = (text: string | undefined) => {
   return match ? { version: Number(match[1]), request: Number(match[2]) } : undefined;
 };
 
-it.each([
+const caches = [
   ['document cache', (): Exchange => cacheExchange],
   ['Graphcache', (): Exchange => graphcache({ keys: { Todo: (todo) => String(todo.id) } })],
-] as const)('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)', async (_name, cache) => {
+] as const;
+
+it.each(caches)('the screen ends on the answer of the request sent last, and an awaited refetch is as new as the writes before it (%s)', (_name, cache) => property(cache, 'query'), compileLimit(2));
+
+it.each(caches)('a live feed: the screen ends on the answer of the request sent last, and an awaited refetch(feed) is as new as the writes before it (%s)', (_name, cache) => property(cache, 'feed'), compileLimit(2));
+
+async function property(cache: () => Exchange, target: 'query' | 'feed'): Promise<void> {
   const rng = random(20261210);
   for (let run = 0; run < 40; run++) {
     let version = 0;
@@ -107,7 +138,8 @@ it.each([
         const done = marks > 0;
         // The first load answers at once; every later one waits for the test.
         if (request > 1) await new Promise<void>((release) => held.push({ request, release }));
-        return Response.json({ data: { todo: { __typename: 'Todo', id: 't1', text, done } } });
+        const todo = { __typename: 'Todo', id: 't1', text, done };
+        return Response.json({ data: body.query.includes('todos(') ? { todos: [todo] } : { todo } });
       },
     });
     const log = requestLog(client);
@@ -127,9 +159,9 @@ it.each([
       forwarded.push({ request, settled });
     }));
     const api = connect(client);
-    const live = api.live(definition);
-    const shown = () => (live.data.peek() as { text: string } | undefined)?.text;
-    const stop = effect(() => void live.data.value);
+    const live = target === 'query' ? api.live(definition) : api.live(feedDefinition);
+    const shown = () => ('data' in live ? (live.data.peek() as { text: string } | undefined) : (live.pages.peek()[0] as { text: string } | undefined))?.text;
+    const stop = effect(() => void ('data' in live ? live.data.value : live.pages.value));
     const replay: string[] = [];
     const pending: Promise<unknown>[] = [];
     let sent = 0;
@@ -152,9 +184,10 @@ it.each([
           }, () => {}));
         } else if (what === 'fetch') {
           const writes = settled;
-          pending.push(label(`fetch@${step}`, api.fetch(definition, { requestPolicy: 'network-only' })).then((todo) => {
-            const got = parse((todo as { text: string }).text);
-            if (!got || got.version < writes) failures.push(`fetch after ${writes} settled writes resolved with ${(todo as { text: string }).text}`);
+          pending.push(label(`fetch@${step}`, api.fetch(target === 'query' ? definition : feedPage, { requestPolicy: 'network-only' })).then((answer) => {
+            const text = (target === 'query' ? (answer as { text: string }) : (answer as { todos: { text: string }[] }).todos[0]!).text;
+            const got = parse(text);
+            if (!got || got.version < writes) failures.push(`fetch after ${writes} settled writes resolved with ${text}`);
           }, () => {}));
         } else if (what === 'mutate' || what === 'mark') {
           sent++;
@@ -188,4 +221,4 @@ it.each([
       live.dispose();
     }
   }
-}, compileLimit(2));
+}

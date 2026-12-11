@@ -41,6 +41,8 @@ export const sdl = /* GraphQL */ `
   type PageInfo {
     endCursor: String
     hasNextPage: Boolean!
+    startCursor: String
+    hasPreviousPage: Boolean!
   }
   type TodoConnection {
     edges: [TodoEdge!]!
@@ -52,6 +54,8 @@ export const sdl = /* GraphQL */ `
     """A page of the todos: \`limit\` of them from \`offset\`."""
     todoList(offset: Int!, limit: Int!): [Todo!]!
     todoPages(first: Int!, after: String): TodoConnection!
+    """The todos read from their end: \`last\` of them before the cursor \`before\` (a todo's id), the newest last."""
+    todoHistory(last: Int!, before: String): TodoConnection!
     viewer: User!
   }
   type Mutation {
@@ -133,7 +137,16 @@ export function createDeferServer(options: { format?: Format } = {}) {
         const page = server.todos.slice(from, from + first);
         return {
           edges: page.map((todo) => ({ node: resolved(todo), cursor: todo.id })),
-          pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: from + first < server.todos.length },
+          pageInfo: { endCursor: page.at(-1)?.id ?? null, hasNextPage: from + first < server.todos.length, startCursor: page[0]?.id ?? null, hasPreviousPage: from > 0 },
+        };
+      };
+      const todoHistory = ({ last, before }: { last: number; before?: string | null }) => {
+        const to = before ? server.todos.findIndex((todo) => todo.id === before) : server.todos.length;
+        const from = Math.max(0, to - last);
+        const page = server.todos.slice(from, to);
+        return {
+          edges: page.map((todo) => ({ node: resolved(todo), cursor: todo.id })),
+          pageInfo: { startCursor: page[0]?.id ?? null, hasPreviousPage: from > 0, endCursor: page.at(-1)?.id ?? null, hasNextPage: to < server.todos.length },
         };
       };
       const rootValue = {
@@ -141,6 +154,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
         todos: () => server.todos.map(resolved),
         todoList: ({ offset, limit }: { offset: number; limit: number }) => server.todos.slice(offset, offset + limit).map(resolved),
         todoPages,
+        todoHistory,
         viewer: () => ({ id: 'u1', name: 'me', todoPages }),
         renameTodo: ({ id, text }: { id: string; text: string }) => {
           const todo = server.todos.find((candidate) => candidate.id === id);

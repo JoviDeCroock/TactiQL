@@ -48,3 +48,28 @@ describe('cache updates (React)', () => {
     bindings,
   );
 });
+
+describe('cache updates (React), a { previous } feed', () => {
+  cacheScenarios(
+    {
+      h: createElement as never,
+      Suspense,
+      StrictMode,
+      Boundary,
+      render(tree) {
+        if (!root) {
+          container = window.document.createElement('div') as unknown as HTMLElement;
+          root = createRoot(container);
+        }
+        root.render(tree as never);
+      },
+      text: () => container?.textContent ?? '',
+      unmount() {
+        root?.unmount();
+        root = undefined;
+      },
+    },
+    bindings,
+    'previous',
+  );
+});

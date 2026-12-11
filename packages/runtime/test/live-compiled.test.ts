@@ -100,9 +100,13 @@ import { argued, config, size } from './queries';
 function first(todo: Todo) {
   return todo.comments({ first: size.value }).length;
 }
+// A signal's value passed on as a field argument: computed where the live query runs too.
+function firstOf(todo: Todo, count: number) {
+  return todo.comments({ first: count }).length;
+}
 export function view() {
   const todo = argued.data.value;
-  return todo ? [first(todo), argued.data.value?.note({ locale: config.locale })] : null;
+  return todo ? [first(todo), argued.data.value?.note({ locale: config.locale }), firstOf(todo, size.value + 1)] : null;
 }
 `,
   'props.tsx': `import { useState } from 'preact/hooks';
@@ -208,14 +212,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       stop();
     });
 
-    it('a field argument from a module-level signal (R1): runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
+    it('a field argument from a module-level signal (R1), read or passed on to a function: runs again, the old value read stale meanwhile; a module object is read when it runs, until refetch()', async () => {
       const { queries, module } = await load<{ view(): unknown[] | null }>('argument.ts');
       const stop = effect(() => void module.view());
       await until(() => expect(queries.argued.loading.peek()).toBe(false));
-      expect(module.view()).toEqual([5, 'note en']);
+      expect(module.view()).toEqual([5, 'note en', 6]);
       queries.size.value = 2;
-      expect(module.view()).toEqual([5, 'note en']);
-      await until(() => expect(module.view()).toEqual([2, 'note en']));
+      expect(module.view()).toEqual([5, 'note en', 6]);
+      await until(() => expect(module.view()).toEqual([2, 'note en', 3]));
       // Not a signal: not followed (a read now would get the old locale's note; the development check says so).
       queries.config.locale = 'fr';
       await sleep(30);
@@ -223,11 +227,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
       if (verify) expect(() => module.view()).toThrow('is read only when the live query runs: call refetch() on it after changing the value');
       // refetch() runs the definition with what it holds now.
       await refetch(queries.argued);
-      expect(module.view()).toEqual([2, 'note fr']);
+      expect(module.view()).toEqual([2, 'note fr', 3]);
       expect(compiled.sent.map((each) => each.variables)).toEqual([
-        { id: '1', locale: 'en', size: 5 },
-        { id: '1', locale: 'en', size: 2 },
-        { id: '1', locale: 'fr', size: 2 },
+        { id: '1', locale: 'en', count: 6, size: 5 },
+        { id: '1', locale: 'en', count: 3, size: 2 },
+        { id: '1', locale: 'fr', count: 3, size: 2 },
       ]);
       stop();
     });

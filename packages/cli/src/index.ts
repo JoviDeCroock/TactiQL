@@ -408,13 +408,17 @@ class Context {
         ...(variable.ambient ? { ambient: { readIn: this.display(variable.ambient.file), contexts: variable.ambient.contexts } } : {}),
       })),
       // Where the data of each root field is: aliased when it has arguments.
-      rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
+      rootFields: (operation.derived ? [] : rootFieldsOf(operation.document)).map((field) => ({ responseKey: field.key, field: field.field })),
       // The object types its response can contain: what mutations returning them refetch.
       typenames: operation.typenames,
       // A query whose every root field is conditional sends nothing when this holds.
       ...(operation.skip ? { notSentWhen: skipCondition(operation.skip, expressionsOf(operation)) } : {}),
+      // A feed read from its end (`{ previous }`); a feed without it reads forward.
+      ...(operation.direction ? { direction: operation.direction } : {}),
       // The pages operation of a list whose first page is selected in `parent` (a query or fragment).
-      ...(operation.feed ? { firstPageWith: operation.feed.parent, refetch: { type: operation.feed.type, via: operation.feed.via } } : {}),
+      ...(operation.feed ? { firstPageWith: operation.feed.parent, refetch: { type: operation.feed.type, via: operation.feed.via, ...(operation.feed.path ? { path: operation.feed.path } : {}) } } : {}),
+      // A feed read again by each parent's path: never sent itself; the pages operation of each route is.
+      ...(operation.derived ? { sent: false, routes: routesOf(compiler, operation) } : {}),
       fragments: operation.fragments.map((fragment) => ({
         name: fragment.name,
         file: this.display(fragment.file),
@@ -967,7 +971,8 @@ function explain(context: Context, code: string | undefined): number {
 
 /**
  * `print --fixture <Component>`: a `mock()` call per parameter of the component that
- * receives schema data, a `mockLive()` call per live query it reads; for a function that
+ * receives schema data, a `mockLive()` call per live query it reads (with what the components
+ * it renders read of it themselves); for a function that
  * starts a query (there or in what it renders), the `mockClient({ ... })` call that answers
  * them all. Files given narrow where the function is looked for.
  */
@@ -1015,7 +1020,11 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
     // A list prop takes a list: the code is one, and the header says so.
     const list = fixture.list ? `, ${prop} is a list${fixture.list > 1 ? ` of ${fixture.list} levels` : ''}` : '';
     const needs = (fixture.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
-    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}\n${fixture.code}${needs}`;
+    // What the components it renders read of the same live query themselves is in it too.
+    const readers = fixture.readers?.length
+      ? `, with what ${fixture.readers.map((reader) => `${reader.component} (${context.display(reader.file)})`).join(', ')} read${fixture.readers.length > 1 ? '' : 's'} of it itself`
+      : '';
+    return `// ${fixture.fragment} in ${context.display(fixture.file)}${list}${readers}\n${fixture.code}${needs}`;
   });
   if (screen) {
     const needs = (screen.needs ?? []).map((need) => `\n// needs a value: ${need}`).join('');
@@ -1079,6 +1088,13 @@ function constFixture(code: string): string {
   return `const fixture = ${code.slice('mockClient('.length, -1)} satisfies ClientFixture;`;
 }
 
+/** The pages operations of a derived feed's routes (see `LinkedOperation.routes`), by name. */
+function routesOf(compiler: Compiler, feed: LinkedOperation): string[] {
+  const names = feedOperations(compiler, feed).flatMap((operation) =>
+    (operation.routes ?? []).filter((route) => route.feed === feed.name).map((route) => route.pages.name));
+  return [...new Set(names)].sort();
+}
+
 /**
  * Where the first page of a list that comes with its parent is sent, and how later pages
  * read the entity again: `page one comes with IssueQuery; Issue through node(id:)`.
@@ -1091,6 +1107,7 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
     : all.filter((operation) => operation.fragments.some((fragment) => fragment.name === feed.parent || fragment.into?.includes(feed.parent))).map((operation) => operation.name);
   const comes = `page one comes with ${parents.length ? parents.join(', ') : feed.parent}`;
   if (feed.via === 'root') return `${comes}; later pages from the query root`;
+  if (feed.via === 'path') return feed.path ? `${comes}; ${feed.type} through the path ${feed.path}` : `later pages read ${feed.type} again by the path each query that selects page one took to it`;
   const how = feed.via === 'node' ? 'node(id:)' : feed.via === 'refetchFrom' ? 'refetchFrom' : `Query.${feed.via.replace(/^config:/, '')} (the config's refetch)`;
   return `${comes}; ${feed.type} through ${how}`;
 }
@@ -1262,7 +1279,18 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
+    if (operation.direction === 'previous') {
+      lines.push('# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded');
+    }
     if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
+    if (operation.derived) {
+      // Never sent: each query that selects page one has a pages operation of its own.
+      const routes = routesOf(compiler, operation);
+      lines[1] = '# never sent';
+      lines.push(routes.length ? `# its pages operations: ${routes.join(', ')}` : '# no query selects its page one');
+      console.log(`${lines.join('\n')}\n`);
+      continue;
+    }
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom

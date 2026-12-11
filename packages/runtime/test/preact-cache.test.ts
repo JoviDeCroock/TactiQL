@@ -58,3 +58,40 @@ describe('cache updates (Preact)', () => {
     bindings,
   );
 });
+
+describe('cache updates (Preact), a { previous } feed', () => {
+  cacheScenarios(
+    {
+      h: h as never,
+      Suspense,
+      StrictMode,
+      Boundary,
+      render(tree) {
+        container ??= window.document.createElement('div') as unknown as Element;
+        render(tree as never, container);
+      },
+      text: () => container?.textContent ?? '',
+      frames() {
+        const original = options.requestAnimationFrame;
+        const held: (() => void)[] = [];
+        options.requestAnimationFrame = (callback) => void held.push(callback);
+        const paint = () => {
+          for (const frame of held.splice(0)) frame();
+        };
+        return {
+          paint,
+          release() {
+            paint();
+            options.requestAnimationFrame = original;
+          },
+        };
+      },
+      unmount() {
+        if (container) render(null, container);
+        container = undefined;
+      },
+    },
+    bindings,
+    'previous',
+  );
+});

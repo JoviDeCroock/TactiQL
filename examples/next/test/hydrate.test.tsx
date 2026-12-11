@@ -6,6 +6,7 @@
 import { Provider } from '@nogql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { beforeEach, expect, it, vi } from 'vitest';
+import InboxPage from '../src/app/inbox/page';
 import TodoPage from '../src/app/todos/[id]/page';
 import { connect } from '../src/graphql';
 import { mockClient, type ClientFixture } from '../src/graphql.testing';
@@ -22,6 +23,10 @@ const fixture = (side: string) => ({
       ]),
     }),
     todos: [{ id: 't2', text: 'Ship', status: 'OPEN' }],
+    todoPages: ({ first, after }) => (asked.push(`${side} inbox ${after ?? 'page one'}`), {
+      edges: [{ cursor: 't1', node: { id: 't1', text: 'Write tests' } }, { cursor: 't2', node: { id: 't2', text: 'Ship' } }].slice(0, first),
+      pageInfo: { hasNextPage: true, endCursor: 't2' },
+    }),
   },
 }) satisfies ClientFixture;
 
@@ -65,4 +70,13 @@ it("restores what <Hydrate> sent into the browser's mockClient(), which answers 
   // LiveStatus and Comments render what the page fetched and preloaded, OpenList what its own
   // <Hydrate> sent: the browser's fixture is asked for none of it.
   expect(asked).toEqual(['server todo t1', 'server todo t1', 'server comments 5']);
+});
+
+it("shows the inbox's first page the page fetched, in the browser's client without asking it", async () => {
+  api = connect(mockClient(fixture('server')));
+  const page = await InboxPage();
+  const shown = await html(page, mockClient(fixture('browser')));
+  expect(shown).toContain('<ol id="inbox"><li>Write tests</li><li>Ship</li></ol><button id="inbox-more">Load more</button>');
+  // A feed definition's page one, preloaded by the server component: Inbox and Compose read it from what <Hydrate> sent.
+  expect(asked).toEqual(['server inbox page one']);
 });

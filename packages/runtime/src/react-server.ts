@@ -6,10 +6,11 @@
 import { createElement, type ReactNode } from 'react';
 import { Later as BoundaryLater } from './boundary-client.ts';
 import { laterStatus, partsSettled, type LaterPart } from './parts.ts';
-export { connect, defineQuery } from './client.ts';
+export { connect, defineQuery, definePages } from './client.ts';
 export { verifyArguments } from './guard.ts';
 export { temporaryId } from './index.ts';
-export { QueryError } from './errors.ts';
+export { FeedError, QueryError } from './errors.ts';
+export type { FeedFailure } from './errors.ts';
 export { Hydrate } from './hydrate.ts';
 export { QueryBoundary, Provider } from './boundary-client.ts';
 
