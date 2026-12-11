@@ -825,7 +825,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         // a mutation of its types (the result cannot patch a field the part has not brought yet), and
         // that answer shows once complete. It is sent as the mutation settles, beside the first load's
         // response still coming (ledger.ts, rule 2): whichever of the two answers last is from before the other.
-        await until(() => expect(log.sent).toEqual([expect.stringMatching(/^query TodoPageQuery \(mount\)/), 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+/)]));
+        await until(() => expect(log.sent).toEqual([expect.stringMatching(/^query TodoPageQuery \(mount\)/), 'mutation renameTodo (call)', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+/)]));
         log.stop();
       });
 
@@ -847,7 +847,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         await until(() => expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length - before).toBe(1));
         await until(() => expect(settled).toBe('resolved'));
         await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
-        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(refetch\)/)]);
+        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo (call)', expect.stringMatching(/^query TodoPageQuery \(refetch\)/)]);
         comments.release();
         log.stop();
       });

@@ -327,7 +327,7 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(view.text()).toBe('m2 m3 m4 m5 m6 m7 m8 ^');
       const lines = (from: number) => log.slice(from).filter((entry) => entry.outcome !== 'cache');
-      expect(lines(before).map(lineOf)).toEqual(['mutation sendMessage']);
+      expect(lines(before).map(lineOf)).toEqual(['mutation sendMessage (call)']);
       // The request log says why each page was left alone.
       expect(log[before]!.skipped).toEqual(_name === 'Graphcache' ? undefined : [null, 'm6', 'm4'].map((cursor) => ({
         operation: 'Chat_feedPagesQuery', variables: { id: 'c1', before: cursor }, rule: 'appended at the end of a { previous } feed',

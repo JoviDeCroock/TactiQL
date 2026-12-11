@@ -1249,7 +1249,7 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
         const followed = () => (late ? sent().filter((entry) => entry.reason === 'consistency').map((entry) => entry.after) : cacheName === 'Graphcache' ? [8, 11] : [4, 5]);
         const expectedOf = ([one, two] = followed()) => action === 'edit'
           ? [
-              'mutation editComment',
+              'mutation editComment (call)',
               // The document cache asks again for every list of the type the mutation returned; Graphcache patches the comment.
               ...(cacheName === 'Graphcache' ? [] : [
                 'query IssueQuery (mutation: editComment) after 1',
@@ -1258,7 +1258,7 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
               ]),
             ]
           : [
-              'mutation deleteComment',
+              'mutation deleteComment (call)',
               // refetch: ['Comment'] asks again for the views showing comments: pages two and three, and the issue (page one).
               'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',
               'page IssueComments_feedPagesQuery (mutation: deleteComment) after 1',

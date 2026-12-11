@@ -226,7 +226,7 @@ describe.each(caches)('why a live query sent each request: %s', (_name, cache) =
       'query session_todosQuery (mount)',
       'query session_todosQuery (arguments)',
       'query session_todosQuery (refetch)',
-      'mutation renameTodo',
+      'mutation renameTodo (call)',
       'query session_todosQuery (mutation: renameTodo) after 5',
     ]);
     expect(logA.find((entry) => entry.reason === 'arguments')?.cause).toEqual({ name: 'session_todosQuery', variables: ['limit'] });

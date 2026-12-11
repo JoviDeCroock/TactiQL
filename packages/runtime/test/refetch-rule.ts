@@ -173,7 +173,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;'), 150);
     await settle();
     expect(server.after('TicketQuery')).toEqual([]);
-    expect(sent(log)).toEqual(['mutation setStatus']);
+    expect(sent(log)).toEqual(['mutation setStatus (call)']);
     expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
     expect(text()).toBe('ticket: t1 Printer CLOSED Ada;');
   });
@@ -198,7 +198,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     server.tickets[0]!.internalNote = 'closed by Ada';
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('note: t1 CLOSED note closed by Ada;'));
-    expect(sent(log)).toEqual(['mutation setStatus', `query NoteQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation setStatus (call)', `query NoteQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     expect(queried(log)!.cause).toEqual({ name: 'setStatus', types: ['Ticket'], rule: 'reads Ticket.internalNote' });
     expect(mutationOf(log).skipped).toBeUndefined();
   });
@@ -210,7 +210,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status CLOSED;'));
-    expect(sent(log)).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation setStatus (call)', `query TimelineQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     expect(queried(log)!.cause?.rule).toBe('reads Ticket.timeline(first:)');
   });
 
@@ -260,7 +260,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
     await until(() => expect(text()).toBe('ticket: t1 Printer OPEN Ada;'), 150);
     await settle();
-    expect(sent(log)).toEqual(['mutation assign']);
+    expect(sent(log)).toEqual(['mutation assign (call)']);
     expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't1', run }, rule: 'patched' }]);
     // A result that sets the link to null: asked again.
     log.clear();
@@ -280,7 +280,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     // urql's document cache dropped TicketQuery's result when it asked after setStatus: it does not ask now.
     await seen.mutate(assign, 'assign', { id: 't1', member: 'm2' });
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Grace;'));
-    expect(sent(log)).toEqual(['mutation assign', `query TicketQuery (mutation: assign) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation assign (call)', `query TicketQuery (mutation: assign) after ${mutationOf(log).id}`]);
     expect(queried(log)!.cause).toEqual({ name: 'assign', rule: 'Ticket.assignee changed' });
   });
 
@@ -308,7 +308,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'), 150);
     await settle();
-    expect(sent(log)).toEqual(['mutation setStatus', `query TicketsQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation setStatus (call)', `query TicketsQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     expect(mutationOf(log).skipped?.map((skip) => skip.operation)).toEqual(['TicketQuery']);
   });
 
@@ -319,7 +319,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await settle();
-    expect(sent(log)).toEqual(['mutation setStatus', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation setStatus (call)', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     // No rule of nogql's decided: the cache asked it by the types it can hold.
     expect(queried(log)!.cause?.rule).toBe('it can hold Customer, Member, Ticket');
   });
@@ -332,7 +332,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(markRead, 'markRead', { id: 't1' });
     await settle();
-    expect(sent(log)).toEqual(['mutation markRead']);
+    expect(sent(log)).toEqual(['mutation markRead (call)']);
     expect(mutationOf(log).skipped).toBeUndefined();
     expect(warn.mock.calls.map(([message]) => String(message))).toEqual([expect.stringMatching(/^nogql: markRead\(\) returns no object \(MarkRead\)/)]);
   });
@@ -372,7 +372,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     expect(text()).toBe('ticket: t1 Printer CLOSED Ada;');
     // Nothing more was asked: the patch stays over the late answer, which agrees once the server has it.
-    expect(sent(log)).toEqual(['mutation setStatus']);
+    expect(sent(log)).toEqual(['mutation setStatus (call)']);
   });
 
   it('refetch names the types to ask as before, and false asks nothing', async () => {
@@ -400,7 +400,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;viewer: Ada;'));
     await settle();
-    expect(sent(log)).toEqual(['mutation setStatus']);
+    expect(sent(log)).toEqual(['mutation setStatus (call)']);
     expect(mutationOf(log).skipped).toBeUndefined();
   });
   it('asks again where the result moves a union link to a member of another type, and shows the former one until the answer', async () => {
@@ -489,7 +489,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;unlisted: t1 Printer CLOSED Ada;'));
     await settle();
     const id = mutationOf(log).id;
-    expect(sent(log).sort()).toEqual(['mutation setStatus', `query TimelineQuery (mutation: setStatus) after ${id}`, `query UnlistedQuery (mutation: setStatus) after ${id}`].sort());
+    expect(sent(log).sort()).toEqual(['mutation setStatus (call)', `query TimelineQuery (mutation: setStatus) after ${id}`, `query UnlistedQuery (mutation: setStatus) after ${id}`].sort());
     expect(log.find((entry) => entry.operation === 'TimelineQuery')!.cause?.rule).toBe('reads Ticket.timeline(first:)');
   });
 
@@ -658,7 +658,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
     await until(() => expect(text()).toBe('comments: t1 OPEN first/second;'));
     await settle();
-    expect(sent(log)).toEqual(['mutation addCommentToTicket']);
+    expect(sent(log)).toEqual(['mutation addCommentToTicket (call)']);
     expect(mutationOf(log).skipped).toEqual([{ operation: 'CommentsQuery', variables: { id: 't1', run }, rule: 'patched' }]);
     // A list the result's does not match (another comment came in meanwhile): asked.
     log.clear();
@@ -691,7 +691,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
     await until(() => expect(text()).toBe('comments: t1 OPEN first/second;other: t2 Login OPEN Grace;'));
     await settle();
-    expect(sent(log)).toEqual(['mutation addCommentToTicket', `query CommentsQuery (mutation: addCommentToTicket) after ${mutationOf(log).id}`]);
+    expect(sent(log)).toEqual(['mutation addCommentToTicket (call)', `query CommentsQuery (mutation: addCommentToTicket) after ${mutationOf(log).id}`]);
     expect(mutationOf(log).skipped).toBeUndefined();
   });
 }

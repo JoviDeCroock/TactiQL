@@ -368,8 +368,8 @@ function fromNetwork(result: OperationResult): boolean {
 }
 
 /**
- * One line for an entry, in a stable form: `mutation approveDraft` (a mutation is always the
- * code's call), `query ProjectQuery (call)`, `query ProjectQuery (call: preload)`,
+ * One line for an entry, in a stable form: `mutation approveDraft (call)`, `query ProjectQuery (call)`,
+ * `query ProjectQuery (call: preload)`,
  * `query ProjectDetailsQuery (refetch) after 1`,
  * `page DraftQueue_feedPagesQuery (consistency: page one changed) after 2`.
  */
@@ -381,7 +381,7 @@ export function lineOf(entry: RequestEntry): string {
         : entry.reason === 'page' ? entry.cause?.direction
           : entry.reason === 'call' && entry.detail?.split(', ').includes('preload') ? 'preload'
             : undefined;
-  const reason = entry.reason === 'call' && entry.kind === 'mutation' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
+  const reason = ` (${entry.reason}${what ? `: ${what}` : ''})`;
   return `${entry.kind} ${entry.operation}${reason}${entry.after !== undefined ? ` after ${entry.after}` : ''}`;
 }
 
