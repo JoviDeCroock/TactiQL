@@ -1030,6 +1030,30 @@ describe('config problems', () => {
   });
 });
 
+describe("the server's schema, as it is", () => {
+  it('check compiles against a schema graphql-js calls invalid and says what graphql-js reports once, as a note', async () => {
+    const root = project('schema-as-is');
+    // GitHub's shape: an implementation deprecates its id where Node's is not.
+    appendFileSync(join(root, 'schema.graphql'), '\ninterface Node {\n  id: ID!\n}\n\ntype Project implements Node {\n  id: ID! @deprecated\n}\n');
+    const note = "the server's schema has 1 problem graphql-js reports; NoGQL compiles against it as it is: " +
+      'Interface field Node.id is not deprecated, so implementation field Project.id must not be deprecated.';
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(json.diagnostics).toEqual([]);
+    expect(status).toBe(0);
+    expect(json.notes).toContain(note);
+    const text = nogqlIn(root, 'check');
+    expect(text.stdout + text.stderr).toContain(`Note: ${note}\n`);
+  });
+
+  it('a field of a type the schema does not define is NOGQL2006, at the field in the schema file', async () => {
+    const root = project('schema-untypeable');
+    appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(status).toBe(2);
+    expect(json.diagnostics[0].message).toContain('NOGQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
+  });
+});
+
 describe('nogql init', () => {
   it('writes a config for the schema it finds and generates the schema module', async () => {
     const dir = mkdtempSync(join(scratch, 'init-'));

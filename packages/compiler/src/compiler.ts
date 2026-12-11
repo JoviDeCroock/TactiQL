@@ -2857,6 +2857,15 @@ export class Compiler implements AnalysisHost {
     const [first, ...others] = unique;
     if (!first) return undefined;
     const name = operation.name;
+    // A field of an interface a type implementing it lacks (the schema's, see link.ts `incomplete`): at the read.
+    if (problem.code === codes.incompleteImplementation) {
+      const diagnostic = this.analysisOf(first.file)!.diagnostic('error', codes.incompleteImplementation, first.start, first.end,
+        `"${first.text}" reads ${problem.message} Read it where the value is narrowed to a type that has the field (by __typename), ` +
+          'or have the server\'s schema fixed.',
+        { recipe: 'narrow-to-types' });
+      if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also reads it: "${site.text}"`));
+      return diagnostic;
+    }
     // GraphQL's own advice (aliases) is for whoever writes the document, which here is the compiler.
     const reason = problem.message.replace(/ Use different aliases on the fields to fetch both if this was intentional\.$/, '').replace(/\.?$/, '.');
     const conflict = /conflict because they return conflicting types/.test(reason);
@@ -3083,7 +3092,7 @@ export class Compiler implements AnalysisHost {
     const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
     const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
     const diagnostics = problems.map((problem) => {
-      if (problem.code === codes.invalidDocument && !problem.at && problem.origins) {
+      if ((problem.code === codes.invalidDocument || problem.code === codes.incompleteImplementation) && !problem.at && problem.origins) {
         const traced = this.traceInvalid(operation, result, problem);
         if (traced) return traced;
       }

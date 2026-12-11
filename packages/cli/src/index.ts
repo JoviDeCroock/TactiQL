@@ -847,13 +847,17 @@ async function run(
         const stale = staleGuide(context.config.root);
         const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
           `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
+        // What graphql-js says of the server's schema, once: documents are validated against it as it is.
+        const problems = compiler.schema.problems;
+        const invalid = problems.length ? `the server's schema has ${problems.length} problem${problems.length === 1 ? '' : 's'} graphql-js reports; ` +
+          `NoGQL compiles against it as it is: ${problems.slice(0, 3).join(' ')}${problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''}` : undefined;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note || unkept ? { notes: [note, unkept].filter(Boolean) } : {}),
+            ...(note || unkept || invalid ? { notes: [invalid, note, unkept].filter(Boolean) } : {}),
             diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -878,6 +882,7 @@ async function run(
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
+          if (invalid) context.log(`Note: ${invalid}`);
           if (note) context.log(`Note: ${note}`);
           if (unkept) context.log(`Note: ${unkept}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
