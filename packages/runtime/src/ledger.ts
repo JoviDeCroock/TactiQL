@@ -119,7 +119,7 @@ function newestOnItsWay(ledger: Ledger, key: number): number | undefined {
 }
 
 /** As urql's `withPromise` makes a source: with `toPromise`, `then` and `subscribe`. */
-function withPromise(source: Source<OperationResult>): ReturnType<Client['executeRequestOperation']> {
+export function withPromise(source: Source<OperationResult>): ReturnType<Client['executeRequestOperation']> {
   const out = ((sink: Parameters<Source<OperationResult>>[0]) => source(sink)) as unknown as Record<string, unknown>;
   out.toPromise = () => wonkaPromise(pipe(out as unknown as Source<OperationResult>, filter((result) => !result.stale && !result.hasNext), take(1)));
   out.then = (resolve?: (value: OperationResult) => unknown, reject?: (reason: unknown) => unknown) => (out.toPromise as () => Promise<OperationResult>)().then(resolve, reject);
