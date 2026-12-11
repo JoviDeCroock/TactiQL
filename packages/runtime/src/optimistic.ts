@@ -62,7 +62,7 @@ import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
-import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -1112,7 +1112,10 @@ function apply(
   // A `patch` of the root: the top of the data is that object.
   let root: string | undefined;
   for (const [entityKey, entity] of merged.entities) if (isRoot(entity)) root = entityKey;
-  const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined): unknown => {
+  // The query's shapes name what is under an item of an interface or union by its member
+  // (`feed.edges.node|Poll.viewerVote`): `typed` is the path that way, for looking them up.
+  const members = membersIn(shapes);
+  const visit = (value: unknown, path: string, trail: readonly (string | number)[] | undefined = undefined, typed = path): unknown => {
     if (Array.isArray(value)) {
       let out: unknown[] | undefined;
       for (let index = 0; index < value.length; index++) {
@@ -1122,7 +1125,7 @@ function apply(
           used.push('removed', path, index);
           continue;
         }
-        const next = visit(item, path, trail && [...trail, index]);
+        const next = visit(item, path, trail && [...trail, index], typed);
         if (out) out.push(next);
         else if (next !== item) {
           out = value.slice(0, index);
@@ -1135,14 +1138,15 @@ function apply(
     if (!isObject(value)) return value;
     const own = root !== undefined && value === data ? root : entityOf(value, typenames);
     const fields = own === undefined ? undefined : merged.fields.get(own);
+    const here = members.has(typed) && typeof value.__typename === 'string' ? `${typed}|${value.__typename}` : typed;
     let out = value;
     for (const name of Object.keys(value)) {
       const current = value[name];
       const field = fields?.get(name);
       let next: unknown;
-      if (!fields?.has(name)) next = visit(current, at(path, name), trail && [...trail, name]);
-      else if (field instanceof Ref) next = point(field, current, at(path, name));
-      else if (field instanceof Refs) next = arrange(field, current, at(path, name), trail && [...trail, name]) ?? visit(current, at(path, name), trail && [...trail, name]);
+      if (!fields?.has(name)) next = visit(current, at(path, name), trail && [...trail, name], at(here, name));
+      else if (field instanceof Ref) next = point(field, current, at(path, name), at(here, name));
+      else if (field instanceof Refs) next = arrange(field, current, at(path, name), trail && [...trail, name], at(here, name)) ?? visit(current, at(path, name), trail && [...trail, name], at(here, name));
       else {
         used.push(own, name, field);
         next = equal(field, current) ? current : field;
@@ -1420,7 +1424,7 @@ function apply(
    * A list written as references, from this query's own objects of the list: undefined where it
    * does not have each of them (it shows what it has until the mutation returns).
    */
-  const arrange = (field: Refs, current: unknown, path: string, trail: readonly (string | number)[] | undefined): unknown[] | undefined => {
+  const arrange = (field: Refs, current: unknown, path: string, trail: readonly (string | number)[] | undefined, typed = path): unknown[] | undefined => {
     if (!Array.isArray(current)) return undefined;
     const byKey = new Map<string, unknown>();
     for (const item of current) {
@@ -1430,17 +1434,17 @@ function apply(
     if (!field.entities.every((key) => key === null || byKey.has(key))) return undefined;
     used.push(field);
     // A `null` item is shown where the written list has it.
-    const out = field.entities.map((key, index) => (key === null ? null : visit(byKey.get(key), path, trail && [...trail, index])));
+    const out = field.entities.map((key, index) => (key === null ? null : visit(byKey.get(key), path, trail && [...trail, index], typed)));
     return out.length === current.length && out.every((item, index) => item === current[index]) ? current : out;
   };
 
-  const point = (field: Ref, current: unknown, path: string): unknown => {
+  const point = (field: Ref, current: unknown, path: string, typed = path): unknown => {
     const target = field.entity;
-    const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[path] : undefined;
+    const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[typed] : undefined;
     if (!form) return current;
-    if (isObject(current) && entityOf(current, typenames) === target) return visit(current, path);
-    const built = build(target, form, path);
-    if (built === undefined) return form === current ? visit(current, path) : current;
+    if (isObject(current) && entityOf(current, typenames) === target) return visit(current, path, undefined, typed);
+    const built = build(target, form, path, typed);
+    if (built === undefined) return form === current ? visit(current, path, undefined, typed) : current;
     used.push(field);
     return built;
   };
@@ -1452,13 +1456,15 @@ function apply(
    * changes): what the query selects on the new type is not the former object's fields, so
    * the data keeps the former object until a request brings the new one.
    */
-  const build = (target: string, form: Readonly<Record<string, unknown>>, path: string): Record<string, unknown> | undefined => {
+  const build = (target: string, form: Readonly<Record<string, unknown>>, path: string, typed = path): Record<string, unknown> | undefined => {
     const entity = merged.entities.get(target);
     if (!entity) return undefined;
     // The query's shape of a link to an interface or union, where the data has null: the one of the entity's member.
     const template = memberOf(form, entity.typename);
     if (!template) return undefined;
     if (typeof template.__typename === 'string' && template.__typename !== entity.typename) return undefined;
+    // Below a link of an interface or union, the query's shapes are by the member (`todo.related|User.author`).
+    if (byMember(form)) typed = `${typed}|${entity.typename}`;
     const fields = merged.fields.get(target);
     const out: Record<string, unknown> = {};
     for (const name of Object.keys(template)) {
@@ -1470,16 +1476,17 @@ function apply(
         used.push(target, name, field);
         if (field instanceof Refs) {
           // From the list the data shows of the object; a shape has none.
-          const arranged = arrange(field, template[name], at(path, name), undefined);
+          const arranged = arrange(field, template[name], at(path, name), undefined, at(typed, name));
           if (arranged === undefined) return undefined;
           out[name] = arranged;
         } else if (!(field instanceof Ref)) out[name] = field;
         else {
           const where = at(path, name);
+          const shaped = at(typed, name);
           const nested = template[name];
-          const form: Readonly<Record<string, unknown>> | undefined = isObject(nested) ? nested : nested === null ? shapes?.[where] : undefined;
+          const form: Readonly<Record<string, unknown>> | undefined = isObject(nested) ? nested : nested === null ? shapes?.[shaped] : undefined;
           if (!form) return undefined;
-          const child = isObject(nested) && entityOf(nested, typenames) === field.entity ? visit(nested, where) : build(field.entity, form, where);
+          const child = isObject(nested) && entityOf(nested, typenames) === field.entity ? visit(nested, where, undefined, shaped) : build(field.entity, form, where, shaped);
           if (child === undefined) return undefined;
           out[name] = child;
         }
@@ -1740,7 +1747,24 @@ const applicable = (store: Store, key: number, except?: Overlay, confirmedOnly =
   store.overlays.filter((overlay) => overlay !== except && (overlay.confirmed ? overlay.held.has(key) : !confirmedOnly));
 
 const patchWith = (store: Store, key: number, data: unknown, overlays: readonly Overlay[]): unknown =>
-  overlays.length ? apply(data, merge(overlays), store.typenames, store.shapes.get(key), [], key, store.variables.get(key)) : data;
+  overlays.length ? apply(data, merge(overlays), store.typenames, shapesOf(store, key), [], key, store.variables.get(key)) : data;
+
+/**
+ * The query's shapes of a key (its artifact's `nullable`): as `patch` last had them, else as a
+ * mounted view's artifact has them. A view that rendered before any overlay passed none to
+ * `patch` (it returns at once), and a mutation without an optimistic value renders nothing
+ * before its result: what the result shows where the query has null is decided with these.
+ */
+function shapesOf(store: Store, key: number, view?: View): Shapes | undefined {
+  const known = store.shapes.get(key);
+  if (known) return known;
+  if (view) return view.places?.nullable as Shapes | undefined;
+  for (const each of store.views) {
+    const nullable = each.places?.nullable;
+    if (nullable && [...each.shown()].some(([shown]) => shown === key)) return nullable as Shapes;
+  }
+  return undefined;
+}
 
 interface Memo {
   version: number;
@@ -2784,7 +2808,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // was inserted into is asked again in any case.
     asks: (key) => {
       if (overlay.skips?.has(key) || appendedTo(overlay, key)) return false;
-      if (refetch === undefined || inserts.some((inserted) => !inserted.quiet)) return true;
+      if (refetch === undefined || overlay.inserts.some((inserted) => !inserted.quiet)) return true;
       if (!refetch) return false;
       for (const view of store.views) {
         if (view.typenames?.some((typename) => refetch.includes(typename)) && [...view.shown()].some(([shown]) => shown === key)) return true;
@@ -2956,6 +2980,9 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   return {
     confirm(value, data) {
       if (done) return;
+      // An insert whose object the result has as null (`createThread { thread: null, errors }`):
+      // the server inserted nothing. The value leaves its list, which is not asked.
+      if (overlay.inserts.length) overlay.inserts = overlay.inserts.filter((inserted) => !insertsNothing(artifact, inserted.type, data));
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // Whether the refetches the cache asks for because of this result go out.
@@ -3112,7 +3139,7 @@ function confirm(
       for (const [key, data] of view.shown()) {
         const others = applicable(store, key);
         const variables = store.variables.get(key);
-        const shapes = store.shapes.get(key);
+        const shapes = shapesOf(store, key, view);
         if (!equal(apply(data, merge([...others, overlay].sort(bySeq)), typenames, shapes, [], key, variables), apply(data, merge(others), typenames, shapes, [], key, variables))) shows = true;
       }
     }
@@ -3177,6 +3204,21 @@ function replacing(store: Store, types: ReadonlySet<string>): number[] {
     keys.push(...view.replacing());
   }
   return keys;
+}
+
+/** Whether the result has null at every place the artifact says an insert's object is (see `OperationArtifact.inserted`). */
+function insertsNothing(artifact: OperationArtifact, type: string, data: unknown): boolean {
+  const paths = artifact.inserted?.[type];
+  if (!paths?.length) return false;
+  return paths.every((path) => {
+    let at: unknown = data;
+    for (const key of path) {
+      if (at === null) return true;
+      if (!isObject(at)) return false;
+      at = at[key];
+    }
+    return at === null;
+  });
 }
 
 /**
@@ -3363,7 +3405,7 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
     console.warn(`nogql: remove in ${overlay.name} matched nothing on screen (${describe(overlay.removed.values())}).`);
   }
   for (const inserted of overlay.inserts) {
-    for (const [key, data] of shown) apply(data, merge([overlay]), store.typenames, store.shapes.get(key), [], key, store.variables.get(key));
+    for (const [key, data] of shown) apply(data, merge([overlay]), store.typenames, shapesOf(store, key), [], key, store.variables.get(key));
     // The end of a feed with more pages to load is not on screen yet: it shows when it loads.
     if (inserted.shown || (inserted.feed !== undefined && pageOf(inserted) === undefined && feedOf(inserted.feed))) continue;
     console.warn(

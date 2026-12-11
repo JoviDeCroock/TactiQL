@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
 import { ModuleAnalysis } from '../src/analyze.ts';
 import { BuildSession, Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
@@ -658,7 +659,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   let small: Measured;
   let large: Measured;
 
-  it('measures the app at 40 and at 160 features', { timeout: 900_000 }, async () => {
+  it('measures the app at 40 and at 160 features', { timeout: compileLimit(49) }, async () => {
     small = await measure(backend, 40, [...edits, 'global']);
     large = await measure(backend, 160, edits);
     const rows = [...edits, 'global' as const].map((name) => {
