@@ -29,16 +29,17 @@
  * - W writes the function as a member (a method, a property of an object, an assignment),
  *   and X calls a member of that name of a class or interface type, which runs every
  *   implementation of the project (`functionMemberNames`, then the modules whose text
- *   holds the name).
+ *   holds the name). A prototype set, or a member written under a name the compiler cannot
+ *   tell (`Object.defineProperty(r, key, ...)`), runs for a call whose receiver's type admits
+ *   the object's: such a call names a member of that type, or of the prototype.
  * Then fragments of X that include F are spread the same ways in turn. The walk starts at
  * M: every module importing it is analysed, and those its analysed modules hand functions
  * to; a module whose fragments include one already found is followed up the same way, and
  * its `feeds` with it; an operation of an analysed module that includes one is an answer.
- * A script, or a module declaring globals, is seen by every module without an import, and a
- * prototype set or a member written under a name the compiler cannot tell
- * (`Object.defineProperty(r, key, ...)`) by a call of any member: a walk that reaches one, or a
- * project whose imports could not be resolved, analyses the whole project instead, and says
- * so (`questionScope`).
+ * A script, or a module declaring globals, is seen by every module without an import, and such
+ * a write onto an object whose type names no member by a call of any member: a walk that
+ * reaches one, or a project whose imports could not be resolved, analyses the whole project
+ * instead, and says so (`questionScope`).
  */
 import { ANY_MEMBER, moduleNameOf, PROTOTYPE, type ModuleAnalysis } from './analyze.ts';
 import type { Ast } from './backend.ts';
@@ -464,8 +465,8 @@ function walk(compiler: Compiler, fragments: readonly { name: string; file: stri
         for (const reader of compiler.contextReadersOf(context)) enqueue(reader.file);
       }
       for (const name of analysis.functionMemberNames()) {
-        // A prototype set, or a member written under a name the compiler cannot tell, runs for a call of any
-        // member name (see `ModuleAnalysis.memberImplementations`): no text names its callers.
+        // A prototype set, or a member written under a name the compiler cannot tell, onto an object whose type
+        // names no member (or is `any`): a call of any member may run it, and no text names its callers.
         if (name === ANY_MEMBER || name === PROTOTYPE) {
           incomplete ??= `${analysis.file} ${name === PROTOTYPE ? 'sets the prototype of an object' : 'writes a member under a name it is given'}, which a call of any member may run`;
           break;
