@@ -928,7 +928,7 @@ import { refetch, startQuery } from './graphql';
 export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   const query = startQuery({ requestPolicy: 'cache-and-network' });
   const todos = query.todos({ limit: 5 });
-  const refresh = () => refetch(query).then(onRefreshed, (error: Error) => alert(error.message));
+  const refresh = () => refetch(query).then(onRefreshed, () => alert('The inbox could not refresh. Try again in a moment.'));
   return (
     <section>
       <button onClick={refresh}>Refresh</button>
@@ -1007,7 +1007,7 @@ function Inbox() {
 
 export function InboxScreen() {
   return (
-    <QueryBoundary pending={<p>Loading…</p>} fallback={(error, retry) => <p>{error.message} <button onClick={retry}>Try again</button></p>}>
+    <QueryBoundary pending={<p>Loading…</p>} fallback={(_error, retry) => <p>The inbox could not load. <button onClick={retry}>Try again</button></p>}>
       <Inbox />
     </QueryBoundary>
   );
@@ -1041,6 +1041,16 @@ export function InboxScreen() {
   operation and the failing path (`Inbox_InboxQuery failed at todos.0.text: …`), the
   operation as `operation` and every error as `errors`. `QueryError` is exported by
   `@nogql/runtime/react` and `/preact`.
+- **What to show a user.** `error.message` is written for developers: it names the operation
+  and the path (a query's), or starts with `[GraphQL]` or `[Network]` (urql's, on a mutation's
+  `CombinedError`). Show a text of the app's own with `retry`, as above, and take what you show
+  from the error's fields: a `QueryError` (a first load, a part of `<Later>` that failed, `refetch`) has
+  `errors`, each `{ message, path, extensions }` with the server's own message and `path` in
+  field names, `operation`, and `networkError` when the request itself failed (no `errors`
+  then). A mutation rejects with urql's `CombinedError`: `graphQLErrors[i].message` is the
+  server's message, `networkError` the failed request. The boundary also catches errors that
+  are not a query's (a bug in a component) and a part that never arrived (a plain `Error`):
+  `error instanceof QueryError` tells them apart.
 - Later failures (a refetch, a page after the first, new data after a mutation) never
   throw: the data stays, `refetch` rejects, a feed sets `error`.
 

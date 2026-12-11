@@ -153,7 +153,7 @@ export function SaveTodo({ text }: { text: string }) {
   return (
     <p>
       <button disabled={saving} onClick={() => save(text)}>{saving ? 'Saving…' : 'Save'}</button>
-      {error && <span role="alert">{error.message}</span>}
+      {error && <span role="alert">Could not save. Try again.</span>}
     </p>
   );
 }
