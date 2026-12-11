@@ -177,6 +177,11 @@ export const ways: Way[] = [
   { name: 'helper', defs: (fn) => `function apply(read: ${fn}, todo: Todo) { return read(todo); }`, body: (c, u) => `return ${u(`apply(${c.one}, todo)`)};` },
   { name: 'returned', body: (c, u) => `const chosen = () => ${c.one};\n  return ${u('chosen()(todo)')};` },
   { name: 'returnedGiven', defs: (fn) => `function given(read: ${fn}) { return read; }`, body: (c, u) => `return ${u(`given(${c.one})(todo)`)};` },
+  // A tagged template: a call of its tag with the strings, then each substitution (QA12 #1).
+  {
+    name: 'tagged',
+    body: (c, u) => `const read = ${c.one};\n  const tag = (_strings: TemplateStringsArray, given: Todo) => read(given);\n  return ${u('tag`${todo}`')};`,
+  },
   ];
 
 export interface Cell {

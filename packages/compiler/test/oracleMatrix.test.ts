@@ -69,11 +69,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     expect(unnamed).toEqual([]);
     expect(unrefused).toEqual([]);
     expect(named).toBe(65);
-    // 668 cells of containers × ways, 75 of data through a function typed any, 497 of components (seven readers: a
-    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)): 612 followed, the rest refused.
+    // 710 cells of containers × ways, 75 of data through a function typed any, 497 of components (seven readers: a
+    // function, memo(), forwardRef(), lazy(), a context, <Later>, startQuery(todo)): 625 followed, the rest refused.
     // Fewer followed is a new false error somewhere.
-    // And 668 of writers (`writeCells`), each refused.
-    expect(all.length).toBe(1908);
-    expect(followed).toBeGreaterThanOrEqual(612);
+    // And 710 of writers (`writeCells`), each refused.
+    // (Was 1908 and 612: the way `tagged`, QA12 #1, adds 42 cells of containers × ways, 13 followed and 29 refused, and 42 writers.)
+    expect(all.length).toBe(1992);
+    expect(followed).toBeGreaterThanOrEqual(625);
   }, 120_000);
 });

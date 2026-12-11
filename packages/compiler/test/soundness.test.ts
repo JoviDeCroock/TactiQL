@@ -2589,6 +2589,36 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
   });
 
+  it('follows a tagged template as a call of its tag, with the strings and then each substitution (QA12 #1)', async () => {
+    // Was (723c9554): a substitution handed to a tag selected nothing of what the tag reads, silently; the compiled
+    // code read a field the operation did not select. Now what each function the tag may be reads is fetched.
+    for (const [name, args, value] of [
+      ['Tagged', [true], 'todo 1'],
+      ['Tagged', [false], 'false'],
+      ['Named', [], '#todo 1'],
+      ['ByKey', ['text'], 'todo 1'],
+      ['ByKey', ['done'], 'false'],
+      ['Handed', [], ['todo 1', 'false']],
+    ] as const) {
+      const { value: got } = await run('taggedTemplateCalls.ts', name, ...args);
+      expect([name, args, got]).toEqual([name, args, value]);
+    }
+    // A tag declared without code: what its type says the parameter takes.
+    expect(compile('taggedTemplateCalls.ts').operations.find((operation) => operation.name === 'taggedTemplateCalls_DeclaredQuery')!.document).toMatch(/\btext\b/);
+    // A tag the compiler cannot follow, handed schema data: NOGQL1055, not nothing.
+    expect(errors('taggedTemplateErrors.ts')).toEqual(['12:10 NOGQL1055', '22:10 NOGQL1055']);
+    // A tag writes what a substitution holds: the value read after the query starts is stale.
+    expect(errors('taggedTemplateWrites.ts')).toEqual(['15:8 NOGQL1004', '25:3 NOGQL1004']);
+  });
+
+  it('refuses schema data handed to a callee typed Function or (...args: any[]) => any, whatever else is read of it (QA12 #8)', () => {
+    // Was (723c9554): with `todo.id` read before the call, nothing was reported, and what the callee reads was not
+    // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: NOGQL1007.
+    expect(errors('opaqueCalleeErrors.ts')).toEqual(['12:26 NOGQL1007', '17:29 NOGQL1007', '23:26 NOGQL1007']);
+    expect(compile('opaqueCalleeErrors.ts').diagnostics.map((diagnostic) => /is typed ([^,]+), which says nothing/.exec(diagnostic.message)?.[1]))
+      .toEqual(['Function', '(...args: any[]) => any', 'Function']);
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,

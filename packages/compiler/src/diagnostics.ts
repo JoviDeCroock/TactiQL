@@ -603,6 +603,15 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-callee',
+        when: 'Data goes to a value typed Function, or (...args: any[]) => any, which says nothing of the function that runs',
+        title: 'Give the value the type of the function it holds, with the fields it reads',
+        before: 'declare const save: Function;',
+        after: "declare const save: (todo: Pick<Todo, 'id' | 'text'>) => void;",
+        setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'pass-data-itself',
         when: 'A copy of schema data passed where a function takes the whole parameter also holds other schema data',
         title: 'Pass the data itself, and what was written over it as a parameter of its own',
