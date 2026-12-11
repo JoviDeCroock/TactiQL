@@ -2637,6 +2637,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toEqual(['Function', '(...args: any[]) => any', 'Function']);
   });
 
+  it('takes code of a kind not known not to throw as throwing, and a parameter default as the code of its function (QA12 #2, #3)', async () => {
+    // Was (723c9554): each compiled, computing `1n / divisor` where the query starts, ahead of code that throws first
+    // (a RangeError in place of its error). The rule named what may throw (a call, `in`, a bigint division); now it names
+    // what cannot, the same list for the value, the code before it and the functions that code calls, and a function's
+    // parameters' defaults are walked with its body (`peer(depth, value = JSON.parse('invalid'))`).
+    const source = readFileSync(file('throwingKindsErrors.ts'), 'utf8').split('\n');
+    const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} NOGQL1015`] : []));
+    expect(reads).toHaveLength(6);
+    expect(errors('throwingKindsErrors.ts')).toEqual(reads);
+    // The same kinds on what they cannot throw on: the value is computed where the query starts. Divided by zero, it
+    // throws there the RangeError the code would throw at the read, as nothing before it can throw first.
+    const quiet = (divisor: bigint) =>
+      run('throwingKinds.ts', 'Quiet', 'ab', [1], new Set([2]), new Map([['k', 3]]), [1, 'x'], { x: 2 }, divisor);
+    expect(errors('throwingKinds.ts')).toEqual([]);
+    expect((await quiet(1n)).value).toEqual([11, 1]);
+    await expect(quiet(0n)).rejects.toThrow(RangeError);
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,

@@ -60,7 +60,7 @@ The **Takes** column says which of three things a place uses:
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 | `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
 | `impossibleCause` | 2 | code | Wording of NOGQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
-| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. | `soundness/src/soundness/qa10Library.ts` |
+| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 | `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is NOGQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
@@ -126,6 +126,8 @@ Before this round:
   - A call five functions down was taken not to throw, because of a depth limit of 4.
   - A call reached inside a ring was cached as not throwing.
   - `throwingRings.ts` `DeepBefore` and `Answer` were both hoisted.
+  - A function's parameters' defaults were not walked (QA12 #3): `peer(depth, value = JSON.parse('invalid'))` in a
+    ring was taken not to throw (`throwingKindsErrors.ts` `DefaultInRing`).
 - **`returnedFunctions`:** followed every path, and overflowed the stack on a ring of 7.
 - **`fieldWrites`, a ring that hands a deeper object each round** (`walkB(p)` -> `walkA(box)` -> `walkB(box.child)`):
   what the ring writes one step down was the assumption for a function in progress, which the rule does not count.
@@ -169,6 +171,42 @@ the function itself, and what each call there writes. A guard is widened by any 
 
 The oracle matrix holds the family: `writeCells` (`test/oracleCells.ts`) puts two writer callbacks in every container and
 runs one by every way, one read per cell. A cell that compiles is a writer the rule did not see.
+
+## The throw rule: a closed list
+
+A value that may throw other than on a missing object (`1n / divisor`, `'n' in p.o`) is computed where the query starts
+only where nothing run between that and its read may throw first: evaluated early, it would throw its own error in place
+of the code's. One model says what may throw, for the value (`throwsOtherwise`), the statements before it
+(`throwingCallIn`) and the functions they call (`bodyMayThrow`): `codeMayThrow`. It lists the kinds that cannot throw
+by themselves; any other kind may (QA12 #2; it listed the kinds that may, and missed some).
+
+| Cannot throw | On what |
+| --- | --- |
+| Identifiers, literals, `this`, types, a function or arrow (made, not run), JSX | anything |
+| `( )`, `as`, `satisfies`, `!`, `typeof`, `void`, `!x`, `? :`, `&&`, `\|\|`, `??`, `,`, `===`, `!==`, `=`, `&&=`, `\|\|=`, `??=` | anything |
+| Object and array literals, `{ ...o }`, blocks, `if`, loops, `switch`, `try`, `return`, `break`, `const` | anything |
+| A template's `${x}`, `+`, `-`, `*`, `<`, shifts, bitwise operators, unary `-`, `~`, `++`, a computed key | a primitive (not a symbol where it becomes a number or a string); an object runs its `valueOf` or `toString` |
+| `/`, `%`, `**` | numbers; a bigint only by a literal that is not zero |
+| `==`, `!=` | `null` or `undefined` on one side; otherwise primitives |
+| `[...x]`, `f(...x)`, `for (... of x)`, `const [a] = x` | a list, a string, a library's `Set`, `Map` or what their methods return (`QUIET_ITERABLES`) |
+| `const { a } = x` | what is there by its type, not by `x!` or an element of a list (as `readOfMissing`) |
+| `'k' in x` | an object by its type, or proved one by `typeof x === 'object'` (and `x &&`) to its left |
+| A property read or assignment | anything, but a getter or setter of the project runs (`accessorMayThrow`) |
+| A call, `new`, a tag | as `callMayThrow` |
+
+What may throw: `instanceof`, `delete`, `await`, `yield`, a class, a decorator, `using`, `for await`, a pattern in a
+`catch`, `with`, and the kinds above on anything else, including a value typed `any` or `unknown`, or a type parameter
+by its constraint. In the code before the value, a `throw` and an `if` that exits are guards (`guardsOnPath`).
+
+**Assumed:**
+- **A proxy** is not handed where a type is declared: its traps would make any property read, and `in`, throw. QA12's
+  `in` on a proxy (`InOperator`) compiles by this.
+- **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
+- **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
+
+The oracle matrix holds the family: `throwCells` runs each kind that may throw (12) before the value, in the cell, in a
+function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they
+cannot throw on (12) compile.
 
 ## The test
 

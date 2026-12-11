@@ -1431,6 +1431,8 @@ interface Throwing {
 const FOLLOWING = Symbol('following');
 const THROWS: Throwing = { throws: true, low: Infinity };
 const QUIET: Throwing = { throws: false, low: Infinity };
+/** A library's iterables whose iterator does not throw (see `codeMayThrow`): what spreads and `for...of` may take as a list. */
+const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'SetIterator', 'MapIterator', 'ArrayIterator', 'StringIterator', 'NodeList', 'NodeListOf', 'HTMLCollection', 'HTMLCollectionOf', 'URLSearchParams', 'Headers', 'FormData', 'DOMTokenList', 'FileList']);
 
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
@@ -5853,42 +5855,30 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The first of the statements run between the query start and a read (see
-   * `guardsOnPath`) with a call that may throw (see `callMayThrow`), a getter or setter
-   * that may, or a read of what `!` says is there (`ids.at(0)!.length`, `ids[0].length`:
-   * a list may be empty). A value that can throw must not run before it: where the call
-   * throws, the source never gets to the value, and evaluated first the value would
-   * throw its own error in place of the one the code throws (a RangeError for `1n / n`
-   * where `JSON.parse` throws a SyntaxError: what catches the one may not catch the other).
+   * The first of the statements run between the query start and a read (see `guardsOnPath`) that may throw (see
+   * `codeMayThrow`): a call, a getter or setter that may, a read of what `!` says is there (`ids.at(0)!.length`,
+   * `ids[0].length`: a list may be empty), or code of a kind not known not to (QA12 #2: `${value}` of an object, a
+   * pattern of `value!`, a spread or `for...of` of an iterable, `in`). A value that can throw must not run before it:
+   * where the code throws, the source never gets to the value, and evaluated first the value would throw its own error
+   * in place of the one the code throws (a RangeError for `1n / n` where `JSON.parse` throws a SyntaxError: what catches
+   * the one may not catch the other).
    */
   private throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined {
+    this.prefetchMembers(statements);
+    return statements.find((statement) => this.codeMayThrow([statement], 'before').throws);
+  }
+
+  /** A property read runs a getter, an assignment a setter: asked of the checker at once, for `codeMayThrow`. */
+  private prefetchMembers(roots: readonly Ast.Node[]): void {
     const k = this.kind;
-    // A property read runs a getter, an assignment a setter: asked of the checker at once.
     const members: Ast.Node[] = [];
     const collect = (node: Ast.Node) => {
       if (this.isFunctionBoundary(node)) return;
       if (node.kind === k.PropertyAccessExpression) members.push((node as Ast.PropertyAccessExpression).name);
       node.forEachChild(collect);
     };
-    for (const statement of statements) collect(statement);
+    for (const root of roots) collect(root);
     this.prefetchSymbols(members);
-    return statements.find((statement) => {
-      let found = false;
-      const visit = (node: Ast.Node) => {
-        if (found || this.isFunctionBoundary(node)) return;
-        // What an exit (`if (n === 0n) throw new Error(...)`) runs leaves anyway, and the value is guarded by its
-        // condition (see `guardsOnPath`); a `throw` elsewhere makes the way unmodeled: only the condition counts.
-        if (node.kind === k.ThrowStatement) return;
-        const conditional = node as Ast.IfStatement;
-        if (node.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) return visit(conditional.expression);
-        if ((node.kind === k.CallExpression || node.kind === k.NewExpression) && this.callMayThrow(node as Ast.CallExpression).throws) found = true;
-        else if (node.kind === k.PropertyAccessExpression && this.accessorMayThrow(node as Ast.PropertyAccessExpression).throws) found = true;
-        else if (this.readOfMissing(node)) found = true;
-        else node.forEachChild(visit);
-      };
-      visit(statement);
-      return found;
-    });
   }
 
   /**
@@ -5932,16 +5922,14 @@ export class ModuleAnalysis {
     return { throws: false, low };
   }
 
-  /** Whether code may throw: a `throw`, or a call, getter or setter that may. */
   /**
-   * Whether a function's code may throw: a `throw`, or a call that may (see `callMayThrow`). Each body is walked once
+   * Whether a function's code may throw (see `codeMayThrow`), its parameters' defaults included. Each body is walked once
    * (`throwingBodies`), however many ways lead to it and however deep. A body still being walked (a cycle: `request` ->
    * `receive` -> `request`) is taken not to throw where it is reached again, as what it throws is found where its walk
    * began; what was found with that assumption waits (`throwingWaiting`) until the walk that began the cycle ends, and
    * gets its answer: the functions of a cycle each reach all the others, so they throw alike.
    */
   private bodyMayThrow(body: Ast.Node): Throwing {
-    const k = this.kind;
     const key = keyOf(body);
     const known = this.throwingBodies.get(key);
     if (known !== undefined) return known ? THROWS : QUIET;
@@ -5951,23 +5939,17 @@ export class ModuleAnalysis {
     if (walking >= 0) return { throws: false, low: walking };
     const index = this.throwingWalk.push(key) - 1;
     const mark = [...this.throwingWaiting.keys()].length;
-    let throws = false;
-    let low = Infinity;
-    const visit = (node: Ast.Node) => {
-      if (throws || this.isFunctionBoundary(node)) return;
-      if (node.kind === k.ThrowStatement) throws = true;
-      else if (node.kind === k.CallExpression || node.kind === k.NewExpression) {
-        const call = this.callMayThrow(node as Ast.CallExpression);
-        if (call.throws) throws = true;
-        else low = Math.min(low, call.low);
-        if (!throws) node.forEachChild(visit);
-      } else node.forEachChild(visit);
-    };
+    // Its parameters' defaults and patterns run as its code does, when it is called (QA12 #3).
+    const fn = body.parent;
+    const roots = fn && (this.isFunctionBoundary(fn)) ? [...(fn as Ast.SignatureDeclaration).parameters, body] : [body];
+    let found: Throwing;
     try {
-      body.forEachChild(visit);
+      this.prefetchMembers(roots);
+      found = this.codeMayThrow(roots, 'body');
     } finally {
       this.throwingWalk.pop();
     }
+    const { throws, low } = found;
     const since = [...this.throwingWaiting.keys()].slice(mark);
     // The walk that began a cycle, or one that throws: what waited in it has its answer. (What it walked that waits on
     // a walk below it is in one cycle with it: it reaches what is below, which reaches it.)
@@ -5983,6 +5965,321 @@ export class ModuleAnalysis {
     for (const other of since) this.throwingWaiting.set(other, Math.min(this.throwingWaiting.get(other)!, low));
     this.throwingWaiting.set(key, low);
     return { throws: false, low };
+  }
+
+  /**
+   * Whether code may throw, by one model of how it runs, shared by a value hoisted to where the query starts
+   * (`throwsOtherwise`), the code run before it (`throwingCallIn`) and the functions that code calls (`bodyMayThrow`).
+   * A closed list: the kinds of code that cannot throw by themselves are listed below, with what they cannot throw on
+   * (an operand's type); any other kind may (`delete`, `await`, `yield`, `instanceof`, a class, a decorator, `using`,
+   * `with`). Converting a value to a primitive (`${value}`, `a + b`, `a < b`, `a == b`, a computed key) may throw on an
+   * object (its `toString` or `valueOf` runs), a symbol or what may be anything; spreading, `for...of` and an array
+   * pattern on what is not a list, string, `Set` or `Map` (its iterator runs); an object pattern on what may be null or
+   * undefined. A property read runs the project's getter it names (`accessorMayThrow`) and nothing else (a proxy is
+   * assumed not to be handed where a type is declared). `mode`: `before`, the statements run before the value, where
+   * a `throw` or an `if` that exits is a guard (see `guardsOnPath`); `body`, a function's code, its parameters'
+   * defaults and patterns included; `value`, the hoisted value, where a call is a signal's read and a property of
+   * null is `mayThrow`'s. Calls, getters and setters are followed in `before` and `body` (`callMayThrow`), as is a read
+   * of what `!` says is there (`readOfMissing`).
+   */
+  private codeMayThrow(roots: readonly Ast.Node[], mode: 'before' | 'body' | 'value'): Throwing {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const calls = mode !== 'value';
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional;
+    const symbol = TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol;
+    const bigint = TypeFlags.BigInt | TypeFlags.BigIntLiteral;
+    // What is checked once the walk is done, by the operand's type, in one round trip to the checker.
+    type Check = { node: Ast.Node; flags: number; objects?: boolean; list?: boolean; present?: boolean; declared?: boolean };
+    const checks: Check[] = [];
+    // `in` needs an object on its right: what `typeof x === 'object'` (and `x &&`) to its left proved.
+    const objects = new Map<string, number>();
+    const truthy = new Map<string, number>();
+    const ins: { node: Ast.Node; object: boolean; truthy: boolean }[] = [];
+    let throws = false;
+    let low = Infinity;
+    const follow = (found: Throwing) => {
+      if (found.throws) throws = true;
+      else low = Math.min(low, found.low);
+    };
+    // Converted to a primitive: an object runs its `valueOf` or `toString`.
+    const coerce = (node: Ast.Node, flags = symbol) => checks.push({ node, flags, objects: true, declared: mode === 'value' });
+    // An object pattern of what `!` says is there, or of an element a list may not have (as `readOfMissing`).
+    const asserted = (source: Ast.Node | undefined) => {
+      if (!source || !calls) return false;
+      let node = source;
+      while (node.kind === k.ParenthesizedExpression) node = (node as Ast.ParenthesizedExpression).expression;
+      if (node.kind === k.NonNullExpression) return this.mayBeNullish((node as Ast.NonNullExpression).expression);
+      if (node.kind !== k.ElementAccessExpression || (node as Ast.ElementAccessExpression).questionDotToken) return false;
+      const index = this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression);
+      return index.kind !== k.StringLiteral && index.kind !== k.NoSubstitutionTemplateLiteral;
+    };
+    const pattern = (name: Ast.Node, source: Ast.Node | undefined) => {
+      if (name.kind === k.ObjectBindingPattern) {
+        if (asserted(source)) throws = true;
+        else checks.push({ node: name, flags: 0, present: true });
+      } else if (name.kind === k.ArrayBindingPattern) checks.push({ node: name, flags: 0, list: true });
+    };
+    const visit = (node: Ast.Node): void => {
+      if (throws || this.isFunctionBoundary(node)) return;
+      // Identifiers, literals, keywords, punctuation; types, which do not run.
+      if (node.kind <= k.LastToken || (node.kind >= k.FirstTypeNode && node.kind <= k.LastTypeNode)) return;
+      switch (node.kind) {
+        case k.TypeParameter:
+        case k.InterfaceDeclaration:
+        case k.TypeAliasDeclaration:
+        case k.HeritageClause:
+          return;
+        case k.CallExpression:
+        case k.NewExpression:
+        case k.TaggedTemplateExpression:
+          if (calls) follow(this.callMayThrow(node as Ast.CallExpression));
+          if (calls && this.readOfMissing(node)) throws = true;
+          break;
+        case k.PropertyAccessExpression:
+          if (calls) follow(this.accessorMayThrow(node as Ast.PropertyAccessExpression));
+          if (calls && this.readOfMissing(node)) throws = true;
+          break;
+        case k.ElementAccessExpression: {
+          if (calls && this.readOfMissing(node)) throws = true;
+          const index = (node as Ast.ElementAccessExpression).argumentExpression;
+          // A key is converted to a string (a symbol is a key as it is).
+          checks.push({ node: index, flags: 0, objects: true, declared: mode === 'value' });
+          break;
+        }
+        case k.ComputedPropertyName:
+          checks.push({ node: (node as Ast.ComputedPropertyName).expression, flags: 0, objects: true, declared: mode === 'value' });
+          break;
+        case k.ThrowStatement:
+          // Before the value: what an exit runs leaves anyway, and the value is guarded by its condition.
+          if (mode === 'before') return;
+          throws = true;
+          return;
+        case k.IfStatement: {
+          const conditional = node as Ast.IfStatement;
+          if (mode === 'before' && !conditional.elseStatement && this.exits(conditional.thenStatement)) return visit(conditional.expression);
+          break;
+        }
+        case k.SpreadElement:
+          checks.push({ node: (node as Ast.SpreadElement).expression, flags: 0, list: true, declared: mode === 'value' });
+          break;
+        case k.ForOfStatement:
+          if ((node as Ast.ForOfStatement).awaitModifier) throws = true;
+          else checks.push({ node: (node as Ast.ForOfStatement).expression, flags: 0, list: true });
+          break;
+        case k.VariableDeclarationList:
+          // `using`: what it disposes of runs at the end of the block.
+          if (node.flags & this.host.backend.ast.NodeFlags.Using) throws = true;
+          break;
+        case k.VariableDeclaration:
+          pattern((node as Ast.VariableDeclaration).name, (node as Ast.VariableDeclaration).initializer);
+          break;
+        case k.Parameter:
+        case k.BindingElement:
+          pattern((node as Ast.ParameterDeclaration).name, undefined);
+          break;
+        case k.CatchClause: {
+          const variable = (node as Ast.CatchClause).variableDeclaration;
+          // What is thrown may be anything.
+          if (variable && variable.name.kind !== k.Identifier) throws = true;
+          break;
+        }
+        case k.PrefixUnaryExpression:
+        case k.PostfixUnaryExpression: {
+          const unary = node as Ast.PrefixUnaryExpression;
+          // `!x` only tests; `+x` converts a bigint too.
+          if (unary.operator === k.PlusToken) coerce(unary.operand, symbol | bigint);
+          else if (unary.operator !== k.ExclamationToken) coerce(unary.operand);
+          break;
+        }
+        case k.TemplateExpression:
+          // A tag is handed the values as they are.
+          if (node.parent?.kind !== k.TaggedTemplateExpression) {
+            for (const span of (node as Ast.TemplateExpression).templateSpans) coerce(span.expression);
+          }
+          break;
+        case k.BinaryExpression: {
+          const binary = node as Ast.BinaryExpression;
+          const operator = binary.operatorToken.kind;
+          switch (operator) {
+            case k.AmpersandAmpersandToken: {
+              visit(binary.left);
+              const proved = [...this.typeofObjectReferences(binary.left)];
+              const present = [...this.testedReferences(binary.left)];
+              for (const ref of proved) objects.set(ref, (objects.get(ref) ?? 0) + 1);
+              for (const ref of present) truthy.set(ref, (truthy.get(ref) ?? 0) + 1);
+              visit(binary.right);
+              for (const ref of proved) objects.set(ref, objects.get(ref)! - 1);
+              for (const ref of present) truthy.set(ref, truthy.get(ref)! - 1);
+              return;
+            }
+            case k.BarBarToken:
+            case k.QuestionQuestionToken:
+            case k.CommaToken:
+            case k.EqualsEqualsEqualsToken:
+            case k.ExclamationEqualsEqualsToken:
+            case k.AmpersandAmpersandEqualsToken:
+            case k.BarBarEqualsToken:
+            case k.QuestionQuestionEqualsToken:
+              break;
+            case k.EqualsToken: {
+              // `[a, b] = value`, `({ a } = value)`: a pattern.
+              const target = this.skipOuter(binary.left);
+              if (target.kind === k.ArrayLiteralExpression) checks.push({ node: binary.right, flags: 0, list: true });
+              else if (target.kind === k.ObjectLiteralExpression) {
+                if (asserted(binary.right)) throws = true;
+                else checks.push({ node: binary.right, flags: 0, present: true });
+              }
+              break;
+            }
+            case k.InKeyword: {
+              const right = this.skipOuter(binary.right);
+              const ref = right.kind === k.Identifier || right.kind === k.PropertyAccessExpression ? this.referenceText(right) : undefined;
+              ins.push({ node: right, object: !!ref && !!objects.get(ref), truthy: !!ref && !!truthy.get(ref) });
+              break;
+            }
+            case k.EqualsEqualsToken:
+            case k.ExclamationEqualsToken: {
+              // `x == null` converts nothing.
+              const nullish = (side: Ast.Node) => {
+                const bare = this.skipOuter(side);
+                return bare.kind === k.NullKeyword || (bare.kind === k.Identifier && (bare as Ast.Identifier).text === 'undefined');
+              };
+              if (!nullish(binary.left) && !nullish(binary.right)) {
+                checks.push({ node: binary.left, flags: 0, objects: true, declared: mode === 'value' });
+                checks.push({ node: binary.right, flags: 0, objects: true, declared: mode === 'value' });
+              }
+              break;
+            }
+            case k.SlashToken:
+            case k.PercentToken:
+            case k.AsteriskAsteriskToken:
+            case k.SlashEqualsToken:
+            case k.PercentEqualsToken:
+            case k.AsteriskAsteriskEqualsToken: {
+              // A bigint literal divisor (`n / 2n`) is not zero, and one as exponent not negative.
+              const literal = this.skipOuter(binary.right).kind === k.BigIntLiteral;
+              coerce(binary.left, literal && !/^0+n$/.test(this.text(binary.right).replace(/[\s()_]/g, '')) ? symbol : bigint | symbol);
+              if (!literal) coerce(binary.right, bigint | symbol);
+              break;
+            }
+            default:
+              if (operator === k.InstanceOfKeyword || !(operator >= k.FirstBinaryOperator && operator <= k.LastBinaryOperator)) {
+                throws = true;
+                return;
+              }
+              // Arithmetic, shifts, bitwise operators, comparisons and their assignments.
+              coerce(binary.left);
+              coerce(binary.right);
+          }
+          break;
+        }
+        case k.ArrayLiteralExpression:
+        case k.ObjectLiteralExpression:
+        case k.PropertyAssignment:
+        case k.ShorthandPropertyAssignment:
+        case k.SpreadAssignment:
+        case k.ParenthesizedExpression:
+        case k.AsExpression:
+        case k.SatisfiesExpression:
+        case k.TypeAssertionExpression:
+        case k.NonNullExpression:
+        case k.ExpressionWithTypeArguments:
+        case k.TypeOfExpression:
+        case k.VoidExpression:
+        case k.ConditionalExpression:
+        case k.TemplateSpan:
+        case k.OmittedExpression:
+        case k.MetaProperty:
+        case k.ObjectBindingPattern:
+        case k.ArrayBindingPattern:
+        case k.Block:
+        case k.EmptyStatement:
+        case k.VariableStatement:
+        case k.ExpressionStatement:
+        case k.DoStatement:
+        case k.WhileStatement:
+        case k.ForStatement:
+        case k.ForInStatement:
+        case k.ContinueStatement:
+        case k.BreakStatement:
+        case k.ReturnStatement:
+        case k.SwitchStatement:
+        case k.CaseBlock:
+        case k.CaseClause:
+        case k.DefaultClause:
+        case k.LabeledStatement:
+        case k.TryStatement:
+        case k.DebuggerStatement:
+        case k.EnumDeclaration:
+        case k.EnumMember:
+        case k.JsxElement:
+        case k.JsxSelfClosingElement:
+        case k.JsxOpeningElement:
+        case k.JsxClosingElement:
+        case k.JsxFragment:
+        case k.JsxOpeningFragment:
+        case k.JsxClosingFragment:
+        case k.JsxAttribute:
+        case k.JsxAttributes:
+        case k.JsxSpreadAttribute:
+        case k.JsxExpression:
+        case k.JsxNamespacedName:
+        case k.NotEmittedStatement:
+        case k.PartiallyEmittedExpression:
+          break;
+        default:
+          throws = true;
+          return;
+      }
+      if (!throws) node.forEachChild(visit);
+    };
+    for (const root of roots) visit(root);
+    if (throws) return THROWS;
+    if (checks.length || ins.length) {
+      this.prefetchTypes([...checks.filter(({ declared }) => !declared).map(({ node }) => node), ...ins.map(({ node }) => node)]);
+      const membersOf = (types: readonly Sync.Type[]) =>
+        types.flatMap((type) => (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]))
+          // A type parameter is what it is constrained to.
+          .map((type) => (type.flags & TypeFlags.TypeParameter ? this.checker.getBaseConstraintOfType(type) ?? type : type));
+      const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.BooleanLike | TypeFlags.EnumLike | symbol | TypeFlags.Index;
+      const object = (member: Sync.Type) =>
+        member.flags & TypeFlags.Intersection
+          ? !(member as Sync.UnionOrIntersectionType).getTypes().some((part) => !!(part.flags & primitive))
+          : !!(member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive));
+      const nullish = TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void;
+      const iterable = (member: Sync.Type) =>
+        !!(member.flags & TypeFlags.StringLike) || this.facts.isList(member) || this.quietIterable(member);
+      if (ins.some(({ node, object: proved, truthy: present }) => {
+        const types = this.declaredTypes(node);
+        if (!types) return true;
+        return membersOf(types).some((member) => {
+          if (member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)) return false;
+          // `typeof x === 'object'` holds for null too: that takes `x` being truthy.
+          if (member.flags & (TypeFlags.Null | loose | TypeFlags.Undefined | TypeFlags.Void)) return !(proved && present);
+          return !proved;
+        });
+      })) return THROWS;
+      const thrown = checks.some(({ node, flags, objects: converts, list, present, declared }) => {
+        const types = declared ? this.declaredTypes(node) : [this.typeAt(node)];
+        if (!types) return true;
+        return membersOf(types).some((member) => {
+          if (member.flags & loose) return true;
+          if (list) return !iterable(member);
+          if (present) return !!(member.flags & nullish);
+          return !!(member.flags & flags) || (!!converts && object(member));
+        });
+      });
+      if (thrown) return THROWS;
+    }
+    return low === Infinity ? QUIET : { throws: false, low };
+  }
+
+  /** For `codeMayThrow`: a library's iterable whose iterator does not throw (`Set`, `Map`, what their methods return). */
+  private quietIterable(type: Sync.Type): boolean {
+    const symbol = type.getSymbol();
+    if (!symbol || !QUIET_ITERABLES.has(symbol.name)) return false;
+    return symbol.declarations.every((handle) => /(^|\/)lib\.[\w.]*\.d\.ts$/.test(handle.path));
   }
 
 
@@ -6174,102 +6471,14 @@ export class ModuleAnalysis {
   }
 
   /**
-   * Whether evaluating an expression can throw other than by reading a property of
-   * null or undefined: `in` or `instanceof` on the wrong operand, a bigint divided by
-   * zero (or raised to a negative power), a symbol converted to a string or a number.
-   * Operands are taken at the types they are declared with, before any narrowing, and
-   * one whose type says nothing (`any`, a type parameter) may be anything.
+   * Whether evaluating an expression can throw other than by reading a property of null or undefined (see
+   * `codeMayThrow`, by the same list as the code around it): `in` or `instanceof` on the wrong operand, a bigint divided
+   * by zero (or raised to a negative power), a symbol or an object converted to a string or a number, a spread of what
+   * is not a list. Operands are taken at the types they are declared with, before any narrowing, and one whose type says
+   * nothing (`any`, a type parameter without a constraint) may be anything.
    */
   private throwsOtherwise(expression: Ast.Node): boolean {
-    const k = this.kind;
-    const { TypeFlags } = this.host.backend.sync;
-    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.IndexedAccess | TypeFlags.Conditional;
-    const bigint = TypeFlags.BigInt | TypeFlags.BigIntLiteral | loose;
-    const symbol = TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol | loose;
-    const checks: { node: Ast.Node; flags: number }[] = [];
-    // `in` needs an object on its right: what `typeof x === 'object'` (and `x &&`) to its left proved.
-    const objects = new Map<string, number>();
-    const truthy = new Map<string, number>();
-    const ins: { node: Ast.Node; object: boolean; truthy: boolean }[] = [];
-    let found = false;
-    const visit = (node: Ast.Node) => {
-      if (found || this.isFunctionBoundary(node)) return;
-      if (node.kind === k.BinaryExpression) {
-        const binary = node as Ast.BinaryExpression;
-        switch (binary.operatorToken.kind) {
-          case k.AmpersandAmpersandToken: {
-            visit(binary.left);
-            const proved = [...this.typeofObjectReferences(binary.left)];
-            const present = [...this.testedReferences(binary.left)];
-            for (const ref of proved) objects.set(ref, (objects.get(ref) ?? 0) + 1);
-            for (const ref of present) truthy.set(ref, (truthy.get(ref) ?? 0) + 1);
-            visit(binary.right);
-            for (const ref of proved) objects.set(ref, objects.get(ref)! - 1);
-            for (const ref of present) truthy.set(ref, truthy.get(ref)! - 1);
-            return;
-          }
-          case k.InKeyword: {
-            const right = this.skipOuter(binary.right);
-            const ref = right.kind === k.Identifier || right.kind === k.PropertyAccessExpression ? this.referenceText(right) : undefined;
-            ins.push({ node: right, object: !!ref && !!objects.get(ref), truthy: !!ref && !!truthy.get(ref) });
-            break;
-          }
-          case k.InstanceOfKeyword:
-            found = true;
-            return;
-          case k.SlashToken:
-          case k.PercentToken:
-          case k.AsteriskAsteriskToken:
-            // A bigint literal divisor (`n / 2n`) is not zero, and one as exponent not negative.
-            checks.push({ node: binary.left, flags: this.skipOuter(binary.right).kind === k.BigIntLiteral && !/^0+n$/.test(this.text(binary.right).replace(/[\s()_]/g, '')) ? symbol : bigint | symbol });
-            if (this.skipOuter(binary.right).kind !== k.BigIntLiteral) checks.push({ node: binary.right, flags: bigint | symbol });
-            break;
-          case k.PlusToken:
-          case k.MinusToken:
-          case k.AsteriskToken:
-          case k.LessThanLessThanToken:
-          case k.GreaterThanGreaterThanToken:
-          case k.GreaterThanGreaterThanGreaterThanToken:
-          case k.AmpersandToken:
-          case k.BarToken:
-          case k.CaretToken:
-          case k.LessThanToken:
-          case k.LessThanEqualsToken:
-          case k.GreaterThanToken:
-          case k.GreaterThanEqualsToken:
-            checks.push({ node: binary.left, flags: symbol }, { node: binary.right, flags: symbol });
-            break;
-        }
-      } else if (node.kind === k.PrefixUnaryExpression) {
-        const unary = node as Ast.PrefixUnaryExpression;
-        if (unary.operator === k.PlusToken) checks.push({ node: unary.operand, flags: bigint | symbol });
-        else if (unary.operator === k.MinusToken || unary.operator === k.TildeToken) checks.push({ node: unary.operand, flags: symbol });
-      } else if (node.kind === k.TemplateExpression) {
-        for (const span of (node as Ast.TemplateExpression).templateSpans) checks.push({ node: span.expression, flags: symbol });
-      }
-      node.forEachChild(visit);
-    };
-    visit(expression);
-    if (found) return true;
-    if (!checks.length && !ins.length) return false;
-    this.prefetchTypes([...checks, ...ins].map(({ node }) => this.skipOuter(node)));
-    const membersOf = (types: readonly Sync.Type[]) =>
-      types.flatMap((type) => (type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type]));
-    if (ins.some(({ node, object, truthy }) => {
-      const types = this.declaredTypes(node);
-      if (!types) return true;
-      return membersOf(types).some((member) => {
-        if (member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive | TypeFlags.Intersection)) return false;
-        // `typeof x === 'object'` holds for null too: that takes `x` being truthy.
-        if (member.flags & TypeFlags.Null) return !(object && truthy);
-        if (member.flags & (loose | TypeFlags.Undefined | TypeFlags.Void)) return !(object && truthy);
-        return !object;
-      });
-    })) return true;
-    return checks.some(({ node, flags }) => {
-      const types = this.declaredTypes(node);
-      return !types || membersOf(types).some((member) => !!(member.flags & flags));
-    });
+    return this.codeMayThrow([expression], 'value').throws;
   }
 
   /** References `typeof x === 'object'` (or `'function'`) proves are objects or null, through `&&`. */

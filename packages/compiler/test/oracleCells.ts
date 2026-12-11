@@ -202,6 +202,80 @@ export function cells(only?: readonly string[]): Cell[] {
 }
 
 /**
+ * What may throw × where it runs (QA12 #2, #3): code of each kind runs before a value that may throw (`1n / divisor`),
+ * in the cell, in a function the cell calls, in the default of a parameter of one, in a ring of two. The query computes
+ * the value where it starts, ahead of the code: where the code may throw (`throwing`), its error would be replaced by the
+ * value's, so the compiler must refuse the cell (NOGQL1015); where it cannot (`quiet`, the same kinds on what they cannot
+ * throw on), it must compile. A throwing cell that compiles is a kind of code the throw rule does not know.
+ */
+export interface ThrowKind {
+  name: string;
+  /** The type of `value`. */
+  type: string;
+  /** Statements that use `value`. */
+  code: string;
+}
+
+export const throwingKinds: ThrowKind[] = [
+  { name: 'in', type: '{ n: number } | number', code: "void ('n' in (value as object));" },
+  { name: 'instanceof', type: 'object', code: 'void (value instanceof Date);' },
+  { name: 'template', type: '{ toString(): string }', code: 'void `${value}`;' },
+  { name: 'unaryPlus', type: '{ valueOf(): number }', code: 'void +value;' },
+  { name: 'looseEquals', type: 'object | number', code: 'void (value == 1);' },
+  { name: 'objectPattern', type: '{ x: number } | null', code: 'const { x } = value!;\n  void x;' },
+  { name: 'arrayPattern', type: 'Iterable<number>', code: 'const [first] = value;\n  void first;' },
+  { name: 'spread', type: 'Iterable<number>', code: 'void [...value];' },
+  { name: 'forOf', type: 'Iterable<number>', code: 'for (const _ of value) break;' },
+  { name: 'delete', type: '{ x?: number }', code: 'delete value.x;' },
+  { name: 'bigintPower', type: 'bigint', code: 'void (2n ** value);' },
+  { name: 'libraryCall', type: 'string', code: 'void JSON.parse(value);' },
+];
+
+export const quietKinds: ThrowKind[] = [
+  { name: 'template', type: 'string', code: 'void `${value}`;' },
+  { name: 'spread', type: 'readonly number[]', code: 'void [...value];' },
+  { name: 'setSpread', type: 'Set<number>', code: 'void [...value];' },
+  { name: 'forOf', type: 'readonly number[]', code: 'for (const _ of value) break;' },
+  { name: 'mapForOf', type: 'Map<string, number>', code: 'for (const [key, n] of value) void [key, n];' },
+  { name: 'objectPattern', type: '{ x: number }', code: 'const { x } = value;\n  void x;' },
+  { name: 'tuplePattern', type: '[number, string]', code: 'const [n, s] = value;\n  void [n, s];' },
+  { name: 'nullEquals', type: '{ x: number } | null', code: 'void (value == null);' },
+  { name: 'arithmetic', type: 'number', code: 'void (value * 2 + 1 > 3);' },
+  { name: 'stringPlus', type: 'string', code: 'void (value + 1);' },
+  { name: 'objectSpread', type: '{ x: number }', code: 'void { ...value };' },
+  { name: 'not', type: 'unknown', code: 'void (!value && typeof value);' },
+];
+
+/** Where the code runs: `defs` (module level) and the cell's statements, for a kind of code. */
+const throwPlaces: { name: string; defs: (k: ThrowKind) => string; body: string }[] = [
+  { name: 'direct', defs: () => '', body: 'CODE' },
+  { name: 'helper', defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n}`, body: 'helper(value);' },
+  {
+    name: 'default',
+    defs: (k) => `function helper(value: ${k.type}) {\n  ${k.code}\n  return 0;\n}\nfunction withDefault(value: ${k.type}, done = helper(value)) {\n  return done;\n}`,
+    body: 'withDefault(value);',
+  },
+  {
+    name: 'ring',
+    defs: (k) => `function ringA(value: ${k.type}, depth: number): void {\n  if (depth > 0) ringB(value, depth - 1);\n  else {\n    ${k.code}\n  }\n}\nfunction ringB(value: ${k.type}, depth: number): void {\n  ringA(value, depth);\n}`,
+    body: 'ringA(value, 1);',
+  },
+];
+
+export const throwing: Kind = { name: 'throwing', a: '', b: '', fn: '', use: (v) => v, expect: [] };
+export const quiet: Kind = { name: 'quiet', a: '', b: '', fn: '', use: (v) => v, expect: [] };
+
+export function throwCells(): Cell[] {
+  return ([[throwing, throwingKinds], [quiet, quietKinds]] as const).flatMap(([kind, list]) => list.flatMap((k) => throwPlaces.map((place) => ({
+    name: `${kind.name}_${k.name}_${place.name}`,
+    kind,
+    source: `import { startQuery } from '../graphql';\n\n${place.defs(k)}\n\n` +
+      `export function Cell(value: ${k.type}, divisor: bigint) {\n  const q = startQuery();\n  ${place.body.replace('CODE', k.code)}\n` +
+      '  return q.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length;\n}\n',
+  }))));
+}
+
+/**
  * Who writes × how the writer is reached: the same containers holding two callbacks that write the object they are given
  * (`A` the `n` of it, `B` its `m`), the same ways running one (or each) on the cell's `target`, and one of the two values
  * read as an argument of the query started before (`_n`, `_m`: a cell each). Whichever candidate runs may write it, so
