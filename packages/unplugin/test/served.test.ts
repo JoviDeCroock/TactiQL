@@ -12,6 +12,7 @@ import type { BackendName } from '@nogql/compiler';
 import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRollup from '../src/rollup.ts';
 import { errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
+import { rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -90,7 +91,8 @@ async function rollupLive(root: string): Promise<Live> {
     external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
     plugins: [nogql, record, typescript()],
     output: { dir: join(root, 'dist'), format: 'esm' },
-    watch: { buildDelay: 50, chokidar: { ignored: (path: string) => hidden.has(path) } },
+    // Polling (see watching.ts), and the files a step hides (`Live.hide`) ignored.
+    watch: { buildDelay: 50, chokidar: { ...rollupPolling.chokidar, ignored: (path: string) => hidden.has(path) } },
   });
   watcher.on('event', (event) => {
     if (event.code === 'START') {

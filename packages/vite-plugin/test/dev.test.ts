@@ -11,6 +11,7 @@ import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
+import { projectFiles, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
@@ -31,18 +32,22 @@ function edit(root: string, file: string, from: string, to: string): void {
   writeFileSync(path, text.replace(from, to));
 }
 
-function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
+async function serve(root: string, warnings?: string[], plugins: Plugin[] = []): Promise<ViteDevServer> {
   const quiet = () => {};
-  return createServer({
+  const server = await createServer({
     root,
     configFile: false,
     logLevel: 'silent',
     ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
     appType: 'custom',
     plugins: [nogql(), ...plugins],
-    server: { middlewareMode: true, ws: false },
+    // Polling (see watching.ts): what the watcher reports does not wait on the machine's file events.
+    server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
+  // An edit before the watcher has the file is never reported (see `watched`).
+  expect(await watched(server.watcher, projectFiles(root))).toBe(true);
+  return server;
 }
 
 /** The document a module's compiled output embeds. */

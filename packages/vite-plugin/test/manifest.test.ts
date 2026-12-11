@@ -10,6 +10,7 @@ import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql from '../src/index.ts';
 import { AVATAR, makeProject, scratch, write } from './served.ts';
+import { viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
@@ -40,15 +41,17 @@ describe('the persisted manifest of a Vite build', () => {
       logLevel: 'silent',
       appType: 'custom',
       plugins: [nogql()],
-      server: { middlewareMode: true, ws: false },
+      server: { middlewareMode: true, ws: false, watch: viteWatch },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
     try {
       await server.transformRequest('/src/pages/TodosPage.tsx');
+      // The watcher has the module it edits, and the directory it creates one in.
+      expect(await watched(server.watcher, [join(root, 'src/users/avatar/Avatar.tsx'), join(root, 'src')])).toBe(true);
       write(root, 'src/users/avatar/Avatar.tsx', AVATAR('user.email'));
       write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
-      // Served once the watcher reports the edit (slow on a busy machine).
-      const deadline = Date.now() + 90_000;
+      // Served once the watcher reports the edit (within its polling interval).
+      const deadline = Date.now() + 60_000;
       let code = '';
       while (!code.includes('email') && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 300));

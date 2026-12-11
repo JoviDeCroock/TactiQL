@@ -5,7 +5,8 @@
  * of `deps.ts` changes one document by editing a file no read names, or by adding or
  * removing a module nothing imports: the session, the Vite dev server, `vite build
  * --watch` and Vitest (watch mode, and runs that share the module cache on disk) must
- * each hand out the new document.
+ * each hand out the new document. Every watcher polls (`watching.ts`): the steps test what
+ * the tools do with a change, not when the machine reports it.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 import { depsProject, describeFailure, documentsIn, documentsSent, eventually, holds, membershipSteps, scratch, typeSteps, type Operation, type Step } from './deps.ts';
+import { pollingEnv, projectFiles, rolldownWatch, viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -74,9 +76,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
           updates.set(file, named);
         },
       }],
-      server: { middlewareMode: true, ws: false },
+      server: { middlewareMode: true, ws: false, watch: viteWatch },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
+    // An edit before the watcher has the file is never reported (see `watched`).
+    expect(await watched(server.watcher, projectFiles(root))).toBe(true);
     const documents = async (step: Step) => documentsIn((await server.transformRequest(`/src/${owners[step.operation]}`))!.code);
     try {
       for (const file of loaded) await server.transformRequest(`/src/${file}`);
@@ -119,9 +123,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
           if (file === row && modules.some((module) => module.file === list)) told = true;
         },
       }],
-      server: { middlewareMode: true, ws: false },
+      server: { middlewareMode: true, ws: false, watch: viteWatch },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
+    // An edit before the watcher has the file is never reported (see `watched`).
+    expect(await watched(server.watcher, projectFiles(root))).toBe(true);
     const graph = server.environments.client.moduleGraph;
     try {
       for (const file of loaded) await server.transformRequest(`/src/${file}`);
@@ -162,7 +168,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
           code = Object.values(bundle).map((chunk) => (chunk.type === 'chunk' ? chunk.code : '')).join('\n');
         },
       }],
-      build: { watch: {}, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
+      build: { watch: rolldownWatch, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
     })) as unknown as { on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> } }) => void): void; close(): Promise<void> };
     watcher.on('event', (event) => {
       if (event.code === 'START') idle = false;
@@ -190,7 +196,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     const environment = () => {
       const env: NodeJS.ProcessEnv = {};
       for (const [key, value] of Object.entries(process.env)) if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
-      return { ...env, NO_COLOR: '1', CI: '1' };
+      return { ...env, ...pollingEnv, NO_COLOR: '1', CI: '1' };
     };
     const project = (name: string) => {
       const root = depsProject(name);

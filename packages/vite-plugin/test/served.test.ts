@@ -9,7 +9,8 @@ import { SNAPSHOT_FILE, type BackendName } from '@nogql/compiler';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import nogql from '../src/index.ts';
-import { errorText, makeProject, play, replace, scenarios, scratch, type Live, type Served } from './served.ts';
+import { errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
+import { viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -32,7 +33,8 @@ async function devServer(root: string): Promise<Live> {
     }],
     // The project's `paths` (scenarios that map an import through the tsconfig).
     resolve: { tsconfigPaths: true },
-    server: { middlewareMode: true, ws: false, watch: { ignored: [(path: string) => hidden.has(path)] } },
+    // Polling (see watching.ts), and the files a step hides (`Live.hide`) ignored.
+    server: { middlewareMode: true, ws: false, watch: { ...viteWatch, ignored: [(path: string) => hidden.has(path)] } },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   return {
@@ -69,6 +71,11 @@ async function devServer(root: string): Promise<Live> {
     },
     hide(files) {
       for (const file of files) hidden.add(file);
+    },
+    // An edit before the watcher has the file is never reported (see `watched`). The generated
+    // testing module is nogql's own, which no step edits.
+    async ready() {
+      expect(await watched(server.watcher, sources(root).filter((file) => file !== 'src/graphql.testing.ts').map((file) => join(root, file)).filter((file) => !hidden.has(file)))).toBe(true);
     },
     snapshot() {
       const file = join(root, SNAPSHOT_FILE);

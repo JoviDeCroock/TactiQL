@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { pollingEnv } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves `@nogql/vite-plugin`, the runtime and Vitest.
@@ -31,7 +32,7 @@ function project(name: string): string {
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) if (!/^(VITEST|TEST|NODE_ENV$|FORCE_COLOR$)/.test(key)) env[key] = value;
-  return { ...env, NO_COLOR: '1', CI: '1' };
+  return { ...env, ...pollingEnv, NO_COLOR: '1', CI: '1' };
 }
 
 /** The lines a spec of the project appended, one per run of it. */

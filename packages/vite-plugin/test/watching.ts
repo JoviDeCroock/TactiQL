@@ -7,7 +7,8 @@
  * an edit within `POLL` ms whatever else the machine does. Every test that waits on a
  * watcher takes its options from here.
  */
-import { utimesSync } from 'node:fs';
+import { readdirSync, utimesSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 /** How often a watcher looks at the files, in ms. */
 export const POLL = 50;
@@ -38,4 +39,29 @@ export function touch(paths: Iterable<string>): void {
       // Gone since: nothing to touch.
     }
   }
+}
+
+/**
+ * Waits until a chokidar watcher (Vite's `server.watcher`) has each path in its set. A
+ * polling watcher reads a directory it is given some time after (Vite adds the project's
+ * after its first `ready`), and takes a file it finds then as one that was always there: an
+ * edit made before is never reported. False after `timeout` ms.
+ */
+export async function watched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>, timeout = 60_000): Promise<boolean> {
+  const wanted = [...paths];
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const set = watcher.getWatched();
+    if (wanted.every((path) => (set[dirname(path)] ?? []).includes(basename(path)))) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/** The files at a project's root and under its `src`: what a watcher has before a test edits the project. */
+export function projectFiles(root: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isFile()) files.push(join(root, entry.name));
+  for (const entry of readdirSync(join(root, 'src'), { withFileTypes: true, recursive: true })) if (entry.isFile()) files.push(join(entry.parentPath, entry.name));
+  return files;
 }
