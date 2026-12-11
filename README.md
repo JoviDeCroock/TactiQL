@@ -3061,7 +3061,10 @@ fragment Details_todo on Todo { id text }
 - The object is asked the way later pages of `startPages(board, ...)` are: `node(id:)` when the
   type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
   Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
-  fits; a type with no key at all is NOGQL1348 too: read it from the object itself.
+  fits; a type with no key at all is NOGQL1348 too: read it from the object itself. A union whose
+  every member has the key and implements Node is asked by `node(id:)` with a fragment per member
+  (`startQuery(item)`, `item: SearchResult`); a union with a member that cannot be asked so is
+  NOGQL1348, naming that member.
 - One request per mounted component. Behind a guard (`{todo.done && <Details todo={todo} />}`,
   even on query data) a row asks only when it shows the part: this is the way to fetch a part only
   where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
@@ -4670,7 +4673,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too, or is a key field (warning); the message names where | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
 | NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
-| NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
+| NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, a union with a member that does not implement Node, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |
 | NOGQL1349 | A note: `startQuery(todo)` in a component rendered for every item of a list with no guard, a request per item | render it behind a guard; read `todo` itself (one request with the list); or keep it with `// nogql-ignore NOGQL1349` |
 | NOGQL1350 | A member read off the promise a mutation's call returns (`mutation.addTodo(...).author`, `const { author } = mutation.addTodo(...)`), also through a `const` holding it, a function returning it, `?:` or `Promise.all([...])`: undefined whatever is selected (a warning for a `let` set again, which may hold either) | Await the call first, `(await mutation.addTodo(...)).author`, or take it in `.then((todo) => todo.author)` |
 | NOGQL2001 | Two operations or fragments have the same name, or two parts of one document (`<Later>`) the same label | Rename a function or file |

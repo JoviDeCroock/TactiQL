@@ -40,7 +40,8 @@ fragment Details_todo on Todo { id text }
   Details' own query.
 - The object is asked by `node(id:)` when its type implements `Node`, else by the Query field the
   config's `refetch` names (`refetch: { Board: 'board' }`). A type with neither, or with no key, is
-  NOGQL1348, with the config line when a Query field fits.
+  NOGQL1348, with the config line when a Query field fits. A union is asked by `node(id:)`, a fragment
+  per member, when every member implements `Node`; NOGQL1348 names a member that does not.
 - It is a hook: in a callback of a list it is NOGQL1348. Render each item with a component of its
   own. A hook of the project may call it (`function useMore(todo: Todo) { return startQuery(todo); }`).
 

@@ -50,6 +50,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(result.code).toContain('"skip":{"root":"Query","unless":[["keyed"]]}');
   });
 
+  it('a union with a member node(id:) cannot ask stays NOGQL1348, naming that member (QA12: the union question)', () => {
+    const result = transform('pinned');
+    expect(show(result.diagnostics)).toEqual(['NOGQL1348 5:16']);
+    expect(result.diagnostics[0]!.recipe).toBe('read-with-parent');
+    expect(result.diagnostics[0]!.message).toBe('startQuery(pin) reads Pinned again by its key, through node(id:) as each of its members, and Board, one of them, ' +
+      'cannot be asked so: Board does not implement Node. Make Board implement Node with an id, or read what PinnedTitle shows from "pin" itself: ' +
+      'it comes with the query of the component that renders PinnedTitle, in the same request.');
+  });
+
   it('refuses what it cannot ask again, saying what works (NOGQL1348); reads the result\'s own object again', () => {
     const result = transform('refused');
     expect(show(result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1348'))).toEqual(['NOGQL1348 5:16', 'NOGQL1348 11:16', 'NOGQL1348 18:18', 'NOGQL1348 40:27']);

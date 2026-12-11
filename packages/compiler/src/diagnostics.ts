@@ -3418,8 +3418,9 @@ const entries = {
       'startQuery(todo), given an object of the schema, reads it again in a request of its own, sent when the component ' +
       'mounts: the component that renders it selects only its key, and what is read from the result is asked by that ' +
       'key, with node(id:) when the type implements Node or the Query field the config names for the type (refetch: ' +
-      "{ Board: 'board' }), the way later pages of startPages(board, ...) are. It cannot be compiled when the type has " +
-      'neither (the error names the config line), when the type has no key at all, when the call is in a callback of a ' +
+      "{ Board: 'board' }), the way later pages of startPages(board, ...) are; a union, by node(id:) with a fragment per " +
+      'member, when every member implements Node. It cannot be compiled when the type has ' +
+      'neither (the error names the config line), when a member of a union does not implement Node (the error names it), when the type has no key at all, when the call is in a callback of a ' +
       'list (a hook runs the same number of times on every render: render each item with a component of its own), or ' +
       'when the object is not known where the call is.',
     recipes: [

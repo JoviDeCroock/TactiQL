@@ -4250,11 +4250,12 @@ export class ModuleAnalysis {
     // Anything but a plain name is evaluated once, as the source does: the key variables read the object's binding (see `queryEdit`).
     if (this.skipOuter(source).kind !== this.kind.Identifier) keyed.once ??= this.binding('$nogql_object');
     const sourceText = keyed.once ?? this.memberBase(source, this.hoistText(source));
-    const byKey = (name: string, via: string): NestedPath | undefined => {
+    // `members`: a union's (or an interface's without the key), each of which node(id:) can ask: the keys are selected on each.
+    const byKey = (name: string, via: string, members?: readonly string[]): NestedPath | undefined => {
       const field = this.schema.field(queryType, name)!;
       const keys = field.args.map((arg) => arg.name);
       const identity = this.host.identityOf(type);
-      const missing = keys.filter((key) => !this.schema.field(type, key) && !(key === 'id' && identity.includes('id')));
+      const missing = members ? [] : keys.filter((key) => !this.schema.field(type, key) && !(key === 'id' && identity.includes('id')));
       if (!keys.length || missing.length) {
         this.report('error', codes.keyedNotHere, call,
           `${START_QUERY}(${text}) reads ${type} again by its key, and ${name}(...) takes ${keys.length ? keys.join(', ') : 'no argument'}, ` +
@@ -4280,7 +4281,15 @@ export class ModuleAnalysis {
       }
       for (const name of keys) {
         this.selectField(value.targets, typenames, name, source);
-        if (!entity.fields.has(name)) entity.fields.set(name, { key: name, name, args: [], set: undefined, cond: null, note: `how ${operation.name} finds its entity` });
+        for (const member of members ?? [undefined]) {
+          let set = entity;
+          if (member !== undefined) {
+            let inline = entity.inline.get(member);
+            if (!inline) entity.inline.set(member, (inline = createSelectionSet(member)));
+            set = inline;
+          }
+          if (!set.fields.has(name)) set.fields.set(name, { key: name, name, args: [], set: undefined, cond: null, note: `how ${operation.name} finds its entity` });
+        }
       }
       return { entity, path: [key], keys, type, via };
     };
@@ -4296,6 +4305,21 @@ export class ModuleAnalysis {
     const node = this.schema.field(queryType, 'node');
     if (node && !refetchProblem(this.schema, type, 'node') && this.schema.possibleTypes(getNamedType(node.type).name).includes(typenames[0]!)) {
       return byKey('node', 'node');
+    }
+    // A union (no fields of its own): node(id:) with a fragment per member, when every member can be asked so.
+    if (node && this.schema.isAbstract(type) && refetchProblem(this.schema, type, 'node')) {
+      const nodeType = getNamedType(node.type).name;
+      const members = this.schema.possibleTypes(type);
+      const problemOf = (member: string) => this.schema.possibleTypes(nodeType).includes(member)
+        ? refetchProblem(this.schema, member, 'node')
+        : `${member} does not implement ${nodeType}.`;
+      const stuck = members.find((member) => problemOf(member) !== undefined);
+      if (stuck === undefined) return byKey('node', 'node', members);
+      this.report('error', codes.keyedNotHere, call,
+        `${START_QUERY}(${text}) reads ${type} again by its key, through node(id:) as each of its members, and ${stuck}, one of them, cannot be ` +
+        `asked so: ${problemOf(stuck)} Make ${stuck} implement ${nodeType} with an id, or read what ${own} shows from "${text}" itself: it comes ` +
+        `with the query of the component that renders ${own}, in the same request.`, { recipe: 'read-with-parent' });
+      return undefined;
     }
     // What the config could name (a Query field that returns the type and takes only fields of it), or nothing at all.
     const way = askedAgain(this.schema, type, undefined);

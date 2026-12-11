@@ -207,16 +207,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const each of result.operations) expect(validate(schema, parse(each.document)).map(String)).toEqual([]);
   });
 
-  it('a component read outside <Later> too changes nothing when it leaves <Later> (QA12 #6)', () => {
+  it('a component read outside <Later> too changes nothing when it leaves <Later>; one that moves into <Later> is one change (QA12 #6)', () => {
     const source = readFileSync(module('firstPart'), 'utf8');
-    const snapshot = (code: string) => {
-      const linked = compiler.transform(module('firstPart'), code)!.operations.filter(({ name }) => name === 'firstPart_AlreadyReadQuery');
+    const snapshot = (code: string, operation: string) => {
+      const linked = compiler.transform(module('firstPart'), code)!.operations.filter(({ name }) => name === operation);
       return parseSnapshot(renderSnapshot(snapshotOf(compiler, linked)));
     };
     try {
       const without = source.replace('<Later><Title todo={todo} /><Done todo={todo} /></Later>', '<Later><Done todo={todo} /></Later>');
       expect(without).not.toBe(source);
-      expect(diffSnapshots(snapshot(without), snapshot(source)).operations.flatMap(({ changes }) => changes)).toEqual([]);
+      const repeated = 'firstPart_AlreadyReadQuery';
+      expect(diffSnapshots(snapshot(without, repeated), snapshot(source, repeated)).operations.flatMap(({ changes }) => changes)).toEqual([]);
+      const eager = source.replace('<Deferred><Title todo={todo} /></Deferred>', '<Title todo={todo} />');
+      const before = snapshot(eager, 'firstPart_AliasedQuery');
+      const after = snapshot(source, 'firstPart_AliasedQuery');
+      expect(diffSnapshots(before, after).operations[0]?.changes.map(({ kind }) => kind)).toEqual(['later']);
+      expect(diffSnapshots(after, before).operations[0]?.changes.map(({ kind }) => kind)).toEqual(['first-part']);
     } finally {
       compiler.transform(module('firstPart'), source);
     }
