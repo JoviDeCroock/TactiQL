@@ -3035,6 +3035,17 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   settle (a fixture's field may be a promise), after the rest; a field that throws fails its
   part. `mockClient(fixture, { defer: false })` never splits.
 
+**In Next.js** (webpack and Turbopack, `next dev` and `next build`): the HTML does not stream
+the first part yet. A server component's `api.fetch`, a preload for `<Hydrate>` and the HTML pass
+use the response once complete, so nothing below them is sent until the part came. The browser
+hydrates the part from what the server sent, without a request or a recoverable error. A soft
+navigation renders it from the server's payload; a client component's query the server did not
+preload is asked in the browser, which shows `pending`, then the part. `<Link>`'s default
+prefetch of a dynamic route holds no data. A full prefetch (`prefetch={true}`), and with Cache
+Components a runtime prefetch of a `'use cache: private'`, end once the part came and hold it.
+A `'use cache'` around `api.fetch` stores the result once complete, never half: a request it
+answers asks nothing and shows no `pending`. (`examples/next/e2e/next.test.ts`, `<Later>`.)
+
 ## The same object again, by its key
 
 A component given an object can read it again in a request of its own: `startQuery(todo)`. The
@@ -3106,6 +3117,11 @@ fragment Details_todo on Todo { id text }
   new row asks once more as well. An updater for the mutation, even an empty one
   (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; nogql's own refetch rule still
   asks the list. urql's document cache asks nothing more.
+- In Next.js, rows that a server component's list hands to a client component calling
+  `startQuery(todo)` are asked by the HTML pass, one request per row, all at once. The browser
+  hydrates them without a request; after a soft navigation it asks once per row, since the
+  navigation's payload has the list but not what the HTML pass asked. Reading `todo` itself in
+  the row fetches it with the list (`examples/next/e2e/next.test.ts`, `startQuery(todo)`).
 - More, for coding agents: `nogql agents again`.
 
 ## A part that may come later
