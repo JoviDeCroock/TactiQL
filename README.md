@@ -57,21 +57,18 @@ pnpm build
 pnpm --filter nogql-example-todos dev
 ```
 
-Add NoGQL to a React and Vite app (Node.js 22.18+, pnpm 12.21.0, your `schema.graphql` in
-place). The `@nogql` packages are distributed from source for now, so pack them from a
-checkout:
+In an existing React and Vite app using npm, run these commands from the app directory
+with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
 git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
-pnpm --dir ../NoGQL install --frozen-lockfile
-pnpm --dir ../NoGQL build
-mkdir -p vendor/nogql
-pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
-
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+node ../NoGQL/scripts/install.mjs
 npx --no -- nogql init
 ```
+
+The installer builds NoGQL from source and installs the packages your app needs.
+Commit `vendor/nogql/` with your npm lockfile so CI can install without the checkout.
+Use `node ../NoGQL/scripts/install.mjs --dry-run` to see the package list first.
 
 `nogql init` writes `nogql.config.ts`, generates `src/graphql.ts`, adds `nogql()` to the
 plugins of `vite.config.ts` (or says what to add when it cannot find the one `plugins` array)

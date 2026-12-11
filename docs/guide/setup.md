@@ -7,24 +7,30 @@ Install NoGQL in an app, configure it, and build with Vite, another bundler or N
 To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
 `pnpm build`, then `pnpm --filter nogql-example-todos dev`.
 
-To use NoGQL in an existing React and Vite app, install the packages from a checkout.
-The `@nogql` packages are currently distributed from source. From the app directory,
-with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+In an existing React and Vite app using npm, run these commands from the app directory
+with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
 git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
-pnpm --dir ../NoGQL install --frozen-lockfile
-pnpm --dir ../NoGQL build
-mkdir -p vendor/nogql
-pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
-
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+node ../NoGQL/scripts/install.mjs
 npx --no -- nogql init
 ```
 
-Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
-`npm ci` works from a fresh clone. `nogql init` finds the schema (or introspects an
+NoGQL ships from source. The installer uses `npx` to run the checkout's pinned pnpm,
+builds the packages and installs local tarballs with npm. It reads your `package.json`
+and looks for a Vite config to select the integrations for Next.js, Vite or
+[other bundlers](#without-vite). It adds
+missing urql dependencies for React or Preact and leaves existing versions and TypeScript
+alone. Pass `--dry-run` to the installer to see the package list without writing anything.
+If you already ran `pnpm install --frozen-lockfile` and `pnpm build` in the checkout,
+`--built` uses that build and your installed pnpm.
+
+Commit the tarballs in `vendor/nogql/` with your `package.json` and lockfile. A fresh
+`npm ci` then works without the NoGQL checkout. To update, pull changes in the checkout
+and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
+in the app references them.
+
+`nogql init` finds the schema (or introspects an
 endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
 Vite plugin and prints every decision it took and the first component to write; `--dry-run`
 writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
@@ -103,6 +109,30 @@ type-check under 5.x. `backend` in the config picks one.
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/nogql.config.ts`.
+
+### Manual installation
+
+To pack the packages yourself, run these commands from the app directory with the
+checkout at `../NoGQL` and pnpm 12.21.0 installed:
+
+```sh
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+```
+
+Use your app's package manager to add the runtime and the development tools.
+For React and Vite with npm:
+
+```sh
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx --no -- nogql init
+```
+
+The CLI and plugins depend on `@nogql/compiler`. If your package manager tries to
+download it, override that dependency with the local compiler tarball.
 
 ### Without Vite
 

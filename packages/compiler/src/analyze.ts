@@ -24,6 +24,7 @@ import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from '
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
+import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedArg, type HandedRun } from './field-writes.ts';
 import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
@@ -584,65 +585,6 @@ type Write =
   | { kind: 'other'; node: Ast.Node };
 
 /**
- * What a function writes, as its callers see it: the property names it writes on objects
- * it did not make itself, and which object each is, as far as a caller can tell (see
- * `ModuleAnalysis.fieldWrites`). Computed in the function's own module.
- */
-export interface FieldWrites {
-  readonly writes: readonly FieldWrite[];
-  /** Parameters (and paths into them) the function calls before it returns: callbacks it runs right away. */
-  readonly callsNow: readonly { readonly index: number; readonly path: readonly string[] }[];
-  /**
-   * The functions it is handed that it calls, now or later, and with what (see `HandedRun`):
-   * what such a function writes under its parameters lands on what the caller passed.
-   */
-  readonly runs?: readonly HandedRun[];
-  /** Functions still being summarized whose unfinished summary this one used: it is not kept. */
-  readonly pending?: ReadonlySet<string>;
-}
-
-/**
- * A call a function makes of a function it is handed: parameter `index` (at `path` in
- * it, `options.cb`), called with `args` by position. Each argument is under a parameter
- * of the function, or a module-level binding, or undefined: an object its callers cannot
- * name (one it makes, or one it cannot tell). A function it hands on to a project
- * function or an array method that calls it counts, with what those call it with.
- */
-export interface HandedRun {
-  readonly index: number;
-  readonly path: readonly string[];
-  readonly args: readonly (HandedArg | undefined)[];
-  /** May run after the function returns: inside a function it makes, after it first suspends, in a generator. */
-  readonly later?: true;
-  /** A function anywhere below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`): one the compiler cannot follow. */
-  readonly deep?: true;
-}
-
-/** `deep`: anything below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`). */
-export type HandedArg =
-  | { readonly param: number; readonly path: readonly string[]; readonly deep?: true }
-  | { readonly binding: string; readonly path: readonly string[]; readonly deep?: true };
-
-export interface FieldWrite {
-  readonly names: PropertyNames;
-  /**
-   * The object written: under a parameter (`rest`: any argument from `param` on), under
-   * `this`, or undefined for an object the caller cannot name. `'*'` in a path is an
-   * element or property the function does not name.
-   */
-  readonly target?:
-    | { readonly param: number; readonly path: readonly string[]; readonly rest?: true }
-    | { readonly self: readonly string[] }
-    | { readonly binding: string; readonly path: readonly string[] };
-  /** May happen after the function returns: in a function it makes, after it first suspends, or in a generator. */
-  readonly later?: true;
-  /** The write as written, with where it is (`o.n++` at writes.ts:26), for messages. */
-  readonly text: string;
-  /** Assumed while the function's own summary is computed (recursion), not seen. */
-  readonly assumed?: true;
-}
-
-/**
  * A write some code makes, as the write rule sees it: the names written and the object
  * written to, where the code can name it (see `fieldSitesIn`).
  */
@@ -737,7 +679,6 @@ interface DiffersContext {
 /** A property name that is an element of a list. */
 const INDEX_NAME = /^(?:0|[1-9]\d*)$/;
 const NO_NAMES: PropertyNames = { names: new Set() };
-const ANY_NAMES: PropertyNames = { names: new Set(), any: true };
 /** What changing a list's elements writes: any element, and its length. */
 const LIST_NAMES: PropertyNames = { names: new Set(['length']), index: true };
 const NO_ROOTS: ReadonlySet<string> = new Set();
@@ -1449,34 +1390,6 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
-/**
- * Summaries of `fieldWrites` made while a function they reach was still being summarized (a
- * cycle: closures that call each other, `request` -> `receive` -> `request`), for the rest of
- * the outermost computation, in every module: each is what its callers may assume (the function
- * in progress writes anything), so a cycle is walked once, not once per path into it, which
- * grows exponentially with the functions in it. Dropped once the outermost summary is done,
- * after which they are computed again with the cycle's own summaries.
- */
-const provisionalWrites = new Map<FnNode, FieldWrites>();
-let fieldWritesDepth = 0;
-/**
- * The functions whose `fieldWrites` is being computed, in every module. A provisional summary is used only while each
- * function it took to be in progress still is: what it assumed of one that is done since (that it writes anything, which
- * the write rule does not count as a write) would hide what that one writes (fieldWritesRingLeak.ts).
- */
-const fieldsInProgress = new Set<string>();
-/**
- * What a function whose summary reaches itself (a ring) is found to write so far, by its key: what its recursive calls
- * write in the next round of its summary, until a round finds no more (see `fieldWrites`).
- */
-const ringRounds = new Map<string, FieldWrites>();
-/**
- * How deep below a parameter a ring's summary names what it writes: a ring that hands a deeper object each round
- * (`walk(box.child)`) writes anything below this depth, so that its rounds end (closed, not cut off).
- */
-const RING_DEPTH = 4;
-/** Rounds of a ring's summary before it writes anything under each object it is handed (closed): never reached in practice. */
-const RING_ROUNDS = 32;
 
 /**
  * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
@@ -1655,9 +1568,9 @@ export class ModuleAnalysis {
   private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
   /** Where each guard of a fragment is written, by its key (see `guardOf`). */
   private fragmentGuardSites = new Map<FragmentIR, Map<string, { start: number; end: number }[]>>();
-  /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
+  /** Completed summaries live with the module. Recursion can cross into any module of this compiler. */
+  private readonly writeCycles: FieldWriteCycles;
   private fieldSummaries = new Map<string, FieldWrites>();
-  private fieldComputing = new Set<string>();
   /** Writes by property name in a function or module (see `fieldSitesIn`). */
   private fieldSites = new Map<string, { sites: readonly FieldSite[]; pending: ReadonlySet<string> }>();
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
@@ -1765,6 +1678,8 @@ export class ModuleAnalysis {
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
+  /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
+  private checkingListWrites = new Set<string>();
   /** `reassigned`, by declaration. */
   private reassignments = new Map<string, Ast.Node[] | 'unknown'>();
   private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
@@ -1783,7 +1698,8 @@ export class ModuleAnalysis {
   /** Declared types of properties, by type id and name. */
   private propertyTypes = new Map<string, Sync.Type | null>();
 
-  constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
+  constructor(host: AnalysisHost, sourceFile: Ast.SourceFile, writeCycles: FieldWriteCycles) {
+    this.writeCycles = writeCycles;
     this.host = host;
     this.sourceFile = sourceFile;
     this.file = sourceFile.fileName;
@@ -9555,12 +9471,6 @@ export class ModuleAnalysis {
     return { names: new Set(names.filter((name) => name !== undefined)) };
   }
 
-  private unionNames(a: PropertyNames, b: PropertyNames): PropertyNames {
-    const index = !!a.index || !!b.index;
-    const any = !!a.any || !!b.any;
-    return { names: new Set([...a.names, ...b.names]), ...(index ? { index } : {}), ...(any ? { any } : {}) };
-  }
-
   /** The names an element write (`x[key] = ...`) may write. */
   private keyNames(key: Ast.Node, receiver: Ast.Node): PropertyNames {
     const { TypeFlags } = this.host.backend.sync;
@@ -9580,13 +9490,13 @@ export class ModuleAnalysis {
     if (node.kind === k.ObjectLiteralExpression) {
       let out = NO_NAMES;
       for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-        if (property.kind === k.SpreadAssignment) out = this.unionNames(out, this.ownNames((property as Ast.SpreadAssignment).expression));
+        if (property.kind === k.SpreadAssignment) out = unionNames(out, this.ownNames((property as Ast.SpreadAssignment).expression));
         else {
           const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
           const computed = name === undefined && (property as Ast.PropertyAssignment).name?.kind === k.ComputedPropertyName
             ? this.computedNames(((property as Ast.PropertyAssignment).name as Ast.ComputedPropertyName).expression)
             : undefined;
-          out = this.unionNames(out, name !== undefined ? this.named(name) : computed ? this.named(...computed) : ANY_NAMES);
+          out = unionNames(out, name !== undefined ? this.named(name) : computed ? this.named(...computed) : ANY_NAMES);
         }
       }
       return out;
@@ -9601,7 +9511,7 @@ export class ModuleAnalysis {
   private mutatorNames(name: string, args: readonly Ast.Node[]): PropertyNames {
     const k = this.kind;
     if (args.some((arg) => arg.kind === k.SpreadElement)) return ANY_NAMES;
-    if (name === 'assign') return args.slice(1).reduce((names, source) => this.unionNames(names, this.ownNames(source)), NO_NAMES);
+    if (name === 'assign') return args.slice(1).reduce((names, source) => unionNames(names, this.ownNames(source)), NO_NAMES);
     if (name === 'defineProperties') return args[1] ? this.ownNames(args[1]) : ANY_NAMES;
     if ((name === 'defineProperty' || name === 'set' || name === 'deleteProperty') && args[1]) {
       const literal = this.literalKey(args[1]);
@@ -10346,124 +10256,50 @@ export class ModuleAnalysis {
     if ((fn as Ast.Node).kind === k.ClassDeclaration || (fn as Ast.Node).kind === k.ClassExpression) {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
-    const provisional = provisionalWrites.get(fn);
-    if (provisional && [...provisional.pending!].every((pending) => fieldsInProgress.has(pending))) return provisional;
-    if (this.fieldComputing.has(key)) {
-      // Recursion: until its summary is done, assume it writes any name under each object
-      // it is passed and `this`; its other writes are found by the summary being computed.
-      const later = this.mayRunLater(fn) ? { later: true as const } : {};
-      const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
-      const writes: FieldWrite[] = fn.parameters.map((parameter, param) => ({
-        names: ANY_NAMES,
-        target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) },
-        ...later,
-        text,
-        assumed: true,
-      }));
-      writes.push({ names: ANY_NAMES, target: { self: [] }, ...later, text, assumed: true });
-      // And what the rounds of its summary found so far (a ring: see below).
-      const round = ringRounds.get(key);
-      for (const write of round?.writes ?? []) if (!write.assumed) writes.push(write);
-      return { writes, callsNow: [], ...(round?.runs ? { runs: round.runs } : {}), pending: new Set([key]) };
-    }
-    this.fieldComputing.add(key);
-    fieldsInProgress.add(key);
-    fieldWritesDepth++;
-    try {
-      // A function whose summary reaches itself (a ring: `walkB` -> `walkA` -> `walkB(box.child)`) is summarized in
-      // rounds: its recursive calls write what the round before found (the first, nothing more than the assumed
-      // above), until a round finds no more. Below `RING_DEPTH` it writes anything (closed), so that the rounds end.
-      for (let round = 0; ; round++) {
-        const { sites, pending: used } = this.fieldSitesIn(fn);
-        const pending = new Set(used);
-        const merged = new Map<string, FieldWrite>();
-        for (const site of sites) {
-          // Assigning a binding changes no object (see `checkHoist` for the binding itself).
-          if (site.binding) continue;
-          const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
-            !!(fn as Ast.FunctionDeclaration).asteriskToken;
-          const target = this.writeTarget(fn, site, later);
-          if (target === 'new') continue;
-          const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
-          this.mergeWrite(merged, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
-        }
-        let runs = this.runsIn(fn, pending);
-        let writes = [...merged.values()];
-        // What it hands on may come back to it (a ring): its own unfinished summary is not a reason to drop this one.
-        const ring = pending.delete(key);
-        if (ring) {
-          const before = ringRounds.get(key);
-          const next = this.ringRound(fn, writes, runs, before, round >= RING_ROUNDS);
-          if (round < RING_ROUNDS && (!before || !this.sameRound(before, next))) {
-            ringRounds.set(key, next);
-            // What its callees in the ring made of the round before is made again.
-            for (const [other, summary] of provisionalWrites) if (summary.pending?.has(key)) provisionalWrites.delete(other);
-            continue;
-          }
-          writes = [...next.writes];
-          runs = [...(next.runs ?? [])];
-        }
-        const out: FieldWrites = { writes, callsNow: this.callsNowIn(fn), ...(runs.length ? { runs } : {}), ...(pending.size ? { pending } : {}) };
-        if (!pending.size) this.fieldSummaries.set(key, out);
-        else provisionalWrites.set(fn, out);
-        return out;
-      }
-    } finally {
-      this.fieldComputing.delete(key);
-      fieldsInProgress.delete(key);
-      ringRounds.delete(key);
-      if (--fieldWritesDepth === 0) provisionalWrites.clear();
-    }
+    const out = this.writeCycles.summarize(key, {
+      scan: () => this.scanFieldWrites(fn),
+      callsNow: () => this.callsNowIn(fn),
+      unknownWrites: (kind) => this.unknownWrites(fn, kind),
+    });
+    if (!out.pending) this.fieldSummaries.set(key, out);
+    return out;
   }
 
-  /** Adds a write to `merged`: one to the same object, at the same time, adds its names. */
-  private mergeWrite(merged: Map<string, FieldWrite>, write: FieldWrite): void {
-    const id = JSON.stringify([write.target ?? null, !!write.later, !!write.assumed]);
-    const before = merged.get(id);
-    merged.set(id, before ? { ...before, names: this.unionNames(before.names, write.names) } : write);
-  }
-
-  /**
-   * A round of a ring's summary (see `fieldWrites`): what it found, with what the rounds before found, a write
-   * below `RING_DEPTH` written as one of any name at that depth (which changes all below it, see `pathWritten`), a
-   * function run or an object handed below it as anything there (see `HandedRun`). `close`: too many rounds, it
-   * writes anything under each object it is handed (never reached: the depth bounds what a round can find).
-   */
-  private ringRound(fn: FnNode, writes: readonly FieldWrite[], runs: readonly HandedRun[], before: FieldWrites | undefined, close: boolean): FieldWrites {
-    const merged = new Map<string, FieldWrite>();
-    const cap = (write: FieldWrite): FieldWrite => {
-      const target = write.target;
-      if (!target) return write;
-      const path = 'self' in target ? target.self : target.path;
-      if (path.length <= RING_DEPTH) return write;
-      const capped = path.slice(0, RING_DEPTH);
-      return { ...write, names: ANY_NAMES, target: 'self' in target ? { self: capped } : { ...target, path: capped } };
+  /** Writes under every parameter and `this`, for a recursive call whose summary is unfinished. */
+  private unknownWrites(fn: FnNode, kind: 'assumed' | 'closed'): FieldWrite[] {
+    const assumed = kind === 'assumed';
+    const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
+    const common = {
+      names: ANY_NAMES,
+      text,
+      ...(assumed ? { assumed: true as const } : {}),
+      ...(assumed && this.mayRunLater(fn) ? { later: true as const } : {}),
     };
-    for (const write of [...(before?.writes ?? []), ...writes]) this.mergeWrite(merged, cap(write));
-    if (close) {
-      const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
-      fn.parameters.forEach((parameter, param) =>
-        this.mergeWrite(merged, { names: ANY_NAMES, target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) }, text }));
-      this.mergeWrite(merged, { names: ANY_NAMES, target: { self: [] }, text });
-    }
-    const capArg = (arg: HandedArg | undefined): HandedArg | undefined =>
-      arg && arg.path.length > RING_DEPTH ? { ...arg, path: arg.path.slice(0, RING_DEPTH), deep: true } : arg;
-    const found = new Map<string, HandedRun>();
-    for (const run of [...(before?.runs ?? []), ...runs]) {
-      const deep = run.path.length > RING_DEPTH;
-      const capped: HandedRun = { ...run, path: deep ? run.path.slice(0, RING_DEPTH) : run.path, args: run.args.map(capArg), ...(deep ? { deep: true as const } : {}) };
-      found.set(JSON.stringify(capped), capped);
-    }
-    return { writes: [...merged.values()], callsNow: [], ...(found.size ? { runs: [...found.values()] } : {}) };
+    const writes: FieldWrite[] = fn.parameters.map((parameter, param) => ({
+      ...common,
+      target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) },
+    }));
+    writes.push({ ...common, target: { self: [] } });
+    return writes;
   }
 
-  /** Whether two rounds of a ring's summary found the same (see `ringRound`): the text of a write aside. */
-  private sameRound(a: FieldWrites, b: FieldWrites): boolean {
-    const shape = (summary: FieldWrites) => JSON.stringify([
-      summary.writes.map((write) => JSON.stringify([write.target ?? null, !!write.later, !!write.assumed, [...write.names.names].sort(), !!write.names.index, !!write.names.any])).sort(),
-      (summary.runs ?? []).map((run) => JSON.stringify(run)).sort(),
-    ]);
-    return shape(a) === shape(b);
+  /** One pass over the body, using the current summaries of the functions it calls. */
+  private scanFieldWrites(fn: FnNode) {
+    const { sites, pending: used } = this.fieldSitesIn(fn);
+    const pending = new Set(used);
+    const merged = new Map<string, FieldWrite>();
+    for (const site of sites) {
+      // Assigning a binding changes no object (see `checkHoist` for the binding itself).
+      if (site.binding) continue;
+      const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
+        !!(fn as Ast.FunctionDeclaration).asteriskToken;
+      const target = this.writeTarget(fn, site, later);
+      if (target === 'new') continue;
+      const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
+      mergeWrite(merged, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
+    }
+    const runs = this.runsIn(fn, pending);
+    return { writes: [...merged.values()], runs, pending };
   }
 
   /**
@@ -10493,7 +10329,7 @@ export class ModuleAnalysis {
         }
         const id = String(later);
         const before = merged.get(id);
-        if (before) merged.set(id, { ...before, names: this.unionNames(before.names, site.names) });
+        if (before) merged.set(id, { ...before, names: unionNames(before.names, site.names) });
         else merged.set(id, { names: site.names, ...(later ? { later: true as const } : {}), text: site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}` });
       }
     }
@@ -21477,8 +21313,18 @@ export class ModuleAnalysis {
    * cannot add to it).
    */
   private listWrite(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const references = this.namesOf(variable);
-    return references ? this.writeThrough(references, 0) : variable;
+    // A callback in an object can return that object or one of its members. Finding
+    // where it is passed asks about the same declaration again. Until we have checked
+    // every use, treat it as a value that may change.
+    const key = keyOf(variable);
+    if (this.checkingListWrites.has(key)) return variable;
+    this.checkingListWrites.add(key);
+    try {
+      const references = this.namesOf(variable);
+      return references ? this.writeThrough(references, 0) : variable;
+    } finally {
+      this.checkingListWrites.delete(key);
+    }
   }
 
   /**
@@ -27192,13 +27038,14 @@ export class ModuleAnalysis {
     while (statement && statement.kind !== k.ImportDeclaration && statement.kind !== k.SourceFile) statement = statement.parent;
     if (!declaration || statement?.kind !== k.ImportDeclaration) return `"${this.shortText(callee)}" is a value of type any`;
     const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
-    const from = this.text(specifier);
+    // The factory that produced a component can be imported in a different module.
+    const from = specifier.getText();
     const module = this.symbolAt(specifier);
     if (!module) return `the module ${from} it is imported from does not resolve`;
     const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
-    return named ? `the module ${from} has no export "${this.text(named)}"` : `what the module ${from} exports is typed any`;
+    return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
   }
 
   /**
@@ -29002,7 +28849,7 @@ export class ModuleAnalysis {
 
   /** An expression's text on one line, cut at 60 characters. */
   private shortText(node: Ast.Node): string {
-    const text = this.text(node).replace(/\s+/g, ' ');
+    const text = node.getText().replace(/\s+/g, ' ');
     return text.length > 60 ? `${text.slice(0, 57)}...` : text;
   }
 
