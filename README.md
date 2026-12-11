@@ -3120,7 +3120,9 @@ fragment Details_todo on Todo { id text }
   component's rows), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
   a row hands it two different objects). Reading `todo` itself asks it with the list, in one
-  request.
+  request. Under a server component's list the rows' requests are the HTML pass's, and the
+  browser's again after a soft navigation: a navigation's payload holds only what server
+  components asked, and no HTML pass runs for it.
 - `startQuery(todo)` is a hook: in a callback of a list it is NOGQL1348; render each item with a
   component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
