@@ -470,7 +470,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
     } finally {
       compiler.close();
     }
-  }, 300_000);
+  }, compileLimit(1));
 
   it('the oracle: a signals component renders with the live query\'s first part, <Later>\'s children once their part came', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
