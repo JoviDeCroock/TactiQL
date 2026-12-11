@@ -885,19 +885,51 @@ export class Compiler implements AnalysisHost {
     };
   }
 
+  /**
+   * The project's queries, linked, by module: kept between changes as the index of the fields
+   * queries read is (`queryFields`), whose bookkeeping says which modules a change can change
+   * the selections of (see `invalidateFieldContributions`). A module is linked again when it is
+   * one of those, or its queries spread a fragment of one; the others keep theirs, so a change
+   * does not analyze every module the project has to know what a mutation carries.
+   */
+  private queriesByFile: Map<string, LinkedOperation[]> | undefined;
+  private readonly staleQueries = new Set<string>();
+
+  /** What a change can change of the project's queries (see `queriesByFile`): undefined, all of them. */
+  private invalidateQueries(region?: ReadonlySet<string>): void {
+    if (!region || !this.queriesByFile) {
+      this.queriesByFile = undefined;
+      this.staleQueries.clear();
+      return;
+    }
+    for (const [file, operations] of this.queriesByFile) {
+      if (region.has(file) || operations.some((operation) => operation.dependencies.some((dependency) => region.has(dependency)))) this.staleQueries.add(file);
+    }
+  }
+
   /** Every query of the project, linked: what the rule after a mutation looks at. */
   private projectQueries(): LinkedOperation[] {
-    const out: LinkedOperation[] = [];
-    for (const file of this.sourceFiles()) {
+    // The index's bookkeeping is what keeps these: without it (never built, or let go), every module is linked again.
+    if (!this.queryFields.initialized) this.queriesByFile = undefined;
+    this.queryFields.fieldsOf('', () => this.sourceFiles(), (file) => this.analyze(file));
+    const sources = this.sourceFiles();
+    const known = (this.queriesByFile ??= new Map());
+    for (const file of sources) {
+      if (known.has(file) && !this.staleQueries.has(file)) continue;
+      const out: LinkedOperation[] = [];
       const analysis = this.analyze(file);
-      if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
-      for (const operation of analysis.operations) {
-        if (operation.operation !== 'query') continue;
-        const linked = this.link(operation);
-        if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
+      if (analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        for (const operation of analysis.operations) {
+          if (operation.operation !== 'query') continue;
+          const linked = this.link(operation);
+          if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
+        }
       }
+      known.set(file, out);
     }
-    return out;
+    this.staleQueries.clear();
+    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) known.delete(file);
+    return sources.flatMap((file) => known.get(file) ?? []);
   }
 
   /** Whether this operation's document consulted the project-wide field index, or the queries of the project. */
@@ -937,12 +969,15 @@ export class Compiler implements AnalysisHost {
         const analysis = members.length ? this.analysisOf(file) : undefined;
         if (analysis && members.some((name) => analysis.membersNamed(name).length)) {
           this.queryFields.invalidate();
+          this.invalidateQueries();
           return;
         }
       }
       this.queryFields.invalidate(region);
+      this.invalidateQueries(region);
     } else {
       this.queryFields.invalidate();
+      this.invalidateQueries();
     }
   }
 
@@ -1521,7 +1556,10 @@ export class Compiler implements AnalysisHost {
     this.bind();
     if (previousFiles) {
       const next = this.programFiles();
-      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) this.queryFields.invalidate();
+      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) {
+        this.queryFields.invalidate();
+        this.invalidateQueries();
+      }
       else this.invalidateFieldContributions(changes);
     }
     if (!this.queryFields.initialized) {
