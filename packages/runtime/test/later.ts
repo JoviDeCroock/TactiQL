@@ -557,7 +557,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
   });
 
   /**
-   * Graphcache (9.0.3, with afterCacheExchange() after it, as the README builds it) hands a read of
+   * Graphcache (9.0.3, with afterCacheExchange() after it, as the guide builds it) hands a read of
    * its cache that lacks a deferred part out as still coming (`hasNext`), also once nothing of it
    * is on its way, and urql's client (6.0.4) then holds the key: it forwards no other ask of it,
    * Graphcache's own included. nogql knows when the response ended: the boundary shows its

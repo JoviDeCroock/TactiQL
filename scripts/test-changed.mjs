@@ -7,10 +7,10 @@
  * - the test files changed since the base (committed, staged, unstaged or new);
  * - the tests that import a changed source module, directly or not (`vitest related`);
  * - the tests that read a changed file by path, which no import shows (`readersOf` below):
- *   a fixture project, a project under a test directory, an example, the README, the agents'
- *   guide and topics, the docs; also where the test builds the path at run time from a name
+ *   a fixture project, a project under a test directory, an example, the README, the guide
+ *   (docs/guide), the agents' guide and topics, the docs; also where the test builds the path at run time from a name
  *   it hands a helper or a loop, or reaches it through a helper of its own;
- * - the contract tests, always: the CLI's commands and the README's and the guide's
+ * - the contract tests, always: the CLI's commands and the README's, the guide's and the agents' guide's
  *   snippets compiled as written, which a change anywhere in the compiler can move.
  *
  * A change to how tests run (a vitest config, a package's manifest or tsconfig, the lockfile)
@@ -33,7 +33,7 @@ const args = process.argv.slice(2);
 const list = args.includes('--list');
 const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
 
-/** Always run: they compile what the README, the guide and the CLI promise, which any compiler change can move. */
+/** Always run: they compile what the README, the guides and the CLI promise, which any compiler change can move. */
 const CONTRACT = ['packages/cli/test/cli.test.ts', 'packages/compiler/test/config.test.ts'];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);

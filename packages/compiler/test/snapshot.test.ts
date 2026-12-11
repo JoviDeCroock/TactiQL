@@ -117,7 +117,7 @@ export function Comments({ id }: { id: string }) {
 const CASES: Case[] = [
   { name: 'new-operation', edit: { 'Comments.tsx': COMMENTS }, kinds: ['new-operation'] },
   {
-    // The README's "List costs": a details panel given todos.find(...) reads comments.
+    // The guide's "List costs": a details panel given todos.find(...) reads comments.
     name: 'list-field-find',
     edit: replace('Details.tsx', '<p>{todo.text}</p>', '<p>{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}</p>'),
     kinds: ['list-field'],
@@ -272,13 +272,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     ]);
   });
 
-  it("a field fetched for every item because one was picked out of the list says so, with the README's way out", async () => {
+  it("a field fetched for every item because one was picked out of the list says so, with the guide's way out", async () => {
     project({});
     const before = project({});
     const after = project(CASES[1]!.edit);
     await expect(renderSnapshot(after)).toMatchFileSnapshot(join(outputs, 'list-field-find.graphql'));
-    // The README shows this change as the snapshot's diff: its lines are the two files'.
-    const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8');
+    // The guide (docs/guide/costs.md) shows this change as the snapshot's diff: its lines are the two files'.
+    const readme = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8');
     const block = /```diff\n([\s\S]*?)```/.exec(readme.slice(readme.indexOf('## What a change costs')))![1]!.trimEnd().split('\n');
     const base = renderSnapshot(before).split('\n');
     const head = renderSnapshot(after).split('\n');
@@ -307,11 +307,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     // A row of the list reads its item: every item is shown, nothing to say.
     const rows = diffSnapshots(before, project(CASES[2]!.edit)).operations.find((operation) => operation.kind === 'query')!;
     expect(rows.changes[0]!.everyItem).toBeUndefined();
-    // The README's bullet says the same, in the same words.
+    // The guide's bullet says the same, in the same words.
     expect(readme.replace(/\s+/g, ' ')).toContain(LIST_ITEM_COST);
   });
 
-  it("nogql agents costs shows the diff of the README's list cost and of a mutation's response as they are printed", () => {
+  it("nogql agents costs shows the diff of the guide's list cost and of a mutation's response as they are printed", () => {
     const topic = readFileSync(join(here, '..', '..', 'cli', 'topics', 'costs.md'), 'utf8');
     expect(topic).toContain(readFileSync(join(outputs, 'list-field-find.txt'), 'utf8'));
     const shared = readFileSync(join(outputs, 'list-field-shared.txt'), 'utf8');

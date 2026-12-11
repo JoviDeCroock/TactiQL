@@ -1,0 +1,194 @@
+# The CLI and coding agents
+
+Every `nogql` command, and the loop an agent runs with them.
+
+## The CLI
+
+```
+nogql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
+                                 (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
+nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
+                                 operations snapshot when the project keeps one (--snapshot: the first time);
+                                 --check: exit 1 when a generated file is out of date, writing nothing
+nogql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
+                                 first; --markdown, --json, --fail-on <kinds>
+nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
+                                 operations elsewhere their reads are part of (a hook's query); --fix: apply
+                                 every diagnostic's fix, say what changed, and exit as the check after it
+nogql check --watch              check the project again on every change: prints the diagnostics that changed and a
+                                 summary line; --json: one line per check (the envelope plus changed, configError?)
+nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
+                                 each fragment as its operations send it; --json --fields: why each field is there;
+                                 --fixture <Component>: a mock() to paste
+                                 (--type <Name>: an interface or union value printed as that object type)
+nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
+                                 with the conditions each operation fetches it under; --brief: one row per read and
+                                 operation (line, column, text, kind, operation, path, when)
+nogql persist [file]             write the persisted operations manifest
+nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
+nogql explain [code]             explain a diagnostic and how to fix it
+nogql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
+```
+
+`check --watch` follows what a dev server follows (the project's files, files created and
+deleted, the tsconfig and what it extends, the schema, the config and what it imports); a
+config that does not load is reported and the last one stays (`configError` in `--json`).
+Ctrl-C ends it, with exit code 1 when the last check had errors, else 0.
+
+Every command has `--help` with an example. Run it in the package that has the config
+and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below
+that have a config, and fails. `--config <file>`
+names the config (paths in it resolve against its directory), `--cwd <dir>` the directory
+to run in. Diagnostics print with a code frame and the fix:
+
+```
+src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from. ...
+  |
+7 |   return todo.text;
+  |          ^^^^
+help: Receive the data as a parameter instead of loading it some other way:
+        - function Title() {
+        ...
+```
+
+Data lost once is reported once: when several reads follow from the same lost value (a
+context, one library call), NOGQL1001 is at the first, and the others are listed as
+related locations, which the same fix resolves.
+
+With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
+and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
+with errors, 2 for a usage or config problem. A usage or config problem is in the same
+envelope: `ok: false`, `operations: []`, `durationMs`, `error` (the message) and one
+diagnostic whose `code` is `usage`, `config` or `internal`, with `file` (the config file
+of a config problem, else `null`), `range: null` and `related: []`.
+
+```json
+{ "version": 1, "ok": false,
+  "diagnostics": [{ "code": "NOGQL1002", "severity": "error", "title": "Field with arguments read without calling it",
+    "message": "...", "help": "...", "file": "src/App.tsx",
+    "range": { "start": { "line": 7, "column": 10, "offset": 123 }, "end": { "line": 7, "column": 23, "offset": 136 } },
+    "related": [],
+    "fix": { "description": "Call comments() without arguments",
+             "edits": [{ "file": "src/App.tsx", "range": { ... }, "text": "()" }] } }],
+  "operations": [{ "name": "TodoListQuery", "kind": "query", "id": "dee4...", "file": "src/TodoList.tsx" }],
+  "durationMs": 412 }
+```
+
+`related` points at a second place involved (the first of two conflicting spreads, the
+component that needs an argument); `fix` is present only when the fix is certain.
+`print --json` adds `document`, `variables: [{ name, type, expression }]` (the GraphQL
+type, and the source expression the value is computed from), `rootFields: [{ responseKey,
+field }]` (where each root field's data is in the response: aliased when it has
+arguments), `typenames` (the object types the response can contain) and
+`fragments: [{ name, file, function, readsFrom?, definition?, merged?, into? }]` to each
+operation: who contributes to it, down to the function (`readsFrom` names the hook, or with
+`definition` the definition, whose query a caller's reads are merged into, `into` the
+operation or fragment a merged fragment's fields landed in). Its `fragments` list each
+fragment of the modules asked for as written (`document`)
+and as the operations that include it send it (`sent`).
+`print --json --fields` adds `fields` to each operation: a row per field its document
+selects, `{ path, on, field, when?, because }`. `path` is by response keys and `when` is
+as in `why --brief` rows, so the two join on `operation`, `path` and `when`. `because`
+lists every reason the field is there, none left out: `read` and `structural` (where:
+`file`, `line`, `column`, `text`, `function`, `via` the fragments), `call` (a mutation's or
+subscription's root field), `key` (a key field, on every object), `typename`, `cache` (a
+keyed object of a mutation's payload), `otherQueries` (what other queries select of its
+type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
+feed's later pages find its entity), `optimistic` (an optimistic value writes it) and
+`siteKey` (`site`: the response key is that JSX site's own, because another site reads the
+field on that object with other arguments).
+A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,
+file, line, column, why }` (`local state`, `query data`, `a call`, ...), unless another read
+needs the field whatever its guard says. In text, `print` comments each field no read
+selected with those reasons (`# key`, `# for the cache`), says
+`# N fields are fetched whatever their guard says`, and names the command. With `--fields`
+the exit code is about the operations asked for: 0 when they compiled, whatever errors
+other modules have (`errors` counts them), 1 when none matches or a module they are built
+from (theirs, their fragments') has an error. A guard is reported wherever the read is
+followed: in a handler or a `computed` (`in onClick`), around one (`the read is in
+onClick`), in a helper; never one the document carries as `@include`, and never a feed's
+own `next` function (`hasNextPage ? endCursor : null`). `check <files> --json` adds
+`feeds`: operations of other modules that the reads of those files are part of.
+`transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
+`dependencies` are the files a module's output is computed from (what it and the modules
+whose reads or fragments its documents hold import, files declaring globals, the schema,
+the generated module, the tsconfig), `dependents` the modules whose output its reads, or the
+reads of a module importing it, are part of, also those that do not list it yet (a
+definition it starts running).
+
+`print`, `why` and `print --fixture` answer from the modules their question can reach,
+not the whole project: `print <Name>` analyses the modules whose text can make an
+operation name containing it (and reports their diagnostics, as `print <file>` does), and
+the operations that include a module's fragments are found by walking up from it (its
+importers, the modules its reads are merged into, those its functions are handed to). The
+answer is the one the whole project gives. With `--json` they add `scope`: `callers`, or
+`project` when the question needed the whole project analysed (a module declaring
+globals on the way, a type declared outside the project's modules, a name no module's
+text makes, which `print` also says on stderr). A mutation's document under
+`mutationResults: 'shared'` selects what every query of the project selects of its
+types, so printing one analyses the whole project.
+
+`why --json` returns a `kind`, the `read`, its `landings` (fragment or
+operation, type, field, response key and path) and every operation that includes it
+with the fragments `via` which it does:
+
+- `read`: selected. At a call site that passes data to a structural type, the fields
+  that type names are landings too, marked `structural`.
+- `untraced`: an error; `untraced` is the hop the compiler could not follow, and
+  `untraced.lost` the expression where the data was lost (a library call, an array
+  method it does not follow, a function), as NOGQL1001 names it.
+- `structural`: a read on a plain object type (`author.name` with
+  `author: { name: string }`); `selectedAt` lists the call sites that pass schema data
+  in, and the field each one selects.
+- `none`: nothing at the position; `nearest` is the closest read on the line.
+- `argument`: an argument expression; `arguments` holds the operation (or fragment), the
+  `variable` it becomes with the expression computed where the query starts, or the
+  `literal` it was folded into. A read's result lists the arguments at the position too
+  (on a whole line: all of its call's), and `--brief` gives each a row of kind `argument`.
+
+Without a column, `why` explains every read on the line, each with the column of its
+name; a line without reads lists its `calls` (array methods, functions) and what each
+does with schema data. A position anywhere in a read (or in its arguments: inside
+`avatar({ size: 24 })` means `avatar`) explains that read. `--brief` gives one row per
+read and operation that includes it: `{ line, column, text, kind, operation, path }`,
+with `lost` for an untraced read and `when` for a conditional one; agents should start there.
+A read behind a guard is fetched only when its `@include` variables hold: each operation
+lists them (`conditions` in `--json`: one list per place the field is selected, any of which
+fetches it), what each is computed as where the query starts, and where the guard is written,
+in the component that starts the query or in the fragment that tests it:
+
+```
+$ nogql why src/TodoItem.tsx:18:38
+src/TodoItem.tsx:18:38: todo.author
+  selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
+  in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+    fetched only when $detailed
+      $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
+```
+
+```
+$ nogql why src/TodoItem.tsx:5
+src/TodoItem.tsx:5:25: user.avatar
+  selects User.avatar in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at avatar_70424ad1
+  in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.avatar_70424ad1
+  in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.avatar_70424ad1
+
+src/TodoItem.tsx:5:57: user.name
+  selects User.name in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at name
+  in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.name
+  in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.name
+```
+
+## Working with coding agents
+
+Install the [NoGQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](../../skills/nogql-setup/SKILL.md) when connecting an API, [queries](../../skills/nogql-query/SKILL.md) or [mutations](../../skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/nogql-server/SKILL.md), [testing](../../skills/nogql-test/SKILL.md), and [diagnostic](../../skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+
+
+nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
+
+- `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
+- `nogql agents` prints the guide (mental model, argument rules, the [patterns](queries.md#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
+- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
+- `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
+- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`; then `nogql codegen` and `nogql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.

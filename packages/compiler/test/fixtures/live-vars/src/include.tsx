@@ -19,7 +19,7 @@ export function view() {
   return todo ? [row(todo), nested(todo)] : null;
 }
 
-// A Preact component: the README's "Preact signals" pattern under a live query (and-details).
+// A Preact component: the guide's "Preact signals" pattern under a live query (and-details).
 function Tags({ todo }: { todo: Todo }) {
   return <p>{todo.id} {details.value && todo.done}</p>;
 }

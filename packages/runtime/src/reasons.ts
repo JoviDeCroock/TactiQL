@@ -44,7 +44,7 @@ declare const process: { env: { NODE_ENV?: string } };
  */
 export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
-/** Every `RequestReason`, in the order the README's table lists them. */
+/** Every `RequestReason`, in the order the table of docs/guide/testing.md lists them. */
 export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
 
 /** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */

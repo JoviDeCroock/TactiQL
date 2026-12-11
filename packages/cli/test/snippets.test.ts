@@ -1,5 +1,5 @@
 /**
- * Every code sample the agent guide and the README show must compile as shown and print
+ * Every code sample the agent guide, the README and the guide (docs/guide) show must compile as shown and print
  * the documents shown next to it. The snippets are written into a project next to the
  * todos example (so React and the runtime resolve), on the example's schema with the
  * additions below.
@@ -11,7 +11,7 @@
  * blocks are what `nogql print` prints for the section's code.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOPIC_NAMES } from '@nogql/compiler';
@@ -31,7 +31,7 @@ afterAll(() => {
 
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
- * README subscribes to the todos of one list, the optimistic samples call a mutation
+ * guide subscribes to the todos of one list, the optimistic samples call a mutation
  * that returns a payload wrapper and one that returns a scalar, and the patch samples write
  * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's).
  */
@@ -270,26 +270,41 @@ describe('documented patterns compile and print the documents shown', { timeout:
     expect(files.get('src/TodoPage.test.tsx')).toBe(test.slice(test.indexOf('import ')).replaceAll("'../src/", "'./") + '\n');
   });
 
-  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
-  const sections = headings(readme).filter((heading) => showsCode(readme, heading));
-  it('compiles every section of the README that shows code', () => {
-    expect(sections).toEqual(
-      expect.arrayContaining([undefined, '## Setup', '## Queries', '## Patterns', '## Mutations and subscriptions', '## Fragment arguments', '## Refetching', '## Pagination', '## Queries outside components', '## Queries as signals', '## Testing']),
-    );
+  // The README and every file of the guide (docs/guide), each section on its own.
+  const guideDir = join(repo, 'docs', 'guide');
+  const manual = [
+    { file: 'README.md', text: readFileSync(join(repo, 'README.md'), 'utf8') },
+    ...readdirSync(guideDir)
+      .filter((name) => name.endsWith('.md'))
+      .sort()
+      .map((name) => ({ file: `docs/guide/${name}`, text: readFileSync(join(guideDir, name), 'utf8') })),
+  ];
+  const doc = (file: string) => manual.find((entry) => entry.file === file)!.text;
+  const sections = manual.flatMap(({ file, text }) => headings(text).filter((heading) => showsCode(text, heading)).map((heading) => ({ file, text, heading })));
+  it('compiles every section of the README and the guide that shows code', () => {
+    const shown = (file: string) => sections.filter((section) => section.file === file).map((section) => section.heading);
+    expect(shown('README.md')).toEqual(expect.arrayContaining([undefined]));
+    expect(shown('docs/guide/setup.md')).toEqual(expect.arrayContaining(['## Setup']));
+    expect(shown('docs/guide/queries.md')).toEqual(expect.arrayContaining(['## Queries', '## Patterns', '## Fragment arguments', '## Refetching']));
+    expect(shown('docs/guide/mutations.md')).toEqual(expect.arrayContaining(['## Mutations and subscriptions']));
+    expect(shown('docs/guide/pagination.md')).toEqual(expect.arrayContaining(['## Pagination']));
+    expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components', '## Queries as signals']));
+    expect(shown('docs/guide/testing.md')).toEqual(expect.arrayContaining(['## Testing']));
   });
-  it.each(sections.map((heading) => [heading ?? 'the introduction', heading]))('README: %s', (_, heading) => {
-    expectCompiles(readme, heading);
+  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading]))('%s', (_, text, heading) => {
+    expectCompiles(text, heading);
   });
 
-  it('the README shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
+  it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
     const topic = snippets(readFileSync(join(here, '..', 'topics', 'later-parts.md'), 'utf8'), '## A header at once, a slow panel later');
-    expect(snippets(readme, '## A part that may come later').files).toEqual(topic.files);
-    expect(readme).toContain('The part that may come later is a component with its own query, both\npreloaded together; a list that arrives in pieces is a feed');
+    const later = doc('docs/guide/later.md');
+    expect(snippets(later, '## A part that may come later').files).toEqual(topic.files);
+    expect(later).toContain('The part that may come later is a component with its own query, both\npreloaded together; a list that arrives in pieces is a feed');
   });
 
-  it('the README shows the same patterns as the guide', () => {
+  it('the guide shows the same patterns as the agents guide', () => {
     const patterns = snippets(guide, '## Patterns');
-    const shown = snippets(readme, '## Patterns');
+    const shown = snippets(doc('docs/guide/queries.md'), '## Patterns');
     expect(shown.files).toEqual(patterns.files);
     expect(shown.documents).toEqual(patterns.documents);
   });

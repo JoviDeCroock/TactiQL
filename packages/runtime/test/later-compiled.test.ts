@@ -1,6 +1,6 @@
 /**
- * The README's `<Later>` example (`src/TodoPage.tsx` under "A slow part of a page", taken
- * from the README itself) compiled by the nogql compiler, once for React and once for
+ * The guide's `<Later>` example (`src/TodoPage.tsx` under "A slow part of a page" in
+ * docs/guide/later.md, taken from the guide itself) compiled by the nogql compiler, once for React and once for
  * Preact, and run on this runtime against graphql-js 17.1 answering `@defer` over
  * `multipart/mixed` (`incremental.ts`): the compiler writes the part and `$parts`, the
  * runtime shows the header with the first payload and the comments when their part comes, in
@@ -29,8 +29,8 @@ const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `later-compiled-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The README's example, as the README shows it. */
-const readme = readFileSync(join(here, '..', '..', '..', 'README.md'), 'utf8');
+/** The guide's example (docs/guide/later.md), as the guide shows it. */
+const readme = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'later.md'), 'utf8');
 const example = /```tsx\n(\/\/ src\/TodoPage\.tsx\nimport \{ Later, startQuery[\s\S]*?)```/.exec(readme)?.[1];
 
 type Framework = 'react' | 'preact';
@@ -138,9 +138,9 @@ async function viewOf(framework: Framework) {
   return { h: h as (...args: unknown[]) => unknown, bindings, click, render: (tree: unknown) => render(tree as never, container), unmount: () => (render(null, container), container.remove()), text: () => container.textContent };
 }
 
-describe.each<Framework>(['react', 'preact'])("the README's <Later> example, compiled (%s)", (framework) => {
+describe.each<Framework>(['react', 'preact'])("the guide's <Later> example, compiled (%s)", (framework) => {
   it('the header comes with the first payload, the comments with their part: one request', async () => {
-    expect(example, 'the README has the example').toBeDefined();
+    expect(example, 'the guide has the example').toBeDefined();
     const { TodoPage, compiled } = await build(framework);
     // What the compiler handed <Later>: the part's label and the paths its children read.
     expect(compiled).toContain('$parts={[{ label: "TodoPage_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');

@@ -496,7 +496,7 @@ describe('the tab client (React)', () => {
       act(() => root.unmount());
     });
 
-    // The README's App: the page under the session's client, or nothing while signed out. The
+    // The guide's App: the page under the session's client, or nothing while signed out. The
     // app keeps the page's element (and the payload the server sent with it) across renders.
     const signedIn = (client: unknown, page: unknown) =>
       createElement(React.StrictMode, null, client ? createElement(bindings.Provider, { value: client as never }, page) : createElement('p', null, 'Signed out'));

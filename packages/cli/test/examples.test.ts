@@ -5,7 +5,7 @@
  *   as the new text to paste);
  * - every link to a file of the example (`[App](src/App.tsx#L10-L20)`) names a file that
  *   exists, and lines it has;
- * - so does every link of the root README's Examples section, its feature index included;
+ * - so does every link of the guide's examples index (docs/guide/examples.md), its feature index included;
  * - what a test pastes between `// $ nogql print --fixture <Screen>` and
  *   `// (end of what it prints)` is what that command prints today, unchanged.
  */
@@ -74,11 +74,10 @@ describe.each(names)('examples/%s/README.md', (name) => {
   });
 });
 
-it("the root README's examples table and feature index link to files that exist", () => {
-  const readme = readFileSync(join(repo, 'README.md'), 'utf8');
-  const examplesSection = readme.slice(readme.indexOf('\n## Examples\n'));
-  const section = examplesSection.slice(0, examplesSection.indexOf('\n## ', 1));
-  expect(section).toContain('### Feature index');
-  expect(links(section).length).toBeGreaterThan(10);
-  checkLinks(repo, section);
+it("the guide's examples table and feature index link to files that exist", () => {
+  const guide = join(repo, 'docs', 'guide');
+  const index = readFileSync(join(guide, 'examples.md'), 'utf8');
+  expect(index).toContain('## Feature index');
+  expect(links(index).length).toBeGreaterThan(10);
+  checkLinks(guide, index);
 });

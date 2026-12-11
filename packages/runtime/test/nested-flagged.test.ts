@@ -165,7 +165,7 @@ describe('a flagged <Hydrate> inside another <Hydrate>', () => {
     globalThis.fetch = server.fetch as typeof fetch;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    // README "Signed-in apps": the server's own api for what is the same for everyone (a layout), the visitor's per request (the page).
+    // The guide, "Signed-in apps": the server's own api for what is the same for everyone (a layout), the visitor's per request (the page).
     const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
     const visitor = visitorApi(server.fetch, 'tok-ada');
     const inner = await hydrate(visitor, page);

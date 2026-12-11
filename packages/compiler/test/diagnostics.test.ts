@@ -360,9 +360,9 @@ export function Shared({ id }: { id: string }) {
   });
 });
 
-describe('README', () => {
+describe('docs/guide/errors.md', () => {
   it('lists every documented code in its table of errors', () => {
-    const readme = readFileSync(join(root, '..', '..', '..', '..', '..', 'README.md'), 'utf8');
-    for (const code of Object.keys(registry)) expect(readme, code).toContain(`| ${code} |`);
+    const errors = readFileSync(join(root, '..', '..', '..', '..', '..', 'docs', 'guide', 'errors.md'), 'utf8');
+    for (const code of Object.keys(registry)) expect(errors, code).toContain(`| ${code} |`);
   });
 });

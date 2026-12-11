@@ -173,7 +173,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     ]);
     // Each module's compiled <Later> has its own.
     expect(transform('rowsA').code).toContain('$parts={[{ label: "rowsA_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
-    // A module named after its function keeps the short label (README: src/TodoPage.tsx, TodoPage_Comments).
+    // A module named after its function keeps the short label (the guide: src/TodoPage.tsx, TodoPage_Comments).
     expect(documents('page').page_TodoPageQuery).toContain('@defer(label: "page_TodoPage_Comments")');
   });
 

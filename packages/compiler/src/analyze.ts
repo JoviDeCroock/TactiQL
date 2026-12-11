@@ -12085,7 +12085,7 @@ export class ModuleAnalysis {
 
   /**
    * A module-level `const` of another module that holds a live query or one of its signals,
-   * the README's advice for handing it on: `export const data = current.data`,
+   * the guide's advice for handing it on: `export const data = current.data`,
    * `export const { data, loading } = current`, `export const same = current`.
    */
   private liveAliasAt(node: Ast.Node): { live: LiveQuery; path: readonly string[] } | undefined {

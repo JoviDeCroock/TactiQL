@@ -59,7 +59,7 @@ export function TodoEditor({ todo }: { todo: Todo }) {
 ```
 
 A Map by id beside the data; the server's value shows again once the draft is dropped. Drafts that outlive the
-component go in a module store (`useSyncExternalStore`) or a signal, read the same way: README "Client state".
+component go in a module store (`useSyncExternalStore`) or a signal, read the same way: "Client state" in the NoGQL guide (docs/guide/mutations.md).
 
 ## Computed values
 

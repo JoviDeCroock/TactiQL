@@ -204,7 +204,7 @@ export type { Answer, Answered, ExactFixture, InputSpec, MockClientOptions, Mock
 /**
  * Each test is a new page for `<Hydrate>`: the browser remembers the client of a tab's last
  * boundary, and a boundary under another client later is a switch to another account (what
- * the server sent is not restored into it, see the README's Server components). Forgets it:
+ * the server sent is not restored into it, see the guide's Server components). Forgets it:
  * done when a test that made a `mockClient()` finishes (in Vitest), or after each test (in a
  * runner with a global `afterEach`, Jest). A test that mounts `<Hydrate>` with clients of
  * its own, one test after another in a file, calls it in an `afterEach`.

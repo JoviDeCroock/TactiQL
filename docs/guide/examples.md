@@ -1,0 +1,71 @@
+# Examples
+
+In the order to read them; each README is a guided reading of ten minutes: the files to open
+first, the query the compiler wrote from them, and a `nogql why`.
+
+| Example | What you learn there |
+| --- | --- |
+| [`examples/countries`](../../examples/countries/README.md) | The smallest: one screen, a hook that owns a query, an input-object filter built from its arguments, `keepPrevious`; one fixture-client test and one recorded test (React, the public Countries API) |
+| [`examples/pokedex`](../../examples/pokedex/README.md) | A feed by offset loaded as you scroll, fragment components on every item, aggregates, ids kept in state and found in the data (the team), Graphcache as a second client setup (React, PokéAPI's Hasura schema) |
+| [`examples/rick-and-morty`](../../examples/rick-and-morty/README.md) | Filters in signals, a feed by page number, a query held as signals (`api.live`) preloaded on hover, `mockLive` in a test (Preact, the Rick and Morty API) |
+| [`examples/todos`](../../examples/todos/README.md) | Mutations: an optimistic insert, a delete, a typed patch of many objects and of a count no mutation returns, a conditional value; a subscription, a polling feed, data through context, a list that belongs to an object, server rendering and persisted operations (React, an in-page server) |
+| [`examples/preact`](../../examples/preact/README.md) | Props that drive a fragment (fragment arguments), a payload wrapper's optimistic value, one definition for components and a plain function (Preact) |
+| [`examples/next`](../../examples/next/README.md) | Server components that fetch and pass data down, `<Hydrate>`, client components reading the same query live, a server action whose result `api.accept` applies, a streamed boundary, tests of a hydrated page on the fixture client (Next.js app router) |
+| [`examples/session`](../../examples/session/README.md) | Sign-in and sign-out with `connect(signal)`: a client per token, a live query and components that follow it, a switch while data is on screen and a mutation on its way; one test per rule of the README, with `requestLog` saying `client` (Preact, `signals: true`, an in-page server with two users) |
+| [`examples/adopt-urql`](../../examples/adopt-urql/README.md) | An urql app with one screen moved to NoGQL: two `useQuery` screens and one NoGQL screen on the app's client, the screen before and after, a mutation from each side, on the document cache and Graphcache; TypeScript 5.9 (React, an in-page server) |
+| [`examples/worker`](../../examples/worker/README.md) | No components: `api.query`, `fetch`, `preload`, `watch`, a mutation and a subscription with `for await`, in a script (`@nogql/runtime`) |
+
+The first three run against public APIs that need no key; their tests replay recorded responses.
+
+## Feature index
+
+Where each feature of the guide is shown, by file:
+
+| Feature | Example file |
+| --- | --- |
+| A hook that owns a query, an input object built from arguments | [countries/src/useCountries.ts](../../examples/countries/src/useCountries.ts#L1-L10) |
+| Fragment components | [countries/src/CountryRow.tsx](../../examples/countries/src/CountryRow.tsx#L4-L12), [pokedex/src/PokemonCard.tsx](../../examples/pokedex/src/PokemonCard.tsx#L12-L25), [todos/src/TodoItem.tsx](../../examples/todos/src/TodoItem.tsx#L11-L31) |
+| Fragment arguments (props that drive a fragment) | [preact/src/TodoList.tsx](../../examples/preact/src/TodoList.tsx#L15-L19), [preact/src/TodoItem.tsx](../../examples/preact/src/TodoItem.tsx#L3-L24) |
+| Preact signals as arguments | [rick-and-morty/src/Characters.tsx](../../examples/rick-and-morty/src/Characters.tsx#L8-L24) |
+| Data through context | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L38), [todos/src/TodoItem.tsx](../../examples/todos/src/TodoItem.tsx#L13) |
+| Keep ids in state, find the objects in the data ([pattern 3](queries.md#patterns)) | [pokedex/src/App.tsx](../../examples/pokedex/src/App.tsx#L13-L18), [pokedex/src/Team.tsx](../../examples/pokedex/src/Team.tsx#L5-L6) |
+| A subscription, its latest event and a reducer | [todos/src/LatestTodo.tsx](../../examples/todos/src/LatestTodo.tsx#L4-L17) |
+| Pending state: `useAction` | [next/src/app/todos/[id]/LiveStatus.tsx](../../examples/next/src/app/todos/[id]/LiveStatus.tsx#L13-L17) |
+| Optimistic value of the object a mutation returns, between two literals | [todos/src/TodoItem.tsx](../../examples/todos/src/TodoItem.tsx#L23), [next/src/app/todos/[id]/LiveStatus.tsx](../../examples/next/src/app/todos/[id]/LiveStatus.tsx#L14) |
+| Optimistic value through a payload wrapper | [preact/src/TodoItem.tsx](../../examples/preact/src/TodoItem.tsx#L14) |
+| A mutation's `userErrors` read from a payload wrapper, shown next to the field | [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L16-L23), [session/test/Notes.test.tsx](../../examples/session/test/Notes.test.tsx) |
+| A typed patch of many objects (a scalar result) | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L71-L80) |
+| `patch` of a value no mutation returns (the root's `openCount`), asked again on success | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L77), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx#L86-L113) |
+| `insert` carrying a list and query data, `remove` | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L28-L31), [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L52) |
+| A server action's result applied with `api.accept` | [next/src/app/actions.ts](../../examples/next/src/app/actions.ts#L10-L14), [next/src/app/todos/[id]/LiveStatus.tsx](../../examples/next/src/app/todos/[id]/LiveStatus.tsx#L17) |
+| Graphcache with the generated options | [pokedex/src/client.ts](../../examples/pokedex/src/client.ts#L11-L14) |
+| `refetch(query)`, `refetch(feed)` | [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L42), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L49) |
+| `QueryBoundary` with Retry | [pokedex/src/Root.tsx](../../examples/pokedex/src/Root.tsx#L10-L25), [rick-and-morty/src/Root.tsx](../../examples/rick-and-morty/src/Root.tsx#L10-L24) |
+| `feed.error` with a retry | [pokedex/src/PokemonGrid.tsx](../../examples/pokedex/src/PokemonGrid.tsx#L32-L37), [next/src/app/Feed.tsx](../../examples/next/src/app/Feed.tsx) |
+| Not running a query: a detail pane with nothing picked | [countries/src/CountryDetails.tsx](../../examples/countries/src/CountryDetails.tsx#L9-L11), [countries/test/App.test.tsx](../../examples/countries/test/App.test.tsx) |
+| A polling feed | [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L16-L20) |
+| A polling query (`startQuery(definition, { pollInterval })`) | [session/src/Notes.tsx](../../examples/session/src/Notes.tsx#L12), [session/test/Notes.test.tsx](../../examples/session/test/Notes.test.tsx) |
+| `insert: { into: feed }` and `remove: { from: feed }`, in a polled feed | [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L28), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L39), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx) |
+| `keepPrevious` | [countries/src/useCountries.ts](../../examples/countries/src/useCountries.ts#L1-L10), [todos/src/Search.tsx](../../examples/todos/src/Search.tsx#L5) |
+| Request policies | [preact/src/Viewer.tsx](../../examples/preact/src/Viewer.tsx#L25-L28), [worker/src/report.ts](../../examples/worker/src/report.ts#L32) |
+| A feed by offset, by page number, by cursor | [pokedex/src/usePokedex.ts](../../examples/pokedex/src/usePokedex.ts#L11-L31), [rick-and-morty/src/CharacterList.tsx](../../examples/rick-and-morty/src/CharacterList.tsx#L8-L13), [todos/src/AllTodos.tsx](../../examples/todos/src/AllTodos.tsx#L16-L20) |
+| A list that belongs to something | [todos/src/TodoDetails.tsx](../../examples/todos/src/TodoDetails.tsx#L30-L46) |
+| Queries outside components (definitions, `api.query`, `watch`, `for await`) | [worker/src/report.ts](../../examples/worker/src/report.ts#L16-L57), [worker/src/queries.ts](../../examples/worker/src/queries.ts#L3-L7) |
+| A part that may come later (no `@defer`): its own query, preloaded with the rest | [todos/src/TodoPage.tsx](../../examples/todos/src/TodoPage.tsx), [todos/src/pageQueries.ts](../../examples/todos/src/pageQueries.ts), [todos/test/TodoPage.test.tsx](../../examples/todos/test/TodoPage.test.tsx) |
+| Preloading on hover | [rick-and-morty/src/CharacterCard.tsx](../../examples/rick-and-morty/src/CharacterCard.tsx#L8), [todos/src/TodoList.tsx](../../examples/todos/src/TodoList.tsx#L48) |
+| Queries as signals (`api.live`) | [rick-and-morty/src/queries.ts](../../examples/rick-and-morty/src/queries.ts#L9-L27), [rick-and-morty/src/CharacterPage.tsx](../../examples/rick-and-morty/src/CharacterPage.tsx#L7-L16) |
+| Server components and `<Hydrate>` | [next/src/app/todos/[id]/page.tsx](../../examples/next/src/app/todos/[id]/page.tsx#L12-L33), [next/src/api.ts](../../examples/next/src/api.ts#L9-L15) |
+| Server rendering without a framework | [todos/src/entry-server.tsx](../../examples/todos/src/entry-server.tsx#L9-L16) |
+| Testing: a screen on `mockClient()` with `requestLog` | [countries/test/App.test.tsx](../../examples/countries/test/App.test.tsx), [pokedex/test/App.test.tsx](../../examples/pokedex/test/App.test.tsx), [todos/test/App.test.tsx](../../examples/todos/test/App.test.tsx) |
+| Testing: Graphcache on the fixture client | [pokedex/test/App.test.tsx](../../examples/pokedex/test/App.test.tsx) |
+| Testing: `mockLive`, and the app's client set through its signal (`connect(signal)`) | [rick-and-morty/test/App.test.tsx](../../examples/rick-and-morty/test/App.test.tsx), [rick-and-morty/src/client.ts](../../examples/rick-and-morty/src/client.ts) |
+| Testing: a page with `<Hydrate>` on the fixture client | [next/test/hydrate.test.tsx](../../examples/next/test/hydrate.test.tsx) |
+| Testing: Vitest with the nogql plugin | [countries/vitest.config.ts](../../examples/countries/vitest.config.ts) |
+| Adopting NoGQL in an urql app: one screen moved, on the app's client | [adopt-urql/src/BookDetails.tsx](../../examples/adopt-urql/src/BookDetails.tsx#L5-L21), [adopt-urql/src/before/BookDetails.tsx](../../examples/adopt-urql/src/before/BookDetails.tsx), [adopt-urql/test/App.test.tsx](../../examples/adopt-urql/test/App.test.tsx) |
+| Partial data: `partial: true`, a failed field `null`, `errorsOf()` naming it | [todos/src/Team.tsx](../../examples/todos/src/Team.tsx#L9-L11), [todos/test/Team.test.tsx](../../examples/todos/test/Team.test.tsx) |
+| Persisted operations | [todos/nogql.config.ts](../../examples/todos/nogql.config.ts), [next/nogql.config.ts](../../examples/next/nogql.config.ts) |
+| Without Vite (`Compiler.transform`) | [worker/test/run.test.ts](../../examples/worker/test/run.test.ts) |
+
+No example shows yet [values every query can compute](queries.md#values-every-query-can-compute) in a
+fragment component.
+
