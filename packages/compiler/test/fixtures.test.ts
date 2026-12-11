@@ -163,25 +163,29 @@ function typeErrors(compiler: Compiler, root: string, dir: string): { checked: n
   for (const fragment of fragments(compiler)) {
     // A module the compiler rejects is not run, so nobody pastes a fixture for it (`Todo & { name: string }`, say).
     if (compiler.analyze(fragment.file)!.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
-    const fixture = fixtureOf(compiler, fragment);
-    for (const match of fixture.code.matchAll(/mock<(\w+)>/g)) types.add(match[1]!);
+    const first = fixtureOf(compiler, fragment);
+    // Each object type a value of an interface or union can be printed as (`--type User`), each as printed.
+    const variants = [first, ...(first.types ?? []).map((type) => fixtureOf(compiler, fragment, { type })).filter((each) => each.code !== first.code)];
     const owner = compiler.analyze(fragment.file)!.ownerOf(fragment);
     const source = readFileSync(fragment.file, 'utf8');
     const exported = !owner.calledBy && !!owner.function && new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
     // A default export (`export default function LazyDetails`, a module lazy() loads) is the module's `default`.
     const key = owner.function && new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${owner.function}\\b`).test(source) ? 'default' : owner.function;
-    let check = '';
-    if (exported && fixture.parameter) {
-      let module = modules.get(fragment.file);
-      if (!module) modules.set(fragment.file, (module = `m${modules.size}`));
-      const parameter = `Parameter<typeof ${module}[${JSON.stringify(key)}], ${fixture.parameter.index}>`;
-      check = fixture.parameter.property === undefined ? ` satisfies ${parameter}` : '';
-      if (fixture.parameter.property !== undefined) {
-        lines.push(`export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`);
-        continue;
+    for (const fixture of variants) {
+      for (const match of fixture.code.matchAll(/mock<(\w+)>/g)) types.add(match[1]!);
+      let check = '';
+      if (exported && fixture.parameter) {
+        let module = modules.get(fragment.file);
+        if (!module) modules.set(fragment.file, (module = `m${modules.size}`));
+        const parameter = `Parameter<typeof ${module}[${JSON.stringify(key)}], ${fixture.parameter.index}>`;
+        check = fixture.parameter.property === undefined ? ` satisfies ${parameter}` : '';
+        if (fixture.parameter.property !== undefined) {
+          lines.push(`export const f${lines.length} = { ${JSON.stringify(fixture.parameter.property)}: ${fixture.code} } satisfies Partial<NonNullable<${parameter}>>;`);
+          continue;
+        }
       }
+      lines.push(`export const f${lines.length} = ${fixture.code}${check};`);
     }
-    lines.push(`export const f${lines.length} = ${fixture.code}${check};`);
   }
   const generated = join(root, 'src', 'graphql');
   const text = [
@@ -212,12 +216,22 @@ function typeErrors(compiler: Compiler, root: string, dir: string): { checked: n
   return { checked: lines.length, errors };
 }
 
+/** Whether `fn` of a module starts an operation of its own: one of the module's operations starts inside its fragment's function. */
+function startsOperation(compiler: Compiler, module: string, fn: string): boolean {
+  const analysis = compiler.analyze(module);
+  if (!analysis) return false;
+  const ranges = [...analysis.fragments.values()].filter((fragment) => fragment.name.includes(`_${fn}_`) && !fragment.consumer);
+  return analysis.operations.some((operation) => ranges.some((range) => operation.start >= range.start && operation.start < range.end));
+}
+
 /**
  * The exported functions of plain TypeScript modules of a project whose every parameter
- * receives schema data, each with the fixtures printed for it in order.
+ * receives schema data, each with the fixtures printed for it in order; and those left out
+ * because they start an operation (`starts`, by `module.ts fn`).
  */
 function runnable(compiler: Compiler, root: string) {
   const out: { module: string; fn: string; fixtures: string[] }[] = [];
+  const starts: string[] = [];
   const modules = (readdirSync(join(root, 'src'), { recursive: true }) as string[]).filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
   for (const name of modules) {
     const module = join(root, 'src', name);
@@ -229,26 +243,21 @@ function runnable(compiler: Compiler, root: string) {
       if (!names.length || names.some((param) => param === undefined)) continue;
       const printed = fixturesOf(compiler, fn!).filter((fixture) => fixture.file === module);
       const fixtures = names.map((param) => printed.find((fixture) => fixture.fragment.endsWith(`_${fn}_${param}`))?.code);
-      if (fixtures.every((code) => code !== undefined)) out.push({ module, fn: fn!, fixtures: fixtures as string[] });
+      if (!fixtures.every((code) => code !== undefined)) continue;
+      // Code that starts an operation is no plain code, given schema data or not (startQuery(todo), which reads its object
+      // again by its key; startPages(user, ...)): its compiled call needs the runtime, and soundness.test.ts runs it there.
+      if (startsOperation(compiler, module, fn!)) starts.push(`${basename(module)} ${fn}`);
+      else out.push({ module, fn: fn!, fixtures: fixtures as string[] });
     }
   }
-  return out;
+  return { out, starts: starts.sort() };
 }
 
-/**
- * Functions `runnable` finds that the run cannot run, by `module.ts fn`, and why: the test named
- * covers them instead.
- */
-const notRun: Record<string, string> = {
-  'feedContextFeeds.ts useUserFeed': 'a hook, not plain code: it starts a feed from its parent object (startPages(user, ...)), in a module that makes contexts with the global createContext; soundness.test.ts checks its documents',
-};
-
 /** Each function `runnable` finds, compiled and run on its printed fixtures: the functions, and what failed. */
-function runFailures(compiler: Compiler, root: string): { functions: string[]; failures: string[] } {
-  const functions = runnable(compiler, root);
+function runFailures(compiler: Compiler, root: string): { functions: string[]; starts: string[]; failures: string[] } {
+  const { out: functions, starts } = runnable(compiler, root);
   const failures: string[] = [];
   for (const { module, fn, fixtures } of functions) {
-    if (notRun[`${basename(module)} ${fn}`]) continue;
     const result = compiler.transform(module, undefined, { verify: true })!;
     // A module with errors does not compile: there is nothing to run.
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
@@ -271,7 +280,7 @@ function runFailures(compiler: Compiler, root: string): { functions: string[]; f
       failures.push(`${basename(module)} ${fn}(${fixtures.join(', ')}): ${(error as Error).message}`);
     }
   }
-  return { functions: functions.map(({ fn }) => fn), failures };
+  return { functions: functions.map(({ fn }) => fn), starts, failures };
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (backend) => {
@@ -335,8 +344,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
   });
 
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
-    const { functions, failures } = runFailures(compiler, app);
+    const { functions, starts, failures } = runFailures(compiler, app);
     expect(functions).toEqual(expect.arrayContaining(['Repeat', 'Union', 'Interface']));
+    expect(starts).toEqual([]);
     expect(failures).toEqual([]);
   });
 });
@@ -363,8 +373,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soun
     expect(errors).toEqual([]);
   });
 
+  it('print a union startQuery(item) asks again as one member with the key, --type the other (QA12: the union question)', () => {
+    const printed = (type?: string) => fixturesOf(compiler, 'useLabel', { type }).map((fixture) => fixture.code);
+    expect(printed()).toEqual(["mock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, id: '1' })"]);
+    expect(printed('User')).toEqual(["mock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, id: '1' })"]);
+  });
+
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
-    expect(runFailures(compiler, own).failures).toEqual([]);
+    const { starts, failures } = runFailures(compiler, own);
+    // Left out: hooks given schema data that start an operation (soundness.test.ts runs them, with the runtime).
+    expect(starts).toEqual(['againUnion.ts useLabel', 'feedContextFeeds.ts useUserFeed']);
+    expect(failures).toEqual([]);
   });
 });
 
