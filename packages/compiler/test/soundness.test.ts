@@ -2644,7 +2644,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // parameters' defaults are walked with its body (`peer(depth, value = JSON.parse('invalid'))`).
     const source = readFileSync(file('throwingKindsErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} NOGQL1015`] : []));
-    expect(reads).toHaveLength(6);
+    // (And QA12's Optional and BigIntPower, refused before and now.)
+    expect(reads).toHaveLength(8);
     expect(errors('throwingKindsErrors.ts')).toEqual(reads);
     // The same kinds on what they cannot throw on: the value is computed where the query starts. Divided by zero, it
     // throws there the RangeError the code would throw at the read, as nothing before it can throw first.
@@ -2653,6 +2654,54 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('throwingKinds.ts')).toEqual([]);
     expect((await quiet(1n)).value).toEqual([11, 1]);
     await expect(quiet(0n)).rejects.toThrow(RangeError);
+  });
+
+  it('follows the function a getter returns or a binding holds after an await, and names the forms it cannot follow (QA12)', () => {
+    // QA12's tests that passed, kept: what both candidates read is selected, or the call is NOGQL1055, saying why.
+    const { operations } = compile('functionValueForms.ts');
+    for (const name of ['Getter', 'AfterAwait']) {
+      const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
+      expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
+    }
+    expect(errors('functionValueForms.ts')).toEqual(['17:10 NOGQL1055', '23:10 NOGQL1055', '41:10 NOGQL1055']);
+    expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('read.bind(undefined)'),
+      expect.stringContaining('.apply()'),
+      expect.stringContaining('readers[index]'),
+    ]);
+    // A function typed any handed schema data: NOGQL1160, naming why it is typed any.
+    expect(errors('anyCalleeNames.ts')).toEqual(['22:22 NOGQL1160', '10:10 NOGQL1160', '15:10 NOGQL1160']);
+    expect(compile('anyCalleeNames.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('"value" of (choice === 0 ? text : choice === 1 ? done : id)'),
+      expect.stringContaining('"read" is a value of type any'),
+      expect.stringContaining('"readers[key]" is a value of type any'),
+    ]);
+  });
+
+  it('finds the write of a ring of methods, of a parameter default in a ring, and of a ring across modules from either entry (QA12)', async () => {
+    // QA12's tests that passed, kept.
+    expect(errors('ringWritesMethodDefault.ts')).toEqual(['24:3 NOGQL1004', '38:3 NOGQL1004']);
+    expect(compile('ringWritesMethodDefault.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      expect.stringContaining('changes "second.n"'),
+      expect.stringContaining('changes "box.n"'),
+    ]);
+    // Across two modules, whichever is transformed first in a new session: each knows the other's write, and depends on it.
+    const files = ['crossModuleRingHead.ts', 'crossModuleRingPeer.ts'];
+    const expected: Record<string, string> = { 'crossModuleRingHead.ts': '15:3 NOGQL1004', 'crossModuleRingPeer.ts': '11:3 NOGQL1004' };
+    for (const order of [files, [...files].reverse()]) {
+      const session = await Compiler.create(resolveConfig({ root: projectOf(files[0]!), schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        for (const name of order) {
+          const result = session.transform(file(name))!;
+          expect([order[0], name, failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)])
+            .toEqual([order[0], name, [expected[name]]]);
+          expect(result.diagnostics[0]!.message).toContain('changes "box.n"');
+          expect(result.dependencies).toContain(file(files.find((other) => other !== name)!));
+        }
+      } finally {
+        session.close();
+      }
+    }
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {

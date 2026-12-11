@@ -353,6 +353,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       module: (n) => `import { startQuery } from './graphql';\n` + ring(n, (i, a, b) => `function r${i}(k: number): number { return k > 0 ? r${a}(k - 1) + r${b}(k - 2) : 0; }`) +
         `export function Q(k: number, d: bigint) { const q = startQuery(); const got = r0(k); return [got, q.todos({ limit: 1n / d > 0n ? 1 : 2 }).length]; }\n`,
     },
+    // The same with one member that throws, last in the ring (QA12, at 32 and 64): each body walked once all the same.
+    throwsMember: {
+      counted: 'bodyMayThrow',
+      module: (n) => `import { startQuery } from './graphql';\n` + ring(n, (i, a, b) =>
+        `function r${i}(k: number): number { return k > 0 ? r${a}(k - 1) + r${b}(k - 1) : ${i === n - 1 ? 'JSON.parse("invalid")' : '0'}; }`) +
+        `export function Q(k: number, d: bigint) { const q = startQuery(); const got = r0(k); return [got, q.todos({ limit: 1n / d > 0n ? 1 : 2 }).length]; }\n`,
+    },
     // What a call returns when it returns what other calls return (`returnedFunctions`): crashed at 7 (2^n paths).
     returned: {
       counted: 'returnedFunctions',

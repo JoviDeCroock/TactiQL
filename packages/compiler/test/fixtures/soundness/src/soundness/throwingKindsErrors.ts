@@ -52,3 +52,17 @@ export function DefaultDirect(text: string, divisor: bigint) {
   const value = parsed(text);
   return [value, query.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length];
 }
+
+// QA12's neighbours that were already refused or are refused now: an optional call of a method, a bigint raised to
+// what may be negative.
+export function Optional(value: { read(): number } | null, divisor: bigint) {
+  const query = startQuery();
+  const read = value?.read();
+  return [read, query.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length];
+}
+
+export function BigIntPower(value: bigint, divisor: bigint) {
+  const query = startQuery();
+  const total = 2n ** value;
+  return [total, query.todos({ limit: 1n / divisor > 0n ? 1 : 2 }).length];
+}
