@@ -22,8 +22,9 @@ import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, refuseInSharedCache, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
 import { now } from './clock.ts';
+import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
-import { because, becauseUnless, operationOf, tagOf, tagRequests } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -214,6 +215,17 @@ function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
 }
 
+/** `promise`, or the signal's abort reason once it aborts first. */
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(abortReason(signal));
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 /**
  * Whether a result is what a cache made of the part of a query it has: Graphcache, given the
  * schema, hands out what it has with `null` where it lacks a nullable field, marked
@@ -279,11 +291,13 @@ export function networkAnswer(source: ResultSource): Promise<OperationResult> {
  * The first final answer of a query (see `finalAnswer`), or undefined when its source ends
  * without one (another reader tore the request down). urql's `toPromise()` would take a
  * cache's partial result for it. Given the policy it asked with, a `cache-only` read of the
- * same request that missed meanwhile is not its answer (see `missedElsewhere`).
+ * same request that missed meanwhile is not its answer (see `missedElsewhere`); nor is one
+ * `accept` declines (an answer to a request sent before a write, see ledger.ts).
  */
-export function completeResult(source: ResultSource, asked?: RequestPolicy): Promise<OperationResult | undefined> {
+export function completeResult(source: ResultSource, asked?: RequestPolicy, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult | undefined> {
   const own = operationOf(source);
-  const answers = (result: OperationResult) => finalAnswer(result) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked));
+  const answers = (result: OperationResult) =>
+    finalAnswer(result) && !othersCacheHit(result, own) && (asked === undefined || !missedElsewhere(result, asked)) && accept(result);
   return wonkaPromise(pipe(source as unknown as Source<OperationResult>, filter(answers), map(answerOf), take(1)));
 }
 
@@ -330,8 +344,8 @@ export function firstPart(source: ResultSource, asked?: RequestPolicy, later?: (
  * rejects with the signal's reason and lets go of the request: urql tears it down when nothing
  * else reads it, which aborts the fetch. A result after that reaches nothing of this call.
  */
-export function firstResult(source: ResultSource, signal: AbortSignal | undefined): Promise<OperationResult> {
-  if (!signal) return completeResult(source) as Promise<OperationResult>;
+export function firstResult(source: ResultSource, signal: AbortSignal | undefined, accept: (result: OperationResult) => boolean = () => true): Promise<OperationResult> {
+  if (!signal) return completeResult(source, undefined, accept) as Promise<OperationResult>;
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(abortReason(signal));
     let done = false;
@@ -349,7 +363,7 @@ export function firstResult(source: ResultSource, signal: AbortSignal | undefine
     signal.addEventListener('abort', abort, { once: true });
     const own = operationOf(source);
     subscription = source.subscribe((result) => {
-      if (done || !finalAnswer(result) || othersCacheHit(result, own)) return;
+      if (done || !finalAnswer(result) || othersCacheHit(result, own) || !accept(result)) return;
       finish();
       resolve(answerOf(result));
     });
@@ -1039,14 +1053,23 @@ export function connect(client: Client | ConnectOptions): Api {
     const sent = sentVariables(variables);
     const query = toDocument(artifact);
     const { key } = createRequest(query, variables);
-    let result = carried(client, await firstResult(because({ reason, cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal));
+    // From the network: an answer to a request sent after this client's last write as of the
+    // call, not one urql shares from before it (see ledger.ts).
+    const since = context?.requestPolicy === 'network-only' ? lastWrite(client) : 0;
+    let result = carried(client, await firstResult(because({ reason, cause: { name: artifact.name } }, () => client.query(query, variables, context)), signal, (answer) => answeredSince(client, answer, since)));
     optimism.fetched(client, key, result);
     // Requested before a mutation (or event) that changed one of its types settled, or
     // answered with an older request's response (a normalized cache hands it to the latest
     // operation of the key): older than that result, so the network is asked once more, as a
-    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts).
-    if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data)) {
-      result = carried(client, await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal));
+    // view would. A request sent after it settled is as new as it (see `fresh` in optimistic.ts):
+    // one of the key on its way, sent after the latest patch (a mutation's re-ask), is shared,
+    // its answer taken and nothing sent (see ledger.ts).
+    if (!result.error && optimism.outdated(client, key, artifact.typenames, result.data, artifact)) {
+      const patched = optimism.patches(client);
+      const onItsWay = answerOnItsWay(client, key, patched);
+      const shared = onItsWay && (await untilAborted(onItsWay, signal));
+      const ask = () => client.query(query, variables, { ...context, requestPolicy: 'network-only' });
+      result = carried(client, shared ?? (await firstResult(because({ reason: 'stale', cause: { name: 'patch' } }, ask), signal, (answer) => answeredSince(client, answer, patched))));
       optimism.fetched(client, key, result);
     }
     if (result.error) throw result.error;

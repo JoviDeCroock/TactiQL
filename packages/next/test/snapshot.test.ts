@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@nogql/compiler';
 import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
 
@@ -50,7 +51,7 @@ async function turbopack(root: string, mode: 'development' | 'production', optio
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
-describe('the operations snapshot with Next.js', { timeout: 120_000 }, () => {
+describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, () => {
   it("next build (Turbopack's loader in production) writes none", async () => {
     const root = project('build');
     await turbopack(root, 'production');

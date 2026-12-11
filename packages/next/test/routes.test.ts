@@ -8,6 +8,7 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, loadConfig, type Diagnostic } from '@nogql/compiler';
 import { withNogql } from '../src/index.ts';
 import type { LoaderOptions } from '../src/loader.ts';
@@ -42,7 +43,7 @@ const summary = (diagnostics: readonly Diagnostic[]) =>
   diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 1)}:${diagnostic.line}:${diagnostic.column}`).sort();
 
 describe('the routes of a Next.js project', () => {
-  it('are the same for nogql check (next.config.*) and the bundler (withNogql())', { timeout: 120_000 }, async () => {
+  it('are the same for nogql check (next.config.*) and the bundler (withNogql())', { timeout: compileLimit(1) }, async () => {
     // nogql check: the config file, and next.config.* read for what it does not say.
     const config = await loadConfig(root);
     expect(config.next).toMatchObject({ distDir: join(root, 'out'), pageExtensions: ['page.tsx', 'page.ts'], appDir: join(root, 'src', 'app') });

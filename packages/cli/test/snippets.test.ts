@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOPIC_NAMES } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
@@ -254,7 +255,7 @@ const showsCode = (markdown: string, heading: string | undefined): boolean => {
 // Each test compiles a section with the compiler and tsc: a compile, not a timing test. Its
 // limit is the repository's hang detector, also when the package's tests run on their own
 // (vitest's default of 5 s is less than a compile takes on a busy machine).
-describe('documented patterns compile and print the documents shown', { timeout: 240_000 }, () => {
+describe('documented patterns compile and print the documents shown', { timeout: compileLimit(5) }, () => {
   const guide = readFileSync(join(here, '..', 'agents.md'), 'utf8');
   const guideSections = headings(guide).filter((heading) => showsCode(guide, heading));
   it('compiles every section of the agent guide that shows code', () => {

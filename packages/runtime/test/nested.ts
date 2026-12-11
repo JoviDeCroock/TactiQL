@@ -16,7 +16,7 @@ import { holdFailures } from '../src/bindings.ts';
 import { lineOf, requestLog } from '../src/testing.ts';
 import { ssrExchange } from '@urql/core';
 import type { Bindings, View } from './scenarios.ts';
-import { until } from './scenarios.ts';
+import { quiet, until } from './scenarios.ts';
 import { mirroredBindings, mirrorWith } from './mirror.ts';
 
 const schema = buildSchema(`
@@ -633,7 +633,8 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
       };
       seen.renders = [];
       await seen.feed!.loadMore();
-      await sleep(150);
+      await until(() => expect(server.requests.filter(({ operation }) => operation === listPages.name)).toHaveLength(3));
+      await quiet();
       const ids = (seen.feed!.pages as Comment[][]).flat().map(({ id }) => id);
       expect(ids).toEqual([...new Set(ids)]);
       for (const shown of seen.renders) expect(new Set(shown).size).toBe(shown.length);
@@ -1194,7 +1195,7 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
           for (const entry of server.held.splice(0)) entry.go();
           await removed;
           // Kept until the lists have data from after it: with refetch: false nothing asks for that.
-          if (refetchOption === false) await sleep(200);
+          if (refetchOption === false) await quiet();
           else await until(() => expect(overlayCount(client)).toBe(0), 1500);
           await sleep(30);
           // Every list rendered after the remove: without it.

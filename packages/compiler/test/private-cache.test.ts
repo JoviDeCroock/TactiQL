@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, nextOptionsOf, nextRoutes, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,7 +126,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('NOGQL1271 on %s', (backend) 
     for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', 'app', 'qa', name), text);
     writeFileSync(join(root, 'src', 'next-cache.d.ts'), nextCache);
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false, serverComponents: true }, root, { cacheLife: { realtime: 5 } }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => {
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
@@ -172,5 +173,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('NOGQL1271 on %s', (backend) 
       serve.close();
       build.close();
     }
-  }, 300_000);
+  }, compileLimit(1));
 });

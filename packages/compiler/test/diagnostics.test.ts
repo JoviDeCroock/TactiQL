@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -238,7 +239,7 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
-  }, 240_000); // it starts a compiler of its own
+  }, compileLimit(1)); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {
     const [diagnostic] = compiler.transform(file('executors/review/Diagnostic19.tsx'))!.diagnostics;

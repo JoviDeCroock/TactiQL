@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 
@@ -15,7 +16,7 @@ const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimis
  * Seconds alone, much longer while the rest of the suite runs in parallel: done once here,
  * under a limit that only catches a hang, so no test's time depends on how busy the machine is.
  */
-const COLD_START = 240_000;
+const COLD_START = compileLimit(19);
 
 // Mutation results and subscription events patch what is on screen: payload wrappers,
 // the fields other queries read, `remove`, `insert` and typed patches.

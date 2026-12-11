@@ -16,6 +16,7 @@ import nogql from '@nogql/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = join(root, 'src', 'nogql-screens');
@@ -83,7 +84,7 @@ beforeAll(async () => {
   }
   const script = `const { render } = await import(${JSON.stringify(pathToFileURL(join(dir, 'out', 'entry.js')).href)}); console.log(JSON.stringify(await render())); process.exit(0);`;
   results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, env: { ...process.env, NODE_ENV: 'development' }, encoding: 'utf8' }));
-}, 300_000);
+}, compileLimit(3));
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

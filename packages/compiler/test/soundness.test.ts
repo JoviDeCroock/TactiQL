@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 
 /** The view library's again: the oracle's startQuery answers at once, and no key is temporary, so it never reads the client. */
-const again = createAgain(() => undefined as never);
+const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
@@ -1774,6 +1774,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(Object.values(documents('dispatchCaller.ts')).join('\n')).toMatch(/\btags\b/);
     } finally {
       compiler.update({ overlay: { [plain]: original } });
+    }
+  });
+
+  it('compiles a call that runs every implementation again when a type a module writing one imports changes', () => {
+    // The writer's class is a ShapePainter only as dispatchShapeKind.ts says: an edit there, which writes no member of
+    // the name, changes what the caller runs (was: the writer's imports were not among its dependencies after 6d00724f).
+    const kind = file('dispatchShapeKind.ts');
+    const original = readFileSync(kind, 'utf8');
+    const before = compile('dispatchShapeCaller.ts');
+    const compiler = compilerOf('dispatchShapeCaller.ts');
+    expect(before.diagnostics).toEqual([]);
+    expect(before.depends.files).toContain(kind);
+    expect(compiler.writesMember(kind, before.depends.names)).toBe(false);
+    expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).not.toMatch(/\btags\b/);
+    try {
+      compiler.update({ overlay: { [kind]: original.replace("'other'", "'painter'") } });
+      expect(compiler.changes(before.depends, new Set([kind]), new Set())).toBe(true);
+      expect(Object.values(documents('dispatchShapeCaller.ts')).join('\n')).toMatch(/\btags\b/);
+    } finally {
+      compiler.update({ overlay: { [kind]: original } });
     }
   });
 
