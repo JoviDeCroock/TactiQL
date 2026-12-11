@@ -2611,6 +2611,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('taggedTemplateWrites.ts')).toEqual(['15:8 NOGQL1004', '25:3 NOGQL1004']);
   });
 
+  it('takes functions that hand each other the same object as one flat selection, not a recursive component (QA12 #10)', async () => {
+    // Was (723c9554): NOGQL2002, "Recursive components need a query per level", for first(todo) -> second(todo) ->
+    // first(todo): the fragments of the two spread each other on the same object. Only a cycle through a field recurses.
+    for (const [name, value] of [
+      ['Bound', ['todo 1', 'false']],
+      ['FromPong', 'false'],
+      ['Both', ['todo 1', 'false']],
+    ] as const) {
+      for (const depth of [0, 1, 2]) {
+        const { value: got } = await run('sameObjectRing.ts', name, depth);
+        // (FromPong at depth 1 runs ping, which reads the text.)
+        expect([name, depth, got]).toEqual([name, depth, name === 'FromPong' && depth === 1 ? 'todo 1' : name === 'Both' && depth === 1 ? ['false', 'todo 1'] : value]);
+      }
+    }
+    // Functions that return each other's reader: followed so many calls deep, then NOGQL1055.
+    expect(errors('sameObjectRingErrors.ts')).toEqual(['19:10 NOGQL1055']);
+  });
+
   it('refuses schema data handed to a callee typed Function or (...args: any[]) => any, whatever else is read of it (QA12 #8)', () => {
     // Was (723c9554): with `todo.id` read before the call, nothing was reported, and what the callee reads was not
     // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: NOGQL1007.
