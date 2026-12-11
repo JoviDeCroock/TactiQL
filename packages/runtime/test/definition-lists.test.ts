@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 import { until } from './scenarios.ts';
@@ -265,7 +266,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a list a defi
   let built: Awaited<ReturnType<typeof compile>>;
   beforeAll(async () => {
     built = await compile(backend);
-  }, 240_000);
+  }, compileLimit(30));
 
   it('checks the value against what the list\'s readers read, and says why a copy made in the code is refused', () => {
     const errors = built.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Errors.tsx')).sort((a, b) => a.line - b.line);
