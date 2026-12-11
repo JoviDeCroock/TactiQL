@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { printValue } from './print.ts';
+import { printValue, type KeyFragment } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -60,7 +60,7 @@ import {
 import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
 import { testReadProblems, type TestReadsHost } from './test-reads.ts';
 import { MIN_PREFETCHABLE_STALE } from './next.ts';
-import { refetchProblem, SchemaModel } from './schema.ts';
+import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
@@ -737,6 +737,7 @@ export class Compiler implements AnalysisHost {
     this.linkUses.clear();
     this.indexFresh = false;
     this.keyFields.clear();
+    this.keyFragments.clear();
     this.canTake.clear();
     const host: LinkHost = {
       schema: this.schema.schema,
@@ -758,6 +759,7 @@ export class Compiler implements AnalysisHost {
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
       keyFields: (type) => this.keyFieldsOf(type),
+      keyFragments: (type) => this.keyFragmentsOf(type),
       // What a module's key plan reads (see `Linker.plan`): its roots, and the fragments it spreads.
       rootsOf: (file) => {
         this.linkUsesOf()?.analyses.add(file);
@@ -1384,6 +1386,18 @@ export class Compiler implements AnalysisHost {
       this.keyFields.set(type, keys);
     }
     return keys;
+  }
+
+  private keyFragments = new Map<string, readonly KeyFragment[]>();
+
+  /** For an interface or union: the inline fragments that select the key fields of each type it can be. */
+  keyFragmentsOf(type: string): readonly KeyFragment[] {
+    let fragments = this.keyFragments.get(type);
+    if (!fragments) {
+      fragments = keyFragmentsOf(this.schema, (each) => this.keyFieldsOf(each), type);
+      this.keyFragments.set(type, fragments);
+    }
+    return fragments;
   }
 
   /**

@@ -1176,7 +1176,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       file: context.display(fragment.file),
       arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
       // As written; `sent` holds it as the operations that include it send it.
-      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type), keyFragments: (type) => compiler.keyFragmentsOf(type) }),
       sent: [...sent].map(([document, operations]) => ({ document, operations })),
       // What a call reads of a hook's data: merged into the hook's query, not spread.
       ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),

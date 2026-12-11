@@ -73,7 +73,7 @@ import {
   ambientKey,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
-import { printArguments, printFragment, printOperation, printValue } from './print.ts';
+import { printArguments, printFragment, printOperation, printValue, type KeyFragment } from './print.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';
 
@@ -97,6 +97,8 @@ export interface LinkHost {
   relative?(file: string): string;
   /** Fields every selection set of a type selects (`id`), for normalized caches. */
   keyFields?(type: string): readonly string[];
+  /** For an interface or union: the inline fragments that select the key fields of each type it can be (see `keyFragmentsOf`). */
+  keyFragments?(type: string): readonly KeyFragment[];
   /**
    * The fields without arguments that queries, feeds, definitions and fragments of the
    * project select on a type: what a mutation result or subscription event also selects
@@ -1331,7 +1333,7 @@ class OperationLink {
     // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
     noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
 
-    const options = { keyFields: this.host.keyFields?.bind(this.host) };
+    const options = { keyFields: this.host.keyFields?.bind(this.host), keyFragments: this.host.keyFragments?.bind(this.host) };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>, notes = false) =>
       [
         printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, { ...options, notes }),
