@@ -1178,6 +1178,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
+  it('the key startQuery(todo) asks by comes with the first part with keyFields off: a <Later> that brings only it defers nothing (QA13 #14)', () => {
+    // Was (main at 72b29a08, this project's keyFields: false): AskedOnly spread AskedAgain's fragment, only id, with @defer.
+    const { operations, diagnostics } = compile('laterAskedKey.tsx');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['16:35 NOGQL1345']);
+    expect(diagnostics[0]!.message).toBe('<Later> defers nothing in laterAskedKey_AskedOnlyQuery: everything laterAskedKey_AskedAgain_todo selects comes with the ' +
+      'first part (id is the key startQuery(todo) in AskedAgain asks by: it starts its own request with it). Read the slow fields only inside <Later>, ' +
+      'or render the component without <Later>.');
+    const document = (name: string) => operations.find((operation) => operation.name === `laterAskedKey_${name}Query`)!.document.replace(/\s+/g, ' ').trim();
+    expect(document('AskedOnly')).toBe('query laterAskedKey_AskedOnlyQuery { todo_58c353e4: todo(id: "1") { __typename ...laterAskedKey_AskedAgain_todo } } ' +
+      'fragment laterAskedKey_AskedAgain_todo on Todo { __typename id }');
+    // With done in the part, the part stays; the key comes with the first part all the same.
+    expect(document('AskedAndDone')).toContain('{ __typename ...laterAskedKey_AskedAgain_todo ...laterAskedKey_Done_todo @defer(label: "laterAskedKey_AskedAndDone_Done") }');
+  });
+
   it('a guard that ran before the call that starts the query is no condition of it: read once, what follows selected (QA13 #16)', async () => {
     const { operations } = compile('guardHeldAtStart.ts');
     // No $open: the call is made only when the guard held.

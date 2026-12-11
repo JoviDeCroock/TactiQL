@@ -53,14 +53,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
   the part arrives (NOGQL1344). A field also read outside `<Later>` comes with the first part, key
-  fields always (of each member, for a union's object); `nogql print` says so on the field
+  fields always (of each member, for a union's object), and so does the key a `startQuery(todo)`
+  inside asks by, whatever `keyFields` says: it starts its own request with it; `nogql print` says so on the field
   (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
   part. A read outside under another condition does not count: in `open ? <Later><Title
   todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A component
   inside `<Later>` whose fields all come with the first part is spread without `@defer` (a part of
   its own would be a payload for nothing); a `<Later>` all of whose components are so defers
   nothing, NOGQL1345: the warning names the fields and where they are read outside it, or says
-  they are key fields; a `<Later>` with no component given query data inside it says that instead.
+  they are key fields or the key a `startQuery(todo)` asks by; a `<Later>` with no component given query data inside it says that instead.
 - `<Later>` shows its children when every field the part brings is on its object. A part with a
   field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
   component's) cannot be told by its fields: that `<Later>` shows its children once the whole

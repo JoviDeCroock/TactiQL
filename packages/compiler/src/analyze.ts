@@ -870,6 +870,8 @@ export interface KeyedQuery {
   readonly component: string;
   readonly text: string;
   readonly fragments: readonly string[];
+  /** The key fields it asks by (`id`), read off the object in `fragments`. */
+  readonly keys: readonly string[];
 }
 
 /**
@@ -4369,13 +4371,15 @@ export class ModuleAnalysis {
     const out: KeyedQuery[] = [];
     for (const operation of this.operations) {
       const meta = this.operationMeta.get(operation);
-      if (!meta?.keyed || !this.keyedPath(operation)) continue;
+      const path = meta?.keyed && this.keyedPath(operation);
+      if (!meta?.keyed || !path) continue;
       const fn = this.functionOf(meta.call);
       out.push({
         operation,
         component: (fn && this.functionName(fn as FnNode)) ?? operation.name,
         text: this.text(meta.keyed.source),
         fragments: meta.keyed.fragments ?? [],
+        keys: path.keys,
       });
     }
     return out;
