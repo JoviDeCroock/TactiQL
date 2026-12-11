@@ -350,7 +350,10 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           // A response in parts (`@defer`) is sent to the browser once complete: a first part would show there as all of it.
           // A server that streams (`stream: true`) sends its first part too, and the rest when it came.
           if (onServer() && !result.stale && (!result.hasNext || (hydration.stream ?? rendersInStream))) {
-            const sent = serialize(result, at);
+            // The rest of a first part, in the same millisecond (the clock counts whole ones): still
+            // after it, or a reader that holds the first part takes the rest for no newer (see `newer`).
+            const previous = hydration.fetched.get(key);
+            const sent = serialize(result, previous?.hasNext && previous.at >= at ? previous.at + 1e-3 : at);
             fetchedResults.set(sent, result);
             hydration.fetched.set(key, sent);
             for (const waiter of [...hydration.waiters]) waiter();

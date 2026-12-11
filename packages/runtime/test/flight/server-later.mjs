@@ -3,7 +3,8 @@
 // query and preloads it for a client component that reads it too (`LiveComments`). The comments
 // are held until the payload's first chunk went out. Prints one JSON line per chunk
 // (`{ "chunk": text }`), then the requests the GraphQL server got (`{ "requests": n }`).
-// `node ... server-later.mjs fail`: the part fails.
+// `node ... server-later.mjs fail`: the part fails. `frozen`: the server's clock stands still, so
+// the part comes in the millisecond of the first part (as a fast part does).
 import { createElement } from 'react';
 import { Writable } from 'node:stream';
 import { renderToPipeableStream } from 'react-server-dom-webpack/server';
@@ -15,7 +16,11 @@ import { LiveComments } from './LiveComments.mjs';
 const server = createDeferServer();
 const comments = gate();
 server.hold = () => comments.promise;
-if (process.argv[2] === 'fail') server.failComments = () => true;
+if (process.argv.includes('fail')) server.failComments = () => true;
+if (process.argv.includes('frozen')) {
+  const at = performance.now();
+  performance.now = () => at;
+}
 
 /** A server component under <Later>: it reads the part's fields of the objects api.fetch gave. */
 function Comments({ todo }) {

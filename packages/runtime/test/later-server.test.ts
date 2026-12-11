@@ -341,19 +341,19 @@ describe('on a server that streams (connect({ stream: true }))', () => {
 /**
  * The Flight payload of a server component page on a server that streams (flight/server-later.mjs,
  * in a process of its own with the react-server condition, as Next runs it): its chunks, and the
- * requests its GraphQL server got. `fail`: the part fails.
+ * requests its GraphQL server got. `fail`: the part fails; `frozen`: in the millisecond of the first part.
  */
-function flightPayload(fail = false): Promise<{ chunks: string[]; requests: number }> {
-  let payload = flightPayloads.get(fail);
-  if (!payload) flightPayloads.set(fail, (payload = renderFlight(fail)));
+function flightPayload(mode?: 'fail' | 'frozen'): Promise<{ chunks: string[]; requests: number }> {
+  let payload = flightPayloads.get(mode);
+  if (!payload) flightPayloads.set(mode, (payload = renderFlight(mode)));
   return payload;
 }
-const flightPayloads = new Map<boolean, Promise<{ chunks: string[]; requests: number }>>();
-async function renderFlight(fail: boolean): Promise<{ chunks: string[]; requests: number }> {
+const flightPayloads = new Map<string | undefined, Promise<{ chunks: string[]; requests: number }>>();
+async function renderFlight(mode: 'fail' | 'frozen' | undefined): Promise<{ chunks: string[]; requests: number }> {
   const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   const { stdout } = await promisify(execFile)(
     process.execPath,
-    ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-later.mjs'), ...(fail ? ['fail'] : [])],
+    ['--conditions', 'react-server', '--import', at('./flight/register.mjs'), at('./flight/server-later.mjs'), ...(mode ? [mode] : [])],
     { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'development' }, maxBuffer: 64 * 1024 * 1024 },
   );
   const lines = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { chunk?: string; requests?: number });
@@ -443,7 +443,7 @@ describe('server components on a server that streams (connect({ stream: true }),
   });
 
   it("a part that fails: the rest carries the part's error, and the HTML pass renders each <Later>'s fallback", async () => {
-    const { chunks, requests } = await flightPayload(true);
+    const { chunks, requests } = await flightPayload('fail');
     const [shell, rest] = splitAtPage(chunks);
     expect(rest.join('')).toContain('"part":true');
     expect(requests).toBe(1);
@@ -465,6 +465,25 @@ describe('server components on a server that streams (connect({ stream: true }),
       expect(after).toContain('the comments of t1 failed');
       expect(server.requests).toEqual([]);
       Object.assign(flightPage, { failedChunks: chunks, failed: flushes });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a part that comes in the millisecond of the first part (a fast one): the HTML pass takes it all the same, asking nothing', async () => {
+    const [shell, rest] = splitAtPage((await flightPayload('frozen')).chunks);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    try {
+      const { tree, feed } = await flightTree();
+      for (const chunk of shell) feed.write(chunk);
+      const { flushes, flushed, done } = streamRequest(tree);
+      await Promise.race([flushed(1), done]);
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+      await done;
+      expect(flushes.slice(1).map((flush) => flush.html).join('')).toContain('<b>hello</b>');
+      expect(server.requests).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }
