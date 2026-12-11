@@ -22897,6 +22897,16 @@ export class ModuleAnalysis {
     return { fixed };
   }
 
+  /**
+   * Whether a `const` holds an array literal that is all it holds: in this module, one no code writes into
+   * (`assignedWrite`: a push is a write, handing it on is not); of another module, one no module changes, asked of the
+   * host (`importedRegistry`).
+   */
+  private unchangedList(variable: Ast.VariableDeclaration): boolean {
+    if (!variable.initializer || !this.isConstName(variable.name) || this.skipOuter(variable.initializer).kind !== this.kind.ArrayLiteralExpression) return false;
+    return variable.getSourceFile().fileName === this.file ? !this.assignedWrite(variable) : !!this.importedRegistry(variable);
+  }
+
   /** `.apply()`'s list as `expandArguments` reads arguments: the items of one written out (or a `const` of one), else undefined. */
   private listItems(list: Ast.Node): (Ast.Node | { spread: Ast.Node })[] | undefined {
     const k = this.kind;
@@ -22904,9 +22914,7 @@ export class ModuleAnalysis {
     if (node.kind === k.Identifier) {
       const declaration = this.declarationOf(node);
       const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
-      if (variable?.initializer && this.isConstName(variable.name) && this.skipOuter(variable.initializer).kind === k.ArrayLiteralExpression) {
-        node = this.skipOuter(variable.initializer);
-      }
+      if (variable && this.unchangedList(variable)) node = this.skipOuter(variable.initializer!);
     }
     if (node.kind !== k.ArrayLiteralExpression) return undefined;
     const elements = (node as Ast.ArrayLiteralExpression).elements;
@@ -23975,9 +23983,7 @@ export class ModuleAnalysis {
       if (list.kind === k.Identifier) {
         const declaration = this.declarationOf(list);
         const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
-        if (variable?.initializer && this.isConstName(variable.name) && this.skipOuter(variable.initializer).kind === k.ArrayLiteralExpression) {
-          list = this.skipOuter(variable.initializer);
-        }
+        if (variable && this.unchangedList(variable)) list = this.skipOuter(variable.initializer!);
       }
       const elements = list.kind === k.ArrayLiteralExpression ? (list as Ast.ArrayLiteralExpression).elements : undefined;
       if (elements && !elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) expanded.push(...elements);

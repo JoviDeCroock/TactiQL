@@ -41,3 +41,15 @@ export function BoundOwnThisResult() {
   const todo = startQuery().todo({ id: '1' })!;
   return [todo.id, pickOwn.bind(null)(todo).text];
 }
+
+// A list some code adds to before .apply() runs: its literal is not all it holds, so the items are not taken from it.
+function readSecond(first: Todo, second: Todo) {
+  return [first.id, second.text];
+}
+
+export function AppliedGrown(other: Todo) {
+  const todo = startQuery().todo({ id: '1' })!;
+  const args: Todo[] = [todo];
+  args.push(other);
+  return [todo.id, readSecond.apply(null, args as [Todo, Todo])];
+}

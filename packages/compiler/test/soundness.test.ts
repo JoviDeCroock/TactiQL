@@ -3049,9 +3049,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, value] of table) expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
     expect((await run('invokedProjectFunctions.ts', 'BoundResultOfSeveral', true)).value).toEqual(['1', 'user 1']);
     // A list whose items cannot be seen, schema data as `this` (and its read in readThis), what .bind() returns handed on.
-    // (And what .bind() made of a function with a `this` parameter returns, read: 42:20.)
+    // (And what .bind() made of a function with a `this` parameter returns, read: 42:20. A list pushed to before .apply()
+    // is not taken from its literal: 54:20.)
     expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
-      '10:10 NOGQL1001', '42:20 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055',
+      '10:10 NOGQL1001', '42:20 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055', '54:20 NOGQL1055',
     ]);
   });
 
