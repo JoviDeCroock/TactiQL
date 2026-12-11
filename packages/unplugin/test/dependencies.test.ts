@@ -50,8 +50,9 @@ interface Watcher {
 
 /**
  * The code of the last build, the error of the watcher, whether it is between builds, the
- * files the watcher said changed and how many changes it reported, and how many it had
- * reported when the last build started (that build read every file changed by then).
+ * files the watcher said changed and how many changes it reported, how many it had
+ * reported when the last build started (that build read every file changed by then), and
+ * the builds that ended: how many changes each had read and its code.
  */
 interface State {
   code: string;
@@ -60,14 +61,15 @@ interface State {
   changed: Set<string>;
   changes: number;
   started: number;
+  builds: { started: number; code: string }[];
 }
 
-const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0 });
+const newState = (): State => ({ code: '', failure: undefined, idle: false, changed: new Set(), changes: 0, started: 0, builds: [] });
 
 function listen(watcher: Watcher, state: State): void {
   watcher.on('event', (event) => {
     if (event.code === 'START') (state.idle = false), (state.started = state.changes);
-    if (event.code === 'END') state.idle = true;
+    if (event.code === 'END') (state.idle = true), state.builds.push({ started: state.started, code: state.code });
     if (event.code === 'ERROR') state.failure = event.error;
     void event.result?.close();
   });
@@ -112,9 +114,10 @@ function capture(state: State) {
 }
 
 /**
- * Applies each step, once the watcher watches the files, and waits for a build that read
- * the files after a change it reported since: a step whose document stays the same
- * (`same`) waits for its build too, so the next step does not land in the middle of it.
+ * Applies each step, once the watcher watches the files, and waits for the first build
+ * that read the files after a change it reported since: that build has the document the
+ * step expects, not a later one. A step whose document stays the same (`same`) waits for
+ * its build too, so the next step does not land in the middle of it.
  */
 async function watches(root: string, state: State): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
@@ -123,9 +126,11 @@ async function watches(root: string, state: State): Promise<void> {
     if (state.failure) throw state.failure;
     const changes = state.changes;
     step.apply(root);
-    const ok = await eventually(() => !!state.failure || (state.started > changes && state.idle && holds(step, documentsIn(state.code))));
+    const first = () => state.builds.find((build) => build.started > changes);
+    expect(await eventually(() => !!state.failure || !!first()), `a build after: ${step.name}`).toBe(true);
     if (state.failure) throw state.failure;
-    expect(ok, describeFailure(step, documentsIn(state.code))).toBe(true);
+    const documents = documentsIn(first()!.code);
+    expect(holds(step, documents), describeFailure(step, documents)).toBe(true);
   }
 }
 
@@ -141,6 +146,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       external,
       plugins: [nogqlRollup({ root, config }), typescript, capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      // Rollup's chokidar listens to FSEvents on macOS: with other processes writing many
+      // files, fseventsd reported no edit for seconds, and each step waited that long (95 s
+      // in all). Chokidar also drops an FSEvents change that comes within 50 ms of the last
+      // one of the file, and the events of a stream fseventsd asks to rescan. Polling sees
+      // an edit within its interval whatever else the machine does.
+      watch: { chokidar: { usePolling: true, interval: 50 } },
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
@@ -160,6 +171,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       transform: { jsx: 'react-jsx' },
       plugins: [nogqlRolldown({ root, config }), capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
+      // FSEvents too (see Rollup's): an edit went unseen for 20 s.
+      watch: { watcher: { usePolling: true, pollInterval: 50 } },
     }) as unknown as Watcher;
     listen(watcher, state);
     try {
