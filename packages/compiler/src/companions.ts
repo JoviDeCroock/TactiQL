@@ -61,12 +61,14 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     .map((type) => `    ${type.name}: [${model.possibleTypes(type.name).map((name) => `'${name}'`).join(', ')}],`);
   const keys: string[] = [];
   const keyless: string[] = [];
+  // Keyless with no `id` or `_id`: Graphcache finds no key for them by itself, so `() => null` only stops its development warning.
+  const unkeyed: string[] = [];
   let composite = false;
   if (options.keyFields.length) {
     for (const type of types) {
       if (!isObjectType(type) || roots.has(type.name)) continue;
       const fields = keyFieldsOf(model, options.keyFields, type.name);
-      if (!fields.length) keyless.push(`  '${type.name}',`);
+      if (!fields.length) (model.field(type.name, 'id') || model.field(type.name, '_id') ? keyless : unkeyed).push(`  '${type.name}',`);
       else if (!graphcacheDefault(model, type.name, fields)) {
         composite = true;
         keys.push(`    ${type.name}: (data: Record<string, unknown>) => keyOf(data, [${fields.map((name) => `'${name}'`).join(', ')}]),`);
@@ -96,8 +98,21 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     out += '};\n\n';
   }
   if (keyless.length) {
-    out += '/** The object types with none of the key fields: Graphcache keeps each inside its parent (`() => null` in `keys`). */\n';
+    out += '/**\n';
+    out += ' * The object types with none of the key fields that have an `id` or `_id`, which Graphcache would key them\n';
+    out += ' * by: `() => null` in `keys` keeps each inside its parent, in every build.\n';
+    out += ' */\n';
     out += `const keyless = [\n${keyless.join('\n')}\n];\n\n`;
+  }
+  if (unkeyed.length) {
+    out += '// As the runtime checks for a development build.\n';
+    out += 'declare const process: { env: { NODE_ENV?: string } };\n\n';
+    out += '/**\n';
+    out += ' * The object types with none of the key fields and no `id` or `_id`: Graphcache finds no key for them and\n';
+    out += ' * keeps each inside its parent by itself. `() => null` only stops its warning, which development builds print:\n';
+    out += ' * production builds leave the list out.\n';
+    out += ' */\n';
+    out += `const unkeyed = process.env.NODE_ENV !== 'production' ? [\n${unkeyed.join('\n')}\n] : [];\n\n`;
   }
   out += '/** Graphcache options that follow from the schema: spread them into `cacheExchange()`, before your own. */\n';
   out += 'export const graphcache = {\n';
@@ -105,7 +120,9 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   out += `  possibleTypes: {${possible.length ? `\n${possible.join('\n')}\n  ` : ''}} as Record<string, string[]>,\n`;
   if (options.keyFields.length) {
     out += "  /** What nogql identifies objects by (the config's keyFields): `() => null` for a type with none of them. */\n";
-    const entries = [...(keyless.length ? ['    ...Object.fromEntries(keyless.map((name) => [name, () => null])),'] : []), ...keys];
+    const lists = [...(keyless.length ? ['keyless'] : []), ...(unkeyed.length ? ['unkeyed'] : [])];
+    const all = lists.length > 1 ? `[${lists.map((list) => `...${list}`).join(', ')}]` : lists[0];
+    const entries = [...(all ? [`    ...Object.fromEntries(${all}.map((name) => [name, () => null])),`] : []), ...keys];
     out += `  keys: {${entries.length ? `\n${entries.join('\n')}\n  ` : ''}},\n`;
   }
   if (options.schema) {

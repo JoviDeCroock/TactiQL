@@ -59,14 +59,21 @@ describe('graphql.cache.ts', () => {
       // \`updates\`, \`optimistic\` and \`resolvers\` are the app's. Never a \`relayPagination()\` resolver on
       // a field that \`startPages()\` reads: it answers each page with every page merged.
 
-      /** The object types with none of the key fields: Graphcache keeps each inside its parent (\`() => null\` in \`keys\`). */
-      const keyless = [
+      // As the runtime checks for a development build.
+      declare const process: { env: { NODE_ENV?: string } };
+
+      /**
+       * The object types with none of the key fields and no \`id\` or \`_id\`: Graphcache finds no key for them and
+       * keeps each inside its parent by itself. \`() => null\` only stops its warning, which development builds print:
+       * production builds leave the list out.
+       */
+      const unkeyed = process.env.NODE_ENV !== 'production' ? [
         'Board',
         'PageInfo',
         'SaveTodoPayload',
         'TodoConnection',
         'TodoEdge',
-      ];
+      ] : [];
 
       /** Graphcache options that follow from the schema: spread them into \`cacheExchange()\`, before your own. */
       export const graphcache = {
@@ -78,7 +85,7 @@ describe('graphql.cache.ts', () => {
         } as Record<string, string[]>,
         /** What nogql identifies objects by (the config's keyFields): \`() => null\` for a type with none of them. */
         keys: {
-          ...Object.fromEntries(keyless.map((name) => [name, () => null])),
+          ...Object.fromEntries(unkeyed.map((name) => [name, () => null])),
         },
       };
       "
@@ -96,6 +103,28 @@ describe('graphql.cache.ts', () => {
     expect(Object.keys(options.keys!).sort()).toEqual(handWritten.sort());
     for (const key of Object.values(options.keys!)) expect(key({ id: 'x' })).toBeNull();
     expect(options.possibleTypes).toEqual({ Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'] });
+  });
+
+  it('leaves out of production builds the keyless types whose () => null only stops a warning; one with an id or _id stays', async () => {
+    const model = SchemaModel.fromSDL(`
+      type Query { a: Plain b: Payload c: Underscore }
+      type Plain { id: ID! slug: String }
+      type Payload { ok: Boolean }
+      type Underscore { _id: ID! }
+    `);
+    // Keyed by slug: none of the three has it. Graphcache would key Plain by its id and Underscore by its _id.
+    const code = generateGraphcacheModule(model, { keyFields: ['slug'], schema: false });
+    const keysIn = async (environment: string) => {
+      const before = process.env.NODE_ENV;
+      process.env.NODE_ENV = environment;
+      try {
+        return Object.keys((await load(`${code}\n// ${environment}\n`)).keys!).sort();
+      } finally {
+        process.env.NODE_ENV = before;
+      }
+    };
+    expect(await keysIn('development')).toEqual(['Payload', 'Plain', 'Underscore']);
+    expect(await keysIn('production')).toEqual(['Plain', 'Underscore']);
   });
 
   it('keys a type by the key fields nogql uses: one other field, several, _id', async () => {

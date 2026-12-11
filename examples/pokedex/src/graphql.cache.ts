@@ -6,8 +6,15 @@
 // `updates`, `optimistic` and `resolvers` are the app's. Never a `relayPagination()` resolver on
 // a field that `startPages()` reads: it answers each page with every page merged.
 
-/** The object types with none of the key fields: Graphcache keeps each inside its parent (`() => null` in `keys`). */
-const keyless = [
+// As the runtime checks for a development build.
+declare const process: { env: { NODE_ENV?: string } };
+
+/**
+ * The object types with none of the key fields and no `id` or `_id`: Graphcache finds no key for them and
+ * keeps each inside its parent by itself. `() => null` only stops its warning, which development builds print:
+ * production builds leave the list out.
+ */
+const unkeyed = process.env.NODE_ENV !== 'production' ? [
   'ability_aggregate',
   'ability_aggregate_fields',
   'abilitychange_aggregate',
@@ -334,7 +341,7 @@ const keyless = [
   'versiongroupregion_aggregate_fields',
   'versionname_aggregate',
   'versionname_aggregate_fields',
-];
+] : [];
 
 /** Graphcache options that follow from the schema: spread them into `cacheExchange()`, before your own. */
 export const graphcache = {
@@ -342,6 +349,6 @@ export const graphcache = {
   possibleTypes: {} as Record<string, string[]>,
   /** What nogql identifies objects by (the config's keyFields): `() => null` for a type with none of them. */
   keys: {
-    ...Object.fromEntries(keyless.map((name) => [name, () => null])),
+    ...Object.fromEntries(unkeyed.map((name) => [name, () => null])),
   },
 };
