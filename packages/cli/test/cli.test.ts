@@ -425,6 +425,18 @@ describe('nogql CLI', () => {
     expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['may'], ['yes', 'yes', 'yes', 'yes']]);
   });
 
+  it('print <subscription> --fields: a field the list\'s rows read is there for the list an insert puts each event into', async () => {
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'Events_todoAddedSubscription', '--json', '--fields', '--config', own];
+    const { json } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const rows = json.operations[0].fields as { path: string; because: unknown[] }[];
+    expect(rows.find((row) => row.path === 'todoAdded.author.name')?.because).toEqual([{ kind: 'optimistic', list: 'query.todos({ limit: 1361 })' }]);
+    const text = answer(['print', 'Events_todoAddedSubscription', '--fields', '--config', own], inProcess ? await runHere(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own]) : runProcess(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own])).stdout;
+    expect(text).toMatch(/\bname  # selected for query\.todos\(\{ limit: 1361 \}\)/);
+  });
+
   it('print <mutation>: a patch\'s nested object with key fields reaches the queries that read it (QA #18)', async () => {
     const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
     const own = join(scratch, 'optimistic.config.json');

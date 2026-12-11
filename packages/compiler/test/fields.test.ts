@@ -57,6 +57,7 @@ describe('every kind of because is one the sources add', () => {
       'how Name finds its entity',
       'in an optimistic value',
       'own key of the site at Name',
+      'selected for Name',
       'selected for the cache',
     ]);
   });
@@ -65,6 +66,9 @@ describe('every kind of because is one the sources add', () => {
     for (const note of written) expect(BECAUSE_KINDS).toContain(becauseOfNote(note).kind);
     for (const { note } of BECAUSE_NOTES) expect(written.some((each) => note.test(each))).toBe(true);
     expect(() => becauseOfNote('a note nobody gave a kind')).toThrow(/add it to BECAUSE_NOTES/);
+    // A subscription's insert: the list its events go into, as written.
+    expect(becauseOfNote('selected for query.todos({ limit: 1361 })')).toEqual({ kind: 'optimistic', list: 'query.todos({ limit: 1361 })' });
+    expect(becauseOfNote('selected for the cache')).toEqual({ kind: 'cache' });
   });
 });
 
