@@ -113,7 +113,6 @@ installed version (`nogql agents <topic>` for one topic). Working on this reposi
 - **`@stream`**: a list whose items arrive one by one in one response. A list that arrives
   in pieces is a feed ([A part that may come later](docs/guide/later.md#a-part-that-may-come-later));
   `@defer` is [`<Later>`](docs/guide/later.md#a-slow-part-of-a-page).
-- **Loading earlier pages** (`loadPrevious`).
 - **Paginated definitions**: preloading or running a standalone `startPages()` list outside a
   component (a list that belongs to something preloads with its parent).
 - **`<Hydrate>` for Preact**: streaming what a server fetched into a Preact app (it renders

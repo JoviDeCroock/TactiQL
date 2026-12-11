@@ -167,7 +167,70 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   outside a component yet; a definition (`defineQuery()`) loads one page, for the argument
   it is given.
 
-There is no `loadPrevious` yet.
+### A list read from its end: `{ previous }`
+
+A chat, a log, an activity list opens at its newest entries, and the reader scrolls up for
+older ones. In place of the second function, `{ previous }` gives the parameter of the page
+*before* a page:
+
+```tsx
+// src/Chat.tsx
+import { startMutation, startPages, temporaryId } from './graphql';
+
+export function Chat({ channel }: { channel: string }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  const mutation = startMutation();
+  const send = (text: string) =>
+    mutation.sendMessage({ channel, text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } });
+  return (
+    <section>
+      {feed.hasPrevious && <button disabled={feed.loading} onClick={() => feed.loadPrevious()}>Earlier</button>}
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}</ul>
+      <button onClick={() => send('hi')}>Send</button>
+    </section>
+  );
+}
+```
+
+- `feed.pages` is in list order: the oldest page loaded comes first, and the page the feed
+  opened with comes last. `hasPrevious` and `loadPrevious()` are `hasMore` and `loadMore()`
+  for the other end: the same promise, the same errors, one page at a time. The feed is typed
+  by its direction: `loadMore()` on a `{ previous }` feed is a type error, and so is
+  `loadPrevious()` on a forward one. `{ next }` is the second function written as an object.
+- Every rule above holds with the ends swapped. Page one is the page the default parameter
+  asks for (the newest), and the feed grows outward from it. A refresh asks for page one again
+  with its own parameter, then for each earlier page with the parameter the refreshed page
+  gives, as many as were loaded, and shows them together. An object shows once, at its place
+  nearest page one. A page that says there is none before it is the last one.
+- An `insert` into a `{ previous }` feed names its end ([NOGQL1296](errors.md)). `at: 'end'`
+  (a message sent) shows at once, at the end of page one. With cursors, the feed asks for none
+  of its pages again, whatever `stableUnder` says: an item added at the end the feed is
+  anchored to moves no boundary of an earlier page, so the server's object takes the value's
+  place. The request log lists those pages under the mutation's `skipped`
+  ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
+  insert moves every boundary, so an offset feed's pages are asked for again, as for any
+  insert. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
+  asks again for the lists of a type when a mutation returns a new object of it, unless an
+  updater of the mutation's field says what changes (one that changes nothing will do: the
+  insert shows the message).
+- The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
+  with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
+  `{ previous }` feed, and with `first`/`after` in a forward one.
+- `definePages(page, { previous })` defines one outside components; `api.live()` of it has
+  `hasPrevious` and `loadPrevious()`. `preload` and `<Hydrate>` send page one, the newest: the
+  browser renders it without a request, and `loadPrevious()` asks for the page before it.
+- In tests, a `mockClient()` fixture answers a `{ previous }` feed as the server would: the
+  field's function gets `last` and `before` ([Testing](testing.md#testing)). `nogql print
+  --fixture` writes a fixture whose page one says there is a page before it, and whose earlier
+  page is empty and says there is none, so `loadPrevious()` ends. `nogql print` says
+  `a feed read from its end` on the feed's pages operation (`direction: 'previous'` with
+  `--json`).
+- One feed that loads both ways (a list opened in its middle) is not built yet: `{ next,
+  previous }` together is [NOGQL1295](errors.md). Start two feeds from the entry's cursor, one
+  each way.
 
 A feed polls with `startPages(page, next, { pollInterval })`: every loaded page is asked
 again on each tick, as described in [Polling](queries.md#polling).
