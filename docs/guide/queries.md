@@ -692,6 +692,136 @@ into the query of every provider. See [Data through context](#data-through-conte
   item of the list. `nogql check` notes it (NOGQL1342); see
   [Guards the query keeps, and those it cannot](costs.md#guards-the-query-keeps-and-those-it-cannot).
 
+## State, stores and class components
+
+The compiler follows schema data through parameters, props, context and the code of the
+project. It does not follow it into what keeps a value across renders: `useState`, `useRef`
+or a store. Such a value may hold an object of a query that has changed since, and the
+compiler cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain
+objects made from the data, and look the schema objects up in the query's current data.
+`nogql check` reports each state or store once (NOGQL1001), where the query's data is handed
+to it, and lists the other places it is read or set.
+
+**A selection**: keep the id, as in [pattern 3](#patterns).
+
+**A list the user reorders**: keep the order as ids, and look each row up in the query's
+data. A todo the query brings later is not in the order until its id is added
+(`setOrder((ids) => [...ids, todo.id])`); one the query no longer returns drops out of the rows.
+
+```tsx
+// src/Reorder.tsx
+import { useState } from 'react';
+import { startQuery } from './graphql';
+export function Reorder() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [order, setOrder] = useState(() => todos.map((todo) => todo.id));
+  const rows = order.flatMap((id) => todos.filter((todo) => todo.id === id));
+  return (
+    <ul>
+      {rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}
+      <button onClick={() => setOrder([...order].reverse())}>Reverse</button>
+    </ul>
+  );
+}
+```
+
+```graphql
+query ReorderQuery { todos_eae30699: todos(limit: 20) { id text } }
+```
+
+**A store** (zustand, or any hook made by a call): put ids in it, or plain objects with the
+fields its readers need, made where the query's data is.
+
+```tsx
+// src/rows.ts
+import { create } from 'zustand';
+export interface Row { id: string; text: string }
+export const useRows = create<{ rows: Row[]; setRows: (rows: Row[]) => void }>()((set) => ({
+  rows: [],
+  setRows: (rows) => set({ rows }),
+}));
+
+// src/RowLoader.tsx
+import { useEffect } from 'react';
+import { startQuery } from './graphql';
+import { useRows } from './rows';
+export function RowLoader() {
+  const todos = startQuery().todos({ limit: 20 });
+  const setRows = useRows((state) => state.setRows);
+  useEffect(() => setRows(todos.map((todo) => ({ id: todo.id, text: todo.text }))), [todos, setRows]);
+  return null;
+}
+
+// src/RowList.tsx
+import { useRows } from './rows';
+export function RowList() {
+  const rows = useRows((state) => state.rows);
+  return <ul>{rows.map((row) => <li key={row.id}>{row.text}</li>)}</ul>;
+}
+```
+
+```graphql
+query RowLoaderQuery { todos_eae30699: todos(limit: 20) { id text } }
+```
+
+Schema objects themselves cannot go in a store that other components read: the compiler sees
+the query and the reader, but not that the store connects them, so the reader's fields would
+never be fetched.
+
+**Class components** are not followed: reading `this.props` is reported once per class
+(NOGQL1001), naming the class. Write the component as a function that takes its props as a
+parameter, with the body of `render()`; its state goes to `useState`, and `componentDidMount`
+and `componentDidUpdate` to `useEffect`. A class that is given no schema data, such as an error
+boundary around a list, is fine.
+
+## Tables
+
+A table library calls the functions you give it (a column's accessor, a cell) with the rows you
+gave the table. The compiler does not see that call, so a column typed by a schema type,
+`createColumnHelper<Todo>()` with `helper.accessor((todo) => todo.author.name, ...)`, is
+reported (NOGQL1001): it cannot tell which query's todos the table hands the accessor, so
+it cannot add `author.name` to one. Give the table plain rows made from the query's data, and
+type the columns by that row:
+
+```tsx
+// src/TodoTable.tsx
+import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import { startQuery } from './graphql';
+
+interface Row { id: string; text: string; author: string }
+
+const helper = createColumnHelper<Row>();
+const columns = [
+  helper.accessor('text', { header: 'Text' }),
+  helper.accessor('author', { header: 'Author' }),
+];
+
+export function TodoTable() {
+  const todos = startQuery().todos({ limit: 20 });
+  const rows = todos.map((todo): Row => ({ id: todo.id, text: todo.text, author: todo.author.name }));
+  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.id });
+  return (
+    <table>
+      <tbody>
+        {table.getRowModel().rows.map((row) => (
+          <tr key={row.id}>
+            {row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+```
+
+```graphql
+query TodoTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+```
+
+The rows are made where the query's data is, so every field they take is fetched. The same
+holds for a chart's accessors, a virtual list's item renderer typed by a schema type, or any
+library that calls back with data it was given.
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a
