@@ -1,5 +1,5 @@
 import { connection } from 'next/server';
-import { clearLog, execute, hold, log, release, type Incremental } from '../../server/todos';
+import { clearLog, execute, fail, hold, log, release, type Incremental } from '../../server/todos';
 
 /**
  * A bearer token (the server's, or a server component's for the visitor), else the visitor's
@@ -38,9 +38,14 @@ export async function GET(): Promise<Response> {
   return Response.json(log());
 }
 
-/** For the tests: `PATCH /graphql?hold` holds the todos' comments (a part that brings them), `PATCH /graphql?release` lets them go. */
+/**
+ * For the tests: `PATCH /graphql?hold` holds the todos' comments (a part that brings them),
+ * `PATCH /graphql?fail` fails them, `PATCH /graphql?release` lets them go as they are.
+ */
 export function PATCH(request: Request): Response {
-  if (new URL(request.url).searchParams.has('hold')) hold();
+  const { searchParams } = new URL(request.url);
+  if (searchParams.has('hold')) hold();
+  else if (searchParams.has('fail')) fail();
   else release();
   return new Response(null, { status: 204 });
 }

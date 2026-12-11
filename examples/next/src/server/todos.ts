@@ -29,6 +29,8 @@ function createTodo(text: string, index: number, author = users[index % users.le
     comments: async ({ first }: { first?: number }) => {
       // A test may hold the comments (PATCH /graphql?hold): a part that brings them comes when it releases them.
       await state.held?.promise;
+      // Or fail them (PATCH /graphql?fail): the part fails.
+      if (state.failing) throw new Error('The comments service is down');
       return [
         { __typename: 'Comment', id: `c${index}a`, body: 'Looks good', author: users[1] },
         { __typename: 'Comment', id: `c${index}b`, body: 'Ship it', author: users[0] },
@@ -104,7 +106,7 @@ interface Held {
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
-const state = ((globalThis as { __todos?: { log: Logged[]; held?: Held | undefined } }).__todos ??= { log: [] });
+const state = ((globalThis as { __todos?: { log: Logged[]; held?: Held | undefined; failing?: boolean } }).__todos ??= { log: [] });
 
 /** The todos' comments wait until `release()` (the tests' way to order a response's parts). */
 export function hold(): void {
@@ -114,9 +116,15 @@ export function hold(): void {
   state.held = { promise, release };
 }
 
+/** The todos' comments fail until `release()`. */
+export function fail(): void {
+  state.failing = true;
+}
+
 export function release(): void {
   state.held?.release();
   state.held = undefined;
+  state.failing = false;
 }
 
 /**
