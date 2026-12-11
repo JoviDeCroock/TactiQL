@@ -4,7 +4,7 @@ import { startQuery, startSubscription, type Todo } from '../graphql';
 // subscription selects what the list's rows read, and nothing is asked.
 
 function Row({ todo }: { todo: Todo }) {
-  return <li>{todo.text} {todo.done ? 'done' : ''} {todo.author?.name} {todo.note({ locale: 'en' })}</li>;
+  return <li>{todo.text} {todo.author?.name} {todo.note({ locale: 'en' })}</li>;
 }
 
 export function Events() {
