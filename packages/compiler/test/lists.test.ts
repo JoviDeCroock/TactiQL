@@ -391,8 +391,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
         'Call a mutation that returns the new Todo (addTodo), or leave refetch: false out.',
     );
     expect(diagnostics[1]!.message).toContain('but deleteTodo returns Boolean!, no Todo');
-    const quiet = (name: string) => operations.find((operation) => operation.name === name)!.inserts?.map((check) => check.place);
-    expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([['start'], ['end']]);
+    // Quiet where the result has the object: the row stays at insert.at, as nogql print says.
+    const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
+    expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([
+      ['you said refetch: false; the row is at the start until the list is next asked'],
+      ['you said refetch: false; the row is at the end until the list is next asked'],
+    ]);
   });
 
   it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {
