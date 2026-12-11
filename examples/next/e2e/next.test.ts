@@ -13,7 +13,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
-import type { TracedCall } from '@nogql/next/loader';
+import type { Traced, TracedCall } from '@nogql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1657,6 +1657,18 @@ async function untilProgress(check: () => Promise<boolean> | boolean, output: ()
   }
 }
 
+/** The lines of a `NOGQL_NEXT_LOADER_TRACE` file (see @nogql/next's loader). */
+function traced(file: string): Traced[] {
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
+}
+
+/** Each worker that compiled has written the snapshot after its last loader call. */
+function wroteAfterCompiling(lines: Traced[]): boolean {
+  const last = new Map<number, Traced>();
+  for (const line of lines) last.set(line.pid, line);
+  return lines.some((line) => 'file' in line) && [...last.values()].every((line) => 'snapshot' in line);
+}
+
 async function log(server: Server): Promise<Logged[]> {
   return (await fetch(`${server.url}/graphql`)).json();
 }
@@ -2561,14 +2573,22 @@ describe('the operations snapshot the example commits', () => {
       expect(check.status, check.stdout + check.stderr).toBe(0);
       expect(check.stdout + check.stderr).not.toMatch(/NOGQL134\d/);
       for (const bundler of ['turbopack', 'webpack'] as const) {
-        const server = await serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true });
+        const trace = join(JOURNAL, `snapshot-trace-${bundler}.jsonl`);
+        rmSync(trace, { force: true });
+        const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { NOGQL_NEXT_LOADER_TRACE: trace } }));
         try {
-          for (const path of ['/', '/todos/t1']) expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200);
-          // Turbopack writes once its compiles settle (300 ms), webpack after each emit.
-          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          for (const path of ['/', '/todos/t1']) {
+            await step(`${bundler} ${path} answered`, async () => expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200));
+          }
+          // Turbopack writes once a worker's compiles settle (300 ms after its last loader call), which
+          // the loader traces: each worker that compiled wrote after its last call. Webpack writes as it
+          // emits, before the page answers.
+          if (bundler === 'turbopack') await step(`${bundler} next dev wrote the snapshot`, () => untilProgress(() => wroteAfterCompiling(traced(trace)), server.output, { quiet: 60_000, cap: 180_000 }));
         } finally {
           await server.stop();
         }
+        // Nothing compiled after the last write: none was cut short by the stop.
+        if (bundler === 'turbopack') expect(wroteAfterCompiling(traced(trace)), 'each worker wrote after its last loader call').toBe(true);
         expect(readFileSync(join(root, file), 'utf8'), bundler).toBe(committed);
       }
     } finally {
@@ -2595,7 +2615,7 @@ describe('the operations snapshot the example commits', () => {
     // the page answers.
     const turbopack = bundler === 'turbopack';
     const traceOf = (run: string) => join(JOURNAL, `loader-trace-${bundler}-${run}.jsonl`);
-    const calls = (run: string): TracedCall[] => (existsSync(traceOf(run)) ? readFileSync(traceOf(run), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+    const calls = (run: string): TracedCall[] => traced(traceOf(run)).filter((line) => 'file' in line);
     const ranQueries = (run: string) => calls(run).some((call) => call.file === join(root, QUERIES));
     const runs = async (run: string, options: { plain?: boolean }) => {
       rmSync(traceOf(run), { force: true });
