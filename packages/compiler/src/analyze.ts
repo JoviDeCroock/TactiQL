@@ -6026,21 +6026,75 @@ export class ModuleAnalysis {
     return !(object as Ast.ElementAccessExpression).questionDotToken;
   }
 
-  /** Whether a property read or assignment runs a getter or setter of the project that may throw, like a call. */
-  private accessorMayThrow(access: Ast.PropertyAccessExpression): Throwing {
+  /**
+   * Whether a property read or assignment runs a getter or setter of the project that may throw, like a call: dotted
+   * (`box.count`), or by a key (`box['count']`, `box[key]` of a constant key; any accessor the type has where the key is
+   * not known). One rule with an object's spread and pattern (`propertiesMayThrow`), QA13 #1.
+   */
+  private accessorMayThrow(access: Ast.PropertyAccessExpression | Ast.ElementAccessExpression): Throwing {
     const k = this.kind;
-    const symbol = this.symbolAt(access.name);
-    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Accessor)) return QUIET;
     let parent: Ast.Node = access;
     while (parent.parent && this.isWrapper(parent.parent)) parent = parent.parent;
     const assigned = !!parent.parent && this.isAssignment(parent.parent) && same(parent.parent.left, parent);
     const read = !assigned || (parent.parent as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken;
+    if (access.kind === k.ElementAccessExpression) {
+      const element = access as Ast.ElementAccessExpression;
+      const key = this.constantKey(element.argumentExpression);
+      return this.propertiesMayThrow(element.expression, key === undefined ? 'all' : [key], read, assigned);
+    }
+    return this.accessorSymbolMayThrow(this.symbolAt((access as Ast.PropertyAccessExpression).name), read, assigned, false);
+  }
+
+  /** A key known before the code runs: a literal (`x['count']`, `x[0]`), or what a constant's type says (`x[key]`). */
+  private constantKey(node: Ast.Node): string | undefined {
+    const literal = this.literalKey(node);
+    if (literal !== undefined) return literal;
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(this.skipOuter(node));
+    if (type.flags & TypeFlags.StringLiteral) return (type as Sync.StringLiteralType).value;
+    if (type.flags & TypeFlags.NumberLiteral) return String((type as Sync.NumberLiteralType).value);
+    return undefined;
+  }
+
+  /**
+   * Whether reading properties of a value runs a getter of the project that may throw (or assigning, a setter): those
+   * named, `all` its accessors (a key not known), or `own`, those an object's spread or rest pattern copies (`{ ...box }`,
+   * `const { ...rest } = box`), which are the object's own: an object literal's, not a class's, which are its
+   * prototype's. Each member of a union. A type that declares no accessor runs none (a proxy, or an accessor added with
+   * `Object.defineProperty`, is outside the model: see SOUNDNESS.md).
+   */
+  private propertiesMayThrow(object: Ast.Node, names: readonly string[] | 'all' | 'own', read: boolean, assigned: boolean): Throwing {
+    const { TypeFlags, SymbolFlags } = this.host.backend.sync;
+    const type = this.checker.getNonNullableType(this.typeAt(object));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    let low = Infinity;
+    for (const member of members) {
+      // A primitive's and a list's (the library's) members are not accessors.
+      if (!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.isList(member)) continue;
+      const symbols = typeof names === 'string'
+        ? this.checker.getPropertiesOfType(member).filter((symbol) => !!(symbol.flags & SymbolFlags.Accessor))
+        : names.flatMap((name) => this.checker.getPropertyOfType(member, name) ?? []);
+      for (const symbol of symbols) {
+        const found = this.accessorSymbolMayThrow(symbol, read, assigned, names === 'own');
+        if (found.throws) return THROWS;
+        low = Math.min(low, found.low);
+      }
+    }
+    return low === Infinity ? QUIET : { throws: false, low };
+  }
+
+  /** For `accessorMayThrow`, `propertiesMayThrow`: the getter (read) or setter (assigned) a property's symbol declares. */
+  private accessorSymbolMayThrow(symbol: Sync.Symbol | undefined, read: boolean, assigned: boolean, own: boolean): Throwing {
+    const k = this.kind;
+    if (!symbol || !(symbol.flags & this.host.backend.sync.SymbolFlags.Accessor)) return QUIET;
     let low = Infinity;
     for (const handle of symbol.declarations) {
       if (!(handle.kind === k.GetAccessor ? read : handle.kind === k.SetAccessor && assigned)) continue;
+      // Copied by a spread: a class's accessors are its prototype's, which a spread does not read.
       // A library's, or one declared without code (`declare class`): it may run anything.
       if (isExternalPath(handle.path)) return THROWS;
       const accessor = handle.resolve() as Ast.AccessorDeclaration | undefined;
+      if (own && (accessor?.parent?.kind === k.ClassDeclaration || accessor?.parent?.kind === k.ClassExpression)) continue;
       if (!accessor?.body) return THROWS;
       const body = this.bodyMayThrow(accessor.body);
       if (body.throws) return THROWS;
@@ -6141,10 +6195,20 @@ export class ModuleAnalysis {
       const index = this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression);
       return index.kind !== k.StringLiteral && index.kind !== k.NoSubstitutionTemplateLiteral;
     };
+    // An object pattern reads the properties it names, and a rest element the object's own (QA13 #2).
+    // (A name not known, `{ [key]: value }`, may be any of its accessors.)
+    const named = (names: readonly (string | undefined)[], rest: boolean, source: Ast.Node) => {
+      if (!calls) return;
+      if (rest) follow(this.propertiesMayThrow(source, 'own', true, false));
+      if (names.length) follow(this.propertiesMayThrow(source, names.includes(undefined) ? 'all' : names as string[], true, false));
+    };
     const pattern = (name: Ast.Node, source: Ast.Node | undefined) => {
       if (name.kind === k.ObjectBindingPattern) {
         if (asserted(source)) throws = true;
         else checks.push({ node: name, flags: 0, present: true });
+        const elements = (name as Ast.ObjectBindingPattern).elements;
+        named(elements.filter((element) => !element.dotDotDotToken).map((element) => this.nameOfProperty(element.propertyName ?? element.name)),
+          elements.some((element) => !!element.dotDotDotToken), name);
       } else if (name.kind === k.ArrayBindingPattern) checks.push({ node: name, flags: 0, list: true });
     };
     const visit = (node: Ast.Node): void => {
@@ -6168,6 +6232,7 @@ export class ModuleAnalysis {
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.ElementAccessExpression: {
+          if (calls) follow(this.accessorMayThrow(node as Ast.ElementAccessExpression));
           if (calls && this.readOfMissing(node)) throws = true;
           const index = (node as Ast.ElementAccessExpression).argumentExpression;
           // A key is converted to a string (a symbol is a key as it is).
@@ -6189,6 +6254,11 @@ export class ModuleAnalysis {
         }
         case k.SpreadElement:
           checks.push({ node: (node as Ast.SpreadElement).expression, flags: 0, list: true, declared: mode === 'value' });
+          break;
+        case k.SpreadAssignment:
+        case k.JsxSpreadAttribute:
+          // `{ ...box }` reads each of the object's own properties.
+          if (calls) follow(this.propertiesMayThrow((node as Ast.SpreadAssignment).expression, 'own', true, false));
           break;
         case k.ForOfStatement:
           if ((node as Ast.ForOfStatement).awaitModifier) throws = true;
@@ -6256,6 +6326,9 @@ export class ModuleAnalysis {
               else if (target.kind === k.ObjectLiteralExpression) {
                 if (asserted(binary.right)) throws = true;
                 else checks.push({ node: binary.right, flags: 0, present: true });
+                const properties = (target as Ast.ObjectLiteralExpression).properties;
+                named(properties.filter((property) => property.kind !== k.SpreadAssignment).map((property) => this.nameOfProperty(property.name)),
+                  properties.some((property) => property.kind === k.SpreadAssignment), binary.right);
               }
               break;
             }
@@ -6267,10 +6340,10 @@ export class ModuleAnalysis {
             }
             case k.EqualsEqualsToken:
             case k.ExclamationEqualsToken: {
-              // `x == null` converts nothing.
+              // `x == null` converts nothing: `undefined` the global, not a binding of that name (QA13 #3).
               const nullish = (side: Ast.Node) => {
                 const bare = this.skipOuter(side);
-                return bare.kind === k.NullKeyword || (bare.kind === k.Identifier && (bare as Ast.Identifier).text === 'undefined');
+                return bare.kind === k.NullKeyword || this.isGlobalObject(bare, 'undefined');
               };
               if (!nullish(binary.left) && !nullish(binary.right)) {
                 checks.push({ node: binary.left, flags: 0, objects: true, declared: mode === 'value' });
@@ -6305,7 +6378,6 @@ export class ModuleAnalysis {
         case k.ObjectLiteralExpression:
         case k.PropertyAssignment:
         case k.ShorthandPropertyAssignment:
-        case k.SpreadAssignment:
         case k.ParenthesizedExpression:
         case k.AsExpression:
         case k.SatisfiesExpression:
@@ -6349,7 +6421,6 @@ export class ModuleAnalysis {
         case k.JsxClosingFragment:
         case k.JsxAttribute:
         case k.JsxAttributes:
-        case k.JsxSpreadAttribute:
         case k.JsxExpression:
         case k.JsxNamespacedName:
         case k.NotEmittedStatement:
@@ -19876,12 +19947,22 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  /** `Object`, `Array`: the global object of that name, not a binding of the project's. */
+  /**
+   * `Object`, `Array`, `Promise`, `undefined`: the global of that name, not a binding of the project's (a parameter named
+   * `undefined`, a local `JSON`) or an import of a package's (`import { Promise } from 'bluebird'`). The name's value is
+   * declared by no file (`undefined`), or by a library's at the global scope: a default lib, the DOM's, `@types/node`'s.
+   * By the value's declaration (`declare var Promise`), so a project's `declare global { interface Promise<T> }` does not
+   * make it the project's. Not resolved to a node: what the checker says of the name, in this file (QA13 #3, #17).
+   */
   private isGlobalObject(node: Ast.Node, name: string): boolean {
     const inner = this.skipOuter(node);
     if (inner.kind !== this.kind.Identifier || (inner as Ast.Identifier).text !== name) return false;
-    const declaration = this.declarationOf(inner);
-    return !declaration || isExternalPath(declaration.getSourceFile().fileName);
+    const symbol = this.symbolAt(inner);
+    if (!symbol) return true;
+    // Imported: a module's export, which an identifier reaches only by an import.
+    if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) return false;
+    const handle = symbol.valueDeclaration ?? symbol.declarations[0];
+    return !handle || isExternalPath(handle.path);
   }
 
   /** What any property of an object may hold: each property its type has, as `propertyValues` finds it. */

@@ -2826,8 +2826,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // happened to read. Now NOGQL1351 asks for the fields by name, in the literal that holds the data where one does.
     const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
-      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35'].map((at) => `${at} NOGQL1351`));
-    expect(exported('wholeReadErrors.ts')).toHaveLength(9);
+      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} NOGQL1351`));
+    expect(exported('wholeReadErrors.ts')).toHaveLength(10);
+    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it.
+    expect(errors('wholeReadImported.ts')).toEqual([]);
     const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
     expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
@@ -2838,6 +2840,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const document = (name: string) => compile('wholeReadQuiet.ts').operations.find((operation) => operation.name === `wholeReadQuiet_${name}Query`)?.document;
     expect([document('Assigned'), document('Cloned')]).toEqual([expect.stringContaining('text'), expect.stringContaining('text')]);
     expect(document('ValuesOfBox')).toContain('done');
+  });
+
+  it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
+    // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
+    // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
+    // `== undefined` runs where `undefined` is a parameter), whose error the code throws first. SubclassSpread was refused.
+    expect(errors('throwingAccessorReads.ts')).toEqual(
+      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} NOGQL1015`));
+    expect(exported('throwingAccessorReads.ts')).toHaveLength(8);
+    // A plain property, a getter that does not throw, a class's getter under a spread, the global `undefined`, `in` on
+    // an object, ordinary operators, and an index getter added with Object.defineProperty (outside the model): hoisted.
+    expect(errors('throwingAccessorQuiet.ts')).toEqual([]);
+    const quiet = compile('throwingAccessorQuiet.ts').operations;
+    expect(quiet).toHaveLength(7);
+    for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {

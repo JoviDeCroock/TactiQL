@@ -49,3 +49,15 @@ export function StringifiedCopy() {
   const todo = startQuery().todo({ id: '1' })!;
   return [todo.id, JSON.stringify({ ...todo })];
 }
+
+// A project's augmentation of the global JSON adds a declaration in the project; the value is still the global's.
+declare global {
+  interface JSON {
+    readonly pretty?: boolean;
+  }
+}
+
+export function AugmentedGlobal() {
+  const todo = startQuery().todo({ id: '1' })!;
+  return [todo.id, JSON.stringify(todo)];
+}
