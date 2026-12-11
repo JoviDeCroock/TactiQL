@@ -83,6 +83,11 @@ declare module '@nogql/runtime/react' {
     pause?: boolean;
     context?: object;
     refetch?: readonly Typename[];
+    insert?: {
+      into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[] };
+      at?: 'start' | 'end';
+    };
+    remove?: true | Typename | { from: { readonly pages: readonly unknown[] } };
   }
 }
 

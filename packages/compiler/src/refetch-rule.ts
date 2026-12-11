@@ -639,6 +639,31 @@ export interface InsertTarget {
 export const appendedRule = 'appended at the end of a { previous } feed';
 const unlessCursor = 'asked unless the feed pages by cursor (then the row is the newest and nothing is asked)';
 
+/** The request log's rule for the row of a subscription's event (`insert` of a subscription). */
+export const eventRule = (at: 'start' | 'end' | undefined) => `an event's row: it is at ${at === undefined ? 'insert.at' : `the ${at}`} until the list is next asked`;
+
+/**
+ * What each event of a subscription with `insert` or `remove` does to the lists on screen, as
+ * `nogql print` says it: the row goes in (or out) and nothing is asked.
+ */
+export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined }): string[] {
+  const lines: string[] = [];
+  for (const target of call.insertsInto ?? []) {
+    const name = target.feeds?.length ? `the feed (${target.feeds.join(', ')})` : target.list;
+    const at = target.quiet?.match(/at the (start|end)/)?.[1];
+    lines.push(`# each ${field} event inserts into ${name}${at ? ` at its ${at}` : ''}: asked again: nothing (${target.quiet ?? eventRule(undefined)})`);
+    if (target.full !== undefined) {
+      lines.push(`#   where it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}, the row is not shown: the server's list would not have it either`);
+    }
+  }
+  if (call.removes?.length) lines.push(`# each ${field} event removes the ${call.removes.join(' or ')} it names from every list on screen: asked again: nothing`);
+  if (call.removesFromFeed?.length) {
+    const feeds = call.removesFromFeeds?.length ? ` (${call.removesFromFeeds.join(', ')})` : '';
+    lines.push(`# each ${field} event removes the ${call.removesFromFeed.join(' or ')} it names from the feed${feeds}: asked again: nothing`);
+  }
+  return lines;
+}
+
 /** The request log's rule for a quiet insert with `refetch: false` (`Inserted.quiet` at run time). */
 export const promisedRule = (at: 'start' | 'end' | undefined) => `you said refetch: false; the row is at ${at === undefined ? 'insert.at' : `the ${at}`} until the list is next asked`;
 
@@ -662,6 +687,7 @@ export function insertTargets<Check extends {
   readonly place?: 'start' | 'end' | undefined;
   readonly previous?: true | undefined;
   readonly first?: number | true | undefined;
+  readonly event?: unknown;
 }>(
   checks: readonly Check[],
   root: string,
@@ -676,9 +702,10 @@ export function insertTargets<Check extends {
     const feeds = check.feed ? feedsOf(check) : undefined;
     // As the runtime decides (`Inserted.quiet`): refetch: false with an object in the result. (The end of a { previous }
     // feed is quiet too where it pages by cursor, which the run time knows by its parameter: print says asked.)
-    const promise = promised?.(check);
-    const appends = check.feed && check.previous && check.place === 'end' ? appendsTo?.(check) : false;
-    const quiet = promise ? { quiet: promisedRule(check.place) } : appends ? { quiet: appendedRule } : appends === undefined ? { appends: 'unknown' as const } : {};
+    // An event's row is the server's: it asks nothing, wherever it goes.
+    const promise = !!check.event || promised?.(check);
+    const appends = check.event ? false : check.feed && check.previous && check.place === 'end' ? appendsTo?.(check) : false;
+    const quiet = check.event ? { quiet: eventRule(check.place) } : promise ? { quiet: promisedRule(check.place) } : appends ? { quiet: appendedRule } : appends === undefined ? { appends: 'unknown' as const } : {};
     const full = promise && !check.feed && check.place !== 'start' && check.first !== undefined ? { full: check.first } : {};
     const target: InsertTarget = check.feed
       ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...quiet }

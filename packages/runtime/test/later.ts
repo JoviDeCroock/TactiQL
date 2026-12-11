@@ -4,7 +4,7 @@
  * delivery in a real multipart `Response` (see `incremental.ts`). Every wait is for an event:
  * a part is held at the server until the test releases it.
  */
-import { Client, cacheExchange, composeExchanges, fetchExchange } from '@urql/core';
+import { Client, cacheExchange, composeExchanges, fetchExchange, subscriptionExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -770,6 +770,40 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
 
     describe('mutations and values no query handed out', () => {
+      it('a subscription event that inserts into a list of a part still coming: the row shows with the part once it is in, and nothing is asked', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = () => comments.promise;
+        let sink: { next(value: unknown): void } | undefined;
+        const transport = subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer: { next(value: unknown): void }) => ((sink = observer), { unsubscribe: () => {} }) }) });
+        const client = new Client({ url: 'http://localhost/graphql', exchanges: [...(documentCache ? [cacheExchange] : []), transport, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+        const commentAdded: OperationArtifact = {
+          kind: 'subscription',
+          name: 'CommentAddedSubscription',
+          id: 'comment-added',
+          document: 'subscription CommentAddedSubscription { commentAdded { __typename body id } }',
+          typenames: ['Comment'],
+          entities: { Comment: { keys: ['id'], fields: ['body'] }, Todo: { keys: ['id'], fields: [] } },
+        };
+        // `startSubscription().commentAdded({ insert: { into: todo.comments({ first: 20 }), at: 'end' } })`, compiled.
+        function Listener() {
+          bindings.startSubscription()(commentAdded, 'commentAdded', {}, undefined, {
+            insert: { into: { parent: { __typename: 'Todo', id: 't1' }, key: 'comments', type: 'Comment', args: { first: 20 } }, at: 'end' },
+          });
+          return null;
+        }
+        view.render(h(bindings.Provider, { value: client }, h(Listener, null), h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id: 't1', options: { artifact: { ...todoPage, typenames: ['Comment', 'Todo', 'User'] } } }))));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+        await until(() => expect(sink).toBeDefined());
+        sink!.next({ data: { commentAdded: { __typename: 'Comment', body: 'live', id: 'c7' } } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(view.text()).toBe('first;viewer me;Loading comments…');
+        comments.release();
+        await until(() => expect(view.text()).toBe('first;viewer me;hellolive'));
+        expect(server.requests).toHaveLength(1);
+      });
+
       it('a mutation between parts: neither its optimistic value nor its result writes the part\'s field; the part shows once it came, the mutation\'s text stays', async () => {
         reset();
         const server = createDeferServer();

@@ -108,6 +108,10 @@ Where each goes:
   no `refetch`: the list is asked (to confirm the row), and the other queries the result touches;
   `refetch: []`: the list is asked (to confirm the row), nothing else;
   `refetch: false`: nothing: the row stays at `at` until the list is next asked (asked anyway: NOGQL1360, a full `first` list). Reorder: patch a `position`.
+- A subscription takes `insert: { into, at }` without `value` (each event's object, the field's or its payload's) and
+  `remove: true` (the event's object) / `'Comment'` (the event is its ID) / `{ from: feed }`: nothing is asked, the row stays
+  until the list is next asked, and the subscription selects what the list's rows read (one read with a prop: NOGQL1361;
+  events with no such object: NOGQL1362). A list that grows with events is a `{ previous }` feed, `at: 'end'`.
 
 ## Server actions
 

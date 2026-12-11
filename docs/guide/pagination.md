@@ -222,6 +222,10 @@ export function Chat({ channel }: { channel: string }) {
   asks again for the lists of a type when a mutation returns a new object of it, unless an
   updater of the mutation's field says what changes (one that changes nothing will do: the
   insert shows the message).
+- A subscription puts each new message at the end too, and asks nothing:
+  `startSubscription().messageAdded({ channel }, { insert: { into: feed, at: 'end' } })`. The
+  subscription selects what the feed's items read; a message this page sent shows once
+  ([A subscription's events in a list](mutations.md#a-subscriptions-events-in-a-list-insert-and-remove)).
 - The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
   with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
   `{ previous }` feed, and with `first`/`after` in a forward one.

@@ -141,7 +141,7 @@ A value is object literals, conditions between them (`c ? { ... } : null`, `c &&
 lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
 (`into`: a list read from a query, a feed, or a definition's list as `startQuery`/`api.live` handed it out; no derived array, no call in its arguments; `value`: every field the list's
-items read, `null`/`[]` for none yet, or NOGQL1129 names the reader; with `refetch: false` the list is not asked: the row stays at `at` until it next is, unless the result has no object of its type, NOGQL1360). Mistakes: `{ ...todo, status }`, a value in a variable
+items read, `null`/`[]` for none yet, or NOGQL1129 names the reader; with `refetch: false` the list is not asked: the row stays at `at` until it next is, unless the result has no object of its type, NOGQL1360). A subscription takes `insert: { into, at }` (each event's object, asking nothing; a row read with a prop is NOGQL1361) and `remove: true | 'Comment' | { from: feed }`. Mistakes: `{ ...todo, status }`, a value in a variable
 (NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
 arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
 `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.

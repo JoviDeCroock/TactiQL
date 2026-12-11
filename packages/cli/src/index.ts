@@ -11,6 +11,7 @@ import {
   patchLines,
   patchReaches,
   refetchLines,
+  eventLines,
   afterMutationLines,
   compactPlaces,
   Compiler,
@@ -1321,7 +1322,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       ? `# the call removes ${operation.removes.join(', ')}: a query that holds the removed object is asked again (request log: '${operation.removes[0]} removed')\n`
       : '';
     const later = laterMountLine(laterOf(operation));
+    // A subscription whose events go into a list, or out of the lists: what each event does there.
+    const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
+      events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('');
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.

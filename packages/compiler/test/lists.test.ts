@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../src/backend.ts';
-import { Compiler, resolveConfig } from '../src/index.ts';
+import { Compiler, eventLines, resolveConfig } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
@@ -397,6 +397,40 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       ['you said refetch: false; the row is at the start until the list is next asked'],
       ['you said refetch: false; the row is at the end until the list is next asked'],
     ]);
+  });
+
+  it('puts each event of a subscription with insert into the list: the subscription selects what the rows read, and nothing is asked', () => {
+    const { code, operations, diagnostics } = transform('inserts/Events.tsx', values);
+    expect(diagnostics).toEqual([]);
+    const linked = (name: string) => operations.find((operation) => operation.name === name)!;
+    // The rows' reads, a field with arguments as they read it; under the payload's todo for a payload.
+    const added = linked('Events_todoAddedSubscription');
+    expect(added.document).toContain('note_a6c47aec: note(locale: "en")');
+    expect(added.annotated).toContain('name  # selected for query.todos({ limit: 1361 })');
+    expect(linked('Events_todoSavedSubscription').annotated).toMatch(/todoSaved \{\n\s+__typename\n\s+todo \{  # selected for query\.todos\(\{ limit: 1361 \}\)/);
+    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_dee03ee7', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    expect(eventLines('todoAdded', added)).toEqual([
+      "# each todoAdded event inserts into Query.todos at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)",
+    ]);
+    expect(eventLines('todoDeleted', linked('Events_todoDeletedSubscription'))).toEqual([
+      '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',
+    ]);
+    // `into` becomes what the runtime finds the list by, as for a mutation's insert.
+    expect(code).toContain('subscription($nogql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
+    expect(code).toContain('{ remove: \'Todo\' }');
+  });
+
+  it('refuses a row read the events cannot be asked with (NOGQL1361), and an insert or remove the events have no object for (NOGQL1362)', () => {
+    const { diagnostics } = transform('inserts/EventErrors.tsx', values);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`)).toEqual([
+      'NOGQL1362[event-type] error 16', 'NOGQL1362[event-remove] error 17', 'NOGQL1362[event-remove] error 18', 'NOGQL1361[constant] error 8',
+    ]);
+    expect(diagnostics[3]!.message).toBe(
+      'Each todoAdded() event goes into query.todos({ limit: 1362 }), whose items EventErrors_LocalizedQuery (EventErrors.tsx:9) reads with a value of ' +
+        "its own query: note({ locale }). The subscription cannot ask for the event's note with that value, so the row would show without it. " +
+        "Read note with literals or constants (the same in every query), or leave insert out and refetch the list on each event: refetch: ['Todo'].",
+    );
+    expect(diagnostics[0]!.message).toContain('Each tick() event is Int!, with no Todo in it');
   });
 
   it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {

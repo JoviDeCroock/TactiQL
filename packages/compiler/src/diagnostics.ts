@@ -115,6 +115,8 @@ export const codes = {
   pagesBothWays: 'NOGQL1295',
   insertAt: 'NOGQL1296',
   insertAskedAnyway: 'NOGQL1360',
+  eventRead: 'NOGQL1361',
+  eventObject: 'NOGQL1362',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2486,6 +2488,66 @@ const entries = {
         after: "mutation.clearCompleted({ insert: { into: todo.comments({ first: 60 }), value: { id: temporaryId(), body } } })",
         setup: 'export function Thread() {\n  const query = startQuery();\n  const mutation = startMutation();\n  const todo = query.todo({ id: \'t1\' });\n  if (!todo) return null;\n  const comment = (body: string) => {\n    {{recipe}};\n  };\n  return <ul>{todo.comments({ first: 60 }).map((each) => <li key={each.id}>{each.body}</li>)}\n    <li><button onClick={() => comment(\'hi\')}>Comment</button></li></ul>;\n}',
         reads: ['Comment.body'],
+      },
+    ],
+  },
+  NOGQL1361: {
+    title: 'The items of the list a subscription inserts into read a field with a value of their own query',
+    topic: 'mutations',
+    rule: 'Read the fields of a list events go into with literals or constants',
+    explanation:
+      'With `insert`, each event of a subscription goes into the list as the server\'s row, and nothing is asked: so the ' +
+      'subscription selects every field the list\'s items read, in every query and fragment that reads the list, and the row ' +
+      'shows as the others do. A field read with arguments goes into the subscription with the same arguments. A value of the ' +
+      'reader\'s own query (a prop, state, a variable) is not the subscription\'s to ask with: the event would come without the ' +
+      'field, and the row would show without it. Read the field with literals or constants, the same wherever it is read, or ' +
+      'leave `insert` out and have each event refetch the queries that hold the type (`refetch: [\'Todo\']`).',
+    recipes: [
+      {
+        id: 'constant',
+        title: 'Read the field with a literal or a constant',
+        before: 'todo.note({ locale })',
+        after: "todo.note({ locale: 'en' })",
+        setup: "export function Notes({ locale }: { locale: string }) {\n  const query = startQuery();\n  startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } });\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{{{recipe}}}</li>)}</ul>;\n}",
+        reads: ['Todo.note'],
+      },
+      {
+        id: 'refetch',
+        title: 'Or leave insert out: each event refetches the queries that hold the type',
+        before: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
+        setup: 'export function Notes({ locale }: { locale: string }) {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.note({ locale })}</li>)}</ul>;\n}',
+        reads: ['Todo.note'],
+      },
+    ],
+  },
+  NOGQL1362: {
+    title: 'The events of a subscription have no object for its insert or remove',
+    topic: 'mutations',
+    rule: 'Insert or remove what each event is',
+    explanation:
+      '`insert` of a subscription puts each event\'s object into the list, and `remove: true` takes it out of every list on ' +
+      'screen. That object is what the subscription\'s field returns, or a field of it that is not a list (a payload\'s ' +
+      '`reply`), of the list\'s type, with key fields. An event that is a scalar has none. `remove: \'Reply\'` takes each event ' +
+      'as the ID of the Reply to remove, so the field returns an ID and the type has one key field.',
+    recipes: [
+      {
+        id: 'event-type',
+        when: 'The events have no object of the list\'s type',
+        title: 'Subscribe to the field whose events are the list\'s objects',
+        before: "startSubscription().tick({ insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        setup: 'export function Added() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'event-remove',
+        when: 'remove names no object the events are or name',
+        title: 'Remove the object each event is, with remove: true',
+        before: "startSubscription().tick({ remove: 'Todo' })",
+        after: 'startSubscription().todoAdded({}, { remove: true })',
+        setup: 'export function Removed() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
       },
     ],
   },

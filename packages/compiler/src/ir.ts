@@ -546,6 +546,12 @@ export interface InsertCheck {
   first?: number | true | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
+  /**
+   * `insert` of a subscription: each event's object goes into the list, so the subscription
+   * selects what the list's items read of it. `field`: the payload's field that is the object,
+   * undefined where the event is the object.
+   */
+  readonly event?: { readonly field: string | undefined } | undefined;
 }
 
 /**

@@ -1162,7 +1162,8 @@ describe('nogql agents', () => {
     auth: 130,
     pagination: 120,
     // +2: what no refetch, refetch: [] and refetch: false ask after an insert, a line each.
-    mutations: 117,
+    // +4: a subscription's insert and remove.
+    mutations: 121,
     'client-state': 120,
     testing: 185,
     // <Later> and its document first; then, for a server without @defer, the header that runs a definition the

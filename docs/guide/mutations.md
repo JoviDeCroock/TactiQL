@@ -538,6 +538,64 @@ const move = (todo: Todo, before: Todo, after: Todo) =>
 // The list sorts what it shows: todos.toSorted((a, b) => a.position - b.position)
 ```
 
+#### A subscription's events in a list: `insert` and `remove`
+
+A subscription takes `insert` and `remove` too: each event's object goes into a list, or out
+of the lists on screen, as the server's, and nothing is asked.
+
+```tsx
+// src/LiveComments.tsx
+import { startSubscription, type Todo } from './graphql';
+
+export function LiveComments({ todo }: { todo: Todo }) {
+  const subscription = startSubscription();
+  subscription.commentAdded({ todo: todo.id }, { insert: { into: todo.comments({ first: 50 }), at: 'end' } });
+  // Each event is the ID of a comment deleted.
+  subscription.commentDeleted({ todo: todo.id }, { remove: 'Comment' });
+  return (
+    <ul>
+      {todo.comments({ first: 50 }).map((comment) => (
+        <li key={comment.id}>{comment.body} ({comment.author.name})</li>
+      ))}
+    </ul>
+  );
+}
+```
+
+- `insert: { into, at }` names the list as a mutation's insert does, without `value`: the
+  event's object is the value, what the field returns, or the field of its payload that is of
+  the list's type and not a list (`comment` of `{ comment, todo }`). Events that have none are
+  NOGQL1362.
+- The subscription selects what the list's items read, in every query and fragment of the
+  project that shows the list (`author { name }` above), so the row shows as the others do. A
+  field they read with arguments is selected with the same arguments; one read with a value
+  of the reader's own query (a prop, state: `avatar({ size })`) is not the subscription's to
+  ask with, which is NOGQL1361: read it with literals or constants, or leave `insert` out and
+  refetch the list on each event (`refetch: ['Comment']`).
+- Each event shows at `at` (the start where it is left out) at once, and stays until the list
+  is next asked (a refetch, a poll, new variables, a page loaded), as with `refetch: false`.
+  However many events come, one subscription's events into one list are one entry of the
+  optimistic store, not one each. A row the list already shows is not added again: the event
+  of a comment this page posted itself shows once once the mutation's result is in (an event
+  that comes before that result shows beside the posted row until then), and an event of a
+  row on screen patches it where it is.
+- An event at the end of a list its `first` bounds that shows all of it is not shown (the
+  server's list would not have it either), and development says so once: a list that grows
+  as events come is a [`{ previous }` feed](pagination.md#a-list-read-from-its-end--previous-),
+  `insert: { into: feed, at: 'end' }`. Into a list a `<Later>` part still has to bring, the
+  row waits for the part and shows with it.
+- `remove: true` takes each event's object out of every list on screen, as a mutation's
+  `remove: comment` does; `remove: 'Comment'` takes each event as the ID of the Comment to
+  remove (the field returns the type's key, an `ID`); `remove: { from: feed }` takes the
+  event's object out of that feed only. Nothing is asked.
+- `nogql print` says what each event does:
+
+```text
+$ nogql print LiveComments_commentAddedSubscription
+...
+# each commentAdded event inserts into Todo.comments at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)
+```
+
 ### The cache
 
 Every operation selects `id` (the `keyFields` config) on each object that has one, so
@@ -612,8 +670,9 @@ updates them.
   of exactly those types. Either is for that call only: what it left out, the screen
   shows from the result's patch, which is then the author's to make enough; the next
   mutation, `refetch()`, a poll or a remount asks it as if the call had not been made.
-  A subscription's events patch and refetch nothing, unless its
-  options say `refetch: ['Todo']`, which refetches on each event: the option given with
+  A subscription's events patch and refetch nothing (an event put into a list, or taken out,
+  with [`insert` and `remove`](#a-subscriptions-events-in-a-list-insert-and-remove) asks
+  nothing either), unless its options say `refetch: ['Todo']`, which refetches on each event: the option given with
   the variables that opened the stream (an event of the previous variables' stream,
   arriving before Preact cleans it up, does not use the new variables' option).
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
