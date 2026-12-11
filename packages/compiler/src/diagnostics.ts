@@ -603,6 +603,15 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-callee',
+        when: 'Data goes to a value typed Function, or (...args: any[]) => any, which says nothing of the function that runs',
+        title: 'Give the value the type of the function it holds, with the fields it reads',
+        before: 'declare const save: Function;',
+        after: "declare const save: (todo: Pick<Todo, 'id' | 'text'>) => void;",
+        setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'pass-data-itself',
         when: 'A copy of schema data passed where a function takes the whole parameter also holds other schema data',
         title: 'Pass the data itself, and what was written over it as a parameter of its own',
@@ -3352,8 +3361,11 @@ const entries = {
     explanation:
       'A part of the response is what the components rendered inside one <Later> read of the data they are given (a ' +
       'fragment spread with @defer). A <Later> with no such component inside, or whose components read only what is read ' +
-      'outside it as well, defers nothing: it renders with the rest of the response, a QueryBoundary. The code works; the ' +
-      'warning says the part does not come later.',
+      'outside it as well (or only key fields, which the compiler selects with every object), defers nothing: it renders with ' +
+      'the rest of the response, a QueryBoundary. The code works; the warning says the part does not come later, and where its ' +
+      'fields are read outside it. No @defer is written for a component whose fields all come with the first part, whichever ' +
+      '<Later> it is in: a part of its own would cost a payload for nothing. A <Later> with another component that does read ' +
+      'something only there defers that one, and says nothing.',
     recipes: [
       {
         id: 'component-inside',
@@ -3415,8 +3427,9 @@ const entries = {
       'startQuery(todo), given an object of the schema, reads it again in a request of its own, sent when the component ' +
       'mounts: the component that renders it selects only its key, and what is read from the result is asked by that ' +
       'key, with node(id:) when the type implements Node or the Query field the config names for the type (refetch: ' +
-      "{ Board: 'board' }), the way later pages of startPages(board, ...) are. It cannot be compiled when the type has " +
-      'neither (the error names the config line), when the type has no key at all, when the call is in a callback of a ' +
+      "{ Board: 'board' }), the way later pages of startPages(board, ...) are; a union, by node(id:) with a fragment per " +
+      'member, when every member implements Node. It cannot be compiled when the type has ' +
+      'neither (the error names the config line), when a member of a union does not implement Node (the error names it), when the type has no key at all, when the call is in a callback of a ' +
       'list (a hook runs the same number of times on every render: render each item with a component of its own), or ' +
       'when the object is not known where the call is.',
     recipes: [
@@ -3460,7 +3473,8 @@ const entries = {
     rule: 'Show it on demand, read it with the list, or keep it and say so',
     explanation:
       'startQuery(todo) reads the todo again in a request of its own, sent when the component mounts: rendered in every ' +
-      'row of a list without a guard, it is one request per row, each sent as the rows mount. The code works; this note ' +
+      'row of a list without a guard, it is one request per row, each sent as the rows mount (a list a definition gives, ' +
+      'api.fetch(definition) in a server component, too: the note is where its rows are rendered). The code works; this note ' +
       'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
       'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
       'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +
@@ -3497,7 +3511,10 @@ const entries = {
       'A mutation\'s call returns a promise of its result: mutation.addTodo(...).author reads author of the promise, ' +
       'which is undefined, whatever the mutation selects (TypeScript says it too, TS2339). Nothing of it can be selected, ' +
       'so the compiler refuses it, naming the member, where it would otherwise compile to a mutation that selects nothing ' +
-      'under it. Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
+      'under it. The promise is followed where it goes in the module: a const holding it, a function returning it, ' +
+      'either side of ?: or ??, Promise.all([...]); .then, .catch and .finally (also [\'then\']) are the promise\'s own. ' +
+      'A let set again later may hold the promise or something else: a warning says the compiler cannot tell which. ' +
+      'Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
       'also by the caller of an action that returns it.',
     recipes: [
       {

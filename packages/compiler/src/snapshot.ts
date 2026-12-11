@@ -303,7 +303,8 @@ function askedLines(compiler: Compiler, queries: readonly LinkedOperation[]): Ma
   const sites = new Map<string, KeyedSite[]>();
   for (const query of queries) {
     const ir = compiler.analyze(query.file)?.operations.find((each) => each.name === query.name);
-    if (!ir || ir.definition) continue;
+    // A definition's too (defineQuery): its readers render the rows where it is fetched.
+    if (!ir) continue;
     for (const site of keyedSitesIn(compiler, ir)) {
       const name = site.query.operation.name;
       sites.set(name, [...(sites.get(name) ?? []), site]);

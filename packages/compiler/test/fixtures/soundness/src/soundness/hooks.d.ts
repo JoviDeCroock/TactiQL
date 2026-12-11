@@ -25,3 +25,5 @@ export declare function adopt(runner: { go(): void }): void;
 export declare class Thing {
   constructor(options: { render: () => void });
 }
+// A library's helper that runs the callback it is given with the object (callbackNeighboursCaught.ts).
+export declare function libApply<T>(box: T, done: (box: T) => void): void;

@@ -1,11 +1,10 @@
 import { startQuery } from '../graphql';
-import { increment } from './checkHelpers';
 
 // Compiles; the development check catches it. The programs of the review that sent a
 // stale value without the check, and those its write rule caught only because a
 // property of the same name was written: each changes `p.n` (or `items.length`)
 // between the start of the query and the read in a way the compiler does not follow
-// with certainty (a proxy, a reviver, a bound function, a tagged template, a method
+// with certainty (a proxy, a reviver, a tagged template, a method
 // override, getters and setters reached through brackets, destructuring, `++` or
 // `Object.assign`, a receiver of `Reflect.set`, extra properties of an open type,
 // `push` bound or called through the prototype, a cached factory, a constructor that
@@ -14,9 +13,6 @@ import { increment } from './checkHelpers';
 
 type Item = { n: number };
 
-function bumpItem(value: Item) {
-  value.n++;
-}
 let target: Item;
 function setTarget(value: Item) {
   target = value;
@@ -61,20 +57,6 @@ export function Reviver(p: Item) {
   const q = startQuery();
   const decoded = JSON.parse('{"item":null}', (key, value) => (key === 'item' ? p : value)) as { item: Item };
   decoded.item.n++;
-  return q.todos({ limit: p.n }).length;
-}
-
-export function Bind(p: Item) {
-  const q = startQuery();
-  const change = bumpItem.bind(null, p);
-  change();
-  return q.todos({ limit: p.n }).length;
-}
-
-export function CrossModuleBind(p: Item) {
-  const q = startQuery();
-  const change = increment.bind(null, p);
-  change();
   return q.todos({ limit: p.n }).length;
 }
 

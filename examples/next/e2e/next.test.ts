@@ -2470,10 +2470,9 @@ describe('the operations snapshot the example commits', () => {
 
 /** A module every route imports (through the definitions it holds). */
 describe('notes on the fixtures', () => {
-  // For the compiler: keyedNotes (guard-notes.ts) skips the operation of a definition, and a
-  // server component's list always comes from one (api.fetch(definition)), so the request per
-  // row in /e2e/again is noted nowhere: not by nogql check, not in the operations snapshot.
-  it.fails('NOGQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
+  // A server component's list always comes from a definition (api.fetch(definition)): the request
+  // per row in /e2e/again is noted there too, by nogql check of the page and its row alone.
+  it('NOGQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
     const check = spawnSync(process.execPath, [nogqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
     expect(check.stdout + check.stderr).toContain('NOGQL1349');
   });
