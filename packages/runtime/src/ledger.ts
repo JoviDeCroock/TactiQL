@@ -202,6 +202,10 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     ));
   }) as Client['executeRequestOperation'];
   client.reexecuteOperation = (operation: Operation) => {
+    // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
+    if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
+      ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
+    }
     ledger.reexecute(operation);
     if (operation.kind !== 'query') return;
     // urql dispatches what it queued a microtask later (queued first, so it runs before this);
@@ -215,6 +219,19 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     else if (policy !== 'cache-only') queueMicrotask(() => reread(client, ledger, operation));
   };
   return view;
+}
+
+/** Whether urql holds a key whose response ended (see `heldWhen`). */
+let held: (client: Client, key: number) => boolean = () => false;
+
+/**
+ * Tells the ledger which keys urql holds although nothing of them is on its way: their latest
+ * result says `hasNext` once their response ended (Graphcache's read lacking a part that failed
+ * or was cut, see parts.ts). urql drops every ask of such a key that is not `network-only`, the
+ * cache's own after a write to it included: the ledger lets urql go of it first, as `forward` does.
+ */
+export function heldWhen(predicate: (client: Client, key: number) => boolean): void {
+  held = predicate;
 }
 
 /**
@@ -493,12 +510,24 @@ export function superseded(client: Client, result: OperationResult): boolean {
   if (tick === undefined) return false;
   const newest = ledger.passed.get(key);
   if (newest !== undefined && tick < newest) {
-    for (const listener of ledger.superseded) listener(result.operation, newest);
+    // A response in parts: every payload of it is dropped, its first one too (a cache would store
+    // it over the newer answer); the log hears of it once, and it is answered with its last one.
+    const id = idOf(result.operation);
+    if (!droppedParts.has(id)) for (const listener of ledger.superseded) listener(result.operation, newest);
+    if (result.hasNext) {
+      droppedParts.add(id);
+      return true;
+    }
+    droppedParts.delete(id);
     // Answered all the same, by what shows nowhere: what waited for this request alone asks itself.
     answeredOne(ledger, key, tick);
     settle(ledger, key, result, Number.NEGATIVE_INFINITY);
     return true;
   }
+  // A payload of a response in parts passes as its first did (its tick is not older than its own).
   ledger.passed.set(key, tick);
   return false;
 }
+
+/** The responses in parts `superseded` drops, by request, until their last payload. */
+const droppedParts = new WeakSet<object>();

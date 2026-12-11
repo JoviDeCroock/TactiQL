@@ -33,7 +33,7 @@ export function MethodOfMethod(p: Counter) {
 }
 
 // Through an element of the list: a callback's parameter, a loop variable, a function
-// passed by name. (A project function that calls its callback: see callbacksCaught.ts.)
+// passed by name. (A project function that calls its callback: see callbacksRunErrors.ts.)
 export function ForEach(items: { n: number }[]) {
   const q = startQuery();
   items.forEach((item) => item.n++);

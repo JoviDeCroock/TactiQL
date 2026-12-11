@@ -20,7 +20,7 @@ import { pipe, subscribe } from 'wonka';
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
-import { letGo } from './ledger.ts';
+import { heldWhen, letGo } from './ledger.ts';
 import { isPartError, listen } from './reasons.ts';
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
@@ -59,6 +59,18 @@ interface Place {
   retry: () => void;
   /** The call site shows partial data (`partial: true`): a nullable field of a part that failed is null there, not a failure. */
   partial: boolean;
+  /**
+   * The result the data handed out came from, when the call site says (see `place`): a later
+   * result of the request that is not on screen (a refetch or a poll that failed, the data before
+   * it kept) says nothing of the parts of this data.
+   */
+  from?: Shown | undefined;
+}
+
+/** The data a call site handed out, and the error of the result it came from. */
+export interface Shown {
+  data: unknown;
+  error?: CombinedError | undefined;
 }
 
 const places_ = new WeakMap<object, Place[]>();
@@ -163,12 +175,28 @@ function follow(client: Client): Map<number, Response> {
   return byKey;
 }
 
+// Graphcache reads a request whose part failed or was cut as still coming (`hasNext`), and urql
+// holds its key then: it would drop every later ask of it, Graphcache's own after a write to its
+// cache included, and the page would stop following the cache (see `heldWhen` in ledger.ts).
+heldWhen((client, key) => {
+  const response = responses.get(client)?.get(key);
+  return !!response?.open && !!response.settled && !!response.result?.hasNext;
+});
+
 /** Results counted for `Response.results`. */
 const counted = new WeakSet<OperationResult>();
 
 const settle = (response: Response) => {
   response.settled = response.streaming === false && (response.results ?? 0) >= (response.payloads ?? 0);
 };
+
+/**
+ * Whether the request's response in parts ended here: nothing more of it comes, whatever its
+ * results say of `hasNext` (Graphcache reads one lacking a part as still coming, or as `partial`).
+ */
+export function partsEnded(client: Client, key: number): boolean {
+  return !!responses.get(client)?.get(key)?.settled;
+}
 
 /** Whether a part of this request may still come. */
 const coming = (response: Response | undefined) => !!response?.open && !response.settled && (!response.result || !!response.result.hasNext);
@@ -215,9 +243,11 @@ const firstKeys = (has: readonly (readonly string[])[]) => [...new Set(has.map((
 /**
  * A call site hands out `data` of an operation with parts: the objects each part arrives on
  * are placed, with the request (by client and key) and how to ask it again. `result` is the
- * result the data came from, when it is complete: what its errors say about the parts.
+ * request's latest result, when it is complete: what its errors say about the parts. `from` is
+ * the result (or the call site's copy of it) the data came from, which may be an earlier one
+ * than `result`: a refetch whose part failed keeps the data on screen.
  */
-export function place(client: Client, key: number, artifact: OperationArtifact, data: unknown, retry: () => void, partial: boolean, result?: OperationResult): void {
+export function place(client: Client, key: number, artifact: OperationArtifact, data: unknown, retry: () => void, partial: boolean, result?: OperationResult, from?: Shown): void {
   const parts = artifact.parts;
   if (!parts?.length) return;
   const known = follow(client);
@@ -231,9 +261,10 @@ export function place(client: Client, key: number, artifact: OperationArtifact, 
         known.path = at;
         known.retry = retry;
         known.partial = partial;
+        known.from = from;
         return;
       }
-      list.push({ client, key, artifact, label: part.label, path: at, retry, partial });
+      list.push({ client, key, artifact, label: part.label, path: at, retry, partial, from });
       places_.set(object, list);
     });
   }
@@ -265,10 +296,17 @@ export function pageError(error: CombinedError | undefined): CombinedError | und
   return own ?? undefined;
 }
 
-/** The errors of the place's response that came under its object, in the part's fields (any field when the part names none). */
+/**
+ * The errors that came under the place's object, in the part's fields (any field when the part
+ * names none): of the request's latest result when the object is its data, else of the result
+ * the object came from. A refetch or a poll whose part failed, its data not shown, fails nothing
+ * on screen: the comments there came complete (README: an answer never replaces data on screen with less).
+ */
 function partErrors(place: Place, part: LaterPart): GraphQLError[] {
-  const response = responses.get(place.client)?.get(place.key);
-  return (response?.result?.error?.graphQLErrors ?? []).filter((error) => isPartError(error) && under(error.path, place.path, firstKeys(part.has)));
+  const latest = responses.get(place.client)?.get(place.key)?.result;
+  // Graphcache's read of its cache is the latest result, without the errors the network's came with (kept, see `follow`).
+  const error = !place.from || latest?.data === place.from.data ? latest?.error : place.from.error;
+  return (error?.graphQLErrors ?? []).filter((each) => isPartError(each) && under(each.path, place.path, firstKeys(part.has)));
 }
 
 export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: 'failed'; error: Error };
@@ -279,7 +317,7 @@ export type LaterStatus = { status: 'in' } | { status: 'pending' } | { status: '
  * fallback when that response ended without them (with the errors that came under the
  * object, or "the part ... did not arrive").
  */
-export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatus {
+export function laterStatus(parts: readonly LaterPart[] | undefined, left?: (client: Client) => boolean): LaterStatus {
   if (!parts?.length) return { status: 'in' };
   let pending = false;
   for (const part of parts) {
@@ -298,9 +336,16 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       const response = responses.get(place.client)?.get(place.key);
       // What came under this object, in the part's fields (any field when the part names none it can tell by).
       const errors = partErrors(place, part);
+      // The data of a client that was above the <Later> and is no longer (the Provider's changed,
+      // `left`): its parent renders it once more before it reads this client's, and a failure of
+      // the other client's is not this one's.
+      const fail = (error: Error) => {
+        if (left?.(place.client)) pending = true;
+        else failed = error;
+      };
       if (present && part.has.length) {
         // In: a nullable field that failed is null, and fails the part unless the call site shows partial data.
-        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        if (errors.length && !place.partial) fail(partFailed(place, errors));
         return;
       }
       if (coming(response)) {
@@ -309,10 +354,10 @@ export function laterStatus(parts: readonly LaterPart[] | undefined): LaterStatu
       }
       // An entry that can tell nothing by its fields (`has: []`) is in once the response is complete, unless it failed.
       if (!part.has.length) {
-        if (errors.length && !place.partial) failed = partFailed(place, errors);
+        if (errors.length && !place.partial) fail(partFailed(place, errors));
         return;
       }
-      failed = errors.length ? partFailed(place, errors) : new Error(`the part ${part.label} did not arrive`);
+      fail(errors.length ? partFailed(place, errors) : new Error(`the part ${part.label} did not arrive`));
     });
     if (failed) return { status: 'failed', error: failed };
   }

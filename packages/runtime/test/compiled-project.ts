@@ -57,7 +57,8 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       writeFileSync(join(out, 'src', file), pointed);
     }
     const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
-    return { exports, compiled, notes };
+    // `out`: the compiled modules, for a test that imports another one than `entry`.
+    return { exports, compiled, notes, out: join(out, 'src') };
   } finally {
     compiler.close();
   }
@@ -66,7 +67,11 @@ export async function build(name: string, framework: Framework, sdl: string, fil
 /** Renders a tree into a new container, with what it shows and how to take it down. */
 export async function viewOf(framework: Framework, window: { document: { createElement(tag: string): unknown } }) {
   const container = window.document.createElement('div') as unknown as HTMLElement;
-  const click = () => (container.querySelector('button') as unknown as { click(): void }).click();
+  // The first button, or the one whose text is `label`.
+  const click = (label?: string) => {
+    const buttons = [...container.querySelectorAll('button')] as unknown as { textContent: string | null; click(): void }[];
+    (label === undefined ? buttons[0] : buttons.find((button) => button.textContent === label))!.click();
+  };
   if (framework === 'react') {
     const { createElement, StrictMode } = await import('react');
     const { createRoot } = await import('react-dom/client');

@@ -325,6 +325,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
         `function step${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  if (depth > 0) { step${a}(box, depth - 1, done); step${b}(box, depth - 1, done); } else done(box);\n}`) +
         Array.from({ length: n }, (_, i) => `export function Ringed${i}(p: Box) {\n  const q = startQuery();\n  let seen = 0;\n  const count = q.todos({ limit: p.n }).length;\n  step${i}(p, 3, (box) => { seen += box.n; });\n  return [count, seen];\n}\n`).join(''),
     },
+    // A callback that writes its parameter, handed around the ring and run with the object the caller passed (`runsIn`).
+    runs: {
+      counted: 'runsIn',
+      module: (n) => `import { startQuery } from './graphql';\ntype Box = { n: number };\n` + ring(n, (i, a, b) =>
+        `function run${i}(box: Box, depth: number, done: (box: Box) => void): void {\n  if (depth > 0) { run${a}(box, depth - 1, done); run${b}(box, depth - 1, done); } else done(box);\n}`) +
+        Array.from({ length: n }, (_, i) => `export function Ran${i}(p: Box) {\n  const q = startQuery();\n  run${i}(p, 3, (box) => { box.n += 1; });\n  return q.todos({ limit: p.n }).length;\n}\n`).join(''),
+    },
     // Whether a call between the query start and a hoisted value may throw (`callMayThrow`).
     throws: {
       counted: 'bodyMayThrow',

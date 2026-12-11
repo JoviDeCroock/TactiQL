@@ -247,6 +247,7 @@ const hooks = {
       options.render();
     }
   },
+  libApply: <T>(box: T, done: (box: T) => void) => done(box),
 };
 
 /** What running a compiled module did: the variables each operation was sent with. */
@@ -930,8 +931,37 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       '29:10 NOGQL1350 done',
     ]);
     expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
-      'it is undefined, whatever the mutation selects. Await the call first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
+      'it is undefined, whatever the mutation selects. Await it first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
     expect(result.diagnostics.every((diagnostic) => diagnostic.recipe === 'await-first')).toBe(true);
+  });
+
+  it('follows a mutation\'s promise where it goes: a const, a helper returning it, ?:, Promise.all; a let set again is said (QA12 #4)', () => {
+    // Was (main at 723c9554): only a member read on the call itself was NOGQL1350; through `const pending`, `send()`, a
+    // conditional or an unawaited Promise.all the read was undefined at run time, and the mutation selected nothing under it, silently.
+    const result = compile('mutationPromiseHeld.ts');
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.severity} ${diagnostic.message.match(/^"([^"]+)" is read off (\S+)/)?.slice(1).join(' ')}`)).toEqual([
+      '8:10 NOGQL1350 error author "pending",',
+      '15:10 NOGQL1350 error author "send()",',
+      '21:10 NOGQL1350 error author the',
+      '27:10 NOGQL1350 error 0 "Promise.all([mutation.addTodo({',
+      '35:10 NOGQL1350 warning author "pending",',
+    ]);
+    expect(result.diagnostics[0]!.message).toContain('Await it first, (await pending).author, or take it in .then((result) => result.author).');
+    expect(result.diagnostics[3]!.message).toContain('a promise of what mutation.addTodo(...) resolves to');
+    expect(result.diagnostics[3]!.message).toContain('(await Promise.all([mutation.addTodo({ text })]))[0]');
+    expect(result.diagnostics[4]!.message).toContain('the compiler cannot tell which here');
+  });
+
+  it('selects what is read of a mutation\'s result awaited, in .then or [\'then\'], through Promise.all or use() (QA12 #4, #5)', async () => {
+    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was NOGQL1350, "'then'" read off the promise.
+    const result = compile('mutationPromiseUnwrapped.ts');
+    expect(result.diagnostics).toEqual([]);
+    for (const operation of result.operations.filter((each) => !each.name.endsWith('_Void_addTodoMutation'))) {
+      expect([operation.name, operation.document.replace(/\s+/g, ' ')]).toEqual([operation.name, expect.stringContaining('addTodo(text: $text) { __typename author { __typename name } }')]);
+    }
+    const runs: unknown[] = [];
+    for (const fn of ['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited']) runs.push([fn, (await run('mutationPromiseUnwrapped.ts', fn, 'x')).value]);
+    expect(runs).toEqual(['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited'].map((fn) => [fn, 'user 9']));
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
@@ -1114,6 +1144,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `startQuery(primary ?? secondary)` sends the key of the object the expression gives, not the object (QA10 #5).
     const either = await runProgram('againByKey.tsx', 'againByKey.tsx', 'Either', { first: '1', second: '2' });
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
+  });
+
+  it('startQuery(holder.todo) evaluates the object once, as the source does: a getter read twice would throw (QA12 #9)', async () => {
+    let reads = 0;
+    const holder = (id: string, order?: string[]) => ({
+      get todo() {
+        order?.push('object');
+        if (++reads > 1) throw new Error('read the same getter again');
+        return { __typename: 'Todo', id, text: `todo ${id}` };
+      },
+    });
+    const read = await run('againObjectOnce.ts', 'useRead', holder('1'));
+    expect([read.value, reads, read.sent]).toEqual(['todo 1', 1, [{ operation: 'againObjectOnce_useReadQuery', variables: { id: '1', keyed: true } }]]);
+    reads = 0;
+    const order: string[] = [];
+    const withOptions = await run('againObjectOnce.ts', 'useReadWith', holder('2', order), order);
+    expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
   });
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
@@ -2618,6 +2665,50 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(quiet?.document).toContain('$limit');
   });
 
+  it('takes a callback a project function runs with an object the caller passed to write that object', async () => {
+    // Was: each compiled with $n hoisted, and the development check threw at the read. What the callback writes under its
+    // parameter landed on an object the caller cannot name. Now the helper's body says which of its parameters reach which
+    // of the callback's (called by name, through a property, with .call, handed on, for each element of a list it got).
+    // RingHead and RingMember: handed around a ring of helpers first, entered at either.
+    expect(errors('callbackParamWrites.ts')).toEqual(
+      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map((at) => `${at} NOGQL1004`));
+    // An object the helper makes, another argument, another name: the value sent is the one read.
+    for (const name of ['LocalObject', 'OtherObject', 'OtherName']) {
+      const p = { n: 2, child: undefined, items: [] };
+      const { sent } = await run('callbackParamWritesFine.ts', name, p, { n: 3, child: undefined, items: [] });
+      expect([name, sent]).toEqual([name, [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }]]);
+    }
+    // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is NOGQL1004 now.
+    expect(errors('callbacksRunErrors.ts')).toEqual(
+      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} NOGQL1004`));
+  });
+
+  it('takes the neighbours of a callback a helper runs to write what they write: in a loop, with a method, by a method, returned, bound, handed on, async, in a generator', async () => {
+    // Was: ForEachInside, ReturnedThenRun, BoundThenRun, BoundToHelper and StoredThenRun compiled with $n hoisted (the
+    // others: since the callback's parameter was followed, da182bdd). ForEachInside: a write under a parameter's element was
+    // named `[*]`, which no read's place matched (a write of `box.items[*].n` by `bumpAll(p)` alone too); ReturnedThenRun:
+    // `const run = pass(f)` called no function the checker names; bound: `bind` was not followed; StoredThenRun: `emit`
+    // runs an element of a list, a function the compiler cannot follow, which was taken to write nothing.
+    expect(errors('callbackNeighbours.ts')).toEqual(
+      ['20:43', '27:3', '32:3', '37:3', '54:3', '60:3', '71:3', '82:3', '87:3', '94:3', '104:9', '112:3', '128:19', '144:3'].map((at) => `${at} NOGQL1004`));
+    expect(exported('callbackNeighbours.ts')).toHaveLength(14);
+    // The review's bound functions (reviewCaught.ts, moved): NOGQL1004 now too.
+    expect(errors('boundWriteErrors.ts')).toEqual(['17:3 NOGQL1004', '24:3 NOGQL1004']);
+    // Not a write of what is read: the value sent is the one read.
+    const box = () => ({ n: 2, items: [{ n: 2, items: [] }] });
+    for (const name of exported('callbackNeighboursFine.ts')) {
+      const { sent } = await run('callbackNeighboursFine.ts', name, box(), box());
+      expect([name, sent]).toEqual([name, [{ operation: `callbackNeighboursFine_${name}Query`, variables: { n: 2 } }]]);
+    }
+    // Run by a library's helper, or by a helper a parameter holds (typed any here): it compiles, and the development
+    // check throws at the read. A guard such a write may change is widened.
+    const stale = /the value changed after that/;
+    const helper = <T>(value: T, done: (value: T) => void) => done(value);
+    for (const name of exported('callbackNeighboursCaught.ts')) {
+      await expect(run('callbackNeighboursCaught.ts', name, { n: 1 }, helper).then(() => name), name).rejects.toThrow(stale);
+    }
+  });
+
   it('compiles ordinary component code that writes other objects than the one read, after the read, or on a way out before it', async () => {
     // The review's false rejections, its snippets that compiled already, and more of the
     // same kind. Each runs with the development check on, which compares every argument at
@@ -2733,7 +2824,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         caught++;
       }
     }
-    expect(caught).toBe(29 - fine.length + 10 + 4 + 16 + 21);
+    // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are NOGQL1004 now (callbacksRunErrors.ts).
+    // reviewCaught.ts had 21: Bind and CrossModuleBind are NOGQL1004 now (boundWriteErrors.ts).
+    expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 19);
   });
 
   it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
