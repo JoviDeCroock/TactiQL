@@ -14,7 +14,7 @@ the app's `tsc` stays as it was, and the compiler runs on `tsrs`, which `@nogql/
    `book.title`, `book.year`, `book.author.name` and how many books the author has; the
    mutation is a call. [`src/App.tsx`](src/App.tsx) renders it inside `QueryRoot` (which
    `nogql init` wrote), under the app's own `Provider` ([`src/main.tsx`](src/main.tsx)).
-3. [`src/client.ts`](src/client.ts#L10-L27): the app's client, unchanged but for
+3. [`src/client.ts`](src/client.ts#L10-L26): the app's client, unchanged but for
    `...graphcache` (the keys and possible types `nogql codegen` writes), which `nogql init`
    asked for when it found Graphcache.
 

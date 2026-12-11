@@ -49,7 +49,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       server.hold = (request) => (request.operation === 'TicketQuery' && server.requests.filter((each) => each.operation === 'TicketQuery').length === 2 ? slow.promise : undefined);
       const first = view.bindings.refetch(seen.query);
       await until(() => expect(server.requests.filter((each) => each.operation === 'TicketQuery')).toHaveLength(2));
-      // The mutation runs on the server, and its response is lost: the call rejects. README, Optimistic updates: "nothing is
+      // The mutation runs on the server, and its response is lost: the call rejects. The guide, Optimistic updates: "nothing is
       // refetched unless the failure came with partial data, so call refetch(query) if the failure may have changed something on the server".
       server.fail = (request) => {
         if (request.operation !== 'SetStatus') return false;
@@ -96,7 +96,7 @@ describe.each(frameworks)('refetch sharing and newer answers: %s', (framework) =
       slow.release();
       await first.catch(() => {});
       await sleep(80);
-      // README, the cache: "`refetch: ['User']` refetches the queries of exactly those types".
+      // The guide, the cache: "`refetch: ['User']` refetches the queries of exactly those types".
       expect(afterMutation, 'requests of TicketQuery the server got after the mutation answered').toBe(1);
       expect(before).toBe('status: CLOSED');
       expect(view.text()).toBe('status: CLOSED');

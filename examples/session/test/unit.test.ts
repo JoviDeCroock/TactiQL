@@ -1,6 +1,6 @@
 /**
  * The app's own tests (`test/*.test.tsx`, `pnpm test`): run by Vitest with the nogql plugin
- * (`vitest.config.ts`), as an app runs them, the README's rules for connect(signal), one test each.
+ * (`vitest.config.ts`), as an app runs them, the guide's rules for connect(signal), one test each.
  */
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';

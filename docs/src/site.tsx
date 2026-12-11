@@ -18,6 +18,6 @@ export function Shell({ children }: ShellProps) {
       <nav aria-label="Site"><a href={base + '#guides'}>Guides</a><a href={repository}>GitHub <span aria-hidden="true">↗</span></a></nav>
     </div></header>
     <main id="main" class="frame">{children}</main>
-    <footer class="frame footer"><Wordmark /><a href={repository + '/tree/main/examples'}>Example apps <span aria-hidden="true">↗</span></a></footer>
+    <footer class="frame footer"><Wordmark /><nav aria-label="On GitHub"><a href={repository + '/tree/main/docs/guide'}>Full guide <span aria-hidden="true">↗</span></a><a href={repository + '/tree/main/examples'}>Example apps <span aria-hidden="true">↗</span></a></nav></footer>
   </>;
 }

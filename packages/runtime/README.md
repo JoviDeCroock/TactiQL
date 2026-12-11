@@ -8,4 +8,4 @@ npm install @nogql/runtime urql @urql/core
 
 A dependency of the app; the other packages are dev dependencies.
 
-The documentation is the [NoGQL README](https://github.com/JoviDeCroock/NoGQL#readme).
+The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).
