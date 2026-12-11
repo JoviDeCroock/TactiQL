@@ -51,17 +51,28 @@ export async function watched(watcher: { getWatched(): Record<string, string[]> 
   const wanted = [...paths];
   const deadline = Date.now() + timeout;
   for (;;) {
-    const set = watcher.getWatched();
-    if (wanted.every((path) => (set[dirname(path)] ?? []).includes(basename(path)))) return true;
+    if (!unwatched(watcher, wanted).length) return true;
     if (Date.now() > deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
 
-/** The files at a project's root and under its `src`: what a watcher has before a test edits the project. */
+/** The paths a chokidar watcher does not have in its set (see `watched`), for a failure's message. */
+export function unwatched(watcher: { getWatched(): Record<string, string[]> }, paths: Iterable<string>): string[] {
+  const set = watcher.getWatched();
+  return [...paths].filter((path) => !(set[dirname(path)] ?? []).includes(basename(path)));
+}
+
+/**
+ * The files at a project's root and under its `src`: what a watcher has before a test edits
+ * the project. Not nogql's generated modules (`src/graphql.ts`, `src/graphql.testing.ts`),
+ * which no test edits: the plugin writes them as the server starts, and a polling watcher
+ * that reads `src` just before one is created and starts polling it just after never has it.
+ */
 export function projectFiles(root: string): string[] {
+  const generated = [join(root, 'src', 'graphql.ts'), join(root, 'src', 'graphql.testing.ts')];
   const files: string[] = [];
   for (const entry of readdirSync(root, { withFileTypes: true })) if (entry.isFile()) files.push(join(root, entry.name));
   for (const entry of readdirSync(join(root, 'src'), { withFileTypes: true, recursive: true })) if (entry.isFile()) files.push(join(entry.parentPath, entry.name));
-  return files;
+  return files.filter((file) => !generated.includes(file));
 }

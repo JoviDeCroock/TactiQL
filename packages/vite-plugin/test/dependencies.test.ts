@@ -157,6 +157,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     let failure: unknown;
     // The watcher watches the files of a build once it ends.
     let idle = false;
+    let builds = 0;
+    /** The files the watcher reported. */
+    const changed = new Set<string>();
     const watcher = (await build({
       root,
       configFile: false,
@@ -169,16 +172,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
         },
       }],
       build: { watch: rolldownWatch, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
-    })) as unknown as { on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> } }) => void): void; close(): Promise<void> };
+    })) as unknown as {
+      on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> } }) => void): void;
+      on(event: 'change', listener: (id: string) => void): void;
+      close(): Promise<void>;
+    };
+    watcher.on('change', (id) => void changed.add(id));
     watcher.on('event', (event) => {
-      if (event.code === 'START') idle = false;
+      if (event.code === 'START') (idle = false), builds++;
       if (event.code === 'END') idle = true;
       if (event.code === 'ERROR') failure = event.error;
       void event.result?.close();
     });
     try {
       expect(await eventually(() => idle || !!failure, 60_000)).toBe(true);
+      // A polling watcher takes a file's state when it starts watching it, soon after a build
+      // ends: an edit before that goes unseen. Each module is saved again, as it is, until the
+      // watcher reports it, and then the build that follows ends.
+      const watching = async () => {
+        const files = projectFiles(root).filter((file) => file.startsWith(join(root, 'src', '/')));
+        changed.clear();
+        const before = builds;
+        const seen = () => !!failure || files.every((file) => changed.has(file));
+        while (!seen()) {
+          for (const file of files) if (!changed.has(file)) writeFileSync(file, readFileSync(file));
+          await eventually(seen, 250);
+        }
+        expect(await eventually(() => !!failure || (builds > before && idle))).toBe(true);
+      };
       for (const step of steps) {
+        await watching();
         step.apply(root);
         const ok = await eventually(() => !!failure || (idle && holds(step, documentsIn(code))));
         if (!failure) await eventually(() => idle);

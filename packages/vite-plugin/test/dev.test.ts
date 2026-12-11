@@ -11,7 +11,7 @@ import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
-import { projectFiles, viteWatch, watched } from './watching.ts';
+import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
@@ -46,7 +46,7 @@ async function serve(root: string, warnings?: string[], plugins: Plugin[] = []):
     optimizeDeps: { noDiscovery: true, include: [] },
   });
   // An edit before the watcher has the file is never reported (see `watched`).
-  expect(await watched(server.watcher, projectFiles(root))).toBe(true);
+  expect(await watched(server.watcher, projectFiles(root), 20_000), `not watched: ${unwatched(server.watcher, projectFiles(root)).join(', ')}`).toBe(true);
   return server;
 }
 
