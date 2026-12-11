@@ -570,6 +570,34 @@ The members that record nothing but read another module's code are the gaps a ke
 must close first: `heldValues`, `implementationsByType.has`, `writesByType`, and the
 positions `locate` and `position` give. Today the import closures cover them.
 
+A dev server asks the session what a change affects (`BuildSession.changed`), and the session
+holds every use. Webpack, Rspack and Next's loader hold only the files a module's output
+depends on (`SessionResult.dependencies`) and compile it again when one of them changes. An
+answer with **importers** or **names** can change through a file outside that list, so such a
+module is marked `watchesEveryFile` and compiled again at every change. What each tool needed
+the mark for:
+
+- **Turbopack** (`next dev`): a route added that hands a keyed helper a key of its own edits no
+  file the helper depends on. With the mark, the loader makes the helper depend on the
+  project's directories, and Turbopack compiles it again (the Next e2e "reports the error of a
+  keyed helper when a route added while it runs hands it a key whose field takes arguments").
+- **`next dev` on webpack**: that e2e passes without the mark. When a route comes or goes,
+  next dev compiles every module of its server compiler again.
+- **webpack and Rspack**: a module whose one caller moves to a copy of its module is compiled
+  with no caller, and then depends only on its importers. When the caller comes back, it edits
+  a file the module does not depend on (`packages/unplugin/test/webpack.test.ts`: a keyed
+  helper's NOGQL1343 warning stayed). Two things hide most other cases:
+  - webpack builds a module that failed again at every compilation;
+  - a helper with any caller left depends on every file its search read.
+
+The edit matrix's webpack model (`test/editMatrix.ts`) compiles every module of the project at
+each step. Webpack compiles only the modules in its graph, and a module that leaves the graph
+keeps the dependencies of the last build it was in. So the model is stricter than webpack when
+the module that moves is the other module's only importer. Real webpack compiled
+`returnedFnMakers.ts` again when `returnedFns.ts` came back; the model reports it stale. When
+another importer keeps the module in the graph, webpack keeps the stale warning too, as the
+model says.
+
 Linking reads other modules' analyses too, through `LinkHost` (in the compiler's `bind`) and
 `TestReadsHost` (`testReadsHost`). It records them as `linkUses`: `fragmentOf`, `inProject`,
 `failed`, `rootsOf`, `textOf`, `functionOf` and `keyParameter` record the file's analysis;

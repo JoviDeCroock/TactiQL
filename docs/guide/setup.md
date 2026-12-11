@@ -218,8 +218,16 @@ old document. The plugins take part in each cache, nothing to configure:
 | Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. Files it does not watch (a tsconfig in `node_modules` the project extends, a package the project imports that is not installed yet) are polled. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
-| webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
-| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
+| webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it), and neither is a module whose output depends on what other modules do (the keys its callers pass, a member looked up by name), which a module it was never told of can change |
+| Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations, and a module whose output depends on what other modules do, depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition, or calling a helper with a key of its own) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
+
+On webpack, Rspack and Next, a module whose output depends on what other modules do (its
+importers, a member looked up by name) is compiled again at every change; in a typical app
+that is every module that reads GraphQL data. Turbopack needs this when `next dev` gets a new
+route that hands such a module a key of its own, because no file the module depends on
+changes. `next dev` on webpack compiles its server modules again whenever a route comes or
+goes. Webpack and Rspack need it when the one module calling such a module moves away and
+comes back.
 
 Rollup's watch mode adds the files and directories it watches to its file watcher again
 after every build, and the watcher takes a file it finds in a directory then as one that
