@@ -142,16 +142,21 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
 
 /**
  * What a `<Later>` renders inside its `Suspense`: its children once the parts they read are
- * in, `pending` while they are on their way, and its fallback when the response ended without
- * them (see parts.ts), in place: a server renders it there (it has no error boundaries), and
- * the browser hydrates that HTML as it is. While pending it listens to the responses in parts:
- * what ends one may change nothing its parent reads (see `onPartsChange`). On a server that
- * streams (`connect({ stream: true })`) it suspends instead: the renderer streams `pending`
- * with the rest of the page, and the part's HTML once it came.
+ * in, `pending` while they are on their way, and it throws to the `<Later>` when the response
+ * ended without them (see parts.ts), which renders its fallback. While pending it listens to
+ * the responses in parts: what ends one may change nothing its parent reads (see
+ * `onPartsChange`). On a server that streams (`connect({ stream: true })`) it suspends
+ * instead: the renderer streams `pending` with the rest of the page, and the part's HTML once
+ * it came. A failed part on a server renders the fallback here, inside the `Suspense` (a
+ * server has no error boundaries), and so does the browser while it hydrates that HTML, for as
+ * long as the part stays failed: the two match. `retry` is the `<Later>`'s either way.
  */
 function PartsGate({ parts, pending, left, fallback, retry, children }: { parts: readonly LaterPart[] | undefined; pending: ReactNode; left: (client: Client) => boolean; fallback: QueryBoundaryProps['fallback']; retry: () => void; children?: ReactNode }) {
   const status = laterStatus(parts, left);
   const [, changed] = useState(0);
+  // A server's render, or the browser's hydration of it (React reads the server snapshot then).
+  const serverHTML = useSyncExternalStore(subscribeNever, notHydrating, hydratingHTML);
+  const [kept] = useState(() => ({ inPlace: false }));
   useEffect(() => {
     if (status.status !== 'pending') return;
     const check = () => {
@@ -161,7 +166,11 @@ function PartsGate({ parts, pending, left, fallback, retry, children }: { parts:
     check();
     return stop;
   }, [parts, left, status.status]);
-  if (status.status === 'failed') return (typeof fallback === 'function' ? fallback(status.error, retry) : fallback) as never;
+  if (status.status !== 'failed') kept.inPlace = false;
+  else if (serverHTML || kept.inPlace) {
+    kept.inPlace = true;
+    return (typeof fallback === 'function' ? fallback(status.error, retry) : fallback) as never;
+  } else throw status.error;
   if (status.status === 'pending' && parts && typeof window === 'undefined') throw partsSettled(parts, left);
   return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
 }

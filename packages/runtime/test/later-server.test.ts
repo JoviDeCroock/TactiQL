@@ -234,6 +234,34 @@ describe('on a server that streams (connect({ stream: true }))', () => {
     expect(server.requests).toHaveLength(1);
   });
 
+  it('the objects api.fetch gave: serialized at once, the first part; each part\'s fields appear in one step; the read check as for a complete result', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const fetched = (await connect(clientOf(server.fetch, true)).fetch(page, 't1')) as Data;
+    // A route handler that sends it at once sends the first part.
+    const first = JSON.parse(JSON.stringify(fetched)) as Data;
+    expect(first).toEqual({ viewer: { __typename: 'User', id: 'u1', name: 'me' }, todo: { __typename: 'Todo', id: 't1', text: 'first' } });
+    // Before the part came, the development check says so, as for a complete result's object a part did not reach.
+    expect(() => fetched.todo.comments).toThrow(/arrives with the part TodoPage_Comments, which has not come yet/);
+    // A field nothing selects is no part's.
+    expect(() => (fetched.todo as unknown as { done: boolean }).done).toThrow(/the compiler did not see this read/);
+    comments.release();
+    // Whenever the part's field is there, all of it is: a part comes in one step.
+    const seen: string[] = [];
+    await until(() => {
+      const todo = JSON.parse(JSON.stringify(fetched)).todo as Partial<Data['todo']>;
+      seen.push('comments' in todo ? JSON.stringify(todo.comments) : 'none');
+      expect('comments' in todo).toBe(true);
+    });
+    expect(new Set(seen.filter((entry) => entry !== 'none'))).toEqual(new Set([JSON.stringify([{ __typename: 'Comment', body: 'hello', id: 'c1' }])]));
+    expect(fetched.todo.comments.map((comment) => comment.body)).toEqual(['hello']);
+    // What was serialized before stays the first part.
+    expect(first.todo).not.toHaveProperty('comments');
+    expect(() => (fetched.todo as unknown as { done: boolean }).done).toThrow(/the compiler did not see this read/);
+    expect(server.requests).toHaveLength(1);
+  });
+
   it('api.preload is in with the first part', async () => {
     const server = createDeferServer();
     const comments = gate();
@@ -438,11 +466,15 @@ describe('in the browser, from a server that streams', () => {
     container.innerHTML = html;
     reveal(container);
     const errors: unknown[] = [];
+    const caught: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
-      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results), { onRecoverableError: (error) => errors.push(error) });
+      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results), {
+        onRecoverableError: (error) => errors.push(error),
+        onCaughtError: (error) => caught.push(error),
+      });
     });
-    return { server, container, errors, unmount: () => React.act(async () => root.unmount()) };
+    return { server, container, errors, caught, unmount: () => React.act(async () => root.unmount()) };
   }
 
   it('hydrates the first flush without a request (pending); the next flush brings the part, still without one', async () => {
@@ -485,13 +517,15 @@ describe('in the browser, from a server that streams', () => {
     await unmount();
   });
 
-  it("a part that failed shows the <Later>'s fallback after hydration as in the HTML, without a request", async () => {
+  it("a part that failed shows the <Later>'s fallback after hydration as in the HTML (in place, inside its Suspense), without a request", async () => {
     const flushes = flushedPage.failed!;
     for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
-    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
+    const { server, container, errors, caught, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''));
     expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/);
     expect(server.requests).toEqual([]);
     expect(errors).toEqual([]);
+    // Nothing was thrown to the <Later>: the HTML's fallback stays as it is.
+    expect(caught).toEqual([]);
     await unmount();
   });
 
@@ -508,5 +542,64 @@ describe('in the browser, from a server that streams', () => {
     } finally {
       said.mockRestore();
     }
+  });
+});
+
+describe('in the browser, without a server', () => {
+  let React: typeof import('react');
+  let ReactDOM: typeof import('react-dom/client');
+
+  beforeAll(async () => {
+    await renderRequest(createElement('p'));
+    React = await import('react');
+    ReactDOM = await import('react-dom/client');
+  });
+
+  /** Renders the page from the network, as a page without server rendering does. */
+  async function render(server: ReturnType<typeof createDeferServer>, page: ReactNode) {
+    const container = document.createElement('div');
+    const caught: unknown[] = [];
+    let root!: ReturnType<typeof ReactDOM.createRoot>;
+    await React.act(async () => {
+      root = ReactDOM.createRoot(container as unknown as Element, { onCaughtError: (error) => caught.push(error) });
+      root.render(createElement(Provider, { value: clientOf(server.fetch) }, createElement(Suspense, { fallback: 'loading' }, page)));
+    });
+    return { container, caught, unmount: () => React.act(async () => root.unmount()) };
+  }
+
+  it("a part that fails is thrown to the <Later>, which renders its fallback (with retry) in place of its Suspense, as without streaming", async () => {
+    const server = createDeferServer();
+    server.failComments = () => true;
+    const { container, caught, unmount } = await render(server, createElement(TodoPage, { id: 't1' }));
+    await until(() => expect(container.textContent).toMatch(/^first;viewer me;failed: .*the comments of t1 failed/));
+    expect(caught.map((error) => String((error as Error).message))).toEqual([expect.stringContaining('the comments of t1 failed')]);
+    expect(server.requests).toHaveLength(1);
+    await unmount();
+  });
+
+  it('nothing is filled in place: the object a component got with the first part stays as it was, and the part comes on new objects', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const todos: Data['todo'][] = [];
+    function Page() {
+      const data = startQuery(todoPage, { id: 't1' }) as Data;
+      todos.push(data.todo);
+      return createElement(Later, {
+        pending: 'pending',
+        fallback: 'failed',
+        $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+        children: createElement(Comments, { todo: data.todo }),
+      } as never);
+    }
+    const { container, unmount } = await render(server, createElement(Page));
+    await until(() => expect(container.textContent).toBe('pending'));
+    const first = todos.at(-1)!;
+    comments.release();
+    await until(() => expect(container.textContent).toBe('hello'));
+    const last = todos.at(-1)!;
+    expect(last).not.toBe(first);
+    expect(JSON.parse(JSON.stringify(first))).toEqual({ __typename: 'Todo', id: 't1', text: 'first' });
+    await unmount();
   });
 });
