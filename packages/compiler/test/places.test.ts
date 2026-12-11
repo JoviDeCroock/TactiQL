@@ -3,7 +3,8 @@
  * mutation: nothing is read "from" them, whatever the options are typed as. In a project
  * where `@nogql/runtime`'s types do not resolve (plain JavaScript, a project without the
  * runtime installed yet) the options are `any`, which is where code that serializes data
- * (NOGQL1096) would otherwise see them. Data passed as a mutation's argument is data.
+ * (NOGQL1096) would otherwise see them. Data passed as a mutation's argument is data: serialized whole there, it is
+ * NOGQL1351, as the object holds only what the query selected (no `text`, and a `__typename` the input does not take).
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -94,10 +95,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
 
   it('does not take insert.into or remove.from for data the mutation serializes, in any spelling', () => {
     // (Without the runtime's types a feed cannot be told apart: NOGQL1127 and NOGQL1126 say so.)
-    expect(of('Places.tsx').filter((row) => row.endsWith('NOGQL1096'))).toEqual([]);
+    expect(of('Places.tsx').filter((row) => row.endsWith('NOGQL1096') || row.endsWith('NOGQL1351'))).toEqual([]);
   });
 
-  it('still warns about data serialized into a mutation argument with nothing read from it', () => {
-    expect(of('Sends.tsx')).toEqual(['7 NOGQL1096']);
+  it('refuses data serialized whole into a mutation argument, asking for the fields by name', () => {
+    // (Was the NOGQL1096 warning until JSON.stringify() of schema data became NOGQL1351: the mutation would get the
+    // fields the query happened to select, so the fix, `{ id: todo.id, text: todo.text }`, is the page's to write.)
+    expect(of('Sends.tsx')).toEqual(['7 NOGQL1351']);
   });
 });

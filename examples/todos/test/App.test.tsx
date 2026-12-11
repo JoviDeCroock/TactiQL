@@ -107,7 +107,7 @@ it('marks every open todo done at once, and the open count with them, then asks 
   await screen.release();
   await until(() => screen.sent().length === 2);
   // markDone returns a Boolean: the queries the patch matched are asked again, after it.
-  expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 4']);
+  expect(screen.sent()).toEqual(['mutation markDone', 'query TodoListQuery (mutation: markDone) after 1']);
   expect(screen.checked()).toEqual([true, true, true]);
   // The server's count: the todo past the limit is still open.
   expect(count()).toBe('1');
@@ -125,7 +125,7 @@ it('toggles a todo with the arm of the value the call has', async () => {
   expect(screen.checked()).toEqual([false, false, false]);
   await screen.release();
   await until(() => screen.sent().length === 2);
-  expect(screen.sent()).toEqual(['mutation toggleTodo', 'query TodoListQuery (mutation: toggleTodo) after 4']);
+  expect(screen.sent()).toEqual(['mutation toggleTodo', 'query TodoListQuery (mutation: toggleTodo) after 1']);
   expect(screen.todos[1]!.status).toBe('OPEN');
   screen.log.stop();
   await screen.unmount();
@@ -208,10 +208,12 @@ it('toggles a todo in the feed: its pages are patched in place, not asked again 
   await screen.release();
   await until(() => screen.log.some((entry) => entry.kind === 'mutation' && entry.outcome === 'network' && !!entry.skipped));
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-  // No page is asked. The form's viewer is a link from the root: asked, as the rule says of any such link.
-  expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query useViewerQuery \(mutation: toggleTodo\)/)]);
-  expect(screen.log.find((entry) => entry.operation === 'useViewerQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User from Query (User only named by the result)');
+  // No page is asked. The form's viewer is a link from the root, to the user the result names
+  // as the todo's author (`author { id }`): one it holds already, so no link moved, and it is
+  // left alone too.
+  expect(screen.sent()).toEqual(['mutation toggleTodo']);
   expect(screen.log.find((entry) => entry.kind === 'mutation')!.skipped!.map((entry) => `${entry.operation} ${entry.variables.after} ${entry.rule}`)).toEqual([
+    'useViewerQuery undefined holds the User the result names',
     'feeds_allTodosPagesQuery null holds none of its objects',
     'feeds_allTodosPagesQuery t2 patched',
     'feeds_allTodosPagesQuery t4 holds none of its objects',
@@ -243,11 +245,11 @@ it('adds at the start of the feed and removes from it at once, while each mutati
   expect(rows()).not.toContain('Wire up urql');
   await screen.release();
   await until(() => screen.log.sent.includes('mutation deleteTodo'));
-  // addTodo returns a Todo (by a User): urql's document cache asks again what holds either.
+  // addTodo returns a Todo by the viewer: the feed it inserts into is asked again; the form's
+  // viewer, the author the result names by key, is not.
   expect(screen.sent()).toEqual([
     'mutation addTodo',
-    'page feeds_allTodosPagesQuery (mutation: addTodo) after 8',
-    'query useViewerQuery (mutation: addTodo) after 8',
+    'page feeds_allTodosPagesQuery (mutation: addTodo) after 1',
     'mutation deleteTodo',
   ]);
   screen.log.stop();

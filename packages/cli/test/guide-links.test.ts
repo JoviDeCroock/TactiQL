@@ -119,6 +119,6 @@ it("the guide's index and the README's table list every file of the guide, by it
 it("the README's install commands are the setup guide's", () => {
   const install = (markdown: string) => /```sh\n(git clone [\s\S]*?)```/.exec(markdown)?.[1];
   const readme = install(readFileSync(join(repo, 'README.md'), 'utf8'));
-  expect(readme).toContain('npx nogql init');
+  expect(readme).toContain('npx --no -- nogql init');
   expect(readme).toBe(install(readFileSync(join(guide, 'setup.md'), 'utf8')));
 });

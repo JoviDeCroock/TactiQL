@@ -348,6 +348,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `callLeaves` | 2 | path |  |
 | `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
+| `assignGivesFunction` | 1 | path |  |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |

@@ -24328,6 +24328,40 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `functionMemberNames`: whether an `Object.assign` whose sources are not written out may copy a function onto its
+   * target, by the sources' types (a property or an index typed as a function, or a type that does not say). Schema data
+   * gives none of the project's: a field with arguments is read by a call of the runtime's. Any other write under a name
+   * the compiler cannot tell may.
+   */
+  private assignGivesFunction(entry: Member): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const call = entry.member;
+    if (entry.value || call.kind !== k.CallExpression) return true;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression || (callee as Ast.PropertyAccessExpression).name.text !== 'assign') return true;
+    const mayBeFunction = (type: Sync.Type, depth: number): boolean => {
+      const member = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(member)) return true;
+      if (member.flags & TypeFlags.Union) return (member as Sync.UnionOrIntersectionType).getTypes().some((each) => mayBeFunction(each, depth + 1));
+      return this.facts.callSignaturesOf(member).length > 0 || member.getSymbol()?.name === 'Function';
+    };
+    const gives = (type: Sync.Type, depth: number): boolean => {
+      const source = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(source)) return true;
+      if (source.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+        return (source as Sync.UnionOrIntersectionType).getTypes().some((each) => gives(each, depth + 1));
+      }
+      if (!(source.flags & TypeFlags.Object)) return false;
+      const declarations = source.getSymbol()?.declarations ?? [];
+      if (declarations.length && declarations.every((handle) => handle.path === this.host.generatedPath)) return false;
+      if (this.checker.getIndexInfosOfType(source).some((info) => mayBeFunction(info.valueType, 0))) return true;
+      return this.facts.typesOfSymbols(this.checker.getPropertiesOfType(source)).some((property) => mayBeFunction(property, 0));
+    };
+    return (call as Ast.CallExpression).arguments.slice(1).some((source) => source.kind === k.SpreadElement || gives(this.typeAt(source), 0));
+  }
+
+  /**
    * The names of the members this module writes (see `membersNamed`) that may hold a
    * function: a call of a member of that name elsewhere may run it (`memberImplementations`),
    * in a module that need not import this one. For questions about one part of the project
@@ -24351,8 +24385,9 @@ export class ModuleAnalysis {
       // receiver's type admits the object's (`memberImplementations`), so the call names a member of that type
       // (or of the prototype's). An object of a type that names none, or `any`: the name itself, which no text holds.
       for (const entry of list) {
-        // An object that never leaves its binding: no call elsewhere receives it.
-        if (entry.local?.() || (name === ANY_MEMBER && !holds(entry))) continue;
+        // An object that never leaves its binding: no call elsewhere receives it. `Object.assign(target, todo)`: what
+        // it copies are the sources' own properties, none of which is a function when their types say so.
+        if (entry.local?.() || (name === ANY_MEMBER && (!holds(entry) || !this.assignGivesFunction(entry)))) continue;
         // The object's type, the prototype's, and the object as the built-in returns it (`Object.assign({}, props)`:
         // `{} & typeof props`; `Object.setPrototypeOf` returns `any`, which says nothing).
         const types = [this.holderType(entry), ...(name === PROTOTYPE && entry.value ? [this.withoutNullish(this.typeAt(entry.value))] : [])];
@@ -25888,7 +25923,7 @@ export class ModuleAnalysis {
         `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
     }
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {
-      return `"${callee}" is declared without a body the compiler can see`;
+      return this.builtPackage(callee, declaration) ?? `"${callee}" is declared without a body the compiler can see`;
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
       // `ref.current(todo)` of `useRef(onSelect)`: a callback kept from an earlier render.
@@ -25906,6 +25941,45 @@ export class ModuleAnalysis {
         `\`new ${callee}().title(todo)\`), or to a function`;
     }
     return `the compiler cannot see the code of "${callee}"`;
+  }
+
+  /**
+   * A component or function of a package built to `dist/`: its declaration is in a `.d.ts` and its parameters
+   * name a schema type, which a library's cannot (lodash's take a `T`), so it is the project's own package,
+   * consumed built. Its code is not in the program; what to do instead, for NOGQL1007.
+   */
+  private builtPackage(callee: string, declaration: NonNullable<Sync.Signature['declaration']>): string | undefined {
+    if (!/\.d\.[cm]?ts$/.test(declaration.path)) return undefined;
+    const node = declaration.resolve() as Ast.SignatureDeclaration | undefined;
+    const source = node?.getSourceFile();
+    const typed = source ? (node!.parameters ?? []).map((parameter) => (parameter.type ? source.text.slice(parameter.type.getStart(source), parameter.type.end) : '')).join(' ') : '';
+    const named = [...typed.matchAll(/\b[A-Z][A-Za-z0-9_]*/g)].map(([name]) => name).find((name) => this.schema.isComposite(name));
+    if (!named) return undefined;
+    const from = this.importedFrom(callee.split('.')[0]!);
+    // The checker's path is case-folded on a case-insensitive volume; the source file keeps the name.
+    return `"${callee}" comes from ${from ? `the package ${from}` : 'a package'} as built code (${basename(source!.fileName)}): its code is not in ` +
+      'the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its package.json ' +
+      '"exports" (or a tsconfig "paths" entry) at its src/, which Vite and Next.js then compile with the app ("Monorepos" in the setup guide). ' +
+      `Or have it declare what it reads: type the parameter with only those fields, like ${this.pickHint(named)}, and a Pick for each object ` +
+      'it reads further (author: Pick<User, \'name\'>).';
+  }
+
+  /** The module an identifier of this module is imported from, as the import names it. */
+  private importedFrom(name: string): string | undefined {
+    const k = this.kind;
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const clause = declaration.importClause;
+      const bindings = clause?.namedBindings;
+      const names = [
+        clause?.name?.text,
+        ...(bindings?.kind === k.NamedImports ? (bindings as Ast.NamedImports).elements.map((element) => element.name.text) : []),
+        ...(bindings?.kind === k.NamespaceImport ? [(bindings as Ast.NamespaceImport).name.text] : []),
+      ];
+      if (names.includes(name) && declaration.moduleSpecifier.kind === k.StringLiteral) return (declaration.moduleSpecifier as Ast.StringLiteral).text;
+    }
+    return undefined;
   }
 
   /**
@@ -25984,6 +26058,7 @@ export class ModuleAnalysis {
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
     if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
+    if (/as built code/.test(reason)) return 'consume-as-source';
     return 'type-with-fields';
   }
 
@@ -26078,6 +26153,12 @@ export class ModuleAnalysis {
     const data = (node: Ast.Node | undefined, lists: boolean): string[] => {
       if (!node) return [];
       const value = this.skipOuter(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
+      // A list's own keys are its indices (`Object.values(todos)`, `for (const i in todos)`): its items, whose reads are followed.
+      if (lists) {
+        const type = this.withoutNullish(this.typeAt(value));
+        const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+        if (members.every((member) => this.facts.isList(member))) return [];
+      }
       const carried = this.carriedAt(value);
       // Typed with the fields it has (`todo: { id: string; text: string }`): those were selected where it was so typed.
       if (carried.length) return this.facts.carried(this.typeAt(value)).length ? [...carried] : [];

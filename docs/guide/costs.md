@@ -168,7 +168,7 @@ jobs:
       - run: npm ci
       - name: nogql diff
         run: |
-          npx nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
+          npx --no -- nogql diff --base "origin/$GITHUB_BASE_REF" --markdown > nogql-diff.md
           cat nogql-diff.md >> "$GITHUB_STEP_SUMMARY"
           { echo '<!-- nogql-diff -->'; cat nogql-diff.md; } > comment.md
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
