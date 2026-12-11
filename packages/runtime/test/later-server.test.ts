@@ -12,13 +12,15 @@ import { execFile } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { cacheExchange, fetchExchange, type Client } from '@urql/core';
+import { cacheExchange, createRequest, fetchExchange, type Client, type OperationResult } from '@urql/core';
 import { createElement, Suspense, use, type ReactNode } from 'react';
 import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connect, type CompiledDefinition } from '../src/client.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
-import { takeHydration } from '../src/hydration.ts';
+import { followRest, restore, takeHydration, type SentResult } from '../src/hydration.ts';
+import { now } from '../src/clock.ts';
+import { toDocument } from '../src/index.ts';
 import type { BrowserClientConfig, HydrationPayload } from '../src/hydration.ts';
 import { Later, Provider, startQuery } from '../src/react.ts';
 import { h } from 'preact';
@@ -835,6 +837,49 @@ describe('in the browser, from a server that streams', () => {
       await until(() => expect(container.textContent).toBe('first;hellolive first;hello'));
       expect(server.requests).toEqual([]);
       await React.act(async () => root.unmount());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the rest of a first part that comes while nothing reads it (a render read it and let go, before it committed) is what the read after it gets, asking nothing', async () => {
+    try {
+      // What the server fetched: the first part, and the response once complete.
+      const server = createDeferServer();
+      const query = toDocument(todoPage);
+      const variables = { id: 't1' };
+      const fetched: OperationResult[] = [];
+      const complete = gate();
+      const fetching = server.client(false).query(query, variables).subscribe((result) => {
+        fetched.push(result);
+        if (!result.hasNext) complete.release();
+      });
+      await complete.promise;
+      fetching.unsubscribe();
+      const sent = (result: OperationResult, at: number): SentResult => ({ data: JSON.stringify(result.data), ...(result.hasNext ? { hasNext: true } : {}), at });
+      const startedAt = now();
+      const request = { id: 'navigation', startedAt };
+      const { key } = createRequest(query, variables);
+      server.requests.length = 0;
+      vi.stubGlobal('fetch', server.fetch);
+      const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+      // A navigation's payload: the first part, and the rest on its way (see HydrateClient).
+      restore(client, { results: { [key]: sent(fetched[0]!, startedAt) }, sentAt: startedAt, request });
+      const rest = gate();
+      followRest(client, rest.promise.then(() => ({ [key]: sent(fetched.at(-1)!, startedAt + 1) })), { sentAt: startedAt, request });
+      // A render reads it and lets go (urql reads during a render, and subscribes once it committed).
+      const first: OperationResult[] = [];
+      client.query(query, variables).subscribe((result) => first.push(result)).unsubscribe();
+      expect(first.map((result) => !!result.hasNext)).toEqual([true]);
+      rest.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The read once it committed: what the cache has.
+      const after: OperationResult[] = [];
+      const read = client.query(query, variables).subscribe((result) => after.push(result));
+      await until(() => expect(after.at(-1)?.hasNext).toBe(false));
+      read.unsubscribe();
+      expect((after.at(-1)!.data as Data).todo.comments.map((comment) => comment.body)).toEqual(['hello']);
+      expect(server.requests).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

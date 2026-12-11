@@ -928,7 +928,8 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
 
 /**
  * Hands each operation a first part answered what the page streamed since of the rest of its
- * response (see `awaitRest`); one that is not read any more keeps it for its next request.
+ * response (see `awaitRest`); one that nothing reads now gets it in its cache, for its next read
+ * (a server keeps it for `readRest`).
  */
 function restParts(hydration: Hydration): void {
   for (const [key, operation] of hydration.partial) {
@@ -938,8 +939,13 @@ function restParts(hydration: Hydration): void {
     if (!next) continue;
     if (next === restored) hydration.restored.delete(key);
     if (!next.result.hasNext) restAwaited(hydration, undefined, key);
-    if (!hydration.running.has(key) || !hydration.push) hydration.restored.set(key, next);
-    else {
+    if (!hydration.running.has(key) || !hydration.push) {
+      hydration.restored.set(key, next);
+      // Nothing reads it now: a render read it and let go (urql reads during a render, and again
+      // once it committed). Its cache holds the first part, which that read is answered with: the
+      // rest goes there too, as `restore` hands what nothing runs. A server keeps it for `readRest`.
+      if (!onServer()) hand(hydration, key);
+    } else {
       hold(hydration, key, next);
       hydration.push(resultOf(operation, next.result, 'miss'));
     }
