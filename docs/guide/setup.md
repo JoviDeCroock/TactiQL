@@ -230,6 +230,11 @@ project's files with those nogql knows, and compiles again a module whose output
 one changes, also when Rollup holds that module's text unchanged. This is Rollup's own,
 for any directory a plugin asks it to watch.
 
+Vite's dev server misses a second save of a module that comes within 50 ms of the first one
+its file watcher reported (a formatter writing after the editor; with FSEvents on macOS, or
+when polling at an `interval` of 50 or less): it serves the module and its documents as
+saved the first time until that file is saved again.
+
 A change of `nogql.config.*` (or of a module it imports) while a dev server, a watcher or
 `nogql check --watch` runs loads it again, writes the generated module and compiles every
 module again; a config that does not load (a syntax error, a `refetch` that does not fit

@@ -856,6 +856,25 @@ function hand(hydration: Hydration, key: number): void {
 }
 
 /**
+ * Gives a client's query a result as the network's answer would come (`miss`): through the cache,
+ * which keeps it, to the readers of the operation. A `<Later>`'s retry of one part gives the query
+ * its result with that part (see parts.ts). False for a client made without this module's exchanges
+ * (an app's own urql client): nothing could take it there.
+ */
+export function answerWith(client: Client, result: OperationResult): boolean {
+  const hydration = hydrations.get(client);
+  if (!hydration?.push) return false;
+  hydration.latest.set(result.operation.key, now());
+  hydration.push(result);
+  return true;
+}
+
+/** Whether `answerWith` can give the client's queries a result. */
+export function canAnswer(client: Client): boolean {
+  return !!hydrations.get(client)?.push;
+}
+
+/**
  * The browser's clients that hold first parts a server sent (`stream: true`): the rest arrives in a later script of the page's HTML
  * (see `streamedList`), and is handed to the operation as the network's next payload would be.
  */

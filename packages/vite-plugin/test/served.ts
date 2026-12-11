@@ -47,7 +47,7 @@ export interface Scenario {
   /** The tools it runs with, when not all (one that cannot resolve what it needs). */
   readonly tools?: readonly Tool[];
 }
-export type Tool = 'vite' | 'rollup' | 'esbuild';
+export type Tool = 'vite' | 'rollup' | 'esbuild' | 'webpack';
 
 // ---------------------------------------------------------------------------
 // Files
@@ -844,6 +844,23 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // The helper's error comes from a caller its module was never told of: webpack and Rspack
+    // build the helper again only when a file it depends on changes (`SessionResult.watchesEveryFile`).
+    name: 'a new module starts passing a keyed helper a field that takes arguments',
+    steps: [
+      ['a helper reading the key its callers give of a user, and a module calling it with name', (root) => {
+        write(root, 'src/keyed/field.ts', "import type { User } from '../graphql';\n\nexport const field = <K extends keyof User>(key: K) => (user: User) => user[key];\n");
+        write(root, 'src/keyed/names.ts', "import { startQuery } from '../graphql';\nimport { field } from './field';\n\nexport const name = () => field('name')(startQuery().viewer);\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './keyed/names';");
+      }],
+      ['a new module the entry imports passes avatar', (root) => {
+        write(root, 'src/keyed/avatars.ts', "import { startQuery } from '../graphql';\nimport { field } from './field';\n\nexport const avatar = () => field('avatar')(startQuery().viewer);\n");
+        replace(root, 'src/main.tsx', "import './keyed/names';", "import './keyed/names';\nimport './keyed/avatars';");
+      }],
+      ['it passes the handle', (root) => replace(root, 'src/keyed/avatars.ts', "field('avatar')", "field('handle')")],
+    ],
+  },
+  {
     // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
     // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
     name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',
@@ -1043,7 +1060,7 @@ export const scenarios: Scenario[] = [
   // V-5: the tsconfig it extends.
   {
     name: 'paths in the tsconfig the project extends',
-    tools: ['vite', 'esbuild'],
+    tools: ['vite', 'esbuild', 'webpack'],
     steps: [
       ['the base maps @w/* to widgets/g0, and List0 imports @w/W0', (root) => {
         replace(root, 'tsconfig.base.json', '"noEmit": true,', '"noEmit": true,\n    "paths": { "@w/*": ["./src/widgets/g0/*"] },');

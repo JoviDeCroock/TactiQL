@@ -168,8 +168,9 @@ it: what `fn` reads of a mutation's result, and what the caller reads of `await 
 is selected, as when the mutation is called directly; so is a member of the result `fn` returns
 (`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
 read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350,
-also through a `const` holding the call, a function returning it, `?:` or `Promise.all([...])`;
-`.then`, `.catch`, `.finally` and `['then']` are the promise's own). `fn` may take schema data
+also through a `const` holding the call, a function returning it, `?:`, `Promise.all([...])`,
+`Promise.resolve(...)`, an array it was put in, or a ref or state typed as the promise; `.then`,
+`.catch`, `.finally`, `toString` and `['then']` are the promise's own). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept

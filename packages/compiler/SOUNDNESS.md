@@ -215,6 +215,30 @@ The oracle matrix holds the family: `throwCells` runs each kind that may throw (
 function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they
 cannot throw on (12) compile.
 
+## What the compiled code evaluates again
+
+A getter or a call in a source expression the output writes a second time runs twice, and may answer otherwise the
+second time (QA13 #16). Each place, with its test:
+
+- **A guard before the call that starts the query** (an early return, `&&`, `? :` around the call) held when it
+  started: no variable, read once (`heldAtStart`; `guardHeldAtStart.ts` usePreviousGuard, useTernaryGuard,
+  usePlainGuard). Nor is it a condition of a value passed under it (`hoistContext`; usePassedUnderHeldGuard).
+- **A guard after the call** is evaluated in the call (`!!(open)`) and where the code tests it: the query needs it
+  before the code runs. One that reads a getter (`readsGetter`, not a signal's `value`) is not written into the call,
+  and what it guards is fetched whatever it answers (useGetterAfterStart). A getter typed as a plain property is out of
+  sight: the development check throws at the read the request left out (usePropertyAfterStart).
+- **A value passed for a field argument** (`count(todo, settings.first)`) is copied into the call and still passed
+  where it is written. A getter in it that may throw runs there only where its guards hold (usePassedUnderLaterGuard);
+  one that answers otherwise is caught by the development check (`verifyArguments`), which compares the value at the
+  read with the one sent.
+- **`$nogqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
+  with what was sent (`verifyNames.ts`, `verifyExact.ts`).
+- **`startQuery(object)`** reads the object's key twice (`id:` and `keyed:`) off one value: an identifier, or any other
+  expression bound once (`againObjectOnce.ts`; `again.test.ts`, the coalesced and conditional objects).
+
+Written once: a field argument (moved into the call, not copied), a mutation's passthrough input (bound once), a
+definition's parameter (destructured once in `variables`), a page's variables (computed per page, as the source does).
+
 ## The test
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
@@ -245,3 +269,342 @@ cannot throw on (12) compile.
 - **What it does not check**: that the value column is true. That is what each row's fixture
   and the soundness tests it names are for. The test only keeps the list complete and each row
   reachable.
+
+# What one module's analysis reads of other files
+
+The analysis of a module M learns about another file F in five ways. Each one decides what M's
+output must be compiled again for. A kept analysis may be reused only if every read below is
+either recorded as an answer or makes M depend on F's text.
+
+- **type**: M hands a declaration of F to the checker and uses the type it answers. F's declaration
+  emit holds what such an answer can depend on.
+- **path**: M reads only where a declaration is: its file, whether that file is a library's
+  (`isExternalPath`), whether it is the generated schema module. A declaration moving to
+  another file changes the answer; an edit inside F does not.
+- **identity**: M compares a node of F with another node (`same`, `keyOf`), both from the same
+  program. The answer holds within one program. A key made from it holds F's positions, so
+  it must never outlive the program.
+- **host**: M asks the compiler through `AnalysisHost`, the analysis of F answers, and `hostFor`
+  records what was asked (the table [The host](#the-host) below).
+- **nodes**: M reads F's syntax directly. That includes a const's initializer, a function's body
+  or parameters, a parameter's default, a declaration's kind, whether a binding is `let`, and
+  type syntax. Declaration emit does not hold most of these (`export const page = { first:
+  10 }` emits `{ first: number }`). Today they are covered only by `depends.files`: the text of
+  every file in the import closures of M and of the modules it reached. An edit to F's text
+  compiles M again.
+
+**own** marks a site whose declaration is checked to be in M, or cannot be anywhere else (a
+parameter or binding of M's own code). **mixed** marks a method with sites of more than one kind.
+
+The two gateways, `declarationOf` and `calleeFunction`, hand any file's node to their callers.
+Each caller has its own row, which says what it reads of that node. Rows marked "a message
+only" or "a fix only" change a diagnostic's text or a recipe, not a document.
+
+## The reads
+
+A **site** here is a line of `src/analyze.ts`, outside a comment, that reads
+`.declarations`, `valueDeclaration` or `.declaration`, or that calls `declarationOf(` or
+`calleeFunction(`. A line reading a `VariableDeclarationList`'s `.declarations` (syntax of M
+itself) is not a site. Sites are counted per method, as in [The table](#the-table).
+
+| Method | Sites | Reads | What it reads of another file |
+| --- | --- | --- | --- |
+| `refetchFieldOf` | 1 | path | (`declarationKeys`, a function of the module after it) each declaration's path and index |
+| `isLocalBinding` | 2 | own |  |
+| `declarationOf` | 2 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
+| `isExternalCallLike` | 1 | path |  |
+| `callbackAt` | 3 | nodes | the parameters of the function a call runs (through `calleeFunction`) |
+| `isGenericData` | 1 | path |  |
+| `recordSlots` | 1 | path |  |
+| `screenOf` | 1 | nodes | the kind and file of an imported name's declaration |
+| `moduleConstant` | 1 | own |  |
+| `guardReason` | 1 | own |  |
+| `guardContext` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
+| `generatedEntry` | 1 | path |  |
+| `checkHookPlace` | 1 | identity |  |
+| `pageDefault` | 1 | own |  |
+| `definitionOf` | 1 | nodes | a definition's const initializer |
+| `checkStream` | 1 | identity |  |
+| `knownLiteral` | 1 | own |  |
+| `knownObject` | 1 | own |  |
+| `checkHoist` | 1 | nodes | whether an imported binding is a const, and its kind |
+| `foreignName` | 1 | identity |  |
+| `readsArgument` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
+| `pageParamText` | 1 | own |  |
+| `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
+| `movableCall` | 1 | own |  |
+| `accessorSymbolMayThrow` | 1 | nodes | the bodies of getters and setters declared in other files |
+| `quietIterable` | 1 | path |  |
+| `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
+| `callMayThrow` | 1 | nodes | the body of the function a call runs |
+| `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
+| `hooksCalled` | 1 | nodes | the body of the function a call runs |
+| `calleeBodies` | 4 | nodes | a const's initializer and the bodies of the functions a call runs |
+| `reassigned` | 1 | identity |  |
+| `computedBody` | 1 | nodes | a `computed()` const's initializer |
+| `opaqueCall` | 1 | identity |  |
+| `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
+| `callLeaves` | 2 | path |  |
+| `typeCoercionRuns` | 1 | path |  |
+| `libraryType` | 1 | path |  |
+| `hasInstanceRuns` | 1 | path |  |
+| `definedAccessorsOf` | 2 | own |  |
+| `holdsHidden` | 1 | own |  |
+| `typeHoldsFunction` | 1 | path |  |
+| `declaredSignatures` | 1 | nodes | the declarations of a callee's symbol |
+| `handsOn` | 1 | identity |  |
+| `accessorLeaves` | 1 | nodes | the bodies of getters declared in other files |
+| `constructedOpaque` | 1 | path |  |
+| `partialWrite` | 1 | own |  |
+| `reassignedIn` | 1 | identity |  |
+| `bindingPlace` | 1 | nodes | a declaration's kind and position |
+| `returnedPlace` | 1 | path |  |
+| `readRoots` | 1 | nodes | a declaration's position (its key) |
+| `fieldSitesIn` | 1 | nodes | the bodies of accessors declared in other files |
+| `runByHidden` | 1 | path |  |
+| `callWrites` | 2 | path |  |
+| `boundOf` | 2 | mixed | a const's initializer; and whether the bound function is a library's (path) |
+| `libraryFunction` | 1 | path |  |
+| `invokedBy` | 1 | path |  |
+| `heldClass` | 1 | nodes | a const's initializer (the class it holds) |
+| `classesOf` | 1 | nodes | a class declaration's members |
+| `writeTarget` | 1 | own |  |
+| `copyOf` | 1 | path |  |
+| `bindingDiffers` | 1 | own |  |
+| `keepsInside` | 1 | path |  |
+| `builtinKeeps` | 1 | path |  |
+| `memberWritten` | 1 | identity |  |
+| `slotDefaults` | 1 | nodes | a parameter's or binding's default expression |
+| `computedOver` | 1 | identity |  |
+| `fold` | 1 | nodes | a const's initializer, folded to a literal (an argument's value) |
+| `dynamicValue` | 1 | own |  |
+| `moduleConstMember` | 1 | nodes | a module-level const's initializer |
+| `ambientModuleMember` | 3 | nodes | an ambient declaration's members and modifiers |
+| `ambientName` | 1 | nodes | the kind and initializer of a name's declaration |
+| `exportAt` | 1 | nodes | the statement around a declaration |
+| `importOf` | 1 | own |  |
+| `contextHook` | 2 | path |  |
+| `promiseUse` | 1 | path |  |
+| `contextBinding` | 1 | nodes | a context const's initializer (`createContext`) |
+| `isContextCreation` | 1 | path |  |
+| `liveBehind` | 1 | nodes | a module-level const's initializer |
+| `readsLive` | 1 | nodes | a binding pattern around a declaration, and its initializer |
+| `liveAliasAt` | 1 | nodes | an imported const's initializer |
+| `liveAlias` | 1 | nodes | a const's initializer |
+| `liveAt` | 1 | host |  |
+| `signalSites` | 1 | own |  |
+| `liveReadersOf` | 1 | identity |  |
+| `fromSignals` | 1 | nodes | the parents of a symbol's declarations |
+| `foreignComputed` | 1 | nodes | an imported const's initializer (`computed()`) |
+| `liveHandoff` | 2 | path | the file of the function a call runs |
+| `aliasHandoff` | 1 | identity |  |
+| `dataContext` | 1 | nodes | a context const's initializer |
+| `contextReadersOf` | 1 | identity |  |
+| `providesContext` | 1 | identity |  |
+| `contextFunctions` | 2 | nodes | a const's initializer (a hook call) |
+| `contextRead` | 1 | path |  |
+| `contextFragment` | 1 | host |  |
+| `spreadContextReaders` | 1 | host |  |
+| `memoized` | 1 | own |  |
+| `checkContextUses` | 2 | mixed | a context const's initializer; and the same declaration (identity) |
+| `checkContextsThroughNamespaces` | 1 | nodes | a namespace member's initializer (`createContext`) |
+| `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
+| `argumentObjects` | 1 | own |  |
+| `untracedStep` | 2 | nodes | where a declaration is and whether it is module-level (a message only) |
+| `containerStep` | 1 | own |  |
+| `isEmptyCollection` | 1 | path |  |
+| `madeHere` | 1 | own |  |
+| `signalHeld` | 1 | own |  |
+| `isMockValue` | 2 | own |  |
+| `isMock` | 1 | path |  |
+| `memberOf` | 1 | path |  |
+| `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
+| `keysOfType` | 1 | own |  |
+| `keysPassed` | 1 | own |  |
+| `impossibleCause` | 3 | nodes | a declaration's name and a callee's body (a message only) |
+| `castBack` | 1 | nodes | a declaration's type annotation |
+| `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
+| `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
+| `keptFunctionWhy` | 1 | own |  |
+| `restParameterWhy` | 1 | identity |  |
+| `lossInner` | 1 | own |  |
+| `checkPages` | 1 | identity |  |
+| `foreignDataIn` | 1 | identity |  |
+| `readsFromRoot` | 1 | identity |  |
+| `resolveCall` | 2 | nodes | the body of the function a call runs, and a declaration's kind |
+| `listOfObjects` | 1 | path |  |
+| `indexHolds` | 1 | path |  |
+| `madeFunction` | 1 | own |  |
+| `dispatchedMethods` | 1 | identity |  |
+| `calledFunctions` | 5 | nodes | a const's initializer and a function's body |
+| `isDirectCall` | 1 | nodes | a declaration's parents |
+| `isCallResult` | 1 | own |  |
+| `calleesOf` | 1 | nodes | the body of the function a call runs |
+| `isSignalMember` | 1 | nodes | the class around a member's declaration |
+| `calleeTarget` | 1 | nodes | a const's initializer |
+| `accumulates` | 1 | identity |  |
+| `importedLet` | 1 | nodes | whether an imported binding is a `let` |
+| `queryDataIn` | 1 | own |  |
+| `declaredAfter` | 1 | own |  |
+| `unknownLeaf` | 1 | nodes | an imported const's initializer (a literal) |
+| `reassignedBinding` | 1 | own |  |
+| `fillsOf` | 1 | nodes | the body of a helper a call runs |
+| `isContainer` | 1 | path |  |
+| `actionsOfUncached` | 1 | nodes | a declaration's kind and initializer |
+| `unbound` | 2 | nodes | the kind of a method's declaration |
+| `isUseAction` | 1 | path |  |
+| `functionFromExpression` | 1 | nodes | a declaration, followed to a function's code |
+| `transparentlyWrapped` | 2 | nodes | what a wrapper function returns |
+| `wrapperOf` | 1 | nodes | a const's initializer (a wrapper call) |
+| `isExternalCall` | 1 | path |  |
+| `calleeFunction` | 3 | nodes | the gateway: the function a call runs, through a const's initializer and a wrapper's returned expression |
+| `propertyValues` | 2 | nodes | what an imported const holds (through `heldValues`) |
+| `isNamespaceImport` | 1 | own |  |
+| `elementValues` | 1 | own |  |
+| `isGlobalObject` | 1 | path |  |
+| `constMapEntries` | 1 | nodes | a const's initializer (a Map's entries) |
+| `boundValues` | 1 | identity |  |
+| `findVariableNames` | 2 | identity |  |
+| `dynamicLoadOf` | 1 | path |  |
+| `unreadUse` | 2 | nodes | the props parameter of a component another file declares |
+| `returnsItem` | 1 | own |  |
+| `parameterTag` | 1 | own |  |
+| `isLaterTag` | 1 | path |  |
+| `laterOf` | 2 | own |  |
+| `spreadsFor` | 1 | host |  |
+| `spreadsForTag` | 1 | nodes | whether a variable has an initializer |
+| `bindsData` | 1 | path |  |
+| `definitionHandle` | 1 | own |  |
+| `nestedExpected` | 1 | type |  |
+| `spreadsByReference` | 2 | nodes | the function a call runs, and whether a class is the project's |
+| `registryHandedOut` | 3 | nodes | an imported list's literal (`importedLiteral`) |
+| `paramPathOf` | 1 | own |  |
+| `ownParamPath` | 1 | own |  |
+| `registryCall` | 2 | nodes | the kind of a held variable's declaration |
+| `spreadRegistry` | 1 | nodes | the kind of a held variable's declaration |
+| `functionsCalled` | 2 | nodes | a binding's source (an initializer or a parameter) |
+| `providedFunctions` | 3 | nodes | a const's initializer |
+| `mayBeProjectFunction` | 1 | path |  |
+| `valueCallees` | 3 | nodes | the kind of a callee's declaration, and the function a call runs |
+| `typeOnlyCallee` | 2 | nodes | the kind of a callee's declaration |
+| `spreadCallees` | 4 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
+| `changedHolder` | 1 | host |  |
+| `spreadTagged` | 4 | nodes | a wrapper const's initializer and the functions it runs |
+| `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
+| `classMethodCall` | 1 | nodes | the class around a member's declarations |
+| `builtinMemberWrites` | 1 | own |  |
+| `staysLocal` | 2 | own |  |
+| `writtenMembers` | 1 | nodes | a const's initializer |
+| `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
+| `argumentsAt` | 1 | nodes | a const's initializer (an array literal) |
+| `passCallbacks` | 1 | nodes | the function a call runs |
+| `bindCallbacks` | 4 | nodes | the function a call runs |
+| `callbacksIn` | 3 | nodes | a variable's kind and initializer |
+| `readLazyComponent` | 1 | nodes | what a loaded module exports (through `exportsNamed`), followed to a function |
+| `constLoader` | 1 | nodes | a const's initializer (a loader) |
+| `lazyThrough` | 1 | nodes | a const's initializer |
+| `unreadLoaderWhy` | 2 | nodes | a const's initializer (a message only) |
+| `passedFor` | 1 | own |  |
+| `madeBy` | 1 | nodes | a const's initializer |
+| `contextPathsOf` | 3 | nodes | a const's initializer and what a hook returns |
+| `heldIn` | 1 | nodes | a const's initializer |
+| `feedCalls` | 2 | nodes | a const's initializer and what a hook returns |
+| `parameterPathOf` | 1 | nodes | a binding's declaration and initializer |
+| `feedAlong` | 1 | nodes | a const's initializer (an object literal) |
+| `contextFeeds` | 2 | nodes | a const's initializer (a hook call) |
+| `spreadPassThrough` | 1 | own |  |
+| `expectedAt` | 1 | nodes | a signature's declaration and the type syntax around it |
+| `unseen` | 1 | nodes | a run's declaration (`isActionRun`) |
+| `actionGiven` | 3 | nodes | a bound method's parameters |
+| `refHolding` | 1 | nodes | a const's initializer (`useRef`) |
+| `blindCallee` | 1 | nodes | the parameter type syntax of a callee's declaration |
+| `selectIndexedParameter` | 1 | identity |  |
+| `sink` | 1 | nodes | an imported list's declaration (`importedRegistry`) |
+| `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
+| `storeInProperty` | 1 | own |  |
+| `libraryArgument` | 1 | path |  |
+| `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
+| `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
+| `importEdits` | 1 | path |  |
+| `namespaceImportEdits` | 2 | path |  |
+| `adhocCaptures` | 3 | nodes | the kind of a captured name's declaration, and whether it is a `let` |
+| `capturedKey` | 1 | nodes | the kind of a captured name's declaration |
+| `wholeCaptureRead` | 1 | identity |  |
+| `variableOrigin` | 1 | path |  |
+| `methodFix` | 2 | nodes | the statement declaring an imported API object (a fix only) |
+| `isTakenMethod` | 1 | identity |  |
+| `handedOut` | 1 | nodes | a const's initializer (`api.live(...)`), in whichever file it is |
+| `libraryHook` | 1 | own |  |
+| `throughLiveField` | 1 | nodes | a class field's initializer |
+| `copiedData` | 1 | nodes | the pattern and initializer around a rest binding |
+| `checkWholeReads` | 1 | nodes | whether a const's initializer is an object literal |
+
+## The host
+
+`hostFor` in `src/compiler.ts` builds each analysis's `AnalysisHost`. It records three kinds of use:
+
+- **analyses**: files whose analysis answered. M's output depends on everything that analysis
+  depends on.
+- **importers**: files whose importers were searched. Any module that starts or stops
+  importing one of them changes the answer.
+- **names**: member names looked up across the project. A module that starts writing a member of
+  that name changes the answer.
+
+| Member | Records |
+| --- | --- |
+| `backend` | nothing: every module depends on the program and the config |
+| `checker` | nothing: answers are of types (see **type** above) |
+| `schema` | nothing: every module depends on the schema |
+| `facts` | nothing: the checker's answers, cached |
+| `generatedPath` | nothing: the config |
+| `signals` | nothing: the config |
+| `batch` | nothing: the checker's answers, batched |
+| `locate` | nothing: the line and column of a position in a file, for a related location |
+| `position` | nothing: the line and column of a node, for a message |
+| `identityOf` | nothing: the schema and the config |
+| `keyFieldsOf` | nothing: the schema and the config |
+| `refetchFieldOf` | nothing: the schema and the config |
+| `entryFor` | analyses: the function's file |
+| `summaryFor` | analyses: the function's file |
+| `fieldWritesFor` | analyses: the function's file |
+| `renderWritesFor` | analyses: the function's file |
+| `opaqueFor` | analyses: the function's file |
+| `liveOf` | analyses: the declaration's file |
+| `computedOf` | analyses: the declaration's file and the function's |
+| `consumersOf` | importers: the function's file; analyses: each consumer's |
+| `contextReadersOf` | importers: the context's file; analyses: each reader's |
+| `contextProvidersOf` | importers: the context's file; analyses: each provider |
+| `bindersOf` | importers: the function's file; analyses: each function found |
+| `listWriter` | importers: the list's file; analyses: the writer's |
+| `mapUse` | importers: the map's file |
+| `heldValues` | nothing: what an imported const holds, read from its module's nodes; covered by the import closure only |
+| `contextFunctionsOf` | importers: the context's file; analyses: each provider, and each function found |
+| `membersNamed` | names: the name; analyses: each member's file |
+| `memberFunctions` | analyses: the member's file, and each function found |
+| `implementationsByType` | `get`: names, the test files among the members' holders as importers, analyses of each member; `has` and `set`: nothing (a map shared by all analyses) |
+| `testOnlyForDispatch` | importers: the file, when it is a test |
+| `signalsFix` | nothing: the config |
+| `keysPassed` | importers: the function's file; analyses: each caller |
+| `returnedUse` | importers: the function's file |
+| `returnedValues` | analyses: the function's file |
+| `writesByType` | nothing: a map shared by all analyses, asked after `membersNamed` for the same name |
+| `exportsNamed` | analyses: the loaded module |
+
+The members that record nothing but read another module's code are the gaps a kept analysis
+must close first: `heldValues`, `implementationsByType.has`, `writesByType`, and the
+positions `locate` and `position` give. Today the import closures cover them.
+
+Linking reads other modules' analyses too, through `LinkHost` (in the compiler's `bind`) and
+`TestReadsHost` (`testReadsHost`). It records them as `linkUses`: `fragmentOf`, `inProject`,
+`failed`, `rootsOf`, `textOf`, `functionOf` and `keyParameter` record the file's analysis;
+`position` and `relative` record nothing; `sharedFields` is held by `sharedReadsChanged`. Linking
+reads no node of another file directly.
+
+## Holding the reads to the code
+
+[`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` for the sites
+above and counts them per method; that count must equal the `Sites` of
+[The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
+each member `hostFor` gives. A new site or member fails until it has a row that says what it
+reads and what records it. The test does not check the **Reads** column. That is the audit, and
+each later change to it is reviewed by hand.

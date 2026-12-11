@@ -17,6 +17,7 @@ import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
 import { againCells, cells, componentCells, componentModules, promiseCells, quiet, throughCells, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
 
@@ -104,5 +105,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     // (Was 2088 and 625 on one side, 1309 and 657 on the other, against main's 1240 and 612: each side's dimensions added.)
     expect(all.length).toBe(2157);
     expect(followed).toBeGreaterThanOrEqual(670);
-  }, 120_000);
+  }, compileLimit(45));
 });

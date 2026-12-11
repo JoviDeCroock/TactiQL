@@ -376,7 +376,7 @@ function fromNetwork(result: OperationResult): boolean {
 export function lineOf(entry: RequestEntry): string {
   const what = entry.reason === 'consistency' ? entry.cause?.rule
     : entry.reason === 'refetch' || entry.reason === 'stale' ? (entry.cause?.name !== entry.reason ? entry.cause?.name : undefined)
-      : entry.reason === 'mutation' || entry.reason === 'subscription' ? entry.cause?.name
+      : entry.reason === 'mutation' || entry.reason === 'subscription' || entry.reason === 'part' ? entry.cause?.name
         // An earlier page of a `{ previous }` feed (`loadPrevious()`).
         : entry.reason === 'page' ? entry.cause?.direction
           : entry.reason === 'call' && entry.detail?.split(', ').includes('preload') ? 'preload'

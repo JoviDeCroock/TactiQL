@@ -31,7 +31,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
-import { emptyPartsOf, labelsTwice, operationParts, partKeys, type EmptyPart, type OperationPart } from './later.ts';
+import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { forgetWalks } from './scope.ts';
@@ -128,6 +128,8 @@ export interface LinkedOperation {
   guards: readonly string[];
   /** The parts of its response (`@defer` of a fragment spread inside `<Later>`), in document order (see later.ts). */
   parts?: readonly OperationPart[] | undefined;
+  /** A query with parts: how a `<Later>`'s retry asks each, by label (see later.ts `partRetry`). */
+  retries?: readonly PartRetryWay[] | undefined;
   /**
    * A mutation or subscription: the objects with key fields its result can hold, by
    * typename: their key fields, and the fields it writes on the same objects on screen.
@@ -286,6 +288,9 @@ export interface TransformOptions {
   hot?: boolean;
 }
 
+/** Strings in the order of their UTF-16 code units, whatever the locale. */
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * The persisted manifest (`{ id: document }`) of these operations, as every tool writes
  * it: ordered by operation name, two-space indented, with a final newline. Throws when
@@ -299,7 +304,9 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
     if (operation.test) continue;
     const other = named.get(operation.name);
     if (other && other.id !== operation.id) {
-      throw new Error(`nogql: two operations are named "${operation.name}" (${name(other.file)} and ${name(operation.file)}). Rename one of the functions or modules.`);
+      // Named in the order of their files, whatever order the operations came in.
+      const [first, second] = [name(other.file), name(operation.file)].sort();
+      throw new Error(`nogql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
     }
     named.set(operation.name, operation);
   }
@@ -310,7 +317,12 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
 export function manifestOf(operations: Iterable<LinkedOperation>): Record<string, string> {
   const manifest: Record<string, string> = {};
   const all = [...operations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const operation of all) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
+  for (const operation of all) {
+    if (operation.test) continue;
+    manifest[operation.id] = operation.persistedDocument;
+    // A `<Later>`'s retry of a part (see later.ts): sent by the runtime, so persisted with its query.
+    for (const way of operation.retries ?? []) if (way.retry) manifest[way.retry.id] = way.retry.sent;
+  }
   return manifest;
 }
 
@@ -1008,6 +1020,9 @@ export class Compiler implements AnalysisHost {
         }
       }
       if (!sources.length || listType === undefined) continue;
+      // In the order of the files and the places they are in, not the order the project's
+      // modules were analyzed in: the reader a message names is the first one's.
+      sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
       // A connection: its nodes are the items.
       if (listType !== check.type) sources = nodesOf(sources, listType);
       if (!sources.length) continue;
@@ -3003,6 +3018,23 @@ export class Compiler implements AnalysisHost {
     return { constants, takers };
   }
 
+  /**
+   * The key fields `startQuery(object)` calls ask by, by the fragment that reads the object: the call that asks
+   * (`startQuery(todo) in Row`), for a field and fragment (see `emptyPartsOf`). Read from the analyses of the modules
+   * whose fragments the document holds, which the link already depends on.
+   */
+  private askedKeys(files: readonly string[]): (fragment: string, field: string) => string | undefined {
+    const asked = new Map<string, string>();
+    for (const file of new Set(files)) {
+      for (const query of this.analysisOf(file)?.keyedQueries() ?? []) {
+        for (const fragment of query.fragments) {
+          for (const key of query.keys) if (!asked.has(`${fragment}.${key}`)) asked.set(`${fragment}.${key}`, `startQuery(${query.text}) in ${query.component}`);
+        }
+      }
+    }
+    return (fragment, field) => asked.get(`${fragment}.${field}`);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -3033,7 +3065,7 @@ export class Compiler implements AnalysisHost {
       const linker = test ? this.linker : this.appLinker;
       result = linker.link(operation, this.config.fragmentArguments);
       if (operation.operation === 'query' && result.document.includes('@defer') && !result.problems.length) {
-        empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type));
+        empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type), this.askedKeys(result.fragments.map((fragment) => fragment.file)));
         deferred = new Set(operationParts(this.schema.schema, result.document).map((part) => part.label));
         if (empty.length) result = linker.link(operation, this.config.fragmentArguments, new Set(empty.map((part) => part.label)));
       }
@@ -3069,6 +3101,7 @@ export class Compiler implements AnalysisHost {
     });
     // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
     let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    let retries: PartRetryWay[] = [];
     if (parts.length) {
       const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
       const siteOf = (label: string) => {
@@ -3108,6 +3141,11 @@ export class Compiler implements AnalysisHost {
           }
           seen.add(part.label);
         }
+        // How a `<Later>`'s retry asks each part: alone, by its object's key, or the whole query (see later.ts).
+        retries = parts.map((part) => {
+          const way = partRetry(this.schema, result.document, part, (type) => this.identityOf(type), (type) => this.config.refetch[type]);
+          return 'retry' in way ? { label: part.label, retry: way.retry } : { label: part.label, whole: way.whole };
+        });
       }
     }
     // A `<Later>` all of whose sites the first part has: it defers nothing (one with a site that brings
@@ -3192,6 +3230,7 @@ export class Compiler implements AnalysisHost {
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
       ...(parts.length ? { parts } : {}),
+      ...(retries.length ? { retries } : {}),
       entities,
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
@@ -3275,7 +3314,13 @@ export class Compiler implements AnalysisHost {
       }
       if (linked.guards.length) artifact.guards = linked.guards;
       // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
-      if (linked.parts?.length) artifact.parts = linked.parts;
+      // A part's retry (see later.ts): its operation, and what the runtime reads off the part's object.
+      if (linked.parts?.length) {
+        artifact.parts = linked.parts.map((part) => {
+          const retry = linked.retries?.find((way) => way.label === part.label)?.retry;
+          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
+        });
+      }
     }
     // Later pages of nested feeds without a key lookup, by the path this query took to their entity.
     if (linked.routes?.length) {
@@ -4032,9 +4077,14 @@ function casedSpecifier(specifier: string, written: string, real: string): strin
  * `<Later>` of its fields (and where), or, when it selects nothing else, the key fields the compiler adds.
  */
 function laterDefersNothing(operation: string, fragment: string, part: EmptyPart): string {
-  const keys = part.fields.filter((field) => field.key).map((field) => field.name);
+  const keys = part.fields.filter((field) => field.key && field.asked === undefined).map((field) => field.name);
   const by = new Map<string, string[]>();
+  const asked = new Map<string, string[]>();
   for (const field of part.fields) {
+    if (field.asked !== undefined) {
+      asked.set(field.asked, [...(asked.get(field.asked) ?? []), field.name]);
+      continue;
+    }
     if (field.key) continue;
     const where = field.by === undefined ? `in ${operation} itself` : `by ${field.by}`;
     by.set(where, [...(by.get(where) ?? []), field.name]);
@@ -4042,6 +4092,8 @@ function laterDefersNothing(operation: string, fragment: string, part: EmptyPart
   const list = (names: readonly string[]) => names.join(', ');
   const reasons = [
     ...[...by].map(([where, names]) => `${list(names)} ${names.length > 1 ? 'are' : 'is'} also read outside <Later>, ${where}`),
+    // What startQuery(object) asks by: what its component needs to start its own request.
+    ...[...asked].map(([call, names]) => `${list(names)} ${names.length > 1 ? 'are the keys' : 'is the key'} ${call} asks by: it starts its own request with ${names.length > 1 ? 'them' : 'it'}`),
     // A key the compiler adds itself is no read outside, and said only when nothing else is there.
     ...(keys.length && !by.size ? [`${list(keys)} ${keys.length > 1 ? 'are key fields' : 'is a key field'}, which the compiler selects with every object`] : []),
   ];

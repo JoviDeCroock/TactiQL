@@ -31,6 +31,7 @@ declare const process: { env: { NODE_ENV?: string } };
  *   query or `api.watch` asks the new one (`cause.name`: the operation).
  * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, `api.subscription`.
  * - `refetch`: `refetch()`, a boundary's retry, or `pollInterval` (`cause.name`: `refetch`, `retry`, `poll`).
+ * - `part`: a `<Later>`'s retry asked the part that failed alone, by its object's key (`cause.name`: the part's label).
  * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
  *   types of its result the query can contain, when the cache asked).
  * - `subscription`: a subscription's event asked (its `refetch` option).
@@ -44,10 +45,10 @@ declare const process: { env: { NODE_ENV?: string } };
  *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
  * - `cache`: the urql cache asked again; nogql did not.
  */
-export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
+export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
 /** Every `RequestReason`, in the order the table of docs/guide/testing.md lists them. */
-export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
+export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'part', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
 
 /** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */
 export interface RequestCause {
