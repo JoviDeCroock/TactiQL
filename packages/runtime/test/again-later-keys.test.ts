@@ -16,6 +16,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
@@ -124,7 +125,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
     it('compiles', async () => {
       await project();
-    }, 300_000);
+    }, compileLimit(1));
 
     describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
       it('the todo\'s own query shows with its first payload, pending in place of the part, then the part: one request for both', async () => {
@@ -148,7 +149,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
           log.stop();
           view.unmount();
         }
-      }, 300_000);
+      }, compileLimit(1));
     });
   });
 
@@ -161,7 +162,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       const { exports } = await project();
       expect(exports.graphcache.keys.Todo({ __typename: 'Todo', slug: 'one' })).toBe('one');
       expect(exports.graphcache.keys.User).toBeUndefined();
-    }, 300_000);
+    }, compileLimit(1));
 
     it('each row asks its todo once, by its slug; a mutation whose result is the todo updates the row in place, without a request', async () => {
       const { exports } = await project();
@@ -202,6 +203,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         log.stop();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
   });
 });

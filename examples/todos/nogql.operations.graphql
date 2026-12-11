@@ -28,13 +28,13 @@ mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
   }
 }
 # after this mutation: SearchQuery: asked again: list of Todo, list of User
-# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: TeamQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
-# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, unless its stableUnder names author, status, text: link to User from Todo, inserts into the feed
+# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, inserts into the feed, when the result names another User than it holds: link to User from Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
-# after this mutation: useViewerQuery: asked again: link to User from Query
+# after this mutation: useViewerQuery: asked again: when the result names another User than it holds: link to User from Query
 
 # LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 25386f605708
 subscription LatestTodo_todoAddedSubscription {
@@ -153,13 +153,13 @@ mutation TodoItem_toggleTodoMutation($id: ID!) {
   }
 }
 # after this mutation: SearchQuery: asked again: list of Todo, list of User
-# after this mutation: TeamQuery: asked again: list of Todo, link to User from Todo
+# after this mutation: TeamQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Comment, Query, Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
-# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, unless its stableUnder names author, status, text: link to User from Todo
+# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, when the result names another User than it holds: link to User from Todo
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
-# after this mutation: useViewerQuery: asked again: link to User from Query
+# after this mutation: useViewerQuery: asked again: when the result names another User than it holds: link to User from Query
 
 # TodoListQuery · query · src/TodoList.tsx › TodoList · id f2ae7f8a8ff8
 query TodoListQuery($limit: Int, $showComments: Boolean!) {

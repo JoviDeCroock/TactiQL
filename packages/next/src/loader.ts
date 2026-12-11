@@ -5,7 +5,7 @@
  * the same documents for the server graph and the client graph.
  */
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { appendFileSync, statSync } from 'node:fs';
 import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
@@ -162,9 +162,34 @@ function writeManifest(running: Running): void {
   session.writeManifest();
 }
 
+/** A line of `NOGQL_NEXT_LOADER_TRACE`. */
+export interface TracedCall {
+  pid: number;
+  file: string;
+  /** The `snapshot` setting of the options the call carried, and of those it ran with. */
+  given: boolean;
+  used: boolean;
+  /** Whether it ran with `withNogql`'s current options (see `currentOptions`). */
+  current: boolean;
+}
+
+/**
+ * `NOGQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`), which
+ * options it carried and which it ran with: how a test of `next dev` sees the options of every
+ * call of Turbopack's workers, the stale ones included.
+ */
+function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }): void {
+  const path = process.env.NOGQL_NEXT_LOADER_TRACE;
+  if (!path) return;
+  const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current };
+  appendFileSync(path, `${JSON.stringify(call)}\n`);
+}
+
 export default function nogqlLoader(this: LoaderContext, code: string): void {
   const callback = this.async();
-  const resolved = currentOptions(this.getOptions());
+  const given = this.getOptions();
+  const resolved = currentOptions(given);
+  trace(this.resourcePath, given, resolved);
   const production = this.mode === 'production';
   runningFor(resolved, production).then(
     (running) => {
@@ -175,9 +200,11 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
       for (const dependency of result.dependencies) this.addDependency(dependency);
       // A module with operations also holds the reads of modules that only start running them
-      // (a new reader of a definition): it is compiled again when any module of the project
-      // changes, and when one is created in or deleted from the project's directories.
-      if (result.operations.length) {
+      // (a new reader of a definition), and a module that searched its importers or looked a
+      // member up by name can be changed by a module that starts importing, calling or writing
+      // it (`watchesEveryFile`): each is compiled again when any module of the project changes,
+      // and when one is created in or deleted from the project's directories.
+      if (result.operations.length || result.watchesEveryFile) {
         for (const file of running.times.keys()) this.addDependency(file);
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       } else if (result.watchesProject) {

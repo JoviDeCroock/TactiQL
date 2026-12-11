@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Compiler, resolveConfig, SchemaModel, schemaTable, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
 import { setRuntimeGuard } from '../src/index.ts';
@@ -277,7 +278,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
   let prod: Built;
   beforeAll(async () => {
     [dev, prod] = [await compile(backend, true), await compile(backend, false)];
-  }, 240_000);
+  }, compileLimit(60));
 
   it('reports a live feed\'s argument read once, one made in a function, and one handed on (NOGQL1146, 1145, 1148)', () => {
     expect(dev.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/errors.ts')).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([

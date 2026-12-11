@@ -10,6 +10,7 @@ export { loadNextOptions, nextOptionsOf, nextRoutes } from './next.ts';
 export type { NextOptions, NextRoutes } from './next.ts';
 export { generateSchemaModule, scalarsHint, unconfiguredScalars } from './codegen.ts';
 export { skipCondition } from './skip.ts';
+export { retryLine, type PartRetry, type PartRetryWay } from './later.ts';
 export type { SkipInfo } from './skip.ts';
 export type { CodegenOptions } from './codegen.ts';
 export { introspectSchema, SchemaModel } from './schema.ts';

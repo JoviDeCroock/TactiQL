@@ -8,6 +8,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, defaultFieldResolver, execute, parse, type GraphQLFieldResolver } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { gate, until } from './scenarios.ts';
@@ -183,7 +184,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
   it('compiles', async () => {
     await project();
-  }, 300_000);
+  }, compileLimit(1));
 
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it('A1 the same object in two mounted components: one request for both (README: "One request per object shown")', async () => {
@@ -202,7 +203,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         log.stop();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A2 a list: one request per row, each row its own author, and every sent line is a request', async () => {
       await project();
@@ -220,7 +221,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         log.stop();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     // Preact: a subtree suspended under a Suspense is not rendered again with new props until it resolves (the page stays on
     // `loading;`, nothing is asked for the second object until the first one's answer comes): Preact's own, not startQuery(todo)'s.
@@ -244,7 +245,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         first.release();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A4 startQuery(todo, { keepPrevious: true }) handed another object: pending while it loads, never the earlier object\'s data under it', async () => {
       await project();
@@ -271,7 +272,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         second.release();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A5 the object is deleted on the server, then refetch(more): the boundary of that row says it is gone, the other rows stay', async () => {
       const { exports } = await project();
@@ -287,7 +288,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       } finally {
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A6 a mutation changes what a row\'s own query shows: both queries update (README: "A mutation whose result is this todo updates both queries")', async () => {
       const { exports } = await project();
@@ -305,7 +306,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         log.stop();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A9 startQuery(todo, { partial: true }): errorsOf(more) lists a field\'s error in field names, isStale(more) is false, a refetch replaces both', async () => {
       const { exports } = await project();
@@ -322,7 +323,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       } finally {
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     it('A10 startQuery(todo, { requestPolicy }) takes the query options: a remount follows network-only, cache-first reads the cache', async () => {
       await project();
@@ -351,7 +352,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       } finally {
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     // urql's document cache lets go of every result of the mutation's types: a row that mounts again asks for it there.
     it.skipIf(cache === 'document cache')('A8 rows that mount again after a mutation the refetch rule leaves them alone for: nothing is asked (no `stale: patch`)', async () => {
@@ -379,7 +380,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         log.stop();
         view.unmount();
       }
-    }, 300_000);
+    }, compileLimit(1));
 
     /**
      * Two optimistic inserts, the second settles first: each new row is asked once, by the key
@@ -426,16 +427,16 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
       it.fails('A7 two optimistic inserts, the second settles first: Graphcache takes the first insert\'s todo for one it has not seen (the list showed it from a layer behind that pending insert, which its count of links skips) and asks the other rows again, the second new row too', async () => {
         server = createServer();
         await twoInserts(server.client(cache));
-      }, 300_000);
+      }, compileLimit(1));
       it('A7 two optimistic inserts, the second settles first, with an empty Graphcache updater for addTodo: each new row is asked once, by the key the server gave it, and nothing waits (README: "an updater for the mutation, even an empty one")', async () => {
         server = createServer();
         await twoInserts(server.client(cache, { updates: { Mutation: { addTodo: () => {} } } }));
-      }, 300_000);
+      }, compileLimit(1));
     } else {
       it('A7 two optimistic inserts, the second settles first: each new row is asked once, by the key the server gave it, and nothing waits', async () => {
         server = createServer();
         await twoInserts(server.client(cache));
-      }, 300_000);
+      }, compileLimit(1));
     }
   });
 });

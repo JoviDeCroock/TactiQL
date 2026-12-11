@@ -970,6 +970,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(runs).toEqual(['NamedThen', 'BracketThen', 'All', 'SeparateAwait', 'ReturnedAwaited'].map((fn) => [fn, 'user 9']));
   });
 
+  it('follows a mutation\'s promise through Promise.resolve, an array, a function called on the spot, .finally; a ref or state by its type (QA13 #11)', () => {
+    // Was (main at 72b29a08): none of these was NOGQL1350; each read is undefined at run time, and the mutation selected nothing under it.
+    expect(errors('mutationPromiseFollowed.ts')).toEqual(['7:10', '14:10', '21:10', '27:10', '33:10', '41:10', '48:10'].map((at) => `${at} NOGQL1350`));
+    const messages = compile('mutationPromiseFollowed.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(messages[0]).toContain('"author" is read off "Promise.resolve(mutation.addTodo({ text }))", a promise of what mutation.addTodo(...) resolves to');
+    expect(messages[2]).toContain('Await it first, (await list[0]).author');
+    expect(messages[5]).toBe('"author" is read off "ref.current", which holds a promise (Promise<Todo>), as a mutation\'s call returns, not its result: ' +
+      'it is undefined, whatever the mutation selects. Await it first, (await ref.current).author, or take it in .then((result) => result.author).');
+  });
+
+  it('selects what is read of a mutation\'s result unwrapped where it goes; members every promise has and a Promise of the project\'s are no NOGQL1350 (QA13 #11, #12, #17)', async () => {
+    // Was (main at 72b29a08): ComputedThen (`[key]`, `key = 'then'`), PromiseToString and ShadowedPromise were NOGQL1350.
+    const result = compile('mutationPromiseFollowedFine.ts');
+    expect(result.diagnostics).toEqual([]);
+    const author = (name: string) => result.operations.find((operation) => operation.name === `mutationPromiseFollowedFine_${name}_addTodoMutation`)?.document.replace(/\s+/g, ' ');
+    for (const name of ['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen']) {
+      expect([name, author(name)]).toEqual([name, expect.stringContaining('author { __typename name } }')]);
+    }
+    const runs: unknown[] = [];
+    for (const fn of ['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen', 'PromiseToString', 'PromiseTag', 'ShadowedPromise']) {
+      runs.push([fn, (await run('mutationPromiseFollowedFine.ts', fn, 'x')).value]);
+    }
+    expect(runs).toEqual([
+      ...['Resolved', 'AsyncWrapped', 'Destructured', 'ThenByName', 'ForAwait', 'ComputedThen'].map((fn) => [fn, 'user 9']),
+      ['PromiseToString', '[object Promise]'], ['PromiseTag', 'Promise'], ['ShadowedPromise', 'local author'],
+    ]);
+    // One imported from a module of the project is not the global either; the global with members a project file adds
+    // to it is still the library's.
+    expect(compile('mutationPromiseImported.ts').diagnostics).toEqual([]);
+    expect(errors('mutationPromiseAugmented.ts')).toEqual(['13:10 NOGQL1350']);
+  });
+
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
     // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
@@ -1131,6 +1163,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it('<Later> with its fields read elsewhere too: another module, the opposite condition, other arguments, a union, nested, a feed (QA13)', async () => {
+    // QA13's coverage of the rules for parts (ex-qa13Later.tsx): each held on main at 72b29a08.
+    const result = compile('laterOverlaps.tsx');
+    // Title is read in another module too, and a feed row's Title by the row itself: no part, NOGQL1345 (the feed: page one and the pages operation).
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:62 NOGQL1345', '44:48 NOGQL1345', '44:48 NOGQL1345']);
+    const documents = Object.fromEntries(result.operations.map((operation) => [operation.name.replace('laterOverlaps_', ''), operation.document.replace(/\s+/g, ' ')]));
+    for (const name of ['OtherModuleQuery', 'FeedOverlapQuery', 'FeedOverlap_feedPagesQuery']) expect([name, documents[name]]).toEqual([name, expect.not.stringContaining('@defer')]);
+    // Read outside under the opposite condition, or with other arguments: a part of its own.
+    expect(documents.OppositeGuardQuery).toContain('...laterOverlaps_Title_todo @include(if: $defer) @defer(label: "laterOverlaps_OppositeGuard_Title")');
+    expect(documents.DifferentArgumentsQuery).toContain('...laterOverlaps_FewComments_todo @defer(label: "laterOverlaps_DifferentArguments_FewComments")');
+    // The oracle: the first part, then all of them.
+    const expected: [string, unknown[], unknown, unknown][] = [
+      ['OtherModule', [], ['todo 1', 'todo 1'], ['todo 1', 'todo 1']],
+      ['OppositeGuard', [{ defer: true }], [false, 'pending'], [false, 'todo 1']],
+      ['OppositeGuard', [{ defer: false }], ['todo 1', false], ['todo 1', false]],
+      ['DifferentArguments', [], ['comment 0', 'pending'], ['comment 0', 'comment 0']],
+      ['MixedUnion', [], [['todo 1', false], 'pending'], [['todo 1', false], 'todo 1user 2']],
+      ['Nested', [], 'outer', 'todo 1todo 1'],
+      ['FeedOverlap', [], [['todo 01', 'todo 01'], ['todo 02', 'todo 02'], ['todo 03', 'todo 03']], [['todo 01', 'todo 01'], ['todo 02', 'todo 02'], ['todo 03', 'todo 03']]],
+    ];
+    try {
+      for (const [fn, args, first, all] of expected) {
+        later = 'first';
+        expect([fn, (await runProgram('laterOverlaps.tsx', 'laterOverlaps.tsx', fn, ...args)).value]).toEqual([fn, first]);
+        later = 'all';
+        expect([fn, (await runProgram('laterOverlaps.tsx', 'laterOverlaps.tsx', fn, ...args)).value]).toEqual([fn, all]);
+      }
+    } finally {
+      later = 'all';
+    }
+  });
+
   it('startQuery(todo): the component asks its object again by its key when it mounts, and reads what that selects', async () => {
     const documents = Object.fromEntries(compile('againByKey.tsx').operations.map((operation) => [operation.name, operation.document.replace(/\s+/g, ' ')]));
     expect(documents.againByKey_AuthorQuery).toBe(
@@ -1152,6 +1216,58 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([either.value, either.sent.at(-1)]).toEqual(['user 1', { operation: 'againByKey_EitherAuthorQuery', variables: { id: '1', keyed: true } }]);
   });
 
+  it('the key startQuery(todo) asks by comes with the first part with keyFields off: a <Later> that brings only it defers nothing (QA13 #14)', () => {
+    // Was (main at 72b29a08, this project's keyFields: false): AskedOnly spread AskedAgain's fragment, only id, with @defer.
+    const { operations, diagnostics } = compile('laterAskedKey.tsx');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['16:35 NOGQL1345']);
+    expect(diagnostics[0]!.message).toBe('<Later> defers nothing in laterAskedKey_AskedOnlyQuery: everything laterAskedKey_AskedAgain_todo selects comes with the ' +
+      'first part (id is the key startQuery(todo) in AskedAgain asks by: it starts its own request with it). Read the slow fields only inside <Later>, ' +
+      'or render the component without <Later>.');
+    const document = (name: string) => operations.find((operation) => operation.name === `laterAskedKey_${name}Query`)!.document.replace(/\s+/g, ' ').trim();
+    expect(document('AskedOnly')).toBe('query laterAskedKey_AskedOnlyQuery { todo_58c353e4: todo(id: "1") { __typename ...laterAskedKey_AskedAgain_todo } } ' +
+      'fragment laterAskedKey_AskedAgain_todo on Todo { __typename id }');
+    // With done in the part, the part stays; the key comes with the first part all the same.
+    expect(document('AskedAndDone')).toContain('{ __typename ...laterAskedKey_AskedAgain_todo ...laterAskedKey_Done_todo @defer(label: "laterAskedKey_AskedAndDone_Done") }');
+  });
+
+  it('a guard that ran before the call that starts the query is no condition of it: read once, what follows selected (QA13 #16)', async () => {
+    const { operations } = compile('guardHeldAtStart.ts');
+    // No $open: the call is made only when the guard held.
+    expect(operations.map((operation) => operation.variables.map((variable) => variable.name))).toEqual([['id', 'keyed'], ['id', 'keyed'], [], [], ['open'], ['first'], ['ready', 'first']]);
+    // A getter that says yes once, then no: the source reads it once and goes on to read text.
+    const settings = () => {
+      let reads = 0;
+      return { get open() { return ++reads === 1; }, get reads() { return reads; } };
+    };
+    for (const fn of ['usePreviousGuard', 'useTernaryGuard']) {
+      const once = settings();
+      const result = await run('guardHeldAtStart.ts', fn, { __typename: 'Todo', id: '1' }, once);
+      expect([fn, result.value, once.reads]).toEqual([fn, 'todo 1', 1]);
+    }
+    const plain = settings();
+    expect([(await run('guardHeldAtStart.ts', 'usePlainGuard', plain)).value, plain.reads]).toEqual(['todo 1', 1]);
+    // A guard after the call runs twice, there and where the code tests it. A getter the compiler sees is no
+    // variable: no, then yes, is read once and answers no.
+    const flips = () => {
+      let reads = 0;
+      return { get open() { return ++reads > 1; }, get reads() { return reads; } };
+    };
+    const toggle = flips();
+    const getter = await run('guardHeldAtStart.ts', 'useGetterAfterStart', toggle);
+    expect([getter.value, toggle.reads, getter.sent]).toEqual([null, 1, [{ operation: 'guardHeldAtStart_useGetterAfterStartQuery', variables: {} }]]);
+    // One typed as a property is a variable: when it answers otherwise the second time, the development check throws at the read.
+    await expect(run('guardHeldAtStart.ts', 'usePropertyAfterStart', flips())).rejects.toThrow(/was started with \$open = false. The condition around this read most likely changed/);
+    // A value passed for a field argument is copied into the call. A getter that may throw runs there only where the
+    // code runs it: under a guard that held when the query started, as written, read once; under a later one, behind it.
+    const ready = flips();
+    const page = { first: 5 };
+    const held = await run('guardHeldAtStart.ts', 'usePassedUnderHeldGuard', { get ready() { return !ready.open; }, page });
+    expect([held.value, ready.reads, held.sent]).toEqual([5, 1, [{ operation: 'guardHeldAtStart_usePassedUnderHeldGuardQuery', variables: { first: 5 } }]]);
+    const throwing = { get first(): number { throw new Error('no page'); } };
+    const later = await run('guardHeldAtStart.ts', 'usePassedUnderLaterGuard', { ready: false, page: throwing });
+    expect([later.value, later.sent]).toEqual([0, [{ operation: 'guardHeldAtStart_usePassedUnderLaterGuardQuery', variables: { ready: false } }]]);
+  });
+
   it('startQuery(holder.todo) evaluates the object once, as the source does: a getter read twice would throw (QA12 #9)', async () => {
     let reads = 0;
     const holder = (id: string, order?: string[]) => ({
@@ -1167,6 +1283,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const order: string[] = [];
     const withOptions = await run('againObjectOnce.ts', 'useReadWith', holder('2', order), order);
     expect([withOptions.value, reads, order]).toEqual(['todo 2', 1, ['object', 'options']]);
+  });
+
+  it('startQuery(object): a conditional object read once, ?? over an optional property, one hook twice; rows noted; a call\'s or an await\'s object refused (QA13)', async () => {
+    // QA13's coverage (ex-qa13Again.tsx; its finding 13 withdrawn): each held on main at 72b29a08.
+    let reads = 0;
+    const holder = (id: string) => ({ get todo() { reads++; return { __typename: 'Todo', id, text: `todo ${id}` }; } });
+    const conditional = await run('againCoverage.ts', 'useConditional', false, holder('1'), holder('2'));
+    expect([conditional.value, reads]).toEqual(['todo 2', 1]);
+    const todo = (id: string) => ({ __typename: 'Todo', id, text: `todo ${id}` });
+    expect((await run('againCoverage.ts', 'useOptionalProperty', null, todo('2'))).value).toBe('todo 2');
+    expect((await run('againCoverage.ts', 'useNarrowed', todo('3'))).value).toBe('todo 3');
+    expect((await run('againCoverage.ts', 'useTwice', todo('1'), todo('2'))).value).toEqual(['todo 1', 'todo 2']);
+    const result = compile('againCoverageRows.tsx');
+    expect(compilerOf('againCoverageRows.tsx').notes(result.operations).map(({ code }) => code)).toEqual(Array(3).fill('NOGQL1349'));
+    expect(errors('againCoverageErrors.ts')).toEqual(['6:21 NOGQL1348', '10:21 NOGQL1348']);
   });
 
   it('startQuery(item) of a union whose members all implement Node asks node(id:) with a fragment per member, and runs (QA12)', async () => {

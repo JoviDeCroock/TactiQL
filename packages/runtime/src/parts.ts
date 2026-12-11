@@ -13,15 +13,17 @@
  * are in, still on their way (the request of that data is), or not coming (the response
  * ended without them, or with errors under that object).
  */
-import { CombinedError, type Client, type Operation, type OperationResult } from '@urql/core';
+import { CombinedError, makeOperation, type Client, type Operation, type OperationResult } from '@urql/core';
 // Types only: the runtime never loads the graphql package (an app need not have it installed).
 import type { DocumentNode, GraphQLError, SelectionSetNode } from 'graphql';
 import { pipe, subscribe } from 'wonka';
 import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
-import { toDocument, type OperationArtifact } from './index.ts';
+import { carried } from './client.ts';
+import { answerWith, canAnswer } from './hydration.ts';
+import { toDocument, type OperationArtifact, type PartRetry } from './index.ts';
 import { heldWhen, letGo } from './ledger.ts';
-import { isPartError, isRestoredPart, listen, restComing } from './reasons.ts';
+import { because, isPartError, isRestoredPart, listen, markPartError, restComing } from './reasons.ts';
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
 export interface OperationPart {
@@ -31,6 +33,8 @@ export interface OperationPart {
   fragment: string;
   /** Response keys from the root to the object the fragment is spread on; `"*"` for every item of a list. */
   path: readonly string[];
+  /** How a `<Later>`'s retry asks it alone (see `askPart`); without it, a retry asks the query again. */
+  retry?: PartRetry;
 }
 
 /** One entry of the `$parts` prop the compiler gives a `<Later>` element. */
@@ -102,6 +106,12 @@ interface Response {
    * the rest comes (see `place`): its objects get the fields each later result brings.
    */
   roots?: Set<object>;
+  /**
+   * Parts a `<Later>`'s retry asks alone, by label and response path of their object (see
+   * `askPart`): pending while asked (`ASKING`), and once given until the `<Later>` is handed an
+   * object of the new data (the value: the data it replaced, whose objects still lack the part).
+   */
+  retrying?: Map<string, unknown>;
 }
 const responses = new WeakMap<Client, Map<number, Response>>();
 
@@ -383,6 +393,17 @@ export function laterStatus(parts: readonly LaterPart[] | undefined, left?: (cli
         if (left?.(place.client)) pending = true;
         else failed = error;
       };
+      // Asked alone by a retry: pending until its answer is given, also a part whose fields came (a
+      // nullable one null, with its error), and given until its parent renders the data it came in.
+      const at = retryKey(place.label, place.path);
+      if (response?.retrying?.has(at)) {
+        const replaced = response.retrying.get(at);
+        if (replaced === ASKING || (place.from && place.from.data === replaced)) {
+          pending = true;
+          return;
+        }
+        response.retrying.delete(at);
+      }
       if (present && part.has.length) {
         // In: a nullable field that failed is null, and fails the part unless the call site shows partial data.
         if (errors.length && !place.partial) fail(partFailed(place, errors));
@@ -428,16 +449,29 @@ export function partsSettled(parts: readonly LaterPart[], left?: (client: Client
   return settled;
 }
 
-/** A `<Later>` retrying: the requests of its objects without their parts are asked again. */
+/**
+ * A `<Later>` retrying: the parts of its objects that did not come. A part the compiler gave a
+ * retry operation (`retry`: its object can be asked by its key, and it is in no list) is asked
+ * alone (see `askPart`); the requests of the others are asked again.
+ */
 export function retryParts(parts: readonly LaterPart[] | undefined): void {
   const asked = new Set<() => void>();
   const held = new Set<Response>();
+  const alone: { place: Place; retry: PartRetry; object: Record<string, unknown>; has: LaterPart['has'] }[] = [];
   for (const part of parts ?? []) {
     walk(part.of, part.path ?? [], [], (object) => {
-      const places = places_.get(object) ?? [];
+      const all = places_.get(object) ?? [];
+      // The object's places of this part (another part on the same object is its own `<Later>`'s to retry).
+      const own = all.filter((place) => place.label === part.label);
+      const places = own.length ? own : all;
       // In, and without errors under it: nothing to ask again for this object.
       if (part.has.length && arrived(object, part.has) && !places.some((place) => partErrors(place, part).length)) return;
       for (const place of places) {
+        const retry = place.artifact.parts?.find((each) => each.label === place.label)?.retry;
+        if (retry && canAnswer(place.client) && cacheKeeps(responses.get(place.client)?.get(place.key)?.result)) {
+          alone.push({ place, retry, object, has: part.has });
+          continue;
+        }
         const response = responses.get(place.client)?.get(place.key);
         // Its latest result says more comes and nothing of it streams: a read of Graphcache's cache
         // lacking the part. urql holds the key then and would drop the retry (see `letGo`).
@@ -452,6 +486,153 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
     });
   }
   for (const retry of asked) retry();
+  for (const each of alone) askPart(each.place, each.retry, each.object, each.has);
+}
+
+/**
+ * Whether a cache keeps the query's result (its readers read it there again): a part asked alone
+ * is given to the query through it. A client without a cache lets go of a query once it is
+ * answered, and nothing would hear the part: its retry asks the query again.
+ */
+const cacheKeeps = (result: OperationResult | undefined) => !!result?.operation.context.meta?.cacheOutcome;
+
+/** A part asked alone whose answer is not in yet (see `Response.retrying`). */
+const ASKING = Symbol('asking');
+
+/** A part's place in a response, as `Response.retrying` holds it. */
+const retryKey = (label: string, path: readonly (string | number)[]) => `${label}@${JSON.stringify(path)}`;
+
+/** The operation of a part's retry, as `toDocument` takes it (one per retry, for its cached document). */
+const retryArtifacts = new WeakMap<PartRetry, OperationArtifact>();
+const retryArtifact = (retry: PartRetry): OperationArtifact => {
+  let artifact = retryArtifacts.get(retry);
+  if (!artifact) retryArtifacts.set(retry, (artifact = { kind: 'query', name: retry.name, id: retry.id, ...(retry.document ? { document: retry.document } : {}) }));
+  return artifact;
+};
+
+/**
+ * What a part's retry tells the mock client (see mock-client.ts): the query it is a part of, and
+ * where, so that a test's fixture of that query answers it.
+ */
+export interface PartAsked {
+  readonly query: Operation;
+  readonly path: readonly (string | number)[];
+  readonly by: string;
+}
+
+/**
+ * Asks one part that failed alone: its retry operation, with the query's variables it takes and
+ * its object's key, sent at once (`part` in the request log). Its `<Later>` is pending meanwhile.
+ * The answer is given to the query (`answerWith`) once the query's own response ended: its latest
+ * result, with the retry's object at the part's place and the part's errors replaced by the retry's
+ * (none when it came), as the network's answer, which the cache keeps. A reader that left meanwhile
+ * finds it in the cache when it comes back.
+ */
+function askPart(place: Place, retry: PartRetry, object: Record<string, unknown>, has: LaterPart['has']): void {
+  const known = follow(place.client);
+  const response = known.get(place.key);
+  const query = response?.result?.operation;
+  if (!response || !query) return;
+  const at = retryKey(place.label, place.path);
+  if (response.retrying?.has(at)) return;
+  (response.retrying ??= new Map()).set(at, ASKING);
+  partsChanged();
+  const own = unguarded(object) as Record<string, unknown>;
+  const given = (query.variables ?? {}) as Record<string, unknown>;
+  const variables: Record<string, unknown> = {};
+  for (const name of retry.variables) if (given[name] !== undefined) variables[name] = given[name];
+  for (const [name, field] of Object.entries(retry.keys)) variables[name] = own[field];
+  const asked: PartAsked = { query, path: place.path, by: retry.by };
+  const done = (answer: OperationResult | undefined, failure?: unknown) => {
+    const give = () => {
+      response.retrying?.delete(at);
+      const latest = response.result;
+      if (latest) {
+        const given = withPart(latest, place, retry, has, answer, failure);
+        // The query's latest result, also where no reader hears it (one that left): what a later read of the cache is told by.
+        response.result = given;
+        // A part that came: the cache keeps the query's result with it, and its readers render it
+        // after this (pending until then: the objects of the data it replaces lack the part). One
+        // that failed again changes no data: its `<Later>` shows the new error at once.
+        if (given.data !== latest.data) {
+          response.retrying?.set(at, latest.data);
+          answerWith(place.client, given);
+        }
+        // As the network's answer reaches the runtime: the key's errors are the given result's, and a
+        // call site that holds its result itself (a client without a cache) hears of it.
+        carried(place.client, given);
+      }
+      partsChanged();
+    };
+    // The query's own response is still coming (another part, a refetch): given once it ended, to its last result.
+    if (!coming(response)) return give();
+    const stop = onPartsChange(() => {
+      if (coming(response)) return;
+      stop();
+      give();
+    });
+  };
+  because({ reason: 'part', cause: { name: place.label } }, () =>
+    place.client.query(toDocument(retryArtifact(retry)), variables, { requestPolicy: 'network-only', nogqlPart: asked } as never).toPromise())
+    .then((answer) => done(answer), (failure: unknown) => done(undefined, failure));
+}
+
+/**
+ * The query's result with a part's retry in it: the retry's object merged at the part's place (what
+ * the first part has stays, the part's fields are the retry's), the errors the part had there
+ * replaced by those of the retry, at the part's place. A retry that brought no object fails the
+ * part again with its error.
+ */
+function withPart(latest: OperationResult, place: Place, retry: PartRetry, has: LaterPart['has'], answer: OperationResult | undefined, failure: unknown): OperationResult {
+  const data = answer?.data as Record<string, unknown> | null | undefined;
+  const brought = data == null ? undefined : retry.by === 'root' ? data : data[retry.by];
+  const keys = firstKeys(has);
+  const kept = (latest.error?.graphQLErrors ?? []).filter((each) => !(isPartError(each) && under(each.path, place.path, keys)));
+  const again = (answer?.error?.graphQLErrors ?? []).map((each) => {
+    const rest = (each.path ?? []).slice(retry.by === 'root' ? 0 : 1);
+    // As the server's errors come (a GraphQLError, its extensions kept when it has some).
+    return { message: each.message, path: [...place.path, ...rest], ...(each.extensions && Object.keys(each.extensions).length ? { extensions: each.extensions } : {}) };
+  });
+  // The part came when its fields did: a retry that failed again brings its object's keys only (the part's `@defer` keeps the failure to the part).
+  const came = isObject(brought) && (has.length ? arrived(brought, has) : !answer?.error);
+  if (!came) {
+    const message = answer?.error?.networkError?.message ?? (failure instanceof Error ? failure.message : undefined) ?? answer?.error?.message;
+    if (!again.length) again.push({ message: message ?? `the part ${place.label} did not arrive`, path: [...place.path, keys[0] ?? '__typename'] });
+  }
+  const error = kept.length || again.length || latest.error?.networkError
+    ? new CombinedError({ graphQLErrors: [...kept, ...again] as never, networkError: latest.error?.networkError, response: latest.error?.response })
+    : undefined;
+  // The retry's errors are the part's, as the ones it replaces were.
+  if (error) error.graphQLErrors.slice(kept.length).forEach((each) => markPartError(each));
+  const merged = came ? at(latest.data, place.path, (old) => mergeInto(old, brought)) : latest.data;
+  const operation = makeOperation(latest.operation.kind, latest.operation, { ...latest.operation.context, requestPolicy: 'network-only', nogqlGiven: true, meta: { ...latest.operation.context.meta, cacheOutcome: 'miss' } } as never);
+  return { ...latest, operation, data: merged, error, hasNext: false, stale: false };
+}
+
+/**
+ * Whether a result is the query's as a part's retry gave it (`askPart`): what the query had, with
+ * the part in or failed again; the errors of another part that failed are still in it.
+ */
+export function partGiven(result: { operation?: Operation | undefined }): boolean {
+  return !!(result.operation?.context as { nogqlGiven?: boolean } | undefined)?.nogqlGiven;
+}
+
+/** `value` with the object at `path` replaced by what `change` makes of it, copied along the way. */
+function at(value: unknown, path: readonly (string | number)[], change: (old: unknown) => unknown): unknown {
+  if (!path.length) return change(value);
+  const [step, ...rest] = path;
+  if (Array.isArray(value)) return value.map((item, index) => (index === step ? at(item, rest, change) : item));
+  if (!isObject(value)) return value;
+  return { ...value, [step!]: at(value[step as string], rest, change) };
+}
+
+/** `source`'s fields over `target`'s, object by object (a list item by its position): what `target` has and `source` lacks stays. */
+function mergeInto(target: unknown, source: unknown): unknown {
+  if (Array.isArray(source)) return Array.isArray(target) && target.length === source.length ? source.map((item, index) => mergeInto(target[index], item)) : source;
+  if (!isObject(source) || !isObject(target) || Array.isArray(target)) return source;
+  const out: Record<string, unknown> = { ...target };
+  for (const [key, value] of Object.entries(source)) out[key] = key in target ? mergeInto(target[key], value) : value;
+  return out;
 }
 
 /**

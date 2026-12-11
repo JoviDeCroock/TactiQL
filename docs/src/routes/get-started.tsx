@@ -28,7 +28,7 @@ npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./
     <h2>Give NoGQL the schema</h2>
     <p>Place your API’s GraphQL schema next to <code>package.json</code>. To try the public Countries API without a server or API key, save the fields this example uses:</p>
     <Code file="schema.graphql">{schema}</Code>
-    <Code file="Terminal">{'npx nogql init'}</Code>
+    <Code file="Terminal">{'npx --no -- nogql init'}</Code>
     <p>This creates <code>nogql.config.ts</code>, the schema types and helpers in <code>src/graphql.ts</code>, and a <code>QueryRoot</code> component for loading and retrying. In a Vite starter, point NoGQL at the TypeScript project that includes <code>src</code>. If that’s already <code>tsconfig.json</code>, keep the generated config.</p>
     <Code file="nogql.config.ts · Vite starter">{config}</Code>
     <p>Add <code>nogql()</code> before the React plugin, keeping the other plugins your app uses.</p>
@@ -41,6 +41,6 @@ npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./
     <Code file="src/main.tsx">{main}</Code>
     <Code file="Terminal">{'npm run dev'}</Code>
     <p>Open the address Vite prints. The page should show <strong>Belgium</strong>. Change <code>code="BE"</code> to <code>code="JP"</code> and the heading becomes <strong>Japan</strong>.</p>
-    <p>In a second terminal in your app directory, run <code>npx nogql print CountryCardQuery</code>. The operation takes a code variable and selects <code>name</code>. Add <code>country.capital</code> to the component to include it in the same request.</p>
+    <p>In a second terminal in your app directory, run <code>npx --no -- nogql print CountryCardQuery</code>. The operation takes a code variable and selects <code>name</code>. Add <code>country.capital</code> to the component to include it in the same request.</p>
   </Guide>;
 }

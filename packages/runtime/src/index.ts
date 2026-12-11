@@ -85,6 +85,12 @@ export interface OperationArtifact {
    */
   entities?: Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
   /**
+   * Set on a mutation called with `insert`: by the type of the list's items, where the result
+   * holds the object the insert is confirmed by (response keys: `[['createThread', 'thread']]`).
+   * `null` at each, the server inserted nothing: the call inserts nothing and asks no list.
+   */
+  inserted?: Readonly<Record<string, readonly (readonly string[])[]>>;
+  /**
    * Set on a query: what it selects under each nullable object field an optimistic
    * value could fill in while it is `null`, and on the items of each list `insert` can
    * add to, by response path (lists left out).
@@ -133,7 +139,28 @@ export interface OperationArtifact {
    * spread, in document order. The response arrives in parts: the first with every field
    * outside them, then one per spread (see parts.ts).
    */
-  parts?: readonly { label: string; fragment: string; path: readonly string[] }[];
+  parts?: readonly { label: string; fragment: string; path: readonly string[]; retry?: PartRetry }[];
+}
+
+/**
+ * How a `<Later>`'s retry asks a part that failed alone (see parts.ts): an operation of its own
+ * with the part's fragment, on the part's object asked by its key (`node(id:)`, the Query field the
+ * config's `refetch` names) or on the query root. Its answer is given to the query as that part.
+ * A part without it (in each item of a list, or on an object that cannot be asked by its key) is
+ * retried by asking the query again.
+ */
+export interface PartRetry {
+  name: string;
+  /** SHA-256 of the document: the persisted operation id. */
+  id: string;
+  /** Absent when documents are stripped for persisted operations. */
+  document?: string;
+  /** The root field it asks the object by (`node`, a Query field), or `root` for a part on the query root. */
+  by: string;
+  /** Its variables read off the part's object: variable name → the object's key field. */
+  keys: Readonly<Record<string, string>>;
+  /** The query's variables it takes as the query was asked with them. */
+  variables: readonly string[];
 }
 
 /** A route of a nested feed whose entity has no key lookup (see `OperationArtifact.routes`). */

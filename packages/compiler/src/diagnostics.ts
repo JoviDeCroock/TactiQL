@@ -164,6 +164,8 @@ export const codes = {
   invalidDocument: 'NOGQL2003',
   missingFragment: 'NOGQL2004',
   argumentConflict: 'NOGQL2005',
+  untypeableSchema: 'NOGQL2006',
+  incompleteImplementation: 'NOGQL2007',
   executorKey: 'NOGQL1030',
   reducerNotTraceable: 'NOGQL1031',
   executorSpread: 'NOGQL1032',
@@ -594,7 +596,8 @@ const entries = {
       'object. If the object is built elsewhere, the compiler cannot tell which data is passed, so the child\'s fields ' +
       'are not added to the caller\'s query. The same goes the other way: schema data handed to code the compiler cannot ' +
       'see (a function without a body, a callback kept in a ref or a variable and called later, a component held in a ' +
-      'variable, a property of an object stored for later) is typed with the full schema type, so whatever that code reads ' +
+      'variable, a property of an object stored for later, a component of a package built to dist/, whose .d.ts gives the ' +
+      'compiler its types and not its code) is typed with the full schema type, so whatever that code reads ' +
       'would not be fetched. A callback prop called where it is passed in is followed to every function passed for it. A ' +
       'parameter typed with only some fields (`Pick<Todo, \'id\' | \'done\'>`) selects exactly those fields where the data is passed.',
     recipes: [
@@ -606,6 +609,13 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'consume-as-source',
+        when: 'A component or function of a package built to dist/ (its .d.ts), whose code is not in the program',
+        title: 'Consume the package as source, or have its parameter list the fields it reads',
+        before: '{ "name": "@acme/ui", "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } } }',
+        after: '{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }',
       },
       {
         id: 'type-the-callee',
@@ -3453,7 +3463,8 @@ const entries = {
     explanation:
       'A part of the response is what the components rendered inside one <Later> read of the data they are given (a ' +
       'fragment spread with @defer). A <Later> with no such component inside, or whose components read only what is read ' +
-      'outside it as well (or only key fields, which the compiler selects with every object), defers nothing: it renders with ' +
+      'outside it as well (or only key fields, which the compiler selects with every object, or the key a startQuery(todo) ' +
+      'inside asks by, which the first part brings under any keyFields setting), defers nothing: it renders with ' +
       'the rest of the response, a QueryBoundary. The code works; the warning says the part does not come later, and where its ' +
       'fields are read outside it. No @defer is written for a component whose fields all come with the first part, whichever ' +
       '<Later> it is in: a part of its own would cost a payload for nothing. A <Later> with another component that does read ' +
@@ -3603,8 +3614,11 @@ const entries = {
       'A mutation\'s call returns a promise of its result: mutation.addTodo(...).author reads author of the promise, ' +
       'which is undefined, whatever the mutation selects (TypeScript says it too, TS2339). Nothing of it can be selected, ' +
       'so the compiler refuses it, naming the member, where it would otherwise compile to a mutation that selects nothing ' +
-      'under it. The promise is followed where it goes in the module: a const holding it, a function returning it, ' +
-      'either side of ?: or ??, Promise.all([...]); .then, .catch and .finally (also [\'then\']) are the promise\'s own. ' +
+      'under it. The promise is followed where it goes in the module: a const holding it, a function returning it or ' +
+      'called on the spot, either side of ?: or ??, Promise.all([...]), Promise.resolve(...), .finally(...), an element of ' +
+      'an array it was put in; a field of the result read off what is typed as the promise (a ref, state) is refused too. ' +
+      'What every promise has is no mistake: .then, .catch, .finally, toString, a symbol, also by a constant key ' +
+      '([\'then\'], [key]). Promise is the library\'s only when it is the global, not a binding of the project\'s. ' +
       'A let set again later may hold the promise or something else: a warning says the compiler cannot tell which. ' +
       'Await the call and read the member of its result, or take it in .then: both select what is read of it, ' +
       'also by the caller of an action that returns it.',
@@ -3724,7 +3738,8 @@ const entries = {
     explanation:
       'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
       'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
-      'to read it instead. At the operation, with no read to point at, it is a compiler bug.',
+      'to read it instead. At the operation, with no read to point at, it is a compiler bug. Documents are validated ' +
+      'against the server\'s schema as it is: what graphql-js says of the schema itself is a note of nogql check, never this error.',
     recipes: [
       {
         id: 'read-in-own-query',
@@ -3867,6 +3882,50 @@ const entries = {
         title: 'Give each object its own element',
         before: 'function Pair({ a, b, size }: { a: User; b: User; size: number }) {\n  return <><Chip user={a} size={size} /><Chip user={b} size={size * 2} /></>;\n}\nexport function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Pair a={viewer} b={viewer} size={96} /></>;\n}',
         after: 'export function Profile() {\n  const viewer = startQuery().viewer;\n  return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /><Chip user={viewer} size={192} /></>;\n}',
+      },
+    ],
+  },
+  NOGQL2006: {
+    title: 'The schema has a field codegen cannot type',
+    rule: 'Download the schema again, or add what it is missing',
+    explanation:
+      'NoGQL compiles against the server\'s schema as it is: a rule of schema validity graphql-js reports that does not concern ' +
+      'the documents (an implementation\'s field deprecated where the interface\'s is not) is a note of nogql check, not an ' +
+      'error. A field whose type the schema files do not define, or that returns a union with no member types, has no value ' +
+      'the generated module could type, so the compiler does not start; the error names each such type and field, at its ' +
+      'place in the schema file. A schema cut by hand, or two files of which one was left out of the config\'s schema, does this.',
+    recipes: [
+      {
+        id: 'download-again',
+        when: 'The schema file is old, cut by hand, or one of several files is not in the config',
+        title: 'Download the schema again, or list every file of it in the config',
+        before: "export default defineConfig({ schema: 'schema/base.graphql' });",
+        after: "export default defineConfig({ schema: ['schema/base.graphql', 'schema/users.graphql'] });",
+      },
+      {
+        id: 'add-definition',
+        when: 'The server returns the type, and the file is yours to change',
+        title: 'Add the missing type, or the union\'s members, to the schema file',
+        before: 'type Repository {\n  owner: RepositoryOwner\n}',
+        after: 'interface RepositoryOwner {\n  login: String!\n}\n\ntype Repository {\n  owner: RepositoryOwner\n}',
+      },
+    ],
+  },
+  NOGQL2007: {
+    title: "A read of an interface's field that a type implementing it does not have",
+    rule: 'Read it where the value is narrowed to a type that has it',
+    explanation:
+      'The schema says a type implements an interface but leaves out one of the interface\'s fields (graphql-js calls such a ' +
+      'schema invalid; NoGQL compiles against it as it is and says so in a note of nogql check). A query can still select the ' +
+      'field on the interface, but the server\'s answer for that type has no value for it. The generated types say the same: ' +
+      'the field is not on that type. Narrow the value by __typename to the types that have the field, and read it there.',
+    recipes: [
+      {
+        id: 'narrow-to-types',
+        when: 'The value can be a type that lacks the field',
+        title: 'Narrow to the types that have the field, and read it there',
+        before: 'return <p>{owner.name}</p>;',
+        after: "return <p>{owner.__typename === 'Team' ? owner.name : null}</p>;",
       },
     ],
   },

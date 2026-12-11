@@ -25,6 +25,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, printSchema } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, mutationAsks, resolveConfig, type LinkedOperation, type MutationAsk } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog } from '../src/testing.ts';
@@ -244,6 +245,6 @@ describe('nogql print <mutation> against the request log: optimistic values, ins
       }
       report(`[${cache}]\n${table.join('\n')}`);
       expect(disagreements).toEqual([]);
-    }, 240_000);
+    }, compileLimit(7));
   }
 });

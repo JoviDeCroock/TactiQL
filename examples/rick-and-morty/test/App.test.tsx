@@ -88,7 +88,7 @@ it('preloads a character when its card is hovered: its page then opens from the 
   cards()[0]!.querySelector('a')!.dispatchEvent(new Event('mouseenter'));
   await until(() => sent().length === 1);
   // Started by the code (`reason: 'call'`), by api.preload (`detail`).
-  expect(sent().map((entry) => [lineOf(entry), entry.reason, entry.detail, entry.variables])).toEqual([['query queries_characterDetailsQuery', 'call', 'preload', { id: '2' }]]);
+  expect(sent().map((entry) => [lineOf(entry), entry.reason, entry.detail, entry.variables])).toEqual([['query queries_characterDetailsQuery (call: preload)', 'call', 'preload', { id: '2' }]]);
   log.clear();
 
   go('#/character/2');
