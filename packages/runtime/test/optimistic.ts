@@ -1606,6 +1606,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             if (cacheName !== 'Graphcache') expect(again.length).toBe(0);
             else if (shape === 'a feed') expect(again.map(lineOf)).toEqual([expect.stringMatching(/^page Feed_feedPagesQuery \(stale: empty\) after \d+$/)]);
             else expect(again.length).toBeLessThanOrEqual(1);
+            // Every request the log shows has an outcome once the screen settled: one urql let go
+            // of (the view that read it went away) is `cancelled`, whichever operation it went out under.
+            expect(log.filter((entry) => entry.kind !== 'mutation' && !entry.outcome).map(lineOf), log.lines.join('\n')).toEqual([]);
           } finally {
             log.stop();
             answer.release();

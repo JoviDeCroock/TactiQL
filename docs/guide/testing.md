@@ -253,8 +253,9 @@ An entry means nogql started an operation, not that an HTTP request was sent. A 
 answer it, and a component that suspends starts its operation again as the render starts
 over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
 read of the cache) or `failed` (no data, with errors or without: the call failed) once its
-answer arrives, `cancelled` when urql let go of it before any answer (a request it sent
-was aborted), and `superseded` when it went to the network and its answer came after the
+answer arrives, `cancelled` when urql let go of it, or of every request of its query and
+variables, before any answer (a request it sent was aborted; an exchange that sends it on
+regardless turns it into `network` once the answer comes), and `superseded` when it went to the network and its answer came after the
 answer to a later request of the same query and variables: `afterCacheExchange()` dropped it, and it
 showed nowhere. `log.sent` is what a test asks: the lines (`lineOf`) of the entries that went
 to the network (a superseded one too), in order, what the cache answered and what urql let
