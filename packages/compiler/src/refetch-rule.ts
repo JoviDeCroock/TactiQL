@@ -405,6 +405,9 @@ const theObject = (type: string) => `the ${type.charAt(0).toLowerCase()}${type.s
 /** The condition on a type the result holds only where its data has one; the request log's `skipped` says `the result names no Member` otherwise. */
 const resultNames = (type: string) => `when the result names ${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
 
+/** The condition on a link to an object the result only names: asked where the query does not hold that one already. */
+const heldNames = (type: string) => `when the result names another ${type} than it holds`;
+
 /**
  * The rule by type, for each query that can hold a type of the mutation's result (urql's
  * document cache asks no other query again): what the run time decides when the query holds
@@ -446,7 +449,10 @@ export function afterMutation(
       }
       if (open?.list) why.push({ rule: `list of ${type}`, type, ...named });
       else if (open) {
-        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type, ...named });
+        // Links alone, to an object the result only names: the run time leaves them where the
+        // query already holds the object it names (no link moved; see `heldAlready` there).
+        const held = !open.filtered.size && onlyLinked(type, entity) ? { when: heldNames(type) } : named;
+        if (open.from.size) why.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, type, ...held });
         for (const field of sorted(open.filtered)) why.push({ rule: `${field} may stop matching`, type, ...named });
       }
       if (open) continue;

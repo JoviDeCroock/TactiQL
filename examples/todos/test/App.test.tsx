@@ -174,10 +174,12 @@ it('toggles a todo in the feed: its pages are patched in place, not asked again 
   await screen.release();
   await until(() => screen.log.some((entry) => entry.kind === 'mutation' && entry.outcome === 'network' && !!entry.skipped));
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-  // No page is asked. The form's viewer is a link from the root: asked, as the rule says of any such link.
-  expect(screen.sent()).toEqual(['mutation toggleTodo', expect.stringMatching(/^query AllTodosQuery \(mutation: toggleTodo\)/)]);
-  expect(screen.log.find((entry) => entry.operation === 'AllTodosQuery' && entry.reason === 'mutation')!.cause!.rule).toBe('link to User from Query (User only named by the result)');
+  // No page is asked. The form's viewer is a link from the root, to the user the result names
+  // as the todo's author (`author { id }`): one it holds already, so no link moved, and it is
+  // left alone too.
+  expect(screen.sent()).toEqual(['mutation toggleTodo']);
   expect(screen.log.find((entry) => entry.kind === 'mutation')!.skipped!.map((entry) => `${entry.operation} ${entry.variables.after} ${entry.rule}`)).toEqual([
+    'AllTodosQuery undefined holds the User the result names',
     'AllTodos_feedPagesQuery null holds none of its objects',
     'AllTodos_feedPagesQuery t2 patched',
     'AllTodos_feedPagesQuery t4 holds none of its objects',
@@ -209,11 +211,11 @@ it('adds at the start of the feed and removes from it at once, while each mutati
   expect(rows()).not.toContain('Wire up urql');
   await screen.release();
   await until(() => screen.log.sent.includes('mutation deleteTodo'));
-  // addTodo returns a Todo (by a User): urql's document cache asks again what holds either.
+  // addTodo returns a Todo by the viewer: the feed it inserts into is asked again; the form's
+  // viewer, the author the result names by key, is not.
   expect(screen.sent()).toEqual([
     'mutation addTodo',
     'page AllTodos_feedPagesQuery (mutation: addTodo) after 8',
-    'query AllTodosQuery (mutation: addTodo) after 8',
     'mutation deleteTodo',
   ]);
   screen.log.stop();

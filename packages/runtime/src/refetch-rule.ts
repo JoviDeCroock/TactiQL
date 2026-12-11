@@ -17,7 +17,8 @@
  *   writes nothing of it): `Stats has no key fields`.
  *
  * An open place of a type the result only names by key says so: `link to Member (Member only
- * named by the result)`, the requests a stricter rule would save.
+ * named by the result)`, the requests a stricter rule would save. A link place is not asked
+ * for objects the result only names that the query already holds (`heldAlready`).
  *
  * Otherwise the patch already shows what a request would bring: the query is not asked
  * (`patched`, or `holds none of its objects` for a query anchored on another object). An
@@ -102,6 +103,30 @@ const onlyLinked = (result: Result, key: string, object: ResultObject): boolean 
 const onlyNamed = (result: Result, type: string): boolean =>
   [...result.objects].every(([key, object]) => object.typename !== type || onlyLinked(result, key, object));
 
+/**
+ * Whether a link the result names an object by (`reply { author { id } }`) moves no link of the
+ * query: the query's places of the type are links only (not a list, which an object can enter,
+ * nor a root field that can stop matching), and every object of the type the result names is
+ * one the query already holds (a feed: in a loaded page). The result then says nothing of the
+ * type the query does not show: the author it names is one the query has, with what it reads of
+ * it. Another object (one the query does not hold) can be what one of its links now points at,
+ * and the query is asked, as before.
+ */
+function heldAlready(result: Result, places: Places, type: string, shown: readonly unknown[]): boolean {
+  const own = (places.open ?? []).filter((entry) => entry.startsWith(`[${type}]`) || entry === type || entry.startsWith(`${type} `));
+  if (own.some((entry) => entry !== type && !entry.startsWith(`${type} from `))) return false;
+  const named = [...result.objects].filter(([, object]) => object.typename === type).map(([key]) => key);
+  const held = new Set<string>();
+  for (const data of shown) {
+    findIn(data, (object) => {
+      const key = object.__typename === type ? result.keyOf(object) : undefined;
+      if (key !== undefined) held.add(key);
+      return false;
+    });
+  }
+  return named.length > 0 && named.every((key) => held.has(key));
+}
+
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 const fieldOf = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)?.[0] ?? entry;
@@ -126,13 +151,18 @@ export function decide(result: Result, given: Places, typenames: readonly string
   const open = openPlaces(places);
   const returned = [...result.objects.values()].filter(countsAsReturned);
   // An open place of a type the result only names (each of its objects carries only its key):
-  // asked, with words that say so, when nothing else asks (see `onlyNamed`).
+  // asked, with words that say so, when nothing else asks (see `onlyNamed`); not where the
+  // place is a link and the query already holds every object of the type the result names
+  // (see `heldAlready`).
   let named: Verdict | undefined;
+  let kept: string | undefined;
   for (const object of returned) {
     const rule = open.get(object.typename);
     if (!rule) continue;
     if (!onlyNamed(result, object.typename)) return { ask: true, rule };
-    named ??= { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
+    if (named || object.typename === kept) continue;
+    if (heldAlready(result, places, object.typename, feed ? feed.pages : [data])) kept ??= object.typename;
+    else named = { ask: true, rule: `${rule} (${object.typename} only named by the result)` };
   }
   let held = 0;
   let verdict: Verdict | undefined;
@@ -157,7 +187,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
     for (const [name, child] of Object.entries(value)) if (name !== '__typename') visit(child, depth + 1, at(here, name));
   };
   visit(data, 0, '');
-  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : 'holds none of its objects' };
+  return verdict ?? named ?? { ask: false, rule: held ? 'patched' : kept ? `holds the ${kept} the result names` : 'holds none of its objects' };
 }
 
 /**

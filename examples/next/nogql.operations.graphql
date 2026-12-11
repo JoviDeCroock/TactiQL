@@ -46,7 +46,7 @@ mutation LiveStatus_toggleTodoMutation($id: ID!) {
 }
 # after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
-# after this mutation: queries_commentsOfQuery: asked again: link to User from Comment, when it holds the todo: reads Todo.comments(first:)
+# after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), when the result names another User than it holds: link to User from Comment
 # after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
 # after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
 # after this mutation: queries_todoByIdQuery: patched
@@ -68,7 +68,7 @@ mutation actions_toggleOnServer_toggleTodoMutation($id: ID!) {
 }
 # after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
-# after this mutation: queries_commentsOfQuery: asked again: link to User from Comment, when it holds the todo: reads Todo.comments(first:)
+# after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), when the result names another User than it holds: link to User from Comment
 # after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
 # after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
 # after this mutation: queries_todoByIdQuery: patched

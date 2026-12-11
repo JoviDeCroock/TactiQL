@@ -30,6 +30,7 @@ export const optimisticSDL = `
   type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: User note(locale: String): String related: Related links: [Related!]! }
   type User { id: ID! name: String! }
   type Team { id: ID! size: Int! lead: User }
+  type Comment { id: ID! body: String! author: User }
   union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
@@ -45,6 +46,7 @@ export const optimisticSDL = `
     addTodo(text: String!): Todo!
     relate(id: ID!, to: ID): Todo
     lead(team: ID!, user: ID): Team
+    comment(todo: ID!, body: String!, author: ID!): Comment!
     setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
@@ -167,6 +169,8 @@ export function createServer() {
       if (found) found.lead = user ? { id: user, name: 'confirmed' } : null;
       return found ?? null;
     },
+    // A comment on a todo, by a user the server names: no todo changes.
+    comment: ({ body, author }: { todo: string; body: string; author: string }) => ({ id: `c${++server.serial}`, body, author: { id: author, name: `user ${author}` } }),
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
       server.todos.unshift(todo);
@@ -1679,6 +1683,78 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['LeadMutation']);
       });
     }
+  });
+
+  // A reply names its author by key (`author { id }`); a feed shows the authors of its items.
+  // Where the feed holds that user already, no link of it moved: its pages are not asked.
+  describe('a result that names by key an object a feed shows', () => {
+    const authoredPages: OperationArtifact = {
+      ...query(
+        'Authored_feedPagesQuery',
+        'query Authored_feedPagesQuery($first: Int!, $after: String) { todoPages(first: $first, after: $after) { __typename ' +
+          'edges { __typename cursor node { __typename id text author { __typename id name } } } pageInfo { __typename hasNextPage endCursor } } }',
+      ),
+      typenames: ['PageInfo', 'Todo', 'TodoConnection', 'TodoEdge', 'User'],
+      open: ['[Todo]', 'User from Todo'],
+      reads: { Todo: ['author', 'text'], User: ['name'] },
+    };
+    const comment: OperationArtifact = {
+      ...mutation('CommentMutation', 'mutation CommentMutation($todo: ID!, $body: String!, $author: ID!) { comment(todo: $todo, body: $body, author: $author) { __typename id body author { __typename id } } }', false),
+      typenames: ['Comment', 'User'],
+      entities: { Comment: { keys: ['id'], fields: ['author', 'body'] }, User: { keys: ['id'], fields: [] } },
+    };
+    type Authored = { edges: { node: { id: string; author: { name: string } | null } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+    let authored: Pages<Authored> | undefined;
+    function Feed() {
+      const feed = startPages<Authored>(
+        authoredPages,
+        (after = null) => [{ first: 2, after }, after],
+        (data) => (data as { todoPages: Authored }).todoPages,
+        (page) => ((page as Authored).pageInfo.hasNextPage ? (page as Authored).pageInfo.endCursor : null),
+      );
+      authored = feed;
+      return h('p', null, feed.pages.flatMap((page) => page.edges.map((edge) => `${edge.node.id}:${edge.node.author?.name ?? '-'}`)).join(' '));
+    }
+    /** Three loaded pages (t1 t2, t3 t4, t5), the todos by u1 and u2 in turn. */
+    const threePages = async (server: ReturnType<typeof createServer>) => {
+      server.todos.forEach((todo, index) => (todo.author = { id: `u${(index % 2) + 1}`, name: `user u${(index % 2) + 1}` }));
+      const client = server.client(cacheExchange);
+      const log = requestLog(client);
+      start(client, h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe('t1:user u1 t2:user u2'));
+      await authored!.loadMore();
+      await authored!.loadMore();
+      await until(() => expect(text()).toBe('t1:user u1 t2:user u2 t3:user u1 t4:user u2 t5:user u1'));
+      log.clear();
+      return { log, from: server.requests.length };
+    };
+
+    it('sends the mutation and nothing else where it names a user the feed shows', async () => {
+      const server = createServer();
+      const { log, from } = await threePages(server);
+      // u2 is the author of t2 and t4 only: on the first and second page, not the third.
+      await seen.mutate(comment, 'comment', { todo: 't1', body: 'Agreed', author: 'u2' });
+      await sleep(30);
+      expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CommentMutation']);
+      const mutation = log.find((entry) => entry.kind === 'mutation')!;
+      expect(mutation.skipped?.map((entry) => `${entry.variables.after ?? null} ${entry.rule}`)).toEqual([
+        'null holds the User the result names',
+        't2 holds the User the result names',
+        't4 holds the User the result names',
+      ]);
+      log.stop();
+    });
+
+    it('asks every page where it names a user the feed does not show: one of its links can point there now', async () => {
+      const server = createServer();
+      const { log, from } = await threePages(server);
+      await seen.mutate(comment, 'comment', { todo: 't1', body: 'Agreed', author: 'u9' });
+      await until(() => expect(server.requests.slice(from)).toHaveLength(4));
+      await sleep(30);
+      expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CommentMutation', ...Array(3).fill('Authored_feedPagesQuery')]);
+      expect(new Set(log.filter((entry) => entry.reason === 'mutation').map((entry) => entry.cause?.rule))).toEqual(new Set(['link to User from Todo (User only named by the result)']));
+      log.stop();
+    });
   });
 
   describe('a query sent while a mutation runs', () => {
