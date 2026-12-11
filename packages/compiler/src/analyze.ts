@@ -1616,6 +1616,8 @@ export class ModuleAnalysis {
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
+  /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
+  private checkingListWrites = new Set<string>();
   /** `reassigned`, by declaration. */
   private reassignments = new Map<string, Ast.Node[] | 'unknown'>();
   private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
@@ -20116,8 +20118,18 @@ export class ModuleAnalysis {
    * cannot add to it).
    */
   private listWrite(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const references = this.namesOf(variable);
-    return references ? this.writeThrough(references, 0) : variable;
+    // A callback in an object can return that object or one of its members. Finding
+    // where it is passed asks about the same declaration again. Until we have checked
+    // every use, treat it as a value that may change.
+    const key = keyOf(variable);
+    if (this.checkingListWrites.has(key)) return variable;
+    this.checkingListWrites.add(key);
+    try {
+      const references = this.namesOf(variable);
+      return references ? this.writeThrough(references, 0) : variable;
+    } finally {
+      this.checkingListWrites.delete(key);
+    }
   }
 
   /**
@@ -25528,13 +25540,14 @@ export class ModuleAnalysis {
     while (statement && statement.kind !== k.ImportDeclaration && statement.kind !== k.SourceFile) statement = statement.parent;
     if (!declaration || statement?.kind !== k.ImportDeclaration) return `"${this.shortText(callee)}" is a value of type any`;
     const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
-    const from = this.text(specifier);
+    // The factory that produced a component can be imported in a different module.
+    const from = specifier.getText();
     const module = this.symbolAt(specifier);
     if (!module) return `the module ${from} it is imported from does not resolve`;
     const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
-    return named ? `the module ${from} has no export "${this.text(named)}"` : `what the module ${from} exports is typed any`;
+    return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
   }
 
   /**
@@ -27287,7 +27300,7 @@ export class ModuleAnalysis {
 
   /** An expression's text on one line, cut at 60 characters. */
   private shortText(node: Ast.Node): string {
-    const text = this.text(node).replace(/\s+/g, ' ');
+    const text = node.getText().replace(/\s+/g, ' ');
     return text.length > 60 ? `${text.slice(0, 57)}...` : text;
   }
 
