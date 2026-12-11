@@ -346,7 +346,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
 | `callLeaves` | 2 | path |  |
 | `typeCoercionRuns` | 1 | path |  |
-| `awaitTypeRuns` | 1 | path |  |
+| `libraryType` | 1 | path |  |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
