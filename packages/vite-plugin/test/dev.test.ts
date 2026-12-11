@@ -197,12 +197,14 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     // failed in its own resolution then (the nogql error came first): the compiler lists where the file could appear.
     const root = project('appears');
     const reloaded: string[] = [];
+    let created = false;
     const record: Plugin = {
       name: 'record-hot-updates',
       enforce: 'post',
-      hotUpdate({ type, file, modules }) {
-        // (The server's start writes the generated module, a create of its own: not this one.)
-        if (type === 'create' && file.endsWith('/src/contactLine.ts') && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
+      hotUpdate({ modules }) {
+        // Any update after the file is created: the compiler finds a file the project's directories hold that it
+        // has not seen whatever change it hears of, and a late event of the copy (macOS's under load) can come first.
+        if (created && this.environment.name === 'client') reloaded.push(...modules.flatMap((module) => (module.file ? [module.file.slice(root.length + 1)] : [])));
       },
     };
     writeFileSync(join(root, 'src', 'later.ts'), [
@@ -227,6 +229,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
       expect(before).toContain('NOGQL1160');
       expect(before).toContain("the module './contactLine' it is imported from does not resolve");
       writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
+      created = true;
       for (const started = Date.now(); !reloaded.includes('src/later.ts') && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
       expect(reloaded).toContain('src/later.ts');
       const after = await transformed();

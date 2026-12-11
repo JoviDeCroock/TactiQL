@@ -3,7 +3,7 @@
  * changed; it follows the config file; Ctrl-C ends it with the exit code of the last check.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,8 +52,17 @@ describe('nogql check --watch', { timeout: 240_000 }, () => {
       const viewer = (line: Record<string, unknown>) => (line.operations as { name: string; file: string; id: string }[]).find((operation) => operation.name === 'queries_viewerQuery');
       expect(viewer(first)).toMatchObject({ file: 'src/queries.ts' });
 
+      // Events that change nothing, as the copy's own arrive late on a busy machine: a module, the config and the
+      // tsconfig saved with the same bytes, the directory touched. No check, no line: what `changed` lists differs
+      // from what the last check read.
+      for (const file of ['src/queries.ts', 'nogql.config.json', 'tsconfig.json']) writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
+      const now = new Date();
+      utimesSync(join(watch.root, 'src'), now, now);
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
-      const broken = await watch.until(() => watch.lines().find((line) => !line.ok));
+      const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
+      // The next line after the first, of the one file that changed.
+      expect(at).toBe(1);
+      const broken = watch.lines()[at]!;
       expect(broken.changed).toEqual(['src/broken.ts']);
       expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1001', file: 'src/broken.ts' })]);
 
