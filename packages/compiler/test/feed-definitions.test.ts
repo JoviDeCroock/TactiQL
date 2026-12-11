@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -172,7 +173,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
     compiler = await Compiler.create(config);
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
-  }, 240_000);
+  }, compileLimit(27));
   afterAll(() => compiler?.close());
 
   const operation = (name: string) => compiler.check().operations.find((candidate) => candidate.name === name)!;
@@ -283,7 +284,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
     ]);
   });
 
-  it('compiles the definition again when a reader in another module changes what it reads', { timeout: 120_000 }, async () => {
+  it('compiles the definition again when a reader in another module changes what it reads', { timeout: compileLimit(10) }, async () => {
     const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
     const copy = write(`${backend}-session`, FILES);
     const file = (name: string) => join(copy, 'src', name);

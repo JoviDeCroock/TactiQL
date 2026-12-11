@@ -164,10 +164,10 @@ describe('rolldown', () => {
 });
 
 describe('webpack and Rspack', () => {
-  // Neither is a dependency of this repository: the transform runs with the context their
-  // loaders give it (unplugin's `addWatchFile` is the loader's `addDependency`).
+  // The transform alone, with the context their loaders give it (unplugin's `addWatchFile` is
+  // the loader's `addDependency`); webpack.test.ts runs the compilers themselves.
   for (const framework of ['webpack', 'rspack'] as const) {
-    it(`${framework}: a module depends on the modules and schema its output does; one with operations is not cached`, async () => {
+    it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
       const root = join(scratch, `${framework}-cache`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
       const plugin = nogql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
@@ -204,8 +204,9 @@ describe('webpack and Rspack', () => {
         expect(transform('card.ts')).toEqual({ dependencies: [...always, 'src/badge.ts', 'src/graphql.testing.ts', 'src/reads.spec.ts'].sort(), cacheable: [false] });
         // A reader holds no operation: the modules it imports, what the analysis of the
         // definition it reads used (the definition's other readers), and the modules
-        // importing the definition, whose readers that analysis searched.
-        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [] });
+        // importing the definition, whose readers that analysis searched. A module that
+        // starts importing the definition is none of them yet: it is not cached either.
+        expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [false] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
       } finally {
         taps.get('done')!();

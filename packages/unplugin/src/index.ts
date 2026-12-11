@@ -191,9 +191,11 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
           if (framework === 'rollup' && inWatched(dependency)) kept.add(dependency);
         }
         // A module with operations also holds the reads of a module that only starts
-        // running them (a new reader of a definition, a new caller of a hook), a change of a
-        // file it has no dependency on: webpack and Rspack build it every time instead.
-        if (result.operations.length && (framework === 'webpack' || framework === 'rspack')) {
+        // running them (a new reader of a definition, a new caller of a hook), and a module
+        // that searched its importers or looked a member up by name can be changed by a module
+        // that starts importing, calling or writing it (`watchesEveryFile`): a change of a file
+        // it has no dependency on. Webpack and Rspack build it every time instead.
+        if ((result.operations.length || result.watchesEveryFile) && (framework === 'webpack' || framework === 'rspack')) {
           (this.getNativeBuildContext?.() as { loaderContext?: LoaderLike } | undefined)?.loaderContext?.cacheable(false);
         }
         if (framework === 'esbuild') for (const file of session.schemaFiles) this.addWatchFile(file);

@@ -175,9 +175,11 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
       for (const dependency of result.dependencies) this.addDependency(dependency);
       // A module with operations also holds the reads of modules that only start running them
-      // (a new reader of a definition): it is compiled again when any module of the project
-      // changes, and when one is created in or deleted from the project's directories.
-      if (result.operations.length) {
+      // (a new reader of a definition), and a module that searched its importers or looked a
+      // member up by name can be changed by a module that starts importing, calling or writing
+      // it (`watchesEveryFile`): each is compiled again when any module of the project changes,
+      // and when one is created in or deleted from the project's directories.
+      if (result.operations.length || result.watchesEveryFile) {
         for (const file of running.times.keys()) this.addDependency(file);
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       } else if (result.watchesProject) {
