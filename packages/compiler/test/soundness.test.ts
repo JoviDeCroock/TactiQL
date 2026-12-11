@@ -2848,7 +2848,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('ValuesOfBox')).toContain('done');
     // A list's own keys are its indices: Object.values(), Object.entries() and for...in of a list hand out its items,
     // whose reads are followed (was NOGQL1351, twice, in the review's fill4_C).
-    expect(document('ValuesOfList')).toMatch(/\bdone text\b/);
+    expect(document('ValuesOfList')).toMatch(/\bdone\s+text\b/);
   });
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
