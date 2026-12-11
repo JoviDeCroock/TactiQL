@@ -346,7 +346,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Workflow
 
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it).
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes`.
    1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `nogql
    codegen` and `nogql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
@@ -367,7 +367,7 @@ With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `dia
 is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
-check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics; --fix: fixed; --watch: a line per change, + changed
+check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics, notes (strings, not in diagnostics: no snapshot kept, an old guide in AGENTS.md or CLAUDE.md); --fix: fixed; --watch: a line per change, + changed
 print [files|names...]     operations: [{ name, kind, id, file, document, variables: [{ name, type, expression, ambient? }],
                              rootFields, typenames, fragments: [{ name, file, function, readsFrom?, merged?, into? }] }],
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen

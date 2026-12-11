@@ -114,6 +114,10 @@ followed: in a handler or a `computed` (`in onClick`), around one (`the read is 
 onClick`), in a helper; never one the document carries as `@include`, and never a feed's
 own `next` function (`hasNextPage ? endCursor : null`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
+`check --json` has `notes` when there is one: strings for what is no diagnostic at a place in
+a file, the project's own (no operations snapshot kept: `nogql codegen --snapshot` writes it;
+`AGENTS.md` or `CLAUDE.md` holds another version's guide). A note at a place (NOGQL1342, NOGQL1349) is in
+`diagnostics`, with `"severity": "note"`; neither changes the exit code.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules
 whose reads or fragments its documents hold import, files declaring globals, the schema,
