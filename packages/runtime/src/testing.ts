@@ -274,8 +274,9 @@ export interface RequestEntry {
   readonly after?: number | undefined;
   /**
    * `network`, `cache` (the cache answered, also a `cache-only` read that missed) or
-   * `failed`, once its first answer arrived; `cancelled` when urql let go of it before any
-   * answer (a render that suspended and started over, an unmount): a request it sent was aborted;
+   * `failed`, once its first answer arrived; `cancelled` when urql let go of it, or of its key,
+   * before any answer (a render that suspended and started over, an unmount): a request it sent
+   * was aborted (an answer that comes all the same makes it `network`, `detail` says so);
    * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): nogql
    * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
    * `superseded` when it went to the network and its answer came after the answer to a request
@@ -546,6 +547,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       queueMicrotask(() => {
         if (entry.outcome !== undefined && entry.outcome !== 'cache' && entry.outcome !== 'cancelled') return;
         const writable = entry as { outcome?: RequestEntry['outcome']; detail?: string };
+        if (writable.outcome === 'cancelled' && torn.delete(entry)) writable.detail = `${entry.detail ? `${entry.detail}, ` : ''}answered after urql let go of its key: read by nothing`;
         writable.outcome = result.data == null ? 'failed' : 'network';
         if (print) settle(entry);
       });
@@ -570,6 +572,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   });
   /** The request key of each entry of a query (or a page). */
   const keyOf = new Map<RequestEntry, number>();
+  /** Entries a teardown of their key cancelled (see the teardown): an answer that comes all the same says so. */
+  const torn = new WeakSet<RequestEntry>();
   /** Entries of the cache's own asks (see `RequestTag.reasked`), and of queries that asked the network (`network-only`). */
   const reasked = new WeakSet<RequestEntry>();
   const asking = new WeakSet<RequestEntry>();
@@ -608,7 +612,20 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     if (!tag || cleared.has(tag.id)) return;
     if (operation.kind === 'teardown') {
       const entry = byId.get(tag.id);
-      if (entry && !entry.outcome) entry.outcome = 'cancelled';
+      if (entry && !entry.outcome) {
+        entry.outcome = 'cancelled';
+        torn.add(entry);
+      }
+      // urql's teardown of a key ends every request of it, also one that went out under another
+      // operation (the cache's own ask): urql's fetchExchange aborts each fetch of the key, and
+      // the client hands no answer of it on. One whose answer comes all the same (an exchange that
+      // goes on after a teardown) is a request after all once it comes (see `answered`).
+      for (const [other, key] of keyOf) {
+        if (key !== operation.key || other.outcome) continue;
+        (other as { outcome?: RequestEntry['outcome'] }).outcome = 'cancelled';
+        torn.add(other);
+        if (print) settle(other);
+      }
       return;
     }
     if (byId.has(tag.id)) return;
