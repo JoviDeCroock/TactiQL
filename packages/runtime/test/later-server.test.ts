@@ -145,7 +145,8 @@ interface Flush {
 /**
  * Renders a tree as one request of a server whose renderer streams: each flush React makes
  * (`destination.flush()`, called after each), with the scripts the inserted HTML sends ahead
- * of it. `flushed(n)` resolves once there are n flushes, `done` once the response ended.
+ * of it. `flushed(n)` resolves once there are n flushes, and rejects when the response ended
+ * (or the render failed) before; `done` resolves once the response ended.
  */
 function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: number) => Promise<void>; done: Promise<void> } {
   const renders: (() => unknown)[] = [];
@@ -180,8 +181,9 @@ function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: nu
       onError: reject,
     });
   });
+  // A render that ends (or fails) before the flush a test waits for fails that wait at once.
   const flushed = (count: number) =>
-    new Promise<void>((resolve) => {
+    new Promise<void>((resolve, reject) => {
       const check = () => {
         if (flushes.length < count) return;
         waiting.delete(check);
@@ -189,6 +191,9 @@ function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: nu
       };
       waiting.add(check);
       check();
+      done.then(() => {
+        if (flushes.length < count) reject(new Error(`the render ended after ${flushes.length} flush(es); the test waited for flush ${count}`));
+      }, reject);
     });
   return { flushes, flushed, done };
 }
@@ -450,7 +455,7 @@ const splitAtPage = (chunks: string[]): [string[], string[]] => {
  * written to the stream returned. The client components resolve to their modules (the ones the
  * test imports), as a bundler's manifest has them.
  */
-async function flightTree(): Promise<{ tree: ReactNode; feed: PassThrough }> {
+async function flightTree(): Promise<{ tree: ReactNode; feed: PassThrough; feedShell: (shell: string[]) => Promise<void> }> {
   const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   const modules: Record<string, unknown> = {
     [pathToFileURL(at('../dist/hydrate-client.js')).href]: await import('../src/hydrate-client.ts'),
@@ -467,8 +472,25 @@ async function flightTree(): Promise<{ tree: ReactNode; feed: PassThrough }> {
   function Root() {
     return use(root as Promise<ReactNode>);
   }
+  let rootState = 'pending';
+  root.then(
+    () => (rootState = 'resolved'),
+    (error: unknown) => (rootState = `rejected: ${String(error)}`),
+  );
+  /**
+   * Writes the payload's shell, and fails at once when the page's root (row 0) does not resolve
+   * from it once the client read it (one turn of the event loop): a render of it would wait for
+   * good, neither flushing nor failing.
+   */
+  const feedShell = async (shell: string[]) => {
+    for (const chunk of shell) feed.write(chunk);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (rootState === 'resolved') return;
+    const rows = [...new Set(shell.join('').match(/^[0-9a-f]+:/gm) ?? [])].join(' ');
+    throw new Error(`the payload's shell (${shell.length} flushes, rows ${rows}) did not resolve the page's root: ${rootState}`);
+  };
   // In the page's body, as a document has it: React holds the shell for a boundary outside any element (it may hold the <head>).
-  return { tree: createElement('main', null, createElement(Root)), feed };
+  return { tree: createElement('main', null, createElement(Root)), feed, feedShell };
 }
 
 /** What the server components page streamed, for the browser half. */
@@ -496,11 +518,10 @@ describe('server components on a server that streams (connect({ stream: true }),
     const server = createDeferServer();
     vi.stubGlobal('fetch', server.fetch);
     try {
-      const { tree, feed } = await flightTree();
-      for (const chunk of shell) feed.write(chunk);
+      const { tree, feed, feedShell } = await flightTree();
+      await feedShell(shell);
       const { flushes, flushed, done } = streamRequest(tree);
-      // A render that fails ends `done` (rejected) instead.
-      await Promise.race([flushed(1), done]);
+      await flushed(1);
       expect(flushes[0]!.html).toContain('<h1>first;</h1>');
       expect(flushes[0]!.html).toContain('Loading comments…');
       expect(flushes[0]!.html).toContain('live first;');
@@ -529,11 +550,10 @@ describe('server components on a server that streams (connect({ stream: true }),
     const server = createDeferServer();
     vi.stubGlobal('fetch', server.fetch);
     try {
-      const { tree, feed } = await flightTree();
-      for (const chunk of shell) feed.write(chunk);
+      const { tree, feed, feedShell } = await flightTree();
+      await feedShell(shell);
       const { flushes, flushed, done } = streamRequest(tree);
-      // A render that fails ends `done` (rejected) instead.
-      await Promise.race([flushed(1), done]);
+      await flushed(1);
       expect(flushes[0]!.html).toContain('Loading comments…');
       for (const chunk of rest) feed.write(chunk);
       feed.end();
@@ -554,10 +574,10 @@ describe('server components on a server that streams (connect({ stream: true }),
     const server = createDeferServer();
     vi.stubGlobal('fetch', server.fetch);
     try {
-      const { tree, feed } = await flightTree();
-      for (const chunk of shell) feed.write(chunk);
+      const { tree, feed, feedShell } = await flightTree();
+      await feedShell(shell);
       const { flushes, flushed, done } = streamRequest(tree);
-      await Promise.race([flushed(1), done]);
+      await flushed(1);
       for (const chunk of rest) feed.write(chunk);
       feed.end();
       await done;
@@ -854,8 +874,8 @@ describe('in the browser, from a server that streams', () => {
     const [shell, rest] = splitAtPage(chunks);
     const server = createDeferServer();
     vi.stubGlobal('fetch', server.fetch);
-    const { tree, feed } = await flightTree();
-    for (const chunk of shell) feed.write(chunk);
+    const { tree, feed, feedShell } = await flightTree();
+    await feedShell(shell);
     for (const script of flushes[0]!.scripts) new Function(script)();
     const container = document.createElement('div');
     container.innerHTML = flushes[0]!.html;
@@ -909,8 +929,8 @@ describe('in the browser, from a server that streams', () => {
     const [shell, rest] = splitAtPage(chunks);
     const server = createDeferServer();
     vi.stubGlobal('fetch', server.fetch);
-    const { tree, feed } = await flightTree();
-    for (const chunk of shell) feed.write(chunk);
+    const { tree, feed, feedShell } = await flightTree();
+    await feedShell(shell);
     if (when === 'before') {
       for (const chunk of rest) feed.write(chunk);
       feed.end();
@@ -956,8 +976,8 @@ describe('in the browser, from a server that streams', () => {
       const [shell, rest] = splitAtPage((await flightPayload()).chunks);
       const server = createDeferServer();
       vi.stubGlobal('fetch', server.fetch);
-      const { tree, feed } = await flightTree();
-      for (const chunk of shell) feed.write(chunk);
+      const { tree, feed, feedShell } = await flightTree();
+      await feedShell(shell);
       // Another part of the page the transition waits for: it commits once that is in.
       const held = gate();
       let ready = false;
