@@ -126,8 +126,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
   also when it runs before the part's HTML arrived, and a failed part shows the same fallback
   after it, with no request until `retry`. The objects `api.fetch` gave get the part's fields
-  when it comes, all of a part's in one step: serialized at once (`JSON.stringify(await
-  api.fetch(...))` in a route handler) they are the first part, and nothing changes under a
+  when it comes, all of a part's in one step: serialized at once (`Response.json({ text:
+  todo.text })` in a route handler) they are the first part, and nothing changes under a
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
   (a navigation too), and `<Hydrate>` sends the first part with a promise of the rest, which
   the client components under it read when it came; a client component that preloads the query

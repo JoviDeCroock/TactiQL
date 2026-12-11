@@ -24892,6 +24892,113 @@ export class ModuleAnalysis {
   }
 
   /**
+   * Schema data handed whole to a library function that reads every field the object has (QA13 #10): `JSON.stringify`,
+   * `Response.json`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `Reflect.ownKeys`, a `for...in`,
+   * `Object.assign` into an object that is not a literal made there. Not `structuredClone` or `Object.assign({}, todo)`:
+   * copies the compiler follows to where they are read (`copyOf`). A selection cannot answer "every field" (fields with arguments, objects that refer back): it gets what other
+   * code reads, and NOGQL1351 says to name the fields. Whatever else the module reads of the data. (`console.log` prints
+   * what the query fetched: NOGQL1096's, a warning when nothing is read.) The globals as the module sees them (`isGlobalObject`).
+   */
+  private checkWholeReads(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    // What is read whole: the data itself or anything holding it (`JSON.stringify({ todo })`). What is listed: the object's
+    // own keys, so the data itself or a copy of it (`{ ...todo }`, a rest pattern's), not a literal that holds it, whose keys
+    // are its own and whose values are followed (`Object.values({ item: todo })[0].text`).
+    const data = (node: Ast.Node | undefined, lists: boolean): string[] => {
+      if (!node) return [];
+      const value = this.skipOuter(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
+      const carried = this.carriedAt(value);
+      // Typed with the fields it has (`todo: { id: string; text: string }`): those were selected where it was so typed.
+      if (carried.length) return this.facts.carried(this.typeAt(value)).length ? [...carried] : [];
+      if (!lists) return this.copiedData(value);
+      if (value.kind === k.ObjectLiteralExpression) {
+        return [...new Set((value as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+          property.kind === k.SpreadAssignment ? data((property as Ast.SpreadAssignment).expression, true) : []))];
+      }
+      return value.kind === k.Identifier ? this.copiedData(value) : [];
+    };
+    const report = (expression: Ast.Node, typenames: readonly string[], reader: string, lists: boolean, before = '') => {
+      const name = this.shortText(expression);
+      const type = this.schema.schema.getType(typenames[0]!);
+      const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
+      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type))).slice(0, 2).map((field) => field.name);
+      const named = shown.length ? shown : ['id'];
+      // The fields named on the data itself: in a literal that holds or copies it (`{ todo: one }`, `{ ...todo }`), there.
+      const fieldsOf = (value: Ast.Node) => {
+        const text = this.shortText(value);
+        const operand = this.isPlainOperand(value) ? text : `(${text})`;
+        return lists ? named.map((field) => `${operand}.${field}`).join(', ') : `{ ${named.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
+      };
+      let fix = fieldsOf(expression);
+      const literal = this.skipOuter(expression);
+      if (literal.kind === k.ObjectLiteralExpression) {
+        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+          if (property.kind === k.SpreadAssignment && this.carriedAt((property as Ast.SpreadAssignment).expression).length) {
+            fix = fieldsOf((property as Ast.SpreadAssignment).expression);
+            break;
+          }
+          const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name as Ast.Node : undefined;
+          if (value && !lists && this.carriedAt(value).length) {
+            fix = `{ ${this.shortText((property as Ast.PropertyAssignment).name)}: ${fieldsOf(value)} }`;
+            break;
+          }
+        }
+      }
+      const holds = literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
+      this.report('error', codes.wholeRead, expression,
+        `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
+          'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +
+          `only what other code happens to read. Name the fields: ${lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`}.`,
+        { recipe: lists ? 'read-fields-by-name' : 'name-the-fields' });
+    };
+    for (const node of calls) {
+      if (node.kind !== k.CallExpression) continue;
+      const call = node as Ast.CallExpression;
+      const callee = this.skipOuter(call.expression);
+      let reader: string | undefined;
+      let lists = false;
+      let handed: readonly Ast.Node[] = call.arguments.slice(0, 1);
+      // (`structuredClone()` is not one: a copy, followed where it is read.)
+      if (callee.kind === k.PropertyAccessExpression) {
+        const owner = (callee as Ast.PropertyAccessExpression).expression;
+        const member = (callee as Ast.PropertyAccessExpression).name.text;
+        if (this.isGlobalObject(owner, 'JSON') && member === 'stringify') reader = 'JSON.stringify()';
+        else if (this.isGlobalObject(owner, 'Response') && member === 'json') reader = 'Response.json()';
+        else if (this.isGlobalObject(owner, 'Reflect') && member === 'ownKeys') [reader, lists] = ['Reflect.ownKeys()', true];
+        else if (this.isGlobalObject(owner, 'Object') && ['keys', 'values', 'entries', 'getOwnPropertyNames', 'getOwnPropertyDescriptors'].includes(member)) {
+          [reader, lists] = [`Object.${member}()`, true];
+        } else if (this.isGlobalObject(owner, 'Object') && member === 'assign') {
+          // Into an object made there (`Object.assign({}, todo)`): a copy, followed where it is read.
+          const target = call.arguments[0] && this.skipOuter(call.arguments[0]);
+          const declaration = target?.kind === k.Identifier ? this.declarationOf(target) : undefined;
+          const fresh = target?.kind === k.ObjectLiteralExpression || (declaration?.kind === k.VariableDeclaration &&
+            !!(declaration as Ast.VariableDeclaration).initializer && this.skipOuter((declaration as Ast.VariableDeclaration).initializer!).kind === k.ObjectLiteralExpression);
+          if (!fresh) [reader, handed] = ['Object.assign()', call.arguments.slice(1)];
+        }
+      }
+      if (!reader) continue;
+      // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is NOGQL1001.)
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= call.getStart(this.sourceFile) && diagnostic.end >= call.end)) continue;
+      for (const argument of handed) {
+        const typenames = data(argument, lists || reader === 'Object.assign()');
+        const before = reader === 'Object.assign()' ? `${this.shortText(call.arguments[0]!)}, ` : '';
+        if (typenames.length) report(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument, typenames, reader, lists, before);
+      }
+    }
+    // `for (const key in todo)`: every key the object has.
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.ForInStatement) {
+        const object = (node as Ast.ForInStatement).expression;
+        const typenames = data(object, true);
+        if (typenames.length) report(object, typenames, 'for...in', true);
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+  }
+
+  /**
    * Schema data handed through `f.call(self, todo)`, `f.apply(self, [todo])` or `Reflect.apply(f, self, [todo])` to an
    * `f` the compiler cannot see into (QA13 #9): typed `Function` or `(...args: any[]) => any` is NOGQL1007 (`reportBlind`),
    * typed any NOGQL1160, as the direct call is. (A function of the project is followed, or NOGQL1055: see `spreadCallees`.)
@@ -25150,9 +25257,11 @@ export class ModuleAnalysis {
       // An error already says this data is lost there (a cast of what comes back).
       const start = (call ?? expression).getStart(this.sourceFile);
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= (call ?? expression).end)) continue;
-      // Or one about the value itself: a page's query root handed on (NOGQL1062).
+      // Or one about the value itself (a page's query root handed on, NOGQL1062), or about a value holding it, handed whole
+      // to a function that reads every field (`Response.json({ todo })`, NOGQL1351).
       const own = expression.getStart(this.sourceFile);
-      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= own && diagnostic.end <= expression.end)) continue;
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+        ((diagnostic.start >= own && diagnostic.end <= expression.end) || (diagnostic.code === codes.wholeRead && diagnostic.start <= own && diagnostic.end >= expression.end)))) continue;
       const name = this.text(expression);
       // A field of the type to show in the fix: the first scalar without arguments that is not a key.
       const type = this.schema.schema.getType(targets[0]!.set.type);
@@ -26078,6 +26187,7 @@ export class ModuleAnalysis {
     this.checkAnyTyped(casts);
     this.checkUntypedCalls(calls, tags);
     this.checkIndirectCalls(calls);
+    this.checkWholeReads(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
     // Callers may ask for these after this module is done; their reads belong here.
     for (const fn of this.functions) if (fn.body) this.summaryOf(fn);

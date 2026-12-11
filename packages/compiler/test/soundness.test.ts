@@ -2821,6 +2821,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(exported('opaqueHandoffErrors.ts')).toHaveLength(14);
   });
 
+  it('refuses schema data handed whole to a function that reads or lists every field (QA13 #10)', () => {
+    // Was (66fe9fc7): each compiled, the query selecting `id` only, so the string, keys or response held whatever other code
+    // happened to read. Now NOGQL1351 asks for the fields by name, in the literal that holds the data where one does.
+    const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
+    expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
+      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35'].map((at) => `${at} NOGQL1351`));
+    expect(exported('wholeReadErrors.ts')).toHaveLength(9);
+    const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
+    expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
+    expect(said(45)).toContain('JSON.stringify({ item: { id: todo.id, text: todo.text } })');
+    // A copy (structuredClone(), Object.assign() into an object made there) is followed where it is read, and so are the
+    // values of a literal listed; console.log(), an interpolation, named fields and a local JSON stay quiet.
+    expect(errors('wholeReadQuiet.ts')).toEqual([]);
+    const document = (name: string) => compile('wholeReadQuiet.ts').operations.find((operation) => operation.name === `wholeReadQuiet_${name}Query`)?.document;
+    expect([document('Assigned'), document('Cloned')]).toEqual([expect.stringContaining('text'), expect.stringContaining('text')]);
+    expect(document('ValuesOfBox')).toContain('done');
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,

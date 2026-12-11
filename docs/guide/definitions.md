@@ -135,10 +135,12 @@ export async function firstAdded(client: Client): Promise<string> {
   render of the same definition with another argument within 5 seconds of a preload
   nothing used warns that it sends a second request: compute the argument once, from the
   route, for both.
-- Data handed to a place that takes anything (`JSON.stringify`, `Response.json`,
-  `postMessage`, `console.log`) is read there at runtime, where the compiler cannot see
-  it: only the fields code reads are fetched. When nothing reads a field of it, that is a
-  warning (NOGQL1096): send the fields you mean, `todos.map((t) => ({ id: t.id, text: t.text }))`.
+- Data handed whole to `JSON.stringify` or `Response.json` is an error (NOGQL1351): they
+  read every field the object has, and the query has only the fields code reads by name.
+  Name the fields: `JSON.stringify(todos.map((t) => ({ id: t.id, text: t.text })))`. Data
+  handed to another place that takes anything (`postMessage`, `console.log`) is read there
+  at runtime, where the compiler cannot see it: only the fields code reads are fetched.
+  When nothing reads a field of it, that is a warning (NOGQL1096): send the fields you mean.
 - Costs: every preload, fetch and render of a definition fetches what all its readers
   read. A script that reads every comment of a todo makes each `TodoPage` fetch them too:
   when readers want very different fields, give them separate definitions. Two definitions
