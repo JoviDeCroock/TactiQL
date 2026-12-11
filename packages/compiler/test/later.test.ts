@@ -181,6 +181,47 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(diagnostics('covered')).toEqual(['NOGQL1345 11:61']);
   });
 
+  it('a part the first part has all of is no @defer spread; NOGQL1345 only for a <Later> that defers nothing, saying where its fields come from (QA12 #6, #7)', () => {
+    const result = transform('firstPart');
+    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['NOGQL1345 29:25', 'NOGQL1345 35:49']);
+    // Key reads only id, which the compiler selects with every object: not "also read outside <Later>".
+    expect(result.diagnostics[0]!.message).toBe('<Later> defers nothing in firstPart_OnlyKeyQuery: everything firstPart_Key_todo selects comes with the first part ' +
+      '(id is a key field, which the compiler selects with every object). Read the slow fields only inside <Later>, or render the component without <Later>.');
+    // Header reads what Title reads: the message names it, and not the key the compiler adds.
+    expect(result.diagnostics[1]!.message).toContain('everything firstPart_Title_todo selects comes with the first part (text is also read outside <Later>, by firstPart_Header_todo).');
+    const operation = (name: string) => result.operations.find((each) => each.name === `firstPart_${name}Query`)!;
+    // Title is read outside too: spread once, in the first part; Done is the part, so the <Later> defers something and says nothing.
+    expect(flat(operation('AlreadyRead').document)).toBe('query firstPart_AlreadyReadQuery { todo_58c353e4: todo(id: "1") { __typename id ' +
+      '...firstPart_Done_todo @defer(label: "firstPart_AlreadyRead_Done") ...firstPart_Title_todo } } ' +
+      'fragment firstPart_Done_todo on Todo { __typename done id } fragment firstPart_Title_todo on Todo { __typename id text }');
+    expect(operation('AlreadyRead').parts).toEqual([{ label: 'firstPart_AlreadyRead_Done', fragment: 'firstPart_Done_todo', path: ['todo_58c353e4'] }]);
+    // No part at all: a payload for __typename and id would cost a round of the stream for nothing.
+    expect(flat(operation('OnlyKey').document)).not.toContain('@defer');
+    expect(flat(operation('OnlyKey').document)).toContain('...firstPart_Key_todo }');
+    expect(operation('OnlyKey').parts).toBeUndefined();
+    expect(flat(operation('ReadByHeader').document)).toContain('...firstPart_Header_todo ...firstPart_Title_todo }');
+    // A <Later> in a <Later>, and one imported under another name: a part each.
+    expect(operation('Nested').parts?.map((part) => part.label)).toEqual(['firstPart_Nested_Done', 'firstPart_Nested_Title']);
+    expect(operation('Aliased').parts?.map((part) => part.label)).toEqual(['firstPart_Aliased_Title']);
+    const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
+    for (const each of result.operations) expect(validate(schema, parse(each.document)).map(String)).toEqual([]);
+  });
+
+  it('a component read outside <Later> too changes nothing when it leaves <Later> (QA12 #6)', () => {
+    const source = readFileSync(module('firstPart'), 'utf8');
+    const snapshot = (code: string) => {
+      const linked = compiler.transform(module('firstPart'), code)!.operations.filter(({ name }) => name === 'firstPart_AlreadyReadQuery');
+      return parseSnapshot(renderSnapshot(snapshotOf(compiler, linked)));
+    };
+    try {
+      const without = source.replace('<Later><Title todo={todo} /><Done todo={todo} /></Later>', '<Later><Done todo={todo} /></Later>');
+      expect(without).not.toBe(source);
+      expect(diffSnapshots(snapshot(without), snapshot(source)).operations.flatMap(({ changes }) => changes)).toEqual([]);
+    } finally {
+      compiler.transform(module('firstPart'), source);
+    }
+  });
+
   it('a field read outside <Later> only under another condition does not cover the part (QA10 #1)', () => {
     // `open ? <Later><Title /></Later> : <Title />`: `text` under $not_open outside, under $open in the part.
     expect(diagnostics('chosen')).toEqual(['NOGQL1345 16:88']);
@@ -412,14 +453,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
       expect(result.code).toContain('<Later pending="…" $parts={[{ label: "signalsLater_Signals_Comments", of: current, has: [["comments_41d61a09","*","body"]] }]}>');
       const checked = compiler.check();
       const live = checked.operations.find((operation) => operation.name === 'queries_todoQueryQuery')!;
-      expect(live.parts).toEqual([
-        { label: 'signalsLater_Authored_Byline', fragment: 'signalsLater_Byline_todo', path: ['todo_ddac779b'] },
-        { label: 'signalsLater_Signals_Comments', fragment: 'signalsLater_Comments_todo', path: ['todo_ddac779b'] },
-        { label: 'signalsLater_Noted_Note', fragment: 'signalsLater_Note_todo', path: ['todo_ddac779b'] },
-      ]);
-      expect(flat(live.document)).toContain('...signalsLater_Comments_todo @defer(label: "signalsLater_Signals_Comments")');
       // Byline reads author.name, which queries.ts's computed `author` reads too, and Note reads note(), which Detail.tsx's effect
-      // reads: each comes with the first part, and each part defers nothing.
+      // reads: each comes with the first part (no part of their own), and each <Later> defers nothing.
+      expect(live.parts).toEqual([{ label: 'signalsLater_Signals_Comments', fragment: 'signalsLater_Comments_todo', path: ['todo_ddac779b'] }]);
+      expect(flat(live.document)).toContain('...signalsLater_Comments_todo @defer(label: "signalsLater_Signals_Comments")');
+      expect(flat(live.document)).toContain('...signalsLater_Byline_todo');
+      expect(flat(live.document)).not.toContain('signalsLater_Authored_Byline');
       expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1345 16:40', 'NOGQL1345 23:40']);
     } finally {
       compiler.close();

@@ -100,33 +100,46 @@ interface Selected {
   readonly path: string;
   readonly conditions: readonly string[];
   readonly part: string | undefined;
+  /** The field's name, and the type it is selected on (with a schema). */
+  readonly name: string;
+  readonly on: string | undefined;
+  /** The fragment it is written in (the innermost); undefined in the operation itself. */
+  readonly fragment: string | undefined;
 }
 
 /** Every field selection of a document, through its fragments, with its conditions and part. */
-function selections(document: string): Selected[] {
+function selections(document: string, schema?: GraphQLSchema): Selected[] {
   const parsed = parse(document, { noLocation: true });
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const definition of parsed.definitions) if (definition.kind === Kind.FRAGMENT_DEFINITION) fragments.set(definition.name.value, definition);
   const out: Selected[] = [];
-  const walk = (set: SelectionSetNode, path: readonly string[], conditions: readonly string[], part: string | undefined, seen: ReadonlySet<string>): void => {
+  const fieldType = (on: string | undefined, name: string): string | undefined => {
+    const parent = on === undefined ? undefined : schema?.getType(on);
+    return parent && (isObjectType(parent) || isInterfaceType(parent)) ? parent.getFields()[name] && getNamedType(parent.getFields()[name]!.type).name : undefined;
+  };
+  const walk = (set: SelectionSetNode, on: string | undefined, path: readonly string[], conditions: readonly string[], part: string | undefined, fragment: string | undefined, seen: ReadonlySet<string>): void => {
     for (const selection of set.selections) {
       const here = [...conditions, ...conditionsOf(selection.directives)];
       if (selection.kind === Kind.FIELD) {
         const at = [...path, selection.alias?.value ?? selection.name.value];
-        out.push({ path: at.join('.'), conditions: here, part });
-        if (selection.selectionSet) walk(selection.selectionSet, at, here, part, seen);
+        out.push({ path: at.join('.'), conditions: here, part, name: selection.name.value, on, fragment });
+        if (selection.selectionSet) walk(selection.selectionSet, fieldType(on, selection.name.value), at, here, part, fragment, seen);
         continue;
       }
       const label = selection.directives?.find((directive) => directive.name.value === 'defer')?.arguments?.find((argument) => argument.name.value === 'label')?.value;
       const inner = label?.kind === Kind.STRING ? label.value : part;
-      if (selection.kind === Kind.INLINE_FRAGMENT) walk(selection.selectionSet, path, here, inner, seen);
+      if (selection.kind === Kind.INLINE_FRAGMENT) walk(selection.selectionSet, selection.typeCondition?.name.value ?? on, path, here, inner, fragment, seen);
       else if (!seen.has(selection.name.value)) {
-        const fragment = fragments.get(selection.name.value);
-        if (fragment) walk(fragment.selectionSet, path, here, inner, new Set([...seen, selection.name.value]));
+        const definition = fragments.get(selection.name.value);
+        if (definition) walk(definition.selectionSet, definition.typeCondition.name.value, path, here, inner, selection.name.value, new Set([...seen, selection.name.value]));
       }
     }
   };
-  for (const definition of parsed.definitions) if (definition.kind === Kind.OPERATION_DEFINITION) walk(definition.selectionSet, [], [], undefined, new Set());
+  for (const definition of parsed.definitions) {
+    if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
+    const root = definition.operation === 'query' ? schema?.getQueryType() : definition.operation === 'mutation' ? schema?.getMutationType() : schema?.getSubscriptionType();
+    walk(definition.selectionSet, root?.name, [], [], undefined, undefined, new Set());
+  }
   return out;
 }
 
@@ -155,12 +168,36 @@ export function firstPartHas(document: string, path: readonly string[], label?: 
  * and `$open` inside: the part is not empty.)
  */
 export function emptyParts(document: string): string[] {
+  return emptyPartsOf(document).map((part) => part.label);
+}
+
+/** A part that brings nothing the first part does not (see `emptyParts`), with what it selects and who selects it outside. */
+export interface EmptyPart {
+  readonly label: string;
+  /** Its fields but `__typename`: the response path, the field's name, whether it is a key field of its type, and the fragment that selects it outside (undefined: the operation itself). */
+  readonly fields: readonly { readonly path: string; readonly name: string; readonly key: boolean; readonly by: string | undefined }[];
+}
+
+/** `emptyParts`, with each part's fields: what a message says of it (QA12 #6, #7). `keysOf` gives a type's key fields. */
+export function emptyPartsOf(document: string, schema?: GraphQLSchema, keysOf?: (type: string) => readonly string[]): EmptyPart[] {
   if (!document.includes('@defer')) return [];
-  const all = selections(document);
+  const all = selections(document, schema);
   const outside = all.filter((selection) => selection.part === undefined);
   const parts = new Map<string, Selected[]>();
   for (const selection of all) if (selection.part !== undefined) parts.set(selection.part, [...(parts.get(selection.part) ?? []), selection]);
-  return [...parts].filter(([, inside]) => inside.every((selection) => atOnce(outside, selection))).map(([label]) => label);
+  const out: EmptyPart[] = [];
+  for (const [label, inside] of parts) {
+    if (!inside.every((selection) => atOnce(outside, selection))) continue;
+    const fields: EmptyPart['fields'][number][] = [];
+    for (const selection of inside) {
+      if (selection.name === '__typename' || fields.some((field) => field.path === selection.path)) continue;
+      const key = selection.on !== undefined && !!keysOf?.(selection.on).includes(selection.name);
+      const by = outside.find((other) => other.path === selection.path && implied(other.conditions, selection.conditions) && other.fragment !== undefined)?.fragment;
+      fields.push({ path: selection.path, name: selection.name, key, by });
+    }
+    out.push({ label, fields });
+  }
+  return out;
 }
 
 /** `*` for each list a field's type is (`[[Todo]]`: two). */

@@ -2942,8 +2942,10 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   fields always (of each member, for a union's object); `nogql print` says so on the field
   (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
   part. A read outside under another condition does not count: in `open ? <Later><Title
-  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A `<Later>`
-  that defers nothing is NOGQL1345.
+  todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A component
+  inside `<Later>` whose fields all come with the first part is spread without `@defer` (a part of
+  its own would be a payload for nothing); a `<Later>` all of whose components are so defers
+  nothing, NOGQL1345, which names where its fields are read outside it.
 - `<Later>` shows its children when every field the part brings is on its object. A part with a
   field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
   component's) cannot be told by its fields: that `<Later>` shows its children once the whole
@@ -4665,7 +4667,7 @@ each cause; `nogql check --json` names the one that fits (`recipe.id`).
 | NOGQL1342 | What a guard the query cannot keep covers (a component, a hook or function given the data, a list, a field with arguments) is fetched whatever it says, for every item of a list it is in (note) | Decide the guard before `startQuery()` (a prop, or state declared before it: `@include`; a `switch` on one as `if` or `?:`), give the part its own query by id, or keep it: `// nogql-ignore NOGQL1342` on the line before |
 | NOGQL1343 | A computed key typed so that it can name several fields, one an object or a list, or more than five fields (`todo[k]` with `k: keyof Todo`, also a key passed to a helper, `cell(todo, k)`): each is selected wherever the read is followed, a list for every item | Type the key as the fields it reads (`'text' \| 'done'`), or read each by name |
 | NOGQL1344 | A read of schema data inside `<Later>` written in the parent's own code (`{todo.comments().length}`, a prop of a child): it runs before the part arrives | Read it in a component rendered inside `<Later>`, given the object |
-| NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too (warning) | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
+| NOGQL1345 | A `<Later>` that defers nothing: no component inside it is given query data, or every field its components read is read outside it too, or is a key field (warning); the message names where | Put the component that reads the slow fields inside `<Later>`, or use `QueryBoundary` |
 | NOGQL1346 | A part of a mutation's or a subscription's result (it comes whole), or a value computed inside `<Later>` that it cannot be handed | Render the component outside `<Later>` (it comes with the result), or give the slow part a query of its own |
 | NOGQL1347 | `<Later>` with a schema that does not declare `@defer` | `later: 'defer'` in the config if the server answers it; else give the slow part a query of its own |
 | NOGQL1348 | `startQuery(todo)` that cannot ask the object again by its key: no `node(id:)` and no `refetch` for the type, no key at all, in a list's callback, an object it cannot follow | the config's `refetch: { Board: 'board' }`; read it from the object itself; a component per item; pass the object the component is given |

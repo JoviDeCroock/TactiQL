@@ -870,8 +870,12 @@ export class Linker {
     return args;
   }
 
-  link(operation: OperationIR, mode: FragmentArgumentsMode): LinkResult {
-    return new OperationLink(this, operation, mode).run();
+  /**
+   * `skip`: labels of `<Later>` parts spread without `@defer`: the first part has every field they select
+   * (see `emptyParts` in later.ts), so a part of their own would cost a payload for nothing.
+   */
+  link(operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>): LinkResult {
+    return new OperationLink(this, operation, mode, skip).run();
   }
 
   private plans = new Map<string, KeyPlan>();
@@ -1252,7 +1256,11 @@ class OperationLink {
   private readonly originals = new Map<SpreadNode, SpreadNode>();
   private readonly siteKeys = new Map<SpreadNode, Keys>();
 
-  constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode) {
+  /** Labels of parts spread without `@defer` (see `Linker.link`). */
+  private readonly skip: ReadonlySet<string> | undefined;
+
+  constructor(linker: Linker, operation: OperationIR, mode: FragmentArgumentsMode, skip?: ReadonlySet<string>) {
+    this.skip = skip;
     this.linker = linker;
     this.host = linker.host;
     this.operation = operation;
@@ -2347,6 +2355,8 @@ class OperationLink {
     }
 
     for (const spread of bySite(set)) {
+      // A part the first part already has all of: spread as one of it (`@defer` would cost a payload for nothing).
+      const skipped = spread.defer !== undefined && !!this.skip?.has(spread.defer);
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, env, set.type)) {
@@ -2403,7 +2413,7 @@ class OperationLink {
         this.specializations.set(id, specialization);
         fragment.set = this.inline(child.set, child, childEnv, [...stack, child.name], undefined, undefined, false, childKeys);
       }
-      const node: SpreadNode = { ...spread, name: id, include, bindings: undefined };
+      const node: SpreadNode = { ...spread, name: id, include, bindings: undefined, ...(skipped ? { defer: undefined } : {}) };
       if (childKeys) this.keyedNodes.add(node);
       this.originals.set(node, spread);
       this.spreadRoots.set(node, root);
@@ -2728,6 +2738,8 @@ class OperationLink {
     }
 
     for (const spread of bySite(set)) {
+      // A part the first part already has all of: spread as one of it (`@defer` would cost a payload for nothing).
+      const skipped = spread.defer !== undefined && !!this.skip?.has(spread.defer);
       const child = this.resolve(spread, stack, root);
       if (!child) continue;
       if (this.isMerged(spread, child, undefined, set.type)) {
@@ -2741,7 +2753,9 @@ class OperationLink {
         if (value) args.push({ name: arg.name, value });
       }
       const include = resolveInclude(spread.include, ambient);
-      const node: SpreadNode = { ...spread, include: include === false ? undefined : include, bindings: args };
+      const node: SpreadNode = { ...spread, include: include === false ? undefined : include, bindings: args, ...(skipped ? { defer: undefined } : {}) };
+      if (skipped && [...out.spreads.values()].some((other) => other.name === node.name && other.defer === undefined && other.include === node.include &&
+        JSON.stringify(other.bindings?.map((binding) => [binding.name, printed(binding.value)])) === JSON.stringify(args.map((binding) => [binding.name, printed(binding.value)])))) continue;
       this.spreadRoots.set(node, root);
       this.nativeOrigins.set(node, { spread, child });
       out.spreads.set(`${spreadKey(node)} ${out.spreads.size}`, node);
