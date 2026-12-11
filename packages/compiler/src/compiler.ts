@@ -31,7 +31,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
-import { emptyPartsOf, labelsTwice, operationParts, partKeys, type EmptyPart, type OperationPart } from './later.ts';
+import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { forgetWalks } from './scope.ts';
@@ -126,6 +126,8 @@ export interface LinkedOperation {
   guards: readonly string[];
   /** The parts of its response (`@defer` of a fragment spread inside `<Later>`), in document order (see later.ts). */
   parts?: readonly OperationPart[] | undefined;
+  /** A query with parts: how a `<Later>`'s retry asks each, by label (see later.ts `partRetry`). */
+  retries?: readonly PartRetryWay[] | undefined;
   /**
    * A mutation or subscription: the objects with key fields its result can hold, by
    * typename: their key fields, and the fields it writes on the same objects on screen.
@@ -313,7 +315,12 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
 export function manifestOf(operations: Iterable<LinkedOperation>): Record<string, string> {
   const manifest: Record<string, string> = {};
   const all = [...operations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  for (const operation of all) if (!operation.test) manifest[operation.id] = operation.persistedDocument;
+  for (const operation of all) {
+    if (operation.test) continue;
+    manifest[operation.id] = operation.persistedDocument;
+    // A `<Later>`'s retry of a part (see later.ts): sent by the runtime, so persisted with its query.
+    for (const way of operation.retries ?? []) if (way.retry) manifest[way.retry.id] = way.retry.sent;
+  }
   return manifest;
 }
 
@@ -3092,6 +3099,7 @@ export class Compiler implements AnalysisHost {
     });
     // `<Later>` (see later.ts): where step 1 builds no part, and parts that bring nothing.
     let parts = result.problems.every(sameLabel) && result.document.includes('@defer') ? operationParts(this.schema.schema, result.document) : [];
+    let retries: PartRetryWay[] = [];
     if (parts.length) {
       const files = [operation.file, ...result.fragments.map((fragment) => fragment.file)];
       const siteOf = (label: string) => {
@@ -3131,6 +3139,11 @@ export class Compiler implements AnalysisHost {
           }
           seen.add(part.label);
         }
+        // How a `<Later>`'s retry asks each part: alone, by its object's key, or the whole query (see later.ts).
+        retries = parts.map((part) => {
+          const way = partRetry(this.schema, result.document, part, (type) => this.identityOf(type), (type) => this.config.refetch[type]);
+          return 'retry' in way ? { label: part.label, retry: way.retry } : { label: part.label, whole: way.whole };
+        });
       }
     }
     // A `<Later>` all of whose sites the first part has: it defers nothing (one with a site that brings
@@ -3211,6 +3224,7 @@ export class Compiler implements AnalysisHost {
       skip: operation.operation === 'query' && !result.problems.length ? skipInfo(result.document, this.schema.queryType!) : undefined,
       guards: !result.problems.length ? guardVariables(result.document) : [],
       ...(parts.length ? { parts } : {}),
+      ...(retries.length ? { retries } : {}),
       entities,
       directResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? mutationResultTypes(this.schema, result.document, entities)
@@ -3291,7 +3305,13 @@ export class Compiler implements AnalysisHost {
       }
       if (linked.guards.length) artifact.guards = linked.guards;
       // Its parts (`@defer`): where each arrives, for the runtime to tell a first part from the answer.
-      if (linked.parts?.length) artifact.parts = linked.parts;
+      // A part's retry (see later.ts): its operation, and what the runtime reads off the part's object.
+      if (linked.parts?.length) {
+        artifact.parts = linked.parts.map((part) => {
+          const retry = linked.retries?.find((way) => way.label === part.label)?.retry;
+          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
+        });
+      }
     }
     // Later pages of nested feeds without a key lookup, by the path this query took to their entity.
     if (linked.routes?.length) {

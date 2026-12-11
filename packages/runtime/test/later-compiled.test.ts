@@ -14,6 +14,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { connect } from '../src/client.ts';
 import { afterCacheExchange, toDocument } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
 import { createDeferServer, gate, sdl } from './incremental.ts';
@@ -69,13 +70,15 @@ export function PendingReads({ id }: { id: string }) {
 /** Other modules of the project, and settings the config adds. */
 interface Extras {
   files?: Record<string, string>;
-  config?: { signals?: boolean };
+  /** The project's folder, when another project of the file ran already (an import of the same path is the module imported first). */
+  project?: string;
+  config?: { signals?: boolean; refetch?: Record<string, string> };
 }
 
 /** Compiles the page and the other modules with the shared helper (compiled-project.ts) and imports the page. */
 async function build(framework: Framework, source = example!, page = 'TodoPage', extras: Extras = {}) {
   const file = `${page}.tsx`;
-  const built = await compileProject(page, framework, sdl, { ...extras.files, [file]: source }, file, extras.config);
+  const built = await compileProject(extras.project ?? page, framework, sdl, { ...extras.files, [file]: source }, file, extras.config);
   // Every diagnostic fails the build here, notes too.
   if (built.notes.length) throw new Error(built.notes.join('\n'));
   const exports = built.exports as Record<string, (props: Record<string, unknown>) => unknown>;
@@ -107,6 +110,38 @@ describe.each<Framework>(['react', 'preact'])("the guide's <Later> example, comp
       expect(server.payloads[0]!.length).toBeGreaterThan(1);
       expect(log.sent).toEqual(['query TodoPageQuery (mount)']);
       expect(log.parts).toEqual(['query TodoPageQuery: first part', 'query TodoPageQuery: TodoPage_Comments at todo_ddac779b', 'query TodoPageQuery: complete']);
+    } finally {
+      log.stop();
+      view.unmount();
+    }
+  }, compileLimit(1));
+});
+
+describe.each<Framework>(['react', 'preact'])("the guide's <Later> example with `refetch: { Todo: 'todo' }` in the config (%s)", (framework) => {
+  it("a part that failed: retry asks the part alone, by todo(id:), and the page shows it; the query is not asked again", async () => {
+    // A project of its own: the modules of the example without the setting are imported already.
+    const { TodoPage, modules } = await build(framework, example!, 'TodoPage', { project: 'TodoPageRetry', config: { refetch: { Todo: 'todo' } } });
+    // The part's retry operation, as the compiler hands it to the runtime.
+    const artifact = JSON.parse(/const \$nogql_TodoPageQuery = (\{.*?\});/.exec(modules['TodoPage.tsx']!)![1]!);
+    expect(artifact.parts[0].retry).toMatchObject({ name: 'TodoPage_Comments_retry', by: 'todo', keys: { key_id: 'id' }, variables: [] });
+    expect(artifact.parts[0].retry.document.replace(/\s+/g, ' ')).toMatch(/^query TodoPage_Comments_retry\(\$key_id: ID!\) \{ todo\(id: \$key_id\) \{ __typename \.\.\. on Todo \{ id \} \.\.\.TodoPage_Comments_todo @defer\(label: "TodoPage_Comments"\) \} \}/);
+
+    const server = createDeferServer();
+    server.failComments = (request) => request === 0;
+    const client = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const log = requestLog(client);
+    const view = await viewOf(framework);
+    const { Provider, QueryBoundary } = view.bindings;
+    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading page', fallback: (error: Error) => `failed: ${error.message}` }, view.h(TodoPage, { id: 't1' }))));
+    try {
+      await until(() => expect(view.text()).toBe('firstTry again'));
+      view.click('Try again');
+      await until(() => expect(view.text()).toBe('firsthello'));
+      expect(server.requests).toEqual([
+        { operation: 'TodoPageQuery', variables: { id: 't1' } },
+        { operation: 'TodoPage_Comments_retry', variables: { key_id: 't1' } },
+      ]);
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPage_Comments_retry (part: TodoPage_Comments)']);
     } finally {
       log.stop();
       view.unmount();
@@ -429,6 +464,32 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
       }
     }, compileLimit(1));
   });
+});
+
+describe("<Later> compiled over api.live() data, with `refetch: { Todo: 'todo' }` in the config (preact, signals)", () => {
+  it('a part that failed: retry asks the part alone, and the live query shows it', async () => {
+    const built = await build('preact', liveView, 'Live', { files: live, project: 'LiveRetry', config: { signals: true, refetch: { Todo: 'todo' } } });
+    const queries = await import(pathToFileURL(join(built.out, 'queries.ts')).href);
+    const session = (await import(pathToFileURL(join(built.out, 'client.ts')).href)).client;
+    const server = createDeferServer();
+    server.failComments = (request) => request === 0;
+    const client = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false }).client;
+    const log = requestLog(client);
+    queries.selected.value = 't1';
+    session.value = client;
+    const view = await viewOf('preact');
+    view.render(view.h(built.page.Live!, {}));
+    try {
+      await until(() => expect(view.text()).toMatch(/^first:failed: .*the comments of t1 failed/));
+      view.click();
+      await until(() => expect(view.text()).toBe('first:hello'));
+      expect(log.sent).toEqual(['query queries_todoQueryQuery (mount)', 'query Live_Comments_retry (part: Live_Comments)']);
+    } finally {
+      log.stop();
+      view.unmount();
+      session.value = null;
+    }
+  }, compileLimit(1));
 });
 
 /** A page with a refetch the test calls, its comments in a `<Later>` that counts its fallback's renders. */

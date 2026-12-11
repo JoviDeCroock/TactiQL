@@ -2555,6 +2555,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'Compose_onSubmit_addTodoMutation',
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
+      // A <Later>'s retry of one part, persisted with its query (the part's object is asked by its key).
+      'Live_Comments_retry',
       'RowQuery',
       // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's and later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
@@ -2563,6 +2565,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
+      'e2e_later_server_page_LaterServerPage_Comments_retry',
+      'e2e_latercached_page_Cached_Comments_retry',
+      'e2e_laterprivate_page_Private_Comments_retry',
       'e2e_nested_page_Later_toggleTodoMutation',
       'queries_againTodosQuery',
       'queries_allTodosQuery',
