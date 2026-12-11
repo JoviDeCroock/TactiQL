@@ -133,25 +133,49 @@ describe('mockClient', () => {
     expect(JSON.parse(given.data.unset)).toEqual({ name: 'Grace', order: 'NEWEST', range: { from: 0, to: 1 }, tags: ['all'] });
   });
 
-  it('names the operation, the path and the field a fixture lacks', async () => {
-    const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: { id: 'p1', name: 'x' } } } });
+  it('names the operation, the path and the field a fixture lacks, at its first use, and fails the request with it', async () => {
+    const said: string[] = [];
+    const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: { id: 'p1', name: 'x' } } } }, { onFixtureError: (error) => said.push(error.message) });
     const { data, error } = await run(client, screen, { id: 'p1', details: false });
     expect(data).toBeNull();
-    expect(error!.graphQLErrors[0]!.message).toBe(
+    const message =
       // By field names, as the code reads them: not the response keys of the compiled document.
-      'nogql: ProjectScreenQuery selects viewer.project.drafts (Project.drafts), and the mock client\'s fixture has no "drafts" there. ' +
-        'Add drafts to the Project at viewer.project: `nogql print --fixture <Screen>` prints a fixture with every field the screen\'s queries select.',
-    );
+      'nogql: the fixture for ProjectScreenQuery has no `viewer.project.drafts` (Project.drafts), which the operation selects. ' +
+      'Add drafts to the Project at viewer.project, or run `nogql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.';
+    expect(error!.graphQLErrors[0]!.message).toBe(message);
+    // Said once, as the request was answered (by default thrown: the test run fails, naming it).
+    expect(said).toEqual([message]);
+    await run(client, screen, { id: 'p1', details: false });
+    expect(said).toEqual([message]);
+  });
+
+  it('names a field an item of a list lacks by its position, also in a part that comes later', async () => {
+    const said: string[] = [];
+    const owned = { ...project('p1'), actors: [{ __typename: 'User', id: 'u2' }] };
+    const client = mockClientOf(table, { query: { viewer: { id: 'u1', project: () => owned } } }, { onFixtureError: (error) => said.push(error.message) });
+    const later = gql`query LaterActorsQuery($id: ID!) { viewer { __typename id project(id: $id) { __typename id name ... @defer(label: "actors") { actors { __typename ... on User { id name } ... on Bot { id model } } } } } }`;
+    const results: OperationResult[] = [];
+    const { unsubscribe } = pipe(client.query(later, { id: 'p1' }), subscribe((result: OperationResult) => void results.push(result)));
+    try {
+      await until(() => expect(said).toHaveLength(1));
+      expect(said[0]).toMatch(/^nogql: the fixture for LaterActorsQuery has no `viewer\.project\.actors\[0\]\.name` \(User\.name\)/);
+      // The first part came, with the name of the project; the error is said all the same.
+      expect(results[0]?.data?.viewer.project.name).toBe('nogql');
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('writes __typename from the schema, and needs it where the type can be several', async () => {
-    const client = mockClientOf(table, { query: { node: { id: 'e1', at, title: 't' } } });
+    // The fixture's mistakes, said here rather than failing the run (the default).
+    const said = { onFixtureError: () => {} };
+    const client = mockClientOf(table, { query: { node: { id: 'e1', at, title: 't' } } }, said);
     const query = gql`query EventQuery { node(id: "e1") { __typename id ... on Opened { title } } }`;
     const { error } = await run(client, query, {});
     expect(error!.graphQLErrors[0]!.message).toBe("nogql: the fixture's object at node in EventQuery is a Event, which can be Closed or Opened: give it __typename ('Closed', say).");
     const typed = mockClientOf(table, { query: { node: { __typename: 'Opened', id: 'e1', title: 't' } } });
     expect((await run(typed, query, {})).data).toEqual({ node: { __typename: 'Opened', id: 'e1', title: 't' } });
-    const wrong = mockClientOf(table, { query: { node: { __typename: 'User', id: 'e1' } } });
+    const wrong = mockClientOf(table, { query: { node: { __typename: 'User', id: 'e1' } } }, said);
     expect((await run(wrong, query, {})).error!.message).toMatch(/says __typename: 'User', but a Event is one of Closed, Opened/);
   });
 

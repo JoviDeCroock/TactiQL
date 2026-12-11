@@ -61,7 +61,12 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
 - The data is exactly what the operation selects. A field the fixture has and the operation
   does not select is not in it, so reading it throws in development, as it would on a
   server's response. A field the operation selects and the fixture lacks fails the request,
-  naming the operation, the path and the field.
+  naming the operation, the path and the field (``the fixture for TodoPageQuery has no
+  `todo.comments[0].body` ``), and fails the test where the fixture is first used, whatever the
+  screen shows of the failed request (a part's fallback, a retry): the mock client throws it
+  as an unhandled rejection, which Vitest reports with the test that was running. So does a
+  value of the wrong shape. A test of that failure takes it instead:
+  `mockClient(fixture, { onFixtureError: (error) => ... })`.
 - A field with arguments is a plain value, which answers every argument, or a function of
   the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
   and every page `loadMore()` asks for; `toggleTodo: ({ id }) => ...` sees what a mutation
