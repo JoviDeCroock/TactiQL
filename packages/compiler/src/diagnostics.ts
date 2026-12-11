@@ -2505,6 +2505,7 @@ const entries = {
     recipes: [
       {
         id: 'constant',
+        when: 'Every reader of the list can read the field with the same value',
         title: 'Read the field with a literal or a constant',
         before: 'todo.note({ locale })',
         after: "todo.note({ locale: 'en' })",
@@ -2513,6 +2514,7 @@ const entries = {
       },
       {
         id: 'refetch',
+        when: 'The value is the reader\'s own (a prop, state), different from one screen to another',
         title: 'Or leave insert out: each event refetches the queries that hold the type',
         before: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
         after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
