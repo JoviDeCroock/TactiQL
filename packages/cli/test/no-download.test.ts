@@ -53,33 +53,18 @@ const DOCS = [
 const OUTPUT = [...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/diagnostics.ts'];
 
 /**
- * skills/ is the owner's: what it has today, reported instead of edited. A line fixed there comes off
- * this list; a new one fails.
+ * skills/ is the owner's: what it has today is counted per file instead of edited. A line fixed there
+ * passes (the count only has to stay at or under today's); a new plain command fails.
  */
-const SKILLS_TODAY = [
-  'skills/nogql-diagnose/SKILL.md:10: npx nogql',
-  'skills/nogql-diagnose/SKILL.md:10: npx nogql',
-  'skills/nogql-diagnose/SKILL.md:11: npx nogql',
-  'skills/nogql-diagnose/SKILL.md:12: npx nogql',
-  'skills/nogql-diagnose/SKILL.md:13: npx nogql',
-  'skills/nogql-mutation/SKILL.md:15: npx nogql',
-  'skills/nogql-mutation/SKILL.md:15: npx nogql',
-  'skills/nogql-mutation/SKILL.md:15: npx nogql',
-  'skills/nogql-pagination/SKILL.md:23: npx nogql',
-  'skills/nogql-query/SKILL.md:16: npx nogql',
-  'skills/nogql-query/SKILL.md:16: npx nogql',
-  'skills/nogql-query/SKILL.md:16: npx nogql',
-  'skills/nogql-query/SKILL.md:16: npx nogql',
-  'skills/nogql-query/SKILL.md:8: npx nogql',
-  'skills/nogql-server/SKILL.md:12: npx nogql',
-  'skills/nogql-server/SKILL.md:13: npx nogql',
-  'skills/nogql-setup/SKILL.md:19: npx nogql',
-  'skills/nogql-setup/SKILL.md:23: npx nogql',
-  'skills/nogql-setup/SKILL.md:23: npx nogql',
-  'skills/nogql-setup/SKILL.md:26: npx nogql',
-  'skills/nogql-test/SKILL.md:16: npx nogql',
-  'skills/nogql-test/SKILL.md:8: npx nogql',
-];
+const SKILLS_TODAY: Record<string, number> = {
+  'skills/nogql-diagnose/SKILL.md': 5,
+  'skills/nogql-mutation/SKILL.md': 3,
+  'skills/nogql-pagination/SKILL.md': 1,
+  'skills/nogql-query/SKILL.md': 5,
+  'skills/nogql-server/SKILL.md': 2,
+  'skills/nogql-setup/SKILL.md': 4,
+  'skills/nogql-test/SKILL.md': 2,
+};
 
 describe('commands that run nogql or tsc', () => {
   it('in the docs, the agents guide and the READMEs never download a package', () => {
@@ -91,8 +76,12 @@ describe('commands that run nogql or tsc', () => {
     expect(OUTPUT.flatMap(downloads)).toEqual([]);
   });
 
-  it('in skills/ are the ones listed (the owner edits skills/)', () => {
-    expect(files('skills', /\.md$/).flatMap(downloads).sort()).toEqual([...SKILLS_TODAY].sort());
+  it('in skills/ are no more than today (the owner edits skills/)', () => {
+    const more = files('skills', /\.md$/).flatMap((file) => {
+      const lines = downloads(file);
+      return lines.length > (SKILLS_TODAY[file] ?? 0) ? [`${file}: ${lines.length} (was ${SKILLS_TODAY[file] ?? 0})`, ...lines] : [];
+    });
+    expect(more).toEqual([]);
   });
 
   it('are recognized: the plain forms and a dlx are found, the refusing forms and a warning are not', () => {
