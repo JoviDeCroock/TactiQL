@@ -68,6 +68,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
   `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
+  [What the server sends](#what-the-server-sends) has the response format, and a `fetch` that
+  answers in parts in-process.
 - In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
   every page: each page's request carries the `@defer`, and a nested feed's page one, which comes
   with its parent's query, has the part there under the same label. In a signals component,
@@ -80,6 +82,52 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   subscription is already whole. `lazy()` never makes a part; around a lazy component, `<Later>`
   defers its fields as for one imported, and its code loads when it renders, once the part came
   (`pending` shows until both are in).
+
+### What the server sends
+
+A response in parts is a `multipart/mixed` body with the boundary `-`: each payload is a part
+with its own `Content-Type: application/json` and is followed by its boundary, and `--` ends
+the body. urql hands a payload out once the boundary after it is in, so a server that waits to
+write the boundary holds the part back. GraphQL over SSE works too: `Content-Type:
+text/event-stream`, an `event: next` with the payload as `data` for each payload, and
+`event: complete` at the end. A server answers in parts only when the request has a `@defer`
+that applies; otherwise it answers with plain JSON.
+
+An in-process server for a demo or a test (a `fetch` given to urql's `Client`, as the examples'
+`src/server.ts` are) runs graphql-js 17's `experimentalExecuteIncrementally` and writes its
+`initialResult`, then each of its `subsequentResults`. The schema it runs must declare
+`directive @defer`.
+
+```ts
+// src/deferFetch.ts
+import { experimentalExecuteIncrementally, parse, type GraphQLSchema } from 'graphql';
+
+/** A `fetch` for urql's `Client` that runs each request in-process and answers `@defer` in parts. */
+export function deferFetch(schema: GraphQLSchema, rootValue: unknown): typeof fetch {
+  return async (_input, init) => {
+    const { query, variables, operationName } = JSON.parse(String(init?.body));
+    const result = await experimentalExecuteIncrementally({ schema, document: parse(query), rootValue, variableValues: variables, operationName });
+    if (!('initialResult' in result)) return Response.json(result);
+    const encoder = new TextEncoder();
+    const part = (payload: unknown, first: boolean) =>
+      encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(part(result.initialResult, true));
+        for await (const payload of result.subsequentResults) controller.enqueue(part(payload, false));
+        controller.enqueue(encoder.encode('--\r\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
+  };
+}
+```
+
+`new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange], fetch: deferFetch(schema, rootValue), preferGetMethod: false })`
+uses it: it reads the request from a POST body, and urql sends a query as GET unless
+`preferGetMethod` is `false`. A Next.js route handler answers the same way:
+[`examples/next/src/app/graphql/route.ts`](../../examples/next/src/app/graphql/route.ts).
 
 ### What `<Later>` does while the page runs
 
