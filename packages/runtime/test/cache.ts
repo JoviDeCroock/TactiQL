@@ -321,6 +321,8 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     server.hold = (request) => (request.operation === 'ArchiveMutation' ? held.promise : request.operation === 'TodosQuery' && request.after >= 1 ? refetched.promise : undefined);
     const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
     await until(() => expect(text()).toBe(ALL));
+    // What renders from the mutation on (the first load may render more than once under load).
+    const from = seen.texts.length;
     const done = seen.mutate(archive, 'archive', { id: 't4' }, { optimistic: { __typename: 'Todo', id: 't4', done: true } });
     await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o'));
     held.release();
@@ -331,7 +333,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, bindings: Bindings & {
     refetched.release();
     await until(() => expect(plain(client)).toBe(true));
     expect(text()).toBe('t1:o t2:o t3:o t4:x t5:o');
-    expect(seen.texts.filter((shown) => shown.includes('t4:o')).length).toBe(1);
+    expect(seen.texts.slice(from).filter((shown) => shown.includes('t4:o'))).toEqual([]);
   });
 
   it('takes a typed patch back when the mutation fails', async () => {
