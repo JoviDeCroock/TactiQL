@@ -57,7 +57,7 @@ export function AllTodos() {
   return (
     <section>
       <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ul>
-      {feed.error && <p>{feed.error.message}</p>}
+      {feed.error && <p>The next todos could not load. <button onClick={() => feed.retry()}>Try again</button></p>}
       {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
       <button onClick={() => refetch(feed)}>Refresh</button>
     </section>
