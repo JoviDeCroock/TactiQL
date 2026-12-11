@@ -1636,12 +1636,16 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
             // again too: sent before the one asked again, urql drops that one (one is in
             // flight), which depends on when React renders.
             const lines = log.lines.join('\n');
-            // No answer from the network without a request the server saw (`network`, or
-            // `failed` when Graphcache's answer had no data). A request urql let go of after it
-            // went out may stay without an outcome: the log settles the entry a teardown carries.
+            // An entry for every request the server saw: `network`, `failed` when Graphcache's
+            // answer had no data, or `cancelled` when urql let go of it after it went out (the
+            // view that read it went away); and no answer from the network without a request.
             const queries = server.requests.filter((request) => request.operation !== 'AddTodoMutation').length;
             const sent = log.filter((entry) => (entry.outcome === 'network' || entry.outcome === 'failed') && entry.kind !== 'mutation');
             expect(sent.length, lines).toBeLessThanOrEqual(queries);
+            expect(sent.length + log.filter((entry) => entry.outcome === 'cancelled' && entry.kind !== 'mutation').length, lines).toBeGreaterThanOrEqual(queries);
+            // Every request the log shows has an outcome once the screen settled: one urql let go
+            // of (the view that read it went away) is `cancelled`, whichever operation it went out under.
+            expect(log.filter((entry) => entry.kind !== 'mutation' && !entry.outcome).map(lineOf), lines).toEqual([]);
             const again = sent.filter((entry) => entry.reason === 'stale' && (entry.cause as { name: string }).name === 'empty');
             if (cacheName !== 'Graphcache') expect(again.length, lines).toBe(0);
             // Graphcache saw the one let go of answered: whether it loses an answer depends on when.
