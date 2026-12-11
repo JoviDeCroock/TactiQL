@@ -282,10 +282,10 @@ export interface AnalysisHost {
   identityOf(type: string): readonly string[];
   /** The key fields printing adds to every selection set of a type (`keyFields` in the config). */
   keyFieldsOf(type: string): readonly string[];
-  /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
-  refetchFieldOf(type: string): string | undefined;
   /** Whether the config's `keys` says a type has no key (`keys: { Money: null }`). */
   keyless(type: string): boolean;
+  /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
+  refetchFieldOf(type: string): string | undefined;
 }
 
 /**
