@@ -599,11 +599,11 @@ export function useCompilerPool(pool: CompilerPool | undefined): void {
   compilerPool = pool;
 }
 
-async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T): Promise<T> {
+async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T, schema?: SchemaModel): Promise<T> {
   const config = await load(context, file);
   let compiler: Compiler;
   try {
-    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config);
+    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config, schema);
   } catch (error) {
     throw new UsageError((error as Error).message, 'config');
   }
@@ -684,7 +684,7 @@ async function fixProject(context: Context, configFile: string | undefined, args
  * Codegen's operations snapshot: compiled from the whole project, written when it differs
  * (never with --check). Not written while the project has errors or cannot be compiled.
  */
-async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string }> {
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string }> {
   const file = context.display(context.config.snapshot!.file);
   try {
     return await withCompiler(context, configFile, (compiler) => {
@@ -695,7 +695,7 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
       const state = snapshotState(compiler, result.operations, true)!;
       const stale = state.current !== state.text;
       return { file, stale, written: !check && writeSnapshot(state) };
-    });
+    }, schema);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return { file, stale: false, written: false, skipped: `the project does not compile: ${error.message}` };
@@ -752,11 +752,14 @@ async function run(
       let files: string[];
       let stale: string[];
       let unconfigured: string[];
+      let schema: SchemaModel;
       try {
-        const schema = SchemaModel.fromFiles(config.schema, config.later);
-        files = generatedFiles(config, schema).map((file) => file.path);
-        stale = staleGeneratedFiles(config, schema);
-        if (!options.check) writeSchemaModule(config, schema);
+        schema = SchemaModel.fromFiles(config.schema, config.later);
+        // Generated once: compared with the files on disk, and written as they are.
+        const generated = generatedFiles(config, schema);
+        files = generated.map((file) => file.path);
+        stale = staleGeneratedFiles(config, schema, generated);
+        if (!options.check) writeSchemaModule(config, schema, generated);
         unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
@@ -765,7 +768,7 @@ async function run(
       const diagnostics = warning ? [warning] : [];
       // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
       if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');
-      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false) : undefined;
+      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false, schema) : undefined;
       // --check: a generated file that differs is an error, for CI.
       const ok = !options.check || (!stale.length && !snapshot?.stale);
       if (context.json) {

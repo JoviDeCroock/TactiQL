@@ -40,6 +40,10 @@ that comes late or never (a busy machine) delays a check by a second at most. On
 sends no events (a network share, some containers), `--poll` stops listening for them and only
 looks, every second or every `--poll <ms>`.
 
+A compiler start (`check`, a dev server, a build) generates the schema module only when the
+schema, the config or NoGQL changed, or the file is not as it was written: a record in
+`node_modules/.cache/nogql` says so. `nogql codegen --check` always generates and compares.
+
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below
 that have a config, and fails. `--config <file>`

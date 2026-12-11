@@ -28,6 +28,7 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
+import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -423,47 +424,61 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 }
 
 /**
- * The files `nogql codegen` writes for a config: the schema module, and next to it
- * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
+ * What codegen is given for a config: the path and options of each file it writes. The schema
+ * module; `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache; and
+ * `mockClient()` bound to the schema, for tests (it imports `@nogql/runtime/testing`).
  */
-export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
-  const files = [{
-    path: config.output,
-    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
-  }];
-  if (config.graphcache ?? dependsOnGraphcache(config.root)) {
-    files.push({
-      path: companionPath(config.output, 'cache'),
-      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, schema: config.graphcache === 'schema' }),
-    });
-  }
-  // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
-  if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
-    files.push({
-      path: companionPath(config.output, 'testing'),
-      // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
-      code: generateTestingModule(schema, basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js')),
-    });
-  }
+function codegenPlan(config: ResolvedConfig) {
+  const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
+  return {
+    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals } },
+    cache: (config.graphcache ?? dependsOnGraphcache(config.root))
+      ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, schema: config.graphcache === 'schema' } }
+      : undefined,
+    // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
+    testing: core ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js') } : undefined,
+  };
+}
+
+function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { path: string; code: string }[] {
+  codegenWork.generations++;
+  const files = [{ path: plan.module.path, code: generateSchemaModule(schema, plan.module.options) }];
+  if (plan.cache) files.push({ path: plan.cache.path, code: generateGraphcacheModule(schema, plan.cache.options) });
+  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports) });
   return files;
 }
 
-/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): string[] {
-  return generatedFiles(config, schema)
+/** The files `nogql codegen` writes for a config (see `codegenPlan`). */
+export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
+  return filesOf(codegenPlan(config), schema);
+}
+
+/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`): always generated and compared. */
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
+  return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
 }
 
-/** Generates the schema module (and its companions) for a config; returns whether a file changed. */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): boolean {
+/**
+ * Generates the schema module (and its companions) for a config; returns whether a file changed.
+ * A start whose schema, options and codegen are those of the last one, with the files on disk as
+ * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
+ * config and schema (`nogql codegen`), written as they are.
+ */
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
+  const plan = codegenPlan(config);
+  const inputs = schema.sdl === undefined ? undefined : generatedInputs(schema.sdl, plan);
+  if (!files && inputs && generatedUpToDate(config.root, config.output, inputs)) return false;
+  files ??= filesOf(plan, schema);
   let changed = false;
-  for (const { path, code } of generatedFiles(config, schema)) {
+  for (const { path, code } of files) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, code);
     changed = true;
   }
+  if (inputs) recordGenerated(config.root, config.output, inputs, files);
   return changed;
 }
 
@@ -680,9 +695,10 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  static async create(config: ResolvedConfig): Promise<Compiler> {
+  /** `schema`: already built from this config's schema files (`nogql codegen` builds it once). */
+  static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema, config.later));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
   }
 
   /**
