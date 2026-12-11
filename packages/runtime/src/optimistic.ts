@@ -2674,7 +2674,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // was inserted into is asked again in any case.
     asks: (key) => {
       if (overlay.skips?.has(key)) return false;
-      if (refetch === undefined || inserts.length) return true;
+      if (refetch === undefined || overlay.inserts.length) return true;
       if (!refetch) return false;
       for (const view of store.views) {
         if (view.typenames?.some((typename) => refetch.includes(typename)) && [...view.shown()].some(([shown]) => shown === key)) return true;
@@ -2826,6 +2826,9 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   return {
     confirm(value, data) {
       if (done) return;
+      // An insert whose object the result has as null (`createThread { thread: null, errors }`):
+      // the server inserted nothing. The value leaves its list, which is not asked.
+      if (overlay.inserts.length) overlay.inserts = overlay.inserts.filter((inserted) => !insertsNothing(artifact, inserted.type, data));
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // Whether the refetches the cache asks for because of this result go out.
@@ -3046,6 +3049,21 @@ function replacing(store: Store, types: ReadonlySet<string>): number[] {
     keys.push(...view.replacing());
   }
   return keys;
+}
+
+/** Whether the result has null at every place the artifact says an insert's object is (see `OperationArtifact.inserted`). */
+function insertsNothing(artifact: OperationArtifact, type: string, data: unknown): boolean {
+  const paths = artifact.inserted?.[type];
+  if (!paths?.length) return false;
+  return paths.every((path) => {
+    let at: unknown = data;
+    for (const key of path) {
+      if (at === null) return true;
+      if (!isObject(at)) return false;
+      at = at[key];
+    }
+    return at === null;
+  });
 }
 
 /**

@@ -11,6 +11,7 @@ type Todo { id: ID! board: ID text: String! done: Boolean! serial: Int author: U
 type User { id: ID! name: String! }
 type Team { id: ID! size: Int! lead: User }
 type Comment { id: ID! body: String! author: User }
+type CreatePayload { todo: Todo errors: [String!]! }
 union Related = User | Team
 type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
 type TodoEdge { cursor: String! node: Todo! }
@@ -27,6 +28,7 @@ type Mutation {
   relate(id: ID!, to: ID): Todo
   lead(team: ID!, user: ID): Team
   comment(todo: ID!, body: String!, author: ID!): Comment!
+  createTodo(text: String!): CreatePayload!
   setAll(done: Boolean!): [Todo!]!
 }
 type SavePayload { todo: Todo }

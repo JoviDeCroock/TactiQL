@@ -6,7 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mutationAsks, mutationResultTypes, namedResultTypes } from '../src/refetch-rule.ts';
+import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -335,4 +335,24 @@ it('finds the first returned keys through selected payload fields, lists and fra
   `;
   const entities = { Ticket: { keys: ['id'], fields: ['assignee'] }, Member: { keys: ['id'], fields: [] } };
   expect(mutationResultTypes(schema, document, entities)).toEqual(['Ticket']);
+});
+
+it('an insert is confirmed by the object the result holds where it can: null there, the list is not asked, and print says when it is', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { threads: [Thread!]! }
+    type Mutation { createThread(title: String!): CreateThreadPayload!, addThread(title: String!): Thread!, importThreads: [Thread!]! }
+    type CreateThreadPayload { thread: Thread, errors: [String!]! }
+    type Thread { id: ID!, title: String! }
+  `);
+  const keys = (type: string) => (type === 'Thread' ? ['id'] : []);
+  const refused = insertedAt(schema, 'mutation M { createThread(title: "a") { __typename errors made: thread { __typename id title } } }', ['Thread'], keys);
+  expect(refused).toEqual({ Thread: { paths: [['createThread', 'made']], when: 'createThread.made is not null' } });
+  // A non-null root field always has one; a list of them is not followed (the list is asked as before).
+  expect(insertedAt(schema, 'mutation M { addThread(title: "a") { __typename id title } }', ['Thread'], keys)).toEqual({ Thread: { paths: [['addThread']] } });
+  expect(insertedAt(schema, 'mutation M { importThreads { __typename id } }', ['Thread'], keys)).toEqual({});
+  const targets = insertTargets([{ field: 'threads', type: 'Thread', parents: ['Query'], key: 'threads' }], 'Query', undefined, refused);
+  expect(insertReasons(targets, { name: 'ThreadsQuery', typenames: ['Thread'], document: 'query ThreadsQuery { threads { id } }' }))
+    .toEqual([{ asked: 'may', why: 'inserts into Query.threads (when createThread.made is not null)' }]);
+  expect(refetchLines('createThread', { refetch: { kind: 'false' }, inserts: true, insertsInto: targets }, [], []))
+    .toEqual(['# after createThread: refetch: false, so no query is asked again but the list the call inserts into (when createThread.made is not null)']);
 });

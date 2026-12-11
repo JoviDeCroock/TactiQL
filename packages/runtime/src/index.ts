@@ -84,6 +84,12 @@ export interface OperationArtifact {
    */
   entities?: Readonly<Record<string, { readonly keys: readonly string[]; readonly fields: readonly string[] }>>;
   /**
+   * Set on a mutation called with `insert`: by the type of the list's items, where the result
+   * holds the object the insert is confirmed by (response keys: `[['createThread', 'thread']]`).
+   * `null` at each, the server inserted nothing: the call inserts nothing and asks no list.
+   */
+  inserted?: Readonly<Record<string, readonly (readonly string[])[]>>;
+  /**
    * Set on a query: what it selects under each nullable object field an optimistic
    * value could fill in while it is `null`, and on the items of each list `insert` can
    * add to, by response path (lists left out).

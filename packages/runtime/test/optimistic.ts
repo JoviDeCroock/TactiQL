@@ -31,6 +31,7 @@ export const optimisticSDL = `
   type User { id: ID! name: String! }
   type Team { id: ID! size: Int! lead: User }
   type Comment { id: ID! body: String! author: User }
+  type CreatePayload { todo: Todo errors: [String!]! }
   union Related = User | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
@@ -47,6 +48,7 @@ export const optimisticSDL = `
     relate(id: ID!, to: ID): Todo
     lead(team: ID!, user: ID): Team
     comment(todo: ID!, body: String!, author: ID!): Comment!
+    createTodo(text: String!): CreatePayload!
     setAll(done: Boolean!): [Todo!]!
   }
   type SavePayload { todo: Todo }
@@ -171,6 +173,13 @@ export function createServer() {
     },
     // A comment on a todo, by a user the server names: no todo changes.
     comment: ({ body, author }: { todo: string; body: string; author: string }) => ({ id: `c${++server.serial}`, body, author: { id: author, name: `user ${author}` } }),
+    // A create the server refuses with errors in its payload: an empty text makes no todo.
+    createTodo: ({ text }: { text: string }) => {
+      if (!text.trim()) return { todo: null, errors: ['text is empty'] };
+      const todo: Todo = { id: `t${++server.serial}`, text, done: false };
+      server.todos.unshift(todo);
+      return { todo, errors: [] };
+    },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
       server.todos.unshift(todo);
@@ -1682,6 +1691,53 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         await sleep(30);
         expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['LeadMutation']);
       });
+    }
+  });
+
+  // `createTodo { todo errors }`: a create the server refuses answers `todo: null`. Nothing was
+  // inserted: the value leaves the list and the list is not asked (the compiler names where the
+  // result has the object, `inserted`).
+  describe('an insert whose result has null in place of the object', () => {
+    const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+    const create: OperationArtifact = {
+      ...mutation('CreateMutation', 'mutation CreateMutation($text: String!) { createTodo(text: $text) { __typename errors todo { __typename id done } } }', false),
+      typenames: ['CreatePayload', 'Todo'],
+      entities: { Todo: { keys: ['id'], fields: ['done'] } },
+      inserted: { Todo: [['createTodo', 'todo']] },
+    };
+    for (const [cacheName, exchange] of caches) {
+      for (const refetch of [undefined, false] as const) {
+        const options = refetch === undefined ? 'the default refetch' : 'refetch: false';
+        it(`${cacheName}, ${options}: refused, it inserts nothing and asks nothing`, async () => {
+          const server = createServer();
+          const answer = gate();
+          server.hold = ({ operation }) => (operation === 'CreateMutation' ? answer.promise : undefined);
+          start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+          const from = server.requests.length;
+          const id = temporaryId();
+          const done = seen.mutate(create, 'createTodo', { text: ' ' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, ...(refetch === false ? { refetch } : {}) });
+          try {
+            await until(() => expect(text()).toBe(`${id}:o t1:o t2:o t3:o t4:o t5:o`));
+          } finally {
+            answer.release();
+          }
+          expect(await done).toEqual({ __typename: 'CreatePayload', errors: ['text is empty'], todo: null });
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+          await sleep(30);
+          expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
+        });
+
+        it(`${cacheName}, ${options}: made, its object takes the value's place and the list is asked`, async () => {
+          const server = createServer();
+          start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+          await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+          const from = server.requests.length;
+          await seen.mutate(create, 'createTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false } }, ...(refetch === false ? { refetch } : {}) });
+          await until(() => expect(text()).toBe('t6:o t1:o t2:o t3:o t4:o t5:o'));
+          await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
+        });
+      }
     }
   });
 

@@ -482,7 +482,10 @@ export function TodoLines({ limit }: { limit: number }) {
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. An insert always refetches its list then (the
   server may order it elsewhere), `refetch: false` included; what it shows stays until
-  that data is in. It is taken back when the mutation fails.
+  that data is in. It is taken back when the mutation fails, and when its result has `null`
+  where that object would be (a create the server refused: `{ thread: null, errors }`):
+  nothing was inserted, and the list is not asked again. `nogql print` says so (`inserts into
+  the feed (when createThread.thread is not null)`).
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
   the end of its last page only once every page of the list is loaded: while `hasMore` is
