@@ -4,7 +4,9 @@
  * comes with its `id`. That `id` is an extra field, never its key: on urql's document cache and on
  * Graphcache with the generated `graphql.cache.ts`, the Bot stays inside the issue that holds it,
  * and a mutation's result for it patches nothing on screen. Keyed as by default, the same result
- * updates the issue in place. Compiled by the compiler (compiled-project.ts), on React.
+ * updates the issue in place. With `refetch: false` nothing is asked again on either cache: the
+ * Bot's issue stays as it was, the keyed Bot's is patched. Compiled by the compiler
+ * (compiled-project.ts), on React.
  */
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
@@ -38,12 +40,13 @@ const sdl = /* GraphQL */ `
 const app = `import { startMutation, startQuery } from './graphql';
 export { graphcache } from './graphql.cache';
 
-export const handles: { rename?: (id: string, login: string) => Promise<unknown> } = {};
+export const handles: { rename?: (id: string, login: string) => Promise<unknown>; renameOnly?: (id: string, login: string) => Promise<unknown> } = {};
 
 export function Issue({ id }: { id: string }) {
   const issue = startQuery().issue({ id });
   const mutation = startMutation();
   handles.rename = (actor, login) => mutation.renameActor({ id: actor, login }).then((changed) => changed?.login);
+  handles.renameOnly = (actor, login) => mutation.renameActor({ id: actor, login }, { refetch: false }).then((changed) => changed?.login);
   return <p>{issue?.title} by {issue?.author?.login};</p>;
 }
 `;
@@ -68,7 +71,7 @@ function createServer() {
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
       server.requests.push(body.operationName);
-      if (server.requests.includes('App_rename_renameActorMutation') && body.operationName === 'App_IssueQuery') await held;
+      if (server.requests.some((name) => name.endsWith('Mutation')) && body.operationName === 'App_IssueQuery') await held;
       const result = JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables })));
       server.answers.push(result.data);
       return Response.json(result);
@@ -94,9 +97,16 @@ describe.each([
     else expect(exports.graphcache.keys.Bot).toBeUndefined();
   }, compileLimit(2));
 
-  describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
-    const asked = keys && cache === 'document cache';
-    it(`a mutation's result for the Bot ${keys ? `patches nothing: the Bot, id and all, is not an object of its own${asked ? ' (urql asks the issue again)' : ''}` : 'updates the issue in place'}`, async () => {
+  describe.each([
+    ['document cache', '', false],
+    ['document cache', ', refetch: false', true],
+    ['Graphcache', '', false],
+    ['Graphcache', ', refetch: false', true],
+  ] as const)('%s%s', (cache, _label, only) => {
+    // refetch: false asks nothing again, whatever the rule would have (docs: the mutations guide).
+    const asked = keys && cache === 'document cache' && !only;
+    const mutation = only ? 'App_renameOnly_renameActorMutation' : 'App_rename_renameActorMutation';
+    it(`a mutation's result for the Bot${only ? ', with refetch: false,' : ''} ${keys ? `patches nothing: the Bot, id and all, is not an object of its own${asked ? ' (urql asks the issue again)' : ''}` : 'updates the issue in place'}`, async () => {
       const { exports } = await project();
       const server = createServer();
       // What Graphcache's own store holds as the entity Bot:b1 once the issue is written.
@@ -112,14 +122,18 @@ describe.each([
         await until(() => expect(view.text()).toBe('Bump urql by dependabot;'));
         // The Bot came with its id.
         expect(JSON.stringify(server.answers[0])).toContain('"author":{"__typename":"Bot","login":"dependabot","id":"b1"}');
-        expect(await exports.handles.rename('b1', 'renovate')).toBe('renovate');
+        // The screen's query is subscribed: urql's useQuery does it in a passive effect after the commit, and its
+        // mount is answered from the cache. Before that, a mutation's result makes urql's document cache drop the
+        // issue, and the subscription asks it again (also with refetch: false); not what this file is about.
+        await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['mount', 'cache'], ['mount', 'network'], ['mount', 'cache']]));
+        expect(await exports.handles[only ? 'renameOnly' : 'rename']!('b1', 'renovate')).toBe('renovate');
         // Every request the mutation leads to, once its result is handled: the issue asked again only where nothing was patched.
-        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['App_IssueQuery', 'App_rename_renameActorMutation', ...(asked ? ['App_IssueQuery'] : [])]));
+        await until(() => expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['App_IssueQuery', mutation, ...(asked ? ['App_IssueQuery'] : [])]));
         await until(() => expect(log.every((entry) => entry.outcome || entry.operation === 'App_IssueQuery')).toBe(true));
         // Patched, or not: a query asked again is held, so it is not what shows.
         await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe(`Bump urql by ${keys ? 'dependabot' : 'renovate'};`));
         // Why urql's document cache asked the issue again, or left it alone.
-        if (cache === 'document cache') expect(log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [], JSON.stringify(log, null, 1)).toEqual(asked ? [] : ['patched']);
+        if (cache === 'document cache') expect(log.find((entry) => entry.kind === 'mutation')?.skipped?.map((one) => one.rule) ?? [], JSON.stringify(log, null, 1)).toEqual(asked ? [] : [only ? 'refetch: false' : 'patched']);
         if (asked) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'App_IssueQuery', reason: 'mutation', cause: { rule: 'it can hold Bot' } });
         if (cache === 'Graphcache') expect(stored).toEqual(keys ? [] : expect.arrayContaining([expect.objectContaining({ fieldName: 'login' })]));
       } finally {
