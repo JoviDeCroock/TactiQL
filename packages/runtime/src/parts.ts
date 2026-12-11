@@ -21,7 +21,7 @@ import { queryError } from './errors.ts';
 import { notePartKeys, unguarded } from './guard.ts';
 import { toDocument, type OperationArtifact } from './index.ts';
 import { heldWhen, letGo } from './ledger.ts';
-import { isPartError, isRestoredPart, listen } from './reasons.ts';
+import { isPartError, isRestoredPart, listen, restComing } from './reasons.ts';
 
 /** One part of an operation, as the compiler describes it (`artifact.parts`). */
 export interface OperationPart {
@@ -511,6 +511,8 @@ function partKeysOf(artifact: OperationArtifact, part: OperationPart): { all: Se
  */
 export function partsMissing(client: Client, key: number, artifact: OperationArtifact, cached: OperationResult | null | undefined): boolean {
   if (!cached || cached.data == null) return false;
+  // A first part a server sent: its rest is on its way to this client, the network is not asked.
+  if (restComing(client, key)) return false;
   if (cached.hasNext) return true;
   if (responses.get(client)?.get(key)?.settled) return false;
   return (artifact.parts ?? []).some((part) => {

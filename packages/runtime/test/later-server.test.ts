@@ -760,6 +760,86 @@ describe('in the browser, from a server that streams', () => {
     }
   });
 
+  /** A soft navigation: the payload rendered in the browser (no HTML), in a transition, the rest arriving `when`. */
+  async function navigate(chunks: string[], when: 'after' | 'before') {
+    const [shell, rest] = splitAtPage(chunks);
+    const server = createDeferServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const { tree, feed } = await flightTree();
+    for (const chunk of shell) feed.write(chunk);
+    if (when === 'before') {
+      for (const chunk of rest) feed.write(chunk);
+      feed.end();
+    }
+    const container = document.createElement('div');
+    const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    await React.act(async () => React.startTransition(() => root.render(createElement(Provider, { value: client }, tree))));
+    const first = container.textContent;
+    if (when === 'after') {
+      await React.act(async () => {
+        for (const chunk of rest) feed.write(chunk);
+        feed.end();
+      });
+    }
+    await until(() => expect(container.textContent).toBe('first;hellolive first;hello'));
+    return { server, first, unmount: () => React.act(async () => root.unmount()) };
+  }
+
+  it('server components, a navigation: the payload rendered in the browser shows the first part, then the parts, asking nothing', async () => {
+    try {
+      const { server, first, unmount } = await navigate((await flightPayload()).chunks, 'after');
+      expect(first).toBe('first;Loading comments…live first;live pending');
+      expect(server.requests).toEqual([]);
+      await unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('server components, a navigation whose rest is in before it renders: the parts at once, asking nothing', async () => {
+    try {
+      const { server, unmount } = await navigate((await flightPayload()).chunks, 'before');
+      expect(server.requests).toEqual([]);
+      await unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('server components, a navigation whose rest comes after the page rendered and before it committed (a transition held by another part of the page): the parts, asking nothing', async () => {
+    try {
+      const [shell, rest] = splitAtPage((await flightPayload()).chunks);
+      const server = createDeferServer();
+      vi.stubGlobal('fetch', server.fetch);
+      const { tree, feed } = await flightTree();
+      for (const chunk of shell) feed.write(chunk);
+      // Another part of the page the transition waits for: it commits once that is in.
+      const held = gate();
+      let ready = false;
+      void held.promise.then(() => (ready = true));
+      function Elsewhere() {
+        if (!ready) throw held.promise;
+        return null;
+      }
+      const container = document.createElement('div');
+      const client = connect({ url: '/graphql', preferGetMethod: false, stream: true }).client;
+      const root = ReactDOM.createRoot(container as unknown as Element);
+      await React.act(async () => React.startTransition(() => root.render(createElement(Provider, { value: client }, tree, createElement(Elsewhere)))));
+      expect(container.textContent).toBe('');
+      await React.act(async () => {
+        for (const chunk of rest) feed.write(chunk);
+        feed.end();
+      });
+      await React.act(async () => held.release());
+      await until(() => expect(container.textContent).toBe('first;hellolive first;hello'));
+      expect(server.requests).toEqual([]);
+      await React.act(async () => root.unmount());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("server components: a part that failed shows each <Later>'s fallback after hydration as in the HTML, without a request", async () => {
     try {
       const { server, container, errors, caught, unmount } = await hydrateFlight(flightPage.failedChunks!, flightPage.failed!);
