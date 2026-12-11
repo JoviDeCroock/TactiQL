@@ -2876,6 +2876,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} NOGQL1015`));
   });
 
+  it('follows a function of the project run through .call(), .apply() with a list written out, or .bind() as the call it is', async () => {
+    // Was (merge/an-16): each NOGQL1055 but Reflected, a correct program refused. Now each parameter gets the argument the
+    // built-in hands it (after `this`, and after a function's own `this: T`), and each runs against the server with the guard on.
+    expect(errors('invokedProjectFunctions.ts')).toEqual([]);
+    const table: [string, unknown][] = [
+      ['Called', ['1', 'todo 1']], ['Applied', ['1', 'todo 1']], ['AppliedConst', ['1', 'todo 1']], ['Reflected', ['1', 'todo 1']],
+      ['OwnThis', ['1', '2: todo 1']], ['BoundAndCalled', ['1', 'todo 1']], ['BoundEmpty', ['1', 'todo 1']], ['BoundConst', ['1', 'todo 1']],
+      ['BoundThenGiven', ['1', '2', ['todo 1', true]]],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('invokedProjectFunctions.ts').sort());
+    for (const [fn, value] of table) expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
+    // A list whose items cannot be seen, schema data as `this` (and its read in readThis), what .bind() returns handed on.
+    expect(errors('invokedProjectFunctionsErrors.ts')).toEqual(['10:10 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055']);
+  });
+
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
     // Was (31e97fe3): each compiled with $n, silently. What a ring writes one step down (`walkB(box.child)` in `walkA`)
     // was the assumption made for a function in progress, which the write rule does not count; entered at its head,

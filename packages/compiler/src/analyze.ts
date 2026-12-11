@@ -21383,6 +21383,7 @@ export class ModuleAnalysis {
       if (consumed) return this.spreadConsumerChild(node, consumed);
     }
     if (node.kind === this.kind.CallExpression && this.bindsData(node as Ast.CallExpression)) return;
+    const invoked = node.kind === this.kind.CallExpression ? this.spreadInvoked(node as Ast.CallExpression) : undefined;
     const { inputs, receiver } = this.callInputs(node);
     this.prefetchTypes([...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])]);
     // A function held in the items of a list written out in the project (`columns.map((column) => column.cell(todo))`): what each reads.
@@ -21392,9 +21393,9 @@ export class ModuleAnalysis {
     const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression);
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
-    const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined =
-      registry ? { fixed: registry.fixed } : byType ? (inputs.some(handsData) ? this.spreadCallees(node) : undefined)
-        : this.callbackSlot(node) ?? (inputs.some(handsData) ? this.spreadCallees(node) : undefined);
+    const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??
+      (registry ? { fixed: registry.fixed } : byType ? (inputs.some(handsData) ? this.spreadCallees(node) : undefined)
+        : this.callbackSlot(node) ?? (inputs.some(handsData) ? this.spreadCallees(node) : undefined));
     if (slot?.param) this.spreadBinders(node as Ast.CallExpression, slot.param, slot.fixed);
     // Only calls that are handed schema data, or objects that may hold some, can need a fragment.
     // (A JSX element's props, spreads included, are each component's it may render: see `spreadTagged`.)
@@ -21545,6 +21546,8 @@ export class ModuleAnalysis {
     const bound = call.arguments.slice(1);
     const data = bound.find((argument) => argument.kind !== this.kind.SpreadElement && this.carriedAt(argument).length > 0);
     if (!data) return false;
+    // Called where it is made, or held in a \`const\` only called: each call is followed (\`spreadInvoked\`).
+    if (this.followedFunctions(member.receiver) && this.boundOnlyCalled(call)) return false;
     const fn = this.text(member.receiver);
     const held = this.skipOuterUp(call.parent);
     const name = held.kind === this.kind.VariableDeclaration && (held as Ast.VariableDeclaration).name.kind === this.kind.Identifier
@@ -21555,6 +21558,26 @@ export class ModuleAnalysis {
       `so what "${fn}" reads of it cannot be added to the query. Call "${fn}" with it in a function written here: const ${name} = () => ${fn}(${args}).`,
       { recipe: 'bind-in-function' });
     return true;
+  }
+
+  /**
+   * Whether what a `.bind()` returns is only called: where it is made (`f.bind(self, a)()`), or held in a `const` whose
+   * every use in its module is a call (`const g = f.bind(self, a); g()`), so `spreadInvoked` follows each call.
+   */
+  private boundOnlyCalled(bind: Ast.CallExpression): boolean {
+    const k = this.kind;
+    const called = (node: Ast.Node) => {
+      let outer = node;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      return outer.parent?.kind === k.CallExpression && same(this.skipOuter((outer.parent as Ast.CallExpression).expression), node);
+    };
+    if (called(bind)) return true;
+    const held = this.skipOuterUp(bind.parent);
+    if (held.kind !== k.VariableDeclaration) return false;
+    const name = (held as Ast.VariableDeclaration).name;
+    if (name.kind !== k.Identifier || !this.isConstName(name) || !same(this.skipOuter((held as Ast.VariableDeclaration).initializer!), bind)) return false;
+    const uses = this.usesOf(name as Ast.Identifier);
+    return uses.every((use) => use.getSourceFile().fileName === this.file && called(use));
   }
 
   /**
@@ -22481,6 +22504,82 @@ export class ModuleAnalysis {
   }
 
   /**
+   * A function of the project run through `.call()`, `.apply()` or `Reflect.apply()` with a list written out, or `.bind()`
+   * (`f.bind(self, a)()`, `const g = f.bind(self); g(todo)`): what each function `f` may be reads of what it is passed
+   * is spread on it, as for a direct call, a parameter getting the argument the built-in hands it. Schema data handed as
+   * `this` is NOGQL1055: what a function reads of `this` is not followed. Undefined for any other call, or where `f` is not
+   * followed (`spreadCallees` and `bindsData` say so); otherwise the call's arguments it took.
+   */
+  private spreadInvoked(call: Ast.CallExpression): { fixed: readonly number[] } | undefined {
+    const k = this.kind;
+    const bound = this.boundOf(call.expression);
+    const invoked = bound ? undefined : this.invokedBy(call);
+    if (!bound && !invoked) return undefined;
+    const fnNode = bound?.fn ?? invoked!.fn;
+    const self = bound ? bound.self : invoked!.self;
+    let expanded: (Ast.Node | { spread: Ast.Node })[] | undefined;
+    if (bound) expanded = [...this.expandArguments(bound.args), ...this.expandArguments(call.arguments)];
+    else if (invoked!.args) expanded = this.expandArguments(invoked!.args);
+    else {
+      // `.apply(self, [a, b])`: a list written out (or a `const` of one); another list's items cannot be told.
+      const member = this.calleeMember(call.expression);
+      const list = member?.name === 'apply' && this.isGlobalObject(member.receiver, 'Reflect') ? call.arguments[2] : call.arguments[1];
+      if (!list) expanded = [];
+      else {
+        const items = this.listItems(list);
+        expanded = items && !items.some((item) => 'spread' in item) ? items : undefined;
+      }
+    }
+    if (!expanded) return undefined;
+    const fns = this.followedFunctions(fnNode);
+    if (!fns) return undefined;
+    const fixed = call.arguments.map((_, index) => index);
+    if (self && (this.carriedAt(self).length || this.mayHoldSchema(self))) {
+      const fn = this.text(fnNode);
+      this.report('error', codes.callbackUnbound, self,
+        `"${this.text(self)}" is schema data handed to "${fn}" as \`this\`, and the compiler does not follow what a function reads of \`this\`, ` +
+        `so it cannot be added to the query. Pass it as an argument: give "${fn}" a parameter for it and call \`${fn}(${this.text(self)})\`.`,
+        { recipe: 'call-directly' });
+      return { fixed };
+    }
+    // (A function's own `this: T` comes first in its parameters, and gets no argument.)
+    const ownThis = (fn: FnNode) => fn.parameters[0]?.name.kind === k.Identifier && (fn.parameters[0]!.name as Ast.Identifier).text === 'this';
+    const argsFor = (fn: FnNode, index: number) => this.pickArgument(expanded!, ownThis(fn) ? index - 1 : index);
+    const most = Math.max(expanded.length, ...fns.map((fn) => fn.parameters.length)) + 1;
+    this.spreadEach(call, fns, [...Array(most).keys()], argsFor);
+    return { fixed };
+  }
+
+  /** `.apply()`'s list as `expandArguments` reads arguments: the items of one written out (or a `const` of one), else undefined. */
+  private listItems(list: Ast.Node): (Ast.Node | { spread: Ast.Node })[] | undefined {
+    const k = this.kind;
+    let node = this.skipOuter(list);
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      const variable = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration) : undefined;
+      if (variable?.initializer && this.isConstName(variable.name) && this.skipOuter(variable.initializer).kind === k.ArrayLiteralExpression) {
+        node = this.skipOuter(variable.initializer);
+      }
+    }
+    if (node.kind !== k.ArrayLiteralExpression) return undefined;
+    const elements = (node as Ast.ArrayLiteralExpression).elements;
+    return elements.some((element) => element.kind === k.OmittedExpression) ? undefined : this.expandArguments(elements);
+  }
+
+  /** The functions of the project a value is, each with its code, when the compiler follows it to all of them. */
+  private followedFunctions(value: Ast.Node): FnNode[] | undefined {
+    const found = this.functionsCalled(value);
+    if (found.unknown || found.params.length || !found.fns.length) return undefined;
+    const fns: FnNode[] = [];
+    for (const fn of found.fns) {
+      const body = this.implementationOf(fn) ?? fn;
+      if (!body.body) return undefined;
+      if (!fns.some((other) => same(other, body))) fns.push(body);
+    }
+    return fns;
+  }
+
+  /**
    * A call with schema data of fixed types whose callee is no parameter, nor a function
    * the call names alone: `cellByKey[key](todo)`, `columns[i]!.cell(todo)`, `(compact ?
    * short : long)(todo)`, `cell(todo)` with `cell` bound by a pattern or a loop over a
@@ -22501,8 +22600,10 @@ export class ModuleAnalysis {
       const declaration = this.symbolAt(member.nameNode)?.declarations[0];
       if (declaration && isExternalPath(declaration.path)) {
         const fn = this.text(member.receiver);
+        // (`spreadInvoked` follows a function of the project run so, with a list written out.)
+        const unseen = member.name === 'apply' && !!this.followedFunctions(member.receiver) ? ' with a list whose items it cannot see' : '';
         this.report('error', codes.callbackUnbound, call.expression,
-          `"${fn}" is called with schema data through .${member.name}(), which the compiler does not follow as a call of "${fn}", so what it reads ` +
+          `"${fn}" is called with schema data through .${member.name}()${unseen}, which the compiler does not follow as a call of "${fn}", so what it reads ` +
           `cannot be added to the query. Call it directly: \`${fn}(${member.name === 'call' ? '...' : '...args'})\`.`, { recipe: 'call-directly' });
         return { fixed: call.arguments.map((_, index) => index) };
       }
@@ -22731,9 +22832,11 @@ export class ModuleAnalysis {
    * extends { done: boolean }`), the fields its own type names, as a direct call of it
    * selects them. A JSX element passes its props as argument 0.
    */
-  private spreadEach(site: CallLike, fns: readonly FnNode[], fixed: readonly number[]): void {
+  private spreadEach(site: CallLike, fns: readonly FnNode[], fixed: readonly number[], argsFor?: (fn: FnNode, index: number) => Ast.Node[]): void {
     const k = this.kind;
     const call = this.isCallLike(site) ? site as Ast.CallExpression : undefined;
+    // What the call passes a function's parameter `index`: its argument there, or as a `.call()`, `.apply()` or `.bind()` passes it.
+    const argumentsFor = (fn: FnNode, index: number) => (argsFor ? argsFor(fn, index) : this.argumentsAt(call!, index));
     // (The parameters' types of every function, in one round trip.)
     if (call) this.prefetchTypes(fns.flatMap((fn) => fixed.map((index) => fn.parameters[Math.min(index, fn.parameters.length - 1)]).filter((parameter): parameter is Ast.ParameterDeclaration => !!parameter)));
     const seen = new Set<string>();
@@ -22744,7 +22847,7 @@ export class ModuleAnalysis {
       const entry = this.host.entryFor(fn);
       for (const slot of entry?.slots ?? []) {
         if (!fixed.includes(slot.index)) continue;
-        const value = call ? this.passedAt(call, slot.index, slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
+        const value = call ? this.passedIn(argumentsFor(fn, slot.index), slot.path) : this.jsxPassedAt(site as Ast.JsxSelfClosingElement, slot.path);
         if (!value.targets.length) continue;
         // Inside `<Later>`: a part of its own for each component the tag may be (`<Read todo={todo} />` of `[Comments, Done].map((Read) => ...)`).
         const passed = !call && this.schema.canDefer && this.laterAround(site) ? this.jsxAttributeAt(site as Ast.JsxSelfClosingElement, slot.path[0]) : undefined;
@@ -22767,14 +22870,14 @@ export class ModuleAnalysis {
         if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared : declared;
         // A parameter typed `any` of one of them (`flag ? show : showAny`): NOGQL1160, as where it is called by name (see `sinkInput`).
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
-          for (const arg of this.argumentsAt(call, index)) {
+          for (const arg of argumentsFor(fn, index)) {
             if (arg.kind !== k.SpreadElement && this.carriedAt(arg).length) this.anyParameter({ node: call, fn, entry }, index, arg);
           }
           continue;
         }
         // A parameter of a schema type gets a fragment (above); one typed by what it reads selects that.
         if (this.facts.direct(this.withoutNullish(declared)).length || this.isLoose(declared)) continue;
-        for (const arg of this.argumentsAt(call, index)) {
+        for (const arg of argumentsFor(fn, index)) {
           if (arg.kind === k.SpreadElement || !this.carriedAt(arg).length) continue;
           this.sink(arg, declared, undefined);
         }
@@ -23446,7 +23549,12 @@ export class ModuleAnalysis {
 
   /** What a call passes for a parameter of the function it calls: argument `index`, then `path` into it. */
   private passedAt(call: Ast.CallExpression, index: number, path: readonly string[]): Value {
-    const values = this.argumentsAt(call, index).map((arg) => {
+    return this.passedIn(this.argumentsAt(call, index), path);
+  }
+
+  /** What the arguments `args` pass at `path` into them. */
+  private passedIn(args: readonly Ast.Node[], path: readonly string[]): Value {
+    const values = args.map((arg) => {
       let value = this.resolve(arg);
       for (const segment of path) {
         if (value.why && !value.targets.length) break;
@@ -23463,9 +23571,14 @@ export class ModuleAnalysis {
    * and from a spread of anything else on, any element of it or any argument after it.
    */
   private argumentsAt(call: Ast.CallExpression | Ast.NewExpression, index: number): Ast.Node[] {
+    return this.pickArgument(this.expandArguments(call.arguments ?? []), index);
+  }
+
+  /** Arguments as `argumentsAt` reads them: each one, the elements of a spread list written out, `{ spread }` for any other. */
+  private expandArguments(args: readonly Ast.Node[]): (Ast.Node | { spread: Ast.Node })[] {
     const k = this.kind;
     const expanded: (Ast.Node | { spread: Ast.Node })[] = [];
-    for (const arg of call.arguments ?? []) {
+    for (const arg of args) {
       if (arg.kind !== k.SpreadElement) {
         expanded.push(arg);
         continue;
@@ -23482,6 +23595,12 @@ export class ModuleAnalysis {
       if (elements && !elements.some((element) => element.kind === k.SpreadElement || element.kind === k.OmittedExpression)) expanded.push(...elements);
       else expanded.push({ spread: (arg as Ast.SpreadElement).expression });
     }
+    return expanded;
+  }
+
+  /** What `expanded` arguments may pass as parameter `index` (see `argumentsAt`). */
+  private pickArgument(expanded: readonly (Ast.Node | { spread: Ast.Node })[], index: number): Ast.Node[] {
+    if (index < 0) return [];
     const unknown = expanded.findIndex((arg) => 'spread' in arg);
     if (unknown < 0 || index < unknown) {
       const arg = expanded[index];
