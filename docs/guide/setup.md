@@ -314,3 +314,36 @@ To send ids while keeping documents for a normalized cache, use
 `fragmentArguments: 'native'` the id is the native document's, so a server must serve it
 from the manifest: one that registers the text a client sends on a miss would get the
 inline document under it.
+
+### A Grafast server
+
+The manifest has the shape `@grafserv/persisted` takes as `persistedOperations`: an
+object from id to document. With it, a Grafserv server knows every operation of the build
+before the first request, answers ids, and can refuse any other document. Gra*fast* plans
+an operation the first time it runs it and reuses that plan for later requests, so each
+operation of the app is planned once per server process.
+
+```ts fragment
+// graphile.config.ts: answer the build's operations by id
+import { readFileSync } from 'node:fs';
+import { PersistedPlugin } from '@grafserv/persisted';
+
+const preset: GraphileConfig.Preset = {
+  plugins: [PersistedPlugin],
+  grafserv: {
+    // `persisted.manifest` of nogql.config.ts, written by the client's build
+    persistedOperations: JSON.parse(readFileSync('persisted-operations.json', 'utf8')),
+    // Stripped documents send `documentId`; `@urql/exchange-persisted` sends the hash extension.
+    hashFromPayload: (request) => request.documentId ?? request.extensions?.persistedQuery?.sha256Hash,
+    // The dev server sends document text: refuse it in production only.
+    allowUnpersistedOperation: process.env.NODE_ENV !== 'production',
+  },
+};
+
+export default preset;
+```
+
+The client must send ids for this: set `stripDocuments: 'production'`, or keep the
+documents and send ids with `@urql/exchange-persisted` (`generateHash: persistedHash`).
+`persistedOperations` is read when the server starts: deploy the server with the manifest
+of the client build it serves, and restart it when that manifest changes.
