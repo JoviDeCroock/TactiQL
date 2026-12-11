@@ -6,7 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mutationAsks, mutationResultTypes, namedResultTypes } from '../src/refetch-rule.ts';
+import { carriedTypes, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -330,4 +330,54 @@ it('finds the first returned keys through selected payload fields, lists and fra
   `;
   const entities = { Ticket: { keys: ['id'], fields: ['assignee'] }, Member: { keys: ['id'], fields: [] } };
   expect(mutationResultTypes(schema, document, entities)).toEqual(['Ticket']);
+});
+
+it('finds the objects that can take an inserted row\'s place: what the field returns, or a field of it that is no list', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { todos: [Todo!]! }
+    type Todo { id: ID! text: String! }
+    type Payload { todo: Todo all: [Todo!]! }
+    type Mutation { add: Todo! save: Payload! many: [Todo!]! done: Boolean! }
+  `);
+  const entities = { Todo: { keys: ['id'], fields: [] } };
+  expect(carriedTypes(schema, 'mutation A { add { __typename id } }', entities)).toEqual(['Todo']);
+  expect(carriedTypes(schema, 'mutation A { save { todo { __typename id } } }', entities)).toEqual(['Todo']);
+  expect(carriedTypes(schema, 'mutation A { save { all { __typename id } } }', entities)).toEqual([]);
+  expect(carriedTypes(schema, 'mutation A { many { __typename id } }', entities)).toEqual([]);
+  expect(carriedTypes(schema, 'mutation A { done }', entities)).toEqual([]);
+});
+
+it('with refetch: false, an insert asks its list nothing where the result can take the row\'s place, and print says which', () => {
+  const check = (extra: object) => ({ field: 'todos', type: 'Todo', parents: ['Query'], key: 'todos_1', place: 'start' as const, ...extra });
+  const quiet = insertTargets([check({})], 'Query', undefined, () => true);
+  expect(quiet).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_1', quiet: 'you said refetch: false; the row is at the start until the list is next asked' }]);
+  const full = insertTargets([check({ place: 'end', first: 5 })], 'Query', undefined, () => true);
+  const asked = insertTargets([check({})], 'Query', undefined, () => false);
+  const call = (insertsInto: typeof quiet) => ({ refetch: { kind: 'false' as const }, inserts: true, insertsInto });
+  expect(refetchLines('addTodo', call(quiet), [], [])).toEqual([
+    '# after addTodo: refetch: false, so no query is asked again:',
+    '#   Query.todos: not asked again: you said refetch: false; the row is at the start until the list is next asked',
+  ]);
+  expect(refetchLines('addTodo', call(full), [], [])).toEqual([
+    '# after addTodo: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
+    '#   Query.todos: asked when it shows the 5 items first: 5 asks for (the row at the end would not be in its answer), else not asked again: you said refetch: false; the row is at the end until the list is next asked',
+  ]);
+  expect(refetchLines('addTodo', call(asked), [], [])).toEqual([
+    '# after addTodo: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
+    "#   Query.todos: asked again: the result has no Todo to take the row's place (NOGQL1360)",
+  ]);
+  const query = { name: 'TodosQuery', typenames: ['Todo'], document: 'query TodosQuery { todos_1: todos { __typename id } }' };
+  expect(mutationAsks({ ...call(quiet), typenames: ['Todo'] }, [query])).toEqual([{ query: 'TodosQuery', asked: 'no', why: [] }]);
+  expect(mutationAsks({ ...call(full), typenames: ['Todo'] }, [query])).toEqual([
+    { query: 'TodosQuery', asked: 'may', why: ['inserts into Query.todos (when it shows the 5 items first: 5 asks for)'] },
+  ]);
+  expect(mutationAsks({ ...call(asked), typenames: ['Todo'] }, [query])).toEqual([{ query: 'TodosQuery', asked: 'yes', why: ['inserts into Query.todos'] }]);
+  // refetch: [] asks the inserted list to confirm the row, and nothing else.
+  const none = { refetch: { kind: 'types' as const, types: [] }, inserts: true, insertsInto: insertTargets([check({})], 'Query') };
+  expect(refetchLines('addTodo', none, [], [])).toEqual([
+    '# after addTodo: refetch: [], so the inserted list is asked to confirm the row; nothing else:',
+    '#   Query.todos: asked again to confirm the row (refetch: false would leave it at insert.at)',
+  ]);
+  const other = { name: 'TodoQuery', typenames: ['Todo'], document: 'query TodoQuery { todo { __typename id } }' };
+  expect(mutationAsks({ ...none, typenames: ['Todo'] }, [query, other]).map((ask) => ask.asked)).toEqual(['yes', 'no']);
 });

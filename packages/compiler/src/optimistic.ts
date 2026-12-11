@@ -1269,6 +1269,13 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   const into = propertyOf(host, node, 'into');
   const value = propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
+  // `at` as the runtime reads it: 'start' where it is left out; undefined where it is not a literal.
+  const atNode = propertyOf(host, node, 'at');
+  const atValue = atNode && host.skipOuter(atNode);
+  const place = !atNode ? 'start' as const
+    : atValue && (atValue.kind === k.StringLiteral || atValue.kind === k.NoSubstitutionTemplateLiteral) && ['start', 'end'].includes((atValue as Ast.StringLiteral).text)
+      ? (atValue as Ast.StringLiteral).text as 'start' | 'end'
+      : undefined;
   host.place(into);
   const target = host.skipOuter(into);
   const json = JSON.stringify;
@@ -1288,7 +1295,10 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       return;
     }
     const source = into.getSourceFile();
-    check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
+    check = {
+      where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, place,
+      ...(host.isPreviousFeed(host.typeAt(target)) ? { previous: true as const } : {}), values: [],
+    };
   } else {
     let access: Ast.Node | undefined;
     let call: Ast.CallExpression | undefined;
@@ -1342,7 +1352,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
             `${keyless.join(', ')} objects. ${LIST_HELP}.`, !element ? 'field' : 'keyless');
       return;
     }
-    check = { where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, values: [] };
+    check = { where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, at: { start: into.getStart(into.getSourceFile()), end: into.end }, place, values: [] };
     // The arguments as the read prints them, so the response key is the one the queries use.
     const args: Argument[] = [];
     let constant = true;
@@ -1358,6 +1368,7 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
           const argument = argName === undefined ? undefined : definition.args.find((arg) => arg.name === argName);
           if (argName !== undefined && !argument) continue; // the type checker reports unknown arguments
           const value = argument && argValue ? host.constantArgument(argValue, argument.type) : undefined;
+          if (argName === 'first') check.first = value?.kind === 'constant' && /^\d+$/.test(value.text) ? Number(value.text) : true;
           if (!value) constant = false;
           else args.push({ name: argName!, value });
         }

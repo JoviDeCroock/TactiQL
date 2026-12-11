@@ -382,6 +382,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
   });
 
+  it('with refetch: false, leaves an insert\'s list alone where the result has an object to take the row\'s place, and warns where it has none (NOGQL1360)', () => {
+    const { operations, diagnostics } = transform('inserts/Promised.tsx', values);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['NOGQL1360 warning 11', 'NOGQL1360 warning 12']);
+    expect(diagnostics[0]!.message).toBe(
+      'addTodos() inserts into query.todos({ limit: 1360 }) with refetch: false, but addTodos returns [Todo!]!, no Todo to take the row\'s place: ' +
+        'the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, whatever refetch says. ' +
+        'Call a mutation that returns the new Todo (addTodo), or leave refetch: false out.',
+    );
+    expect(diagnostics[1]!.message).toContain('but deleteTodo returns Boolean!, no Todo');
+    const quiet = (name: string) => operations.find((operation) => operation.name === name)!.inserts?.map((check) => check.place);
+    expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([['start'], ['end']]);
+  });
+
   it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {
     const { code, diagnostics } = transform('patches/PatchOption.tsx', values);
     expect(diagnostics).toEqual([]);

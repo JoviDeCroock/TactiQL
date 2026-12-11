@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printValue } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -38,7 +38,7 @@ import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { compactPlaces, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { carriedTypes, compactPlaces, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -1270,6 +1270,28 @@ export class Compiler implements AnalysisHost {
       names.push(pages.name);
     }
     return { names, files: feeds.files };
+  }
+
+  /**
+   * Whether a feed pages by cursor as the runtime tells it (`FeedInfo.appends`: its page
+   * parameter is no number): the variable it becomes is not an `Int` or a `Float`, or the
+   * parameter is an object it reads fields of (`{ offset }`). An insert at the end of such a
+   * `{ previous }` feed asks nothing. Undefined where the compiler cannot follow the feed to
+   * each `startPages()`, or they differ.
+   */
+  private pagesByCursor(origin: () => FeedOrigin): boolean | undefined {
+    const feeds = this.feedsOf(origin());
+    if (feeds.lost !== undefined || !feeds.pages.length) return undefined;
+    const verdicts = new Set<boolean>();
+    for (const at of feeds.pages) {
+      const pages = this.analyze(at.file)?.operations.find((candidate) => candidate.start === at.start);
+      const paged = pages?.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr)) ?? [];
+      if (!paged.length) return undefined;
+      // The parameter itself (`offset`, `before ?? null`), not a field of it (`$nogql_p_offset`).
+      const whole = paged.filter((variable) => /\$nogql_param\b(?!\s*[.?[])/.test(variable.expr));
+      verdicts.add(!whole.length || whole.every((variable) => !['Int', 'Float'].includes(variable.type.replace(/!/g, ''))));
+    }
+    return verdicts.size === 1 ? [...verdicts][0] : undefined;
   }
 
   private feedsOf(origin: FeedOrigin): { pages: FeedOrigin['pages']; files: string[]; lost?: string | undefined; unprovided?: string | undefined } {
@@ -3143,6 +3165,35 @@ export class Compiler implements AnalysisHost {
     // What the inserts of a mutation write, against what their lists' items read.
     const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
+    // `refetch: false`: an insert whose list the result has no object for is asked anyway (as the runtime does, `carries`).
+    const carried = operation.refetch?.kind === 'false' && operation.inserts?.length && !result.problems.length
+      ? carriedTypes(this.schema, result.document, mergeEntities(result.entities, operation.entities) ?? {})
+      : undefined;
+    const carries = (type: string) => carried === undefined || carried.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
+    if (carried) {
+      const analysis = this.analysisOf(operation.file);
+      const definition = parse(result.document).definitions.find((each) => each.kind === Kind.OPERATION_DEFINITION);
+      const first = definition?.selectionSet.selections.find((each) => each.kind === Kind.FIELD);
+      const field = first?.kind === Kind.FIELD ? first.name.value : undefined;
+      for (const check of operation.inserts ?? []) {
+        if (carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
+        const returns = field && this.schema.mutationType ? this.schema.field(this.schema.mutationType, field)?.type : undefined;
+        // A mutation that returns an object of the type, or a payload with one (a field of it that is no list).
+        const returnsType = (type: GraphQLOutputType) => {
+          if (isListType(getNullableType(type))) return false;
+          const named = getNamedType(type);
+          if (named.name === check.type) return true;
+          return isObjectType(named) && Object.values(named.getFields()).some((child) => !isListType(getNullableType(child.type)) && getNamedType(child.type).name === check.type);
+        };
+        const other = Object.values(this.schema.schema.getMutationType()?.getFields() ?? {}).find((each) => returnsType(each.type));
+        diagnostics.push(analysis.diagnostic('warning', codes.insertAskedAnyway, check.at.start, check.at.end,
+          `${check.where} inserts into ${check.into} with refetch: false, but ${field ?? 'the mutation'} returns ${returns ? String(returns) : 'nothing'}, ` +
+          `no ${check.type} to take the row's place: the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, ` +
+          `whatever refetch says. ` +
+          (other ? `Call a mutation that returns the new ${check.type} (${other.name}), or leave refetch: false out.` : 'Leave refetch: false out, or return the new object from the mutation.'),
+          { recipe: other ? 'return-object' : 'leave-refetch' }));
+      }
+    }
     // The lists' readers it compared with were found among every query of the project: any
     // change can change them (see `dependencyOf`).
     if (operation.inserts?.length) {
@@ -3196,7 +3247,12 @@ export class Compiler implements AnalysisHost {
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
-      ...(operation.inserts?.length ? { insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names) } : {}),
+      ...(operation.inserts?.length
+        ? {
+          insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
+            operation.refetch?.kind === 'false' ? (check) => carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed)),
+        }
+        : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
       ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
       // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.

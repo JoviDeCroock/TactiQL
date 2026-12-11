@@ -114,6 +114,7 @@ export const codes = {
   insertFeedUnchecked: 'NOGQL1276',
   pagesBothWays: 'NOGQL1295',
   insertAt: 'NOGQL1296',
+  insertAskedAnyway: 'NOGQL1360',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2454,6 +2455,37 @@ const entries = {
         after: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } })",
         setup: 'export function Chat() {\n  const mutation = startMutation();\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    { previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null) },\n  );\n  const send = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}\n    <li><button onClick={() => send(\'hi\')}>Send</button></li></ul>;\n}',
         reads: ['Todo.text'],
+      },
+    ],
+  },
+  NOGQL1360: {
+    title: 'An insert with refetch: false whose result has no object to take the row\'s place asks its list anyway (warning)',
+    topic: 'mutations',
+    rule: 'Insert with refetch: false where the mutation returns the new object, or leave refetch: false out',
+    explanation:
+      'With refetch: false, an insert asks nothing again: the object the mutation returns takes the inserted value\'s place, ' +
+      'and the row stays where insert.at put it until the list is next asked. That object is what the mutation\'s field returns, ' +
+      'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
+      'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
+      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so.',
+    recipes: [
+      {
+        id: 'return-object',
+        when: 'The schema has a mutation that returns the new object',
+        title: 'Call the mutation that returns the new object',
+        before: "mutation.addTodos({ texts: [text] }, { insert: { into: query.todos({ limit: 60 }), value: { id: temporaryId(), text } }, refetch: false })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 60 }), value: { id: temporaryId(), text } }, refetch: false })",
+        setup: 'export function Todos() {\n  const query = startQuery();\n  const mutation = startMutation();\n  const todos = query.todos({ limit: 60 });\n  const add = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}\n    <li><button onClick={() => add(\'hi\')}>Add</button></li></ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'leave-refetch',
+        when: 'No mutation returns an object of the list\'s type (a count, a Boolean)',
+        title: 'Leave refetch: false out: the list is asked once the mutation succeeds',
+        before: "mutation.clearCompleted({ insert: { into: todo.comments({ first: 60 }), value: { id: temporaryId(), body } }, refetch: false })",
+        after: "mutation.clearCompleted({ insert: { into: todo.comments({ first: 60 }), value: { id: temporaryId(), body } } })",
+        setup: 'export function Thread() {\n  const query = startQuery();\n  const mutation = startMutation();\n  const todo = query.todo({ id: \'t1\' });\n  if (!todo) return null;\n  const comment = (body: string) => {\n    {{recipe}};\n  };\n  return <ul>{todo.comments({ first: 60 }).map((each) => <li key={each.id}>{each.body}</li>)}\n    <li><button onClick={() => comment(\'hi\')}>Comment</button></li></ul>;\n}',
+        reads: ['Comment.body'],
       },
     ],
   },

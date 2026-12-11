@@ -475,17 +475,81 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     const id = temporaryId();
     const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
       insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-      refetch: false,
+      refetch: [],
     });
     await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
     await done;
     // The server's object takes the value's place. An insert refetches its list, with
-    // refetch: false too; the object stays until that is in.
+    // refetch: [] too (no type named); the object stays until that is in.
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
     expect(text()).toBe(`t6:o ${ALL}`);
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(text()).toBe(`t6:o ${ALL}`);
     expect(seen.texts.some((shown) => shown.includes(id) && shown.includes('t6'))).toBe(false);
+  });
+
+  // `refetch: false` with an insert: the developer's word that the server's list has the object
+  // at `at`. Nothing is asked; the row stays until the list is next asked for any reason.
+  it('with refetch: false an insert asks nothing: the object the server returned takes the value\'s place until the list is next asked', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const id = temporaryId();
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+      await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+      await done;
+      await until(() => expect(text()).toBe(`t6:o ${ALL}`));
+      await sleep(60);
+      expect(server.requests.filter((request) => request.after >= 1 && request.operation === 'TodosQuery')).toEqual([]);
+      expect(plain(client)).toBe(false);
+      // The list's next answer (another mutation asks it again) is the server's list: it has t6 where the insert put it.
+      await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
+      await until(() => expect(plain(client)).toBe(true), 1000);
+      expect(text()).toBe('t6:o t1:o t2:x t3:o t4:o t5:o');
+      expect(warn).not.toHaveBeenCalled();
+      expect(seen.texts.some((shown) => shown.includes(id) && shown.includes('t6'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('with refetch: false, the list\'s next answer that has the object elsewhere than insert.at says so in development, and shows the server\'s list', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+      await until(() => expect(text()).toBe(`${ALL} t6:o`));
+      await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
+      await until(() => expect(plain(client)).toBe(true), 1000);
+      expect(text()).toBe('t6:o t1:o t2:x t3:o t4:o t5:o');
+      expect(warn.mock.calls.flat().join('\n')).toMatch(/AddMutation inserted Todo:.*t6.* at the end .* with refetch: false, and the server's list has it at 0 of 6/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('with refetch: false, an end insert into a list bounded by first that shows all of it is asked: the row would be past its end', async () => {
+    const server = createServer();
+    start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5 } }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await until(() => expect(text()).toBe(`t6:o ${ALL}`));
+  });
+
+  it('with refetch: false, a result without an object of the list\'s type to take the value\'s place: the list is asked', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const id = temporaryId();
+    await seen.mutate(deleteTodo, 'deleteTodo', { id: 't5' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await until(() => expect(plain(client)).toBe(true), 1000);
+    expect(text()).toBe('t1:o t2:o t3:o t4:o');
   });
 
   it('takes an inserted object back when the mutation fails', async () => {
@@ -808,7 +872,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const id = temporaryId();
       const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-        refetch: false,
+        refetch: [],
       });
       let removed: Promise<unknown> | undefined;
       try {
@@ -843,7 +907,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const id = temporaryId();
       const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-        refetch: false,
+        refetch: [],
       });
       let patched: Promise<unknown> | undefined;
       try {
@@ -1410,13 +1474,13 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       await until(() => expect(plain(client)).toBe(true));
     });
 
-    it(`refreshes a feed with more pages after an end insert succeeded, refetch: false included (${label})`, async () => {
+    it(`refreshes a feed with more pages after an end insert succeeded, refetch: [] included (${label})`, async () => {
       const server = createServer();
       start(server.client(exchange()), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('feed t1:o t2:o'));
       expect(seen.feed!.hasMore).toBe(true);
       const value = { __typename: 'Todo', id: temporaryId(), done: false };
-      await seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: { feed: seen.feed, edge: 'TodoEdge', type: 'Todo' }, value, at: 'end' }, refetch: false });
+      await seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: { feed: seen.feed, edge: 'TodoEdge', type: 'Todo' }, value, at: 'end' }, refetch: [] });
       await until(() => expect(text()).toBe('feed t6:o t1:o'));
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1));
       await sleep(70);

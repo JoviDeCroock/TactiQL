@@ -81,7 +81,7 @@ result patches it there too, see [the cache](#the-cache).)
 | `options.optimistic` | The values to show while it runs ([Optimistic updates](#optimistic-updates)) |
 | `options.remove` | Objects to hide from every list while it runs ([Lists](#lists-remove-and-insert)) |
 | `options.insert` | `{ into, value, at }`: an object to show in a list while it runs ([Lists](#lists-remove-and-insert)) |
-| `options.refetch` | `false`, or the types whose queries refetch when it succeeds, instead of those in its result ([the cache](#the-cache)) |
+| `options.refetch` | `false`, or the types whose queries refetch when it succeeds, instead of those in its result ([the cache](#the-cache)); `false` beside an `insert` leaves its list alone too ([Lists](#lists-remove-and-insert)) |
 | `options.context` | urql's operation context for this request (`fetchOptions`, `url`, `additionalTypenames`, ...) |
 | resolves to | The root field's value (`addTodo`'s `Todo`): what the code reads from it is selected |
 | rejects with | urql's `CombinedError`: a network error, GraphQL errors (also with partial data), or a response with neither data nor errors (`{ "data": null }`; `{ "data": { "field": null } }` is an answer); an `optimistic` value is taken back first |
@@ -486,9 +486,41 @@ export function TodoLines({ limit }: { limit: number }) {
   has every field their items read; in development, one it is missing a field for says which.
 - When the mutation succeeds, the object it returned (the root field's, or the one of the
   list's type in a payload wrapper) takes the value's place in the list, shown once even
-  where a refetch brought it in meanwhile. An insert always refetches its list then (the
-  server may order it elsewhere), `refetch: false` included; what it shows stays until
-  that data is in. It is taken back when the mutation fails.
+  where a refetch brought it in meanwhile. Then the list is asked again (the server may
+  order it elsewhere, or leave it out), what `refetch` says or not, except with
+  `refetch: false`; what it shows stays until that data is in. It is taken back when the
+  mutation fails. What is asked once it succeeds, by what the call says:
+
+  | The call | The list it inserts into | The other queries its result touches |
+  | --- | --- | --- |
+  | no `refetch` | asked, to confirm the row | asked, as [the cache](#the-cache)'s rule says |
+  | `refetch: []` | asked, to confirm the row | not asked |
+  | `refetch: false` | not asked: the row stays at `at` until the list is next asked | not asked |
+
+  (`refetch: ['User']` asks the list and the queries that can hold a `User`.) With
+  Graphcache, the cache itself also asks again the queries of a type when the result has an
+  object of it that it has not seen, whatever `refetch` says, unless an updater of the
+  mutation's field says what changes.
+- `refetch: false` beside an insert says the server puts the object where `at` put it: the
+  list is not asked again, and the row stays there until the list is next asked
+  (`refetch(query)`, a poll, new variables, a page loaded). A message sent, a comment
+  added: one request. In development, that next answer is checked, and a console warning
+  says where the server's list has the object when it is elsewhere (a filter, another
+  order): leave `refetch: false` out there. The list is asked anyway where nothing can take
+  the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
+  count: NOGQL1360, a warning), and where an insert `at: 'end'` goes into a list its
+  `first` bounds that shows all of it (its next answer would not have the row). An insert
+  at the end of a `{ previous }` feed asks nothing again without it
+  ([pagination](pagination.md#a-list-read-from-its-end-previous)). `nogql print` says which
+  (here with `refetch: false` beside the insert of `add` above):
+
+```text
+$ nogql print TodoLines_add_addTodoMutation
+...
+# after addTodo: refetch: false, so no query is asked again:
+#   Query.todos: not asked again: you said refetch: false; the row is at the start until the list is next asked
+```
+
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
   the end of its last page only once every page of the list is loaded: while `hasMore` is

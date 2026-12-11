@@ -2008,7 +2008,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         const id = temporaryId();
         start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
         await until(() => expect(text()).toBe(`list:${before ? ` ${before}` : ''}`));
-        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: false });
+        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: [] });
         try {
           await until(() => expect(text()).toBe(`list: ${id}:${shows}${before ? ` ${before}` : ''}`));
         } finally {
@@ -2046,7 +2046,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         await until(() => expect(text()).toBe(`mentions:${before}`));
         const into = { feed: mentions, type: 'Related' };
         const calls = [
-          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: false }),
+          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: [] }),
           ...(rows.length ? [seen.mutate(removeTodo, 'deleteTodo', { id: 'g1' }, { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false })] : []),
         ];
         try {
@@ -2120,7 +2120,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
-        refetch: false,
+        refetch: [],
       });
       try {
         await sleep(30);
@@ -2144,7 +2144,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] } },
-        refetch: false,
+        refetch: [],
       });
       try {
         await sleep(30);

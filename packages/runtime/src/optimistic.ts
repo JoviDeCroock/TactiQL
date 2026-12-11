@@ -186,11 +186,20 @@ interface Inserted {
   readonly entity: string;
   readonly at: 'start' | 'end';
   /**
-   * `at: 'end'` into a `{ previous }` feed that pages by cursors (see `FeedInfo.appends`): an
-   * item appended at the end the feed opened with changes none of its pages but that one, and
-   * the server's object takes the value's place there. Its pages are not asked again.
+   * Its list is not asked again: `at: 'end'` into a `{ previous }` feed that pages by cursors
+   * (see `FeedInfo.appends`: an item appended at the end the feed opened with changes none of
+   * its pages but that one), or a call that says `refetch: false` (`promised`). The server's
+   * object takes the value's place, and the row stays at `at` until the list is next asked.
+   * Not quiet after all where the result has no object of the list's type to take the value's
+   * place (see `carries`), or where a list bounded by `first` shows all of it (`full`).
    */
-  readonly quiet: boolean;
+  quiet: boolean;
+  /** The call said `refetch: false`: the developer's word that the server's list has the object at `at` (checked in development by the list's next answer, see `checkPromise`). */
+  readonly promised: boolean;
+  /** At the end of a `{ previous }` feed paged by cursor: quiet whatever the result has (see `FeedInfo.appends`). */
+  readonly appended: boolean;
+  /** A list bounded by `first` that shows that many items: an item at its end is past it, and the list is asked. */
+  readonly full?: number | undefined;
   /** Into a feed: the page it showed in when the overlays last changed (see `feedsMoved`). */
   page?: number | undefined;
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
@@ -1690,6 +1699,99 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
   return search(data);
 }
 
+/** Where a list outside a feed is: what `hasList` and `listsIn` go by. */
+type ListAt = Pick<Inserted, 'parent' | 'place' | 'key' | 'variables' | 'argumentValues'>;
+
+/** The items of a list's value: a list, or a connection's nodes (its edges' or its own). */
+function itemsOf(value: unknown): readonly unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (!isObject(value)) return undefined;
+  if (Array.isArray(value.edges)) return value.edges.map((edge) => (isObject(edge) ? edge.node : edge));
+  return Array.isArray(value.nodes) ? value.nodes : undefined;
+}
+
+/** The lists outside a feed (see `ListAt`) that a query key's data shows: each as its items. */
+function listsIn(store: Store, list: ListAt, key: number, data: unknown): (readonly unknown[])[] {
+  const name = list.key;
+  if (name === undefined || !isObject(data)) return [];
+  if (list.place) {
+    if (list.place.key !== key) return [];
+    let at: unknown = data;
+    for (const step of list.place.path) at = isObject(at) || Array.isArray(at) ? (at as Record<string | number, unknown>)[step] : undefined;
+    const items = isObject(at) ? itemsOf(at[name]) : undefined;
+    return items ? [items] : [];
+  }
+  if (!sameVariables(list as Inserted, store.variables.get(key))) return [];
+  if (list.parent === null) {
+    const items = itemsOf(data[name]);
+    return items ? [items] : [];
+  }
+  const found: (readonly unknown[])[] = [];
+  const search = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(search);
+    if (!isObject(value)) return;
+    if (entityOf(value, store.typenames) === list.parent && name in value) {
+      const items = itemsOf(value[name]);
+      if (items) found.push(items);
+    }
+    Object.values(value).forEach(search);
+  };
+  search(data);
+  return found;
+}
+
+/** How many items the list shows at most on screen now (0 where it shows nowhere). */
+function shownLength(store: Store, list: ListAt): number {
+  let most = 0;
+  for (const view of store.views) for (const [key, data] of view.shown()) for (const items of listsIn(store, list, key, data)) most = Math.max(most, items.length);
+  return most;
+}
+
+const broken = new WeakSet<Inserted>();
+
+/**
+ * Development: the list's first answer from after a call that inserted with `refetch: false`
+ * checks the developer's word, that the server's list has the object at `at`. Said once per
+ * insert when it has it elsewhere, or not at all.
+ */
+function checkPromise(store: Store, overlay: Overlay, key: number, data: unknown): void {
+  for (const inserted of overlay.inserts) {
+    if (!inserted.promised || !inserted.quiet || broken.has(inserted)) continue;
+    const lists = inserted.feed !== undefined ? feedListsIn(data) : listsIn(store, inserted, key, data);
+    if (!lists.length) continue;
+    const itemKey = (item: unknown) => (isObject(item) ? entityOf(item, store.typenames) : undefined);
+    const holding = lists.find((items) => items.some((item) => itemKey(item) === inserted.entity));
+    // A feed's page that does not hold it: another page may (or, at the end of a feed with more to load, none yet).
+    if (!holding && inserted.feed !== undefined) continue;
+    const index = holding ? holding.findIndex((item) => itemKey(item) === inserted.entity) : -1;
+    const expected = inserted.at === 'start' ? 0 : holding ? holding.length - 1 : -1;
+    if (holding && index === expected) continue;
+    broken.add(inserted);
+    console.warn(
+      `nogql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''} with refetch: false, ` +
+        `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}. With refetch: false the row stays where ` +
+        'insert.at put it until the list is next asked: leave refetch: false out where the server may put it elsewhere (a filter, another order).',
+    );
+  }
+}
+
+/** A feed page's lists: each list or connection in its data, as its items. */
+function feedListsIn(data: unknown): (readonly unknown[])[] {
+  const found: (readonly unknown[])[] = [];
+  const search = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      found.push(value);
+      return value.forEach(search);
+    }
+    if (!isObject(value)) return;
+    const items = Array.isArray(value.edges) || Array.isArray(value.nodes) ? itemsOf(value) : undefined;
+    if (items) found.push(items);
+    Object.values(value).forEach(search);
+  };
+  search(data);
+  return found;
+}
+
 /** Whether data has any object the entities name. */
 function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>, top = true): boolean {
   // The root (a `patch` of `Query`): at the top of a query's data, where it has a field written.
@@ -2337,6 +2439,7 @@ function review(store: Store, key: number, data: unknown): void {
     // from before can have overwritten it there.
     const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || [...(store.wire.get(key) ?? [])].some((sent) => !sent.left);
     if ((state.answer > overlay.settled && newEnough(store, overlay, key)) || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
+      if (process.env.NODE_ENV !== 'production' && state.answer > overlay.settled) checkPromise(store, overlay, key, data);
       overlay.held.delete(key);
       overlay.later.delete(key);
       // What the key shows is as new as the overlay: a remount need not ask again.
@@ -2739,6 +2842,9 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // Its object without key fields: the list at its place.
     const place = listed && parent === undefined ? listed.place : undefined;
     if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined || place)) {
+      // A list bounded by `first` that shows that many: the server's list does not have an item past its end.
+      const bound = at === 'end' && feed === undefined && isObject(into.args) && typeof into.args.first === 'number' ? into.args.first : undefined;
+      const full = bound !== undefined && request.refetch === false && shownLength(store, { parent: parent === null ? null : parent?.key, place, key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined, variables: listed ? listed.variables : variablesOf(into), argumentValues: argumentValuesOf(into) }) >= bound ? bound : undefined;
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
@@ -2756,7 +2862,10 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         value,
         entity: found.key,
         at,
-        quiet: at === 'end' && !!shows?.appends,
+        quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined),
+        appended: at === 'end' && !!shows?.appends,
+        promised: request.refetch === false,
+        full,
         page: shows && insertPage(shows, at),
       });
     }
@@ -2825,8 +2934,9 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
       // A page of a `{ previous }` feed the item was appended to the end of: what it shows is the patch.
-      if (overlay && appendedTo(overlay, key)) {
-        verdicts.set(key, { ask: false, rule: APPENDED });
+      const quiet = overlay && quietRule(overlay, key);
+      if (quiet) {
+        verdicts.set(key, { ask: false, rule: quiet });
         continue;
       }
       if (!hasPlaces(view.places)) {
@@ -2855,7 +2965,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
 function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
   const verdicts = new Map<number, Verdict>();
   for (const view of store.views) {
-    for (const [key] of view.shown()) if (appendedTo(overlay, key)) verdicts.set(key, { ask: false, rule: APPENDED });
+    for (const [key] of view.shown()) {
+      const quiet = quietRule(overlay, key);
+      if (quiet) verdicts.set(key, { ask: false, rule: quiet });
+    }
   }
   return verdicts;
 }
@@ -2863,10 +2976,20 @@ function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> 
 /** The request log's words for a page of a `{ previous }` feed an item was appended to (see `Inserted.quiet`). */
 const APPENDED = "appended at the end of a { previous } feed";
 
-/** Whether the key is a page of a `{ previous }` feed an insert of the overlay appended to (see `Inserted.quiet`). */
+/** Whether the key is a page of a feed a quiet insert of the overlay went into (see `Inserted.quiet`). */
 function appendedTo(overlay: Overlay, key: number): boolean {
-  return overlay.inserts.some((inserted) => inserted.quiet && !!destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key));
+  return quietRule(overlay, key) !== undefined;
 }
+
+/** The request log's words for a page of a feed a quiet insert went into (see `Inserted.quiet`), or undefined. */
+function quietRule(overlay: Overlay, key: number): string | undefined {
+  const inserted = overlay.inserts.find((each) => each.quiet && !!destinationOf(each.client, each.feed, each.origin)?.keys.includes(key));
+  if (!inserted) return undefined;
+  return inserted.promised ? promisedRule(inserted.at) : APPENDED;
+}
+
+/** The request log's words for a list a call inserted into with `refetch: false`, as `nogql print` says them. */
+const promisedRule = (at: 'start' | 'end') => `you said refetch: false; the row is at the ${at} until the list is next asked`;
 
 /**
  * `insert` and `remove`: what they name beside the result (see `decideChanged`). What it
@@ -2958,6 +3081,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       if (done) return;
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
+      // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
+      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);
@@ -3185,6 +3310,13 @@ function replacing(store: Store, types: ReadonlySet<string>): number[] {
  * place in the list, so a list that has it already (a refetch brought it in meanwhile)
  * shows it once. Fields the result does not have keep the value's.
  */
+/** Whether the result has an object of the inserted value's type that takes its place (see `reconciled`). */
+function carries(inserted: Inserted, value: unknown, fields: EntityFields | undefined): boolean {
+  const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
+  const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];
+  return candidates.some((candidate) => keyOf(candidate, fields)?.typename === typename);
+}
+
 function reconciled(inserted: Inserted, value: unknown, fields: EntityFields | undefined): Inserted {
   const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
   const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];

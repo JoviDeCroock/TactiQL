@@ -216,7 +216,9 @@ export function Chat({ channel }: { channel: string }) {
   place. The request log lists those pages under the mutation's `skipped`
   ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
   insert moves every boundary, so an offset feed's pages are asked for again, as for any
-  insert. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
+  insert, unless the call says `refetch: false`
+  ([Lists](mutations.md#lists-remove-and-insert)): then none is, and the row stays at the end
+  until the feed is next asked. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
   asks again for the lists of a type when a mutation returns a new object of it, unless an
   updater of the mutation's field says what changes (one that changes nothing will do: the
   insert shows the message).

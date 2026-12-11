@@ -536,8 +536,14 @@ export interface InsertCheck {
   readonly feed?: (() => FeedOrigin) | undefined;
   /** A list a definition returns: the module of the definition and the consumer fragment spread where the list lands. */
   readonly definition?: readonly { readonly file: string; readonly spread: string }[] | undefined;
-  /** Where `insert.into` is written, for a note when the feed cannot be followed. */
+  /** Where `insert.into` is written, for a note when the feed cannot be followed or the list is asked whatever `refetch` says. */
   readonly at?: { readonly start: number; readonly end: number } | undefined;
+  /** `insert.at` as written ('start' where it is left out, as the runtime reads it); undefined where it is not a literal. */
+  readonly place?: 'start' | 'end' | undefined;
+  /** A feed read from its end (`{ previous }`): an insert at its end asks nothing again. */
+  readonly previous?: true | undefined;
+  /** The list's `first` argument: a number written as one, true where it is given otherwise. An end insert into a list that shows all of it is asked. */
+  first?: number | true | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
 }
