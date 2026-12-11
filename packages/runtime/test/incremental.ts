@@ -104,6 +104,8 @@ export function createDeferServer(options: { format?: Format } = {}) {
     hold: (_request: number, _todo: string): Promise<void> | undefined => undefined,
     /** A todo's comments fail (the part fails as a whole: `comments` is not nullable). */
     failComments: (_request: number, _todo: string): boolean => false,
+    /** The message of comments that fail, by request number and todo. */
+    commentsFailure: (_request: number, todo: string): string => `the comments of ${todo} failed`,
     /** A todo's note fails (a nullable field of a part: null and an error). */
     failNote: (_request: number, _todo: string): boolean => false,
     /** The whole response, computed when asked (the data as it is then), reaches the client once this settles: a late response. */
@@ -122,7 +124,7 @@ export function createDeferServer(options: { format?: Format } = {}) {
       init?.signal?.addEventListener('abort', () => server.aborted.push(number));
       const comments = (todo: Todo) => async () => {
         await server.hold(number, todo.id);
-        if (server.failComments(number, todo.id)) throw new Error(`the comments of ${todo.id} failed`);
+        if (server.failComments(number, todo.id)) throw new Error(server.commentsFailure(number, todo.id));
         return todo.comments;
       };
       const note = (todo: Todo) => () => {

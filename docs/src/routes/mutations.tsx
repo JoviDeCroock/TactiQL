@@ -7,7 +7,7 @@ export function head() {
 
 export function Component() {
   return <Guide path="mutations" intro="On a reading list, clicking “Mark finished” should update that book wherever it appears. Return the updated book from the mutation so NoGQL can match it by ID.">
-    <p>This recipe uses a writable API with the fields below. The public Countries API in the installation guide is read-only. After adding fields to your own API, update its SDL and run <code>npx nogql codegen</code>.</p>
+    <p>This recipe uses a writable API with the fields below. The public Countries API in the installation guide is read-only. After adding fields to your own API, update its SDL and run <code>npx --no -- nogql codegen</code>.</p>
     <Code file="schema.graphql · reading list API">{`type Query { books(limit: Int, offset: Int): [Book!]! }
 type Book { id: ID!, title: String!, finished: Boolean! }
 type Mutation { setFinished(id: ID!, finished: Boolean!): Book! }`}</Code>
@@ -40,6 +40,6 @@ export function ReadingList() {
   const books = startQuery().books({ limit: 10 });
   return <ul>{books.map(book => <BookRow key={book.id} book={book} />)}</ul>;
 }`}</Code>
-    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic patch under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx nogql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
+    <p>For a mutation that returns a payload such as <code>{'{ book }'}</code>, nest the optimistic patch under <code>book</code> too. If the screen still fetches after a successful edit, run <code>npx --no -- nogql check</code> and print the mutation by name. Its report explains which lists need another request.</p>
   </Guide>;
 }

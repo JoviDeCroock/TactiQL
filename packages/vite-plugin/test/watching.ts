@@ -26,12 +26,18 @@ export const rollupWatch = { chokidar: { usePolling: true, interval: POLL } };
 /** Rolldown's `watch`, and `build.watch` of Vite 8, which builds with Rolldown. */
 export const rolldownWatch = { watcher: { usePolling: true, pollInterval: POLL } };
 
+/** webpack's and Rspack's `watchOptions` (and `compiler.watch()`'s first argument). */
+export const webpackWatch = { poll: POLL, aggregateTimeout: 50 };
+
 /**
- * For a watcher in a child process: chokidar's (Vite, Vitest, Rollup) and watchpack's (Next's
- * route watcher and webpack). Next's own compiles poll through `watchOptions.pollIntervalMs`
- * in its config.
+ * For a watcher in a child process. Vite's and Vitest's: `NOGQL_TEST_WATCH`, which the
+ * fixtures' configs give as `server.watch` (Vite's chokidar reads `CHOKIDAR_USEPOLLING` only
+ * after it chose FSEvents on macOS: its watcher said `usePolling: true` and took FSEvents'
+ * events, seconds late under load). Watchpack's (Next's route watcher, webpack):
+ * `WATCHPACK_POLLING`. Next's own compiles poll through `watchOptions.pollIntervalMs` in its
+ * config.
  */
-export const pollingEnv: Record<string, string> = { CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
+export const pollingEnv: Record<string, string> = { NOGQL_TEST_WATCH: JSON.stringify(viteWatch), CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
 
 /** Touches files and directories, their contents unchanged: a save that changes nothing. */
 export function touch(paths: Iterable<string>): void {

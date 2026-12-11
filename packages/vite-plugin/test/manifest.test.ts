@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 import { AVATAR, makeProject, scratch, write } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
@@ -17,7 +18,7 @@ const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('the persisted manifest of a Vite build', () => {
-  it('is what nogql persist writes, and a dev server never writes it', { timeout: 240_000 }, async () => {
+  it('is what nogql persist writes, and a dev server never writes it', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('vite-manifest', 'typescript');
     const out = join(root, 'persist', 'operations.json');
     const persist = spawnSync(process.execPath, [cli, 'persist', out], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });

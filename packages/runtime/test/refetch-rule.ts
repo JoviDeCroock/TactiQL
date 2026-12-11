@@ -560,8 +560,9 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     const log = start(server.client(), h(Viewer, { key: 'v' }), h(Assigned, { key: 'a' }));
     await shown('viewer: Ada;assigned: Ada t1 Printer OPEN;');
     log.clear();
-    // `assignee { id }`: the viewer is asked for that alone; the assigned ticket for a link to a ticket the result carries.
-    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    // `assignee { id }` names Grace, whom the viewer query does not hold: asked for that alone;
+    // the assigned ticket for a link to a ticket the result carries.
+    await seen.mutate(setStatus, 'setStatus', { id: 't2', status: 'CLOSED' });
     await until(() => expect(server.after('ViewerQuery')).toHaveLength(1));
     await until(() => expect(server.after('AssignedQuery')).toHaveLength(1));
     const rules = () => Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
@@ -571,6 +572,21 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(assignNamed, 'assign', { id: 't1', member: 'm1' });
     await until(() => expect(server.after('ViewerQuery')).toHaveLength(2));
     await until(() => expect(rules().ViewerQuery).toBe('link to Member'));
+  });
+
+  it('leaves a link alone where the result names by key an object the query holds: no link of it moved', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(), h(Viewer, { key: 'v' }), h(Assigned, { key: 'a' }));
+    await shown('viewer: Ada;assigned: Ada t1 Printer OPEN;');
+    log.clear();
+    // `assignee { id }` names Ada, the viewer both queries hold: the viewer is not asked; the
+    // assigned ticket is, for a link to a ticket the result carries.
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(server.after('AssignedQuery')).toHaveLength(1));
+    await settle();
+    expect(server.after('ViewerQuery')).toHaveLength(0);
+    expect(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule])).toEqual([['AssignedQuery', 'link to Ticket']]);
+    expect(mutationOf(log).skipped).toEqual([{ operation: 'ViewerQuery', variables: { run }, rule: 'holds the Member the result names' }]);
   });
 
   /** The same request as a component's `Ticket`, read as signals (`api.live()`): what it shows, and how to stop it. */

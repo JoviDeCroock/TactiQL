@@ -14,6 +14,7 @@ import {
 } from '@nogql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
+import { runner } from './runner.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
@@ -634,18 +635,20 @@ export async function initProject(context: Context, options: InitOptions): Promi
 
   const component = views ? firstComponent(model, generated) : undefined;
   const componentFile = component && relative(cwd, join(dirname(config.output), `${component.name}.tsx`));
+  // The project's own nogql, in a form that never downloads the unrelated npm package named nogql.
+  const run = runner(cwd);
   const next = [
     ...(scalars ? [scalars] : []),
     ...(component
       ? [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]
       : ['Read data: const query = startQuery(); query.<field> — imported from the generated module.']),
     ...(views && !component ? [`Render the app inside <QueryRoot> (${relative(cwd, root)}).`] : []),
-    ...(snapshot ? [`${kept ? 'Commit' : 'Once a screen reads data: "nogql codegen --snapshot", and commit'} ${relative(cwd, snapshot.file)} with each change: ` +
-      'the pull request\'s diff shows what the change costs on the network, and "nogql diff" says it in words.'] : []),
+    ...(snapshot ? [`${kept ? 'Commit' : `Once a screen reads data: "${run} codegen --snapshot", and commit`} ${relative(cwd, snapshot.file)} with each change: ` +
+      `the pull request's diff shows what the change costs on the network, and "${run} diff" says it in words.`] : []),
     ...(deps.next ? [NEXT_SESSION_STEP] : []),
     options.agents
-      ? 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli).'
-      : 'Run "nogql check" after every change, in this package (the one that depends on @nogql/cli); "nogql init --agents" adds the guide for coding agents to AGENTS.md.',
+      ? `Run "${run} check" after every change, in this package (the one that depends on @nogql/cli).`
+      : `Run "${run} check" after every change, in this package (the one that depends on @nogql/cli); "${run} init --agents" adds the guide for coding agents to AGENTS.md.`,
     'To go back: delete the component and the files listed above; nothing else of the app was changed' +
       (edited.length ? ` but ${edited.join(', ')}` : '') + '.',
   ];

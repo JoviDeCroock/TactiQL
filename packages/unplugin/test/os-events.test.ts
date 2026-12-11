@@ -6,7 +6,7 @@
  * each second until a build starts, and the limit is long. esbuild's watch mode polls by
  * design (it uses no OS events), so it has no test here.
  */
-import { rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch as rolldownWatch } from 'rolldown';
 import { watch as rollupWatch } from 'rollup';
@@ -15,8 +15,10 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import nogqlRolldown from '../src/rolldown.ts';
 import nogqlRollup from '../src/rollup.ts';
 import { depsProject, scratch } from '../../vite-plugin/test/deps.ts';
+import { compiler, editTodo, scratch as webpackScratch, until, watch } from './webpack-project.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterAll(() => rmSync(webpackScratch, { recursive: true, force: true }));
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -76,4 +78,23 @@ describe('watch mode with the OS file events', () => {
       await watcher.close();
     }
   });
+
+  for (const tool of ['webpack', 'rspack'] as const) {
+    it(`${tool} builds after an edit`, { timeout: compileLimit(30) }, async () => {
+      const { root, compiler: created } = compiler(tool, `os-events-${tool}`);
+      const watching = watch(created, root, { aggregateTimeout: 50 });
+      try {
+        expect(await until(() => watching.bundles.length > 0), watching.errors.join('\n')).toBe(true);
+        const builds = watching.bundles.length;
+        for (let second = 0; watching.bundles.length === builds && second < 600; second++) {
+          if (second) appendFileSync(join(root, 'src', 'todo.ts'), `// ${second}\n`);
+          else editTodo(root);
+          await until(() => watching.bundles.length > builds, 1000);
+        }
+        expect(watching.bundles.length).toBeGreaterThan(builds);
+      } finally {
+        await watching.close();
+      }
+    });
+  }
 });

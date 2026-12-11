@@ -93,7 +93,7 @@ type Page = { edges: { cursor: string; node: { id: string; text: string; comment
 let built: Awaited<ReturnType<typeof build>>;
 beforeAll(async () => {
   built = await build('previous-stream', 'react', sdl, { 'feeds.tsx': feeds }, 'feeds.tsx');
-}, 300_000);
+}, compileLimit(2));
 
 const streaming = (server: ReturnType<typeof createDeferServer>) =>
   connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange], stream: true });

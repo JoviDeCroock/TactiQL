@@ -10,7 +10,7 @@ the app's own client. In the app's directory, with the tarballs packed as in [Se
 ```sh
 npm install ./vendor/nogql/nogql-runtime.tgz
 npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx nogql init            # --dry-run first shows what it would do, and writes nothing
+npx --no -- nogql init   # --dry-run first shows what it would do, and writes nothing
 ```
 
 The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,

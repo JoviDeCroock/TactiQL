@@ -57,14 +57,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
   the part arrives (NOGQL1344). A field also read outside `<Later>` comes with the first part, key
-  fields always (of each member, for a union's object); `nogql print` says so on the field
+  fields always (of each member, for a union's object), and so does the key a `startQuery(todo)`
+  inside asks by, whatever `keyFields` says: it starts its own request with it; `nogql print` says so on the field
   (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
   part. A read outside under another condition does not count: in `open ? <Later><Title
   todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A component
   inside `<Later>` whose fields all come with the first part is spread without `@defer` (a part of
   its own would be a payload for nothing); a `<Later>` all of whose components are so defers
   nothing, NOGQL1345: the warning names the fields and where they are read outside it, or says
-  they are key fields; a `<Later>` with no component given query data inside it says that instead.
+  they are key fields or the key a `startQuery(todo)` asks by; a `<Later>` with no component given query data inside it says that instead.
 - `<Later>` shows its children when every field the part brings is on its object. A part with a
   field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
   component's) cannot be told by its fields: that `<Later>` shows its children once the whole
@@ -145,8 +146,16 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   on screen. With `keepPrevious`, the previous object and its parts stay until the new one's
   response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
-  under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
-  and shows its answer once complete. With `partial: true`, a nullable field that failed is
+  under its object; the rest of the page stays. `retry` asks that part alone when its object can
+  be asked by its key (it implements `Node`, or the config's `refetch` names a field for its
+  type) and is in no list: one request, `<label>_retry`, by the object's key (`part` in the
+  request log), whose answer the query keeps, in its cache too. Otherwise (a part in each item
+  of a list, an object without a key, a client without a cache or the app's own urql client) it
+  asks the query again (`refetch: retry`) and shows its answer once complete; `nogql print` says
+  which for each part (`# <Later> TodoPage_Comments: a retry asks the part alone, by
+  todo(id:)`). Two parts retried at once are two requests; one retried while the query's
+  response is still open is given to it once that ended, and one that fails again shows its
+  `<Later>`'s fallback with the new error. With `partial: true`, a nullable field that failed is
   `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
   shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
   The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
@@ -164,7 +173,7 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
 - **`api.live()`**: a live query's first load shows its parts as they come; `refetch()` shows what
   it brings once complete. Its `error` signal is the query's own: a part that fails shows its
   `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
-  request (`query ... (refetch: retry)`).
+  request: the part alone or the query (`query ... (refetch: retry)`), as above.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
   only when complete, unless the server's api streams (below; under `@nogql/next` it does):
   the HTML has every part, and the browser hydrates it without a request. That is what a
@@ -325,8 +334,8 @@ it('sends both requests together and shows the header before the slow part', asy
   // Both went out before either answered (each preload looks in the cache first: `cache` entries, no request).
   const requests = () => log.filter((entry) => entry.outcome !== 'cache');
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query details_todoDetailsQuery', undefined],
-    ['query pageQueries_todoCommentsQuery', undefined],
+    ['query details_todoDetailsQuery (call: preload)', undefined],
+    ['query pageQueries_todoCommentsQuery (call: preload)', undefined],
   ]);
 
   const container = document.createElement('div');
@@ -337,8 +346,8 @@ it('sends both requests together and shows the header before the slow part', asy
   expect(container.textContent).toBe('Write the compilerShip it');
   // The render asked for nothing more: the two preloads answered it.
   expect(requests().map((entry) => [lineOf(entry), entry.outcome])).toEqual([
-    ['query details_todoDetailsQuery', 'network'],
-    ['query pageQueries_todoCommentsQuery', 'network'],
+    ['query details_todoDetailsQuery (call: preload)', 'network'],
+    ['query pageQueries_todoCommentsQuery (call: preload)', 'network'],
   ]);
   await act(async () => root.unmount());
 });
