@@ -263,6 +263,12 @@ old document. The plugins take part in each cache, nothing to configure:
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it) |
 | Next.js: Turbopack (its file system cache in `next dev` and `next build`), webpack | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations depends on every module of the project and on the directories it is in (`src/**`), so a file created or deleted there (a new route reading a definition) compiles it again. Each Turbopack worker, and each webpack compilation, first looks at the project's files on disk (modification times, and the directories for files created or deleted) |
 
+Rollup's watch mode adds the files and directories it watches to its file watcher again
+after every build, and the watcher takes a file it finds in a directory then as one that
+was always there: a module created just as a build ends (a branch switch, a generator
+writing several files) is watched but not reported, and nothing is built for it. Save it
+again and it is. This is Rollup's own, for any directory a plugin asks it to watch.
+
 A change of `nogql.config.*` (or of a module it imports) while a dev server, a watcher or
 `nogql check --watch` runs loads it again, writes the generated module and compiles every
 module again; a config that does not load (a syntax error, a `refetch` that does not fit
