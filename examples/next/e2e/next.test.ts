@@ -1174,6 +1174,9 @@ export const laterLive = defineQuery((query, id: string) => query.todo({ id }));
 
 /** The todo with its comments, awaited inside <Suspense>: a page that streams without <Later>. */
 export const slowTodo = defineQuery((query, id: string) => query.todo({ id }));
+
+/** The todo of the page with server actions: its part reads the status an action changes. */
+export const laterActed = defineQuery((query, id: string) => query.todo({ id }));
 `,
   'later/Comments.tsx': `import type { Todo } from '../../../graphql';
 
@@ -1279,7 +1282,9 @@ export default function LaterSuspended() {
   return <main><p id="shell">Shell</p><Suspense fallback={<p id="slow-loading">Loading</p>}><Slow /></Suspense></main>;
 }
 `,
+  // The start of the <Later> pages' navigations: links without a prefetch, and full prefetches on click.
   'later/start/page.tsx': `import Link from 'next/link';
+import { Prefetch } from '../Prefetch';
 
 export default function LaterStart() {
   return (
@@ -1287,6 +1292,105 @@ export default function LaterStart() {
       <Link id="to-later-server" href="/e2e/later/server" prefetch={false}>server</Link>
       <Link id="to-later-client" href="/e2e/later/client" prefetch={false}>client</Link>
       <Link id="to-later-browser" href="/e2e/later/browser" prefetch={false}>browser</Link>
+      <Link id="to-later-loading" href="/e2e/later/loading" prefetch={false}>loading</Link>
+      <Link id="to-later-action" href="/e2e/later/action" prefetch={false}>action</Link>
+      <Prefetch id="prefetch-later-server" href="/e2e/later/server" />
+      <Prefetch id="prefetch-later-client" href="/e2e/later/client" />
+    </main>
+  );
+}
+`,
+  'later/Prefetch.tsx': `'use client';
+import { useRouter } from 'next/navigation';
+
+/** A full prefetch of a route on click (what <Link prefetch> does once the link is in view). */
+export function Prefetch({ id, href }: { id: string; href: string }) {
+  const router = useRouter();
+  return <button id={id} onClick={() => router.prefetch(href, { kind: 'full' })}>Prefetch</button>;
+}
+`,
+  'later/loading/loading.tsx': `export default function Loading() {
+  return <p id="route-loading">Loading the route</p>;
+}
+`,
+  'later/loading/page.tsx': `import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { Comments } from '../Comments';
+import { laterTodo } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+/** A <Later> under the route's loading.tsx. */
+export default async function LaterLoadingPage() {
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="loading-title">{todo.text}</h1>
+      <Later pending={<p id="loading-pending">Loading comments…</p>} fallback={<p id="loading-failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="loading-comments" />
+      </Later>
+    </main>
+  );
+}
+`,
+  'later/action/actions.ts': `'use server';
+import { revalidatePath } from 'next/cache';
+import { getApi } from '../../../../api';
+
+/** The page renders again; nothing it reads changed. */
+export async function refreshLater() {
+  revalidatePath('/e2e/later/action');
+}
+
+/** What the page's part reads changes (the todo's status), then the page renders again. */
+export async function toggleLater() {
+  await getApi().mutation.toggleTodo({ id: 't1' });
+  revalidatePath('/e2e/later/action');
+}
+`,
+  'later/action/Act.tsx': `'use client';
+import { useTransition } from 'react';
+import { refreshLater, toggleLater } from './actions';
+
+export function Act() {
+  const [acting, start] = useTransition();
+  return (
+    <p>
+      <button id="refresh-action" onClick={() => start(() => refreshLater())}>Refresh</button>
+      <button id="toggle-action" onClick={() => start(() => toggleLater())}>Toggle</button>
+      <span id="acting">{acting ? 'acting' : 'idle'}</span>
+    </p>
+  );
+}
+`,
+  'later/action/Acted.tsx': `import type { Todo } from '../../../../graphql';
+import { Comments } from '../Comments';
+
+/** The part: the todo's status (which an action changes) and its comments. */
+export function Acted({ todo }: { todo: Todo }) {
+  return <><p id="action-status">{todo.status}</p><Comments todo={todo} name="action-comments" /></>;
+}
+`,
+  'later/action/page.tsx': `import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { laterActed } from '../queries';
+import { Act } from './Act';
+import { Acted } from './Acted';
+
+export const dynamic = 'force-dynamic';
+
+/** A <Later> whose part reads the todo's status, which a server action of the page changes. */
+export default async function LaterActionPage() {
+  const todo = await getApi().fetch(laterActed, 't1');
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="action-title">{todo.text}</h1>
+      <Act />
+      <Later pending={<p id="action-pending">Loading comments…</p>} fallback={<p id="action-failed">Could not load the comments.</p>}>
+        <Acted todo={todo} />
+      </Later>
     </main>
   );
 }
@@ -2479,6 +2583,241 @@ async function slowPartHydrates(server: Server, browser: Browser): Promise<void>
   }
 }
 
+/** The window of a tab, for what happy-dom's page does not expose typed. */
+const windowOf = (page: BrowserPage) => page.mainFrame.window as unknown as { history: { back(): void; forward(): void } };
+
+/** Which of these ids show in a tab now, joined: what a visitor sees of a `<Later>` page. */
+const shows = (page: BrowserPage, ids: string[]) => ids.filter((id) => $(page, `#${id}`) !== null).join(',') || 'none of them';
+
+/** Whether the example server has sent the first part (or all) of `operation`. */
+const sentFirstPart = async (server: Server, operation: string, payloads = 1) => (await log(server)).filter((entry) => entry.operation === operation && (entry.payloads ?? 0) >= payloads).length;
+
+/**
+ * Back and forward: each `<Later>` page reached by a link from `/e2e/later/start` with the part
+ * held, left (history back) while the part is still open, and come back to (forward), once with
+ * the part still held and once with it released while away. On return the page shows what it
+ * showed (the first part and the pending fallback, never its Suspense boundary's fallback), and
+ * the part when it comes; nothing is asked again, by the server or the browser.
+ */
+async function backAndForward(server: Server, browser: Browser): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  for (const later of LATER_PAGES) {
+    // The Suspense boundary's fallback of the client components' pages (client-loading, browser-loading).
+    const ids = [later.title, later.pending, later.comments, ...(later.title === 'title' ? [] : [later.title.replace('title', 'loading')])];
+    for (const away of ['held', 'released'] as const) {
+      const key = `${later.path}, the part ${away} while away`;
+      const browserAsks = later.by === 'html';
+      expected[key] = `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser ${browserAsks ? later.operation : 'nothing'}`;
+      const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, later.link)));
+      await clear(server);
+      browserRequests.length = 0;
+      await holdParts(server);
+      const steps: string[] = [];
+      try {
+        click(page, later.link);
+        await until(() => $(page, `#${later.title}`) !== null, 15_000, () => `${key}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
+        steps.push(`left: ${shows(page, ids)}`);
+        windowOf(page).history.back();
+        await until(() => $(page, later.link) !== null && $(page, `#${later.title}`) === null, 15_000, () => `${key}: not back on the start page`);
+        if (away === 'released') {
+          await releaseParts(server);
+          await untilProgress(async () => (await sentFirstPart(server, later.operation, 2)) > 0, server.output, { quiet: 60_000, cap: 180_000 });
+        }
+        windowOf(page).history.forward();
+        try {
+          await until(() => $(page, later.link) === null && ids.some((id) => $(page, `#${id}`) !== null), 15_000);
+        } catch {
+          const where = (page.mainFrame.window as unknown as { location: { pathname: string } }).location.pathname;
+          steps.push(`back: nothing of the page 15 s on (at ${where}, ${$(page, later.link) ? 'the start page shown' : shows(page, ids)}; the server asked ${names(await log(server)).join(' ') || 'nothing'})`);
+          await releaseParts(server);
+          await until(() => $(page, `#${later.comments}`) !== null, 15_000).then(() => steps.push(`after the release: ${shows(page, ids)}`), () => steps.push('nor after the release'));
+        }
+        const back = shows(page, ids);
+        if (steps.length > 1) {
+          // Recorded above.
+        } else if (away === 'held') {
+          await releaseParts(server);
+          await until(() => $(page, `#${later.comments}`) !== null, 15_000, () => `${key}: no part after the release`);
+          steps.push(`back: ${back}; then ${shows(page, ids)}`);
+        } else {
+          try {
+            await until(() => $(page, `#${later.comments}`) !== null, 15_000);
+            steps.push(`back: ${back === shows(page, ids) ? back : `${back}; then ${shows(page, ids)}`}`);
+          } catch {
+            steps.push(`back: ${back}, and no part 15 s on`);
+          }
+        }
+      } finally {
+        await releaseParts(server);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      steps.push(`asked: server ${names(await log(server)).join(' ') || 'nothing'}, browser ${browserRequests.join(' ') || 'nothing'}`);
+      seen[key] = steps.join('; ');
+      await page.close();
+    }
+  }
+  expect(seen).toEqual(expected);
+}
+
+/**
+ * A full prefetch (`router.prefetch(href, { kind: 'full' })`, what `<Link prefetch>` does) of
+ * each `<Later>` page the server asks for, then a click on the link: once with the prefetch
+ * complete before the click, once with the part still held when the link is clicked (the
+ * prefetch came before the click, the part after). The page shows the first part, then the part;
+ * the query is asked once, by the prefetch, and never by the browser.
+ */
+async function prefetchThenClick(server: Server, browser: Browser): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  for (const later of LATER_PAGES.filter((later) => later.by === 'server')) {
+    const ids = [later.title, later.pending, later.comments];
+    for (const part of ['came before the click', 'held at the click'] as const) {
+      const key = `${later.path}, the part ${part}`;
+      expected[key] = `${part === 'held at the click' ? `clicked: ${later.title},${later.pending}; then ` : 'clicked: '}${later.title},${later.comments}; asked: server ${later.operation}, browser nothing`;
+      const prefetch = `#prefetch-later-${later.path.split('/').pop()}`;
+      const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, prefetch)));
+      await clear(server);
+      browserRequests.length = 0;
+      if (part === 'held at the click') await holdParts(server);
+      const steps: string[] = [];
+      try {
+        click(page, prefetch);
+        await untilProgress(async () => (await sentFirstPart(server, later.operation, part === 'held at the click' ? 1 : 2)) > 0, server.output, { quiet: 60_000, cap: 180_000 });
+        click(page, later.link);
+        try {
+          await until(() => $(page, later.link) === null && ids.some((id) => $(page, `#${id}`) !== null), 15_000);
+        } catch {
+          steps.push('clicked: nothing of the page 15 s on');
+        }
+        if (part === 'held at the click' && !steps.length) steps.push(`clicked: ${shows(page, ids)}`);
+        await releaseParts(server);
+        try {
+          await until(() => $(page, `#${later.comments}`) !== null, 15_000);
+          steps.push(`${steps.length ? 'then ' : 'clicked: '}${shows(page, ids)}`);
+        } catch {
+          steps.push(`no part 15 s on: ${shows(page, ids)}`);
+        }
+      } finally {
+        await releaseParts(server);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      seen[key] = `${steps.join('; ')}; asked: server ${names(await log(server)).join(' ') || 'nothing'}, browser ${browserRequests.join(' ') || 'nothing'}`;
+      await page.close();
+    }
+  }
+  expect(seen).toEqual(expected);
+}
+
+/**
+ * A server action on a `<Later>` page reached with the part held (`/e2e/later/action`): one that
+ * only renders the page again (revalidatePath), one that changes what the part reads (the todo's
+ * status) first. The action's refresh comes while the first render's part is still open; once
+ * the parts are released the page shows the part as it is now, the browser asking nothing.
+ */
+async function actionWhileOpen(server: Server, browser: Browser): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  const ids = ['action-title', 'action-pending', 'action-comments'];
+  const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
+  for (const action of ['refresh', 'toggle'] as const) {
+    const before = await stateOf(server);
+    const mutation = 'actions_toggleLater_toggleTodoMutation';
+    const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
+    await clear(server);
+    browserRequests.length = 0;
+    await holdParts(server);
+    const steps: string[] = [];
+    let now = '';
+    try {
+      click(page, '#to-later-action');
+      await until(() => isHydrated($(page, `#${action}-action`)) && $(page, '#action-pending') !== null, 15_000, () => `${action}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
+      click(page, `#${action}-action`);
+      // The action's render of the page asked again: its first part is sent, the first render's part still held.
+      await untilProgress(async () => (await sentFirstPart(server, 'queries_laterActedQuery')) >= 2, server.output, { quiet: 60_000, cap: 180_000 });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      steps.push(`acted: ${shows(page, ids)}`);
+      await releaseParts(server);
+      now = await status();
+      try {
+        await until(() => text(page, '#action-status') === now && $(page, '#action-comments') !== null && text(page, '#acting') === 'idle', 15_000);
+        steps.push(`then ${shows(page, ids)} with the status as it is now`);
+      } catch {
+        steps.push(`then ${shows(page, ids)}, the status ${text(page, '#action-status')} where it is ${now}, ${text(page, '#acting')}`);
+      }
+    } finally {
+      await releaseParts(server);
+      await toggleBack(server, before);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const asked = names(await log(server)).filter((name) => !name.startsWith('e2e_toggleBack'));
+    seen[action] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}`;
+    expected[action] = `acted: action-title,action-pending; then action-title,action-comments with the status as it is now; asked: server ${['queries_laterActedQuery', ...(action === 'toggle' ? [mutation] : []), 'queries_laterActedQuery'].join(' ')}, browser nothing`;
+    await page.close();
+  }
+  expect(seen).toEqual(expected);
+}
+
+/**
+ * A `<Later>` under the route's loading.tsx (`/e2e/later/loading`), the part held. A navigation
+ * shows the route's loading, then the first part with the pending fallback, then the part, and
+ * never the route's loading again once the page showed; the HTML has them in the same order.
+ */
+async function laterUnderLoading(server: Server, browser: Browser): Promise<void> {
+  const ids = ['route-loading', 'loading-title', 'loading-pending', 'loading-comments'];
+  const url = `${server.url}/e2e/later/loading`;
+  // The HTML: the route's loading, then the first part and the pending fallback, then the part.
+  await (await fetch(url)).text();
+  await clear(server);
+  await holdParts(server);
+  let html: ReturnType<typeof streaming> | undefined;
+  let first = '';
+  try {
+    html = streaming(url);
+    await untilProgress(async () => (await sentFirstPart(server, 'queries_laterTodoQuery')) > 0, server.output, { quiet: 60_000, cap: 180_000 });
+    await until(() => html!.text().includes('id="loading-pending"'), await quietOf(`${server.url}/e2e/later/start`), () => html!.text().slice(-300)).catch(() => {});
+    first = html.text();
+  } finally {
+    await releaseParts(server);
+  }
+  const whole = await html.done;
+  const at = (id: string) => whole.indexOf(`id="${id}"`);
+  expect({
+    'before the part': ['loading-title', 'loading-pending', 'loading-comments'].filter((id) => first.includes(`id="${id}"`)),
+    order: ids.filter((id) => at(id) >= 0).sort((a, b) => at(a) - at(b)),
+  }).toEqual({ 'before the part': ['loading-title', 'loading-pending'], order: ids });
+
+  // A navigation: every change of what shows, recorded as the tab's DOM changes.
+  const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-loading')));
+  await clear(server);
+  browserRequests.length = 0;
+  const sequence: string[] = [];
+  const record = () => {
+    const now = $(page, '#to-later-loading') !== null ? 'start' : shows(page, ids);
+    if (sequence.at(-1) !== now) sequence.push(now);
+  };
+  const window = page.mainFrame.window as unknown as { MutationObserver: new (callback: () => void) => { observe(node: unknown, options: object): void; disconnect(): void } };
+  const observer = new window.MutationObserver(record);
+  observer.observe(page.mainFrame.document, { childList: true, subtree: true });
+  record();
+  await holdParts(server);
+  try {
+    click(page, '#to-later-loading');
+    await until(() => $(page, '#loading-pending') !== null, 15_000, () => `no first part: ${sequence.join(' > ')}`);
+  } finally {
+    await releaseParts(server);
+  }
+  await until(() => $(page, '#loading-comments') !== null, 15_000, () => `no part: ${sequence.join(' > ')}`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  observer.disconnect();
+  const shown = sequence.filter((state) => state !== 'none of them');
+  // The route's loading may not show at all when the first part comes at once; never after the page showed.
+  expect(shown.filter((state) => state !== 'route-loading')).toEqual(['start', 'loading-title,loading-pending', 'loading-title,loading-comments']);
+  expect(shown.lastIndexOf('route-loading')).toBeLessThan(Math.max(0, shown.indexOf('loading-title,loading-pending')));
+  expect({ server: names(await log(server)), browser: browserRequests }).toEqual({ server: ['queries_laterTodoQuery'], browser: [] });
+  await page.close();
+}
+
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
@@ -2691,13 +3030,16 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       // A <Later>'s retry of one part, persisted with its query (the part's object is asked by its key).
       'Live_Comments_retry',
       'RowQuery',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's, keyed's and later's queries, viewer_me.
+      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleLater (later/action), actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's, keyed's and later's queries, viewer_me.
       'actions_addAsMember_addTodoMutation',
       'actions_addAsMember_deleteTodoMutation',
       'actions_addKept_addTodoMutation',
+      'actions_toggleLater_toggleTodoMutation',
       'actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
+      'e2e_later_action_page_LaterActionPage_Acted_retry',
+      'e2e_later_loading_page_LaterLoadingPage_Comments_retry',
       'e2e_later_server_page_LaterServerPage_Comments_retry',
       'e2e_latercached_page_Cached_Comments_retry',
       'e2e_laterprivate_page_Private_Comments_retry',
@@ -2707,6 +3049,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'queries_commentsOfQuery',
       'queries_inboxPagesQuery',
       'queries_keyedLeadQuery',
+      'queries_laterActedQuery',
       'queries_laterLiveQuery',
       'queries_laterTodoQuery',
       'queries_searchForQuery',
@@ -2764,6 +3107,22 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   // A part that failed is its <Later>'s: the page streams, and the fallback shows in the HTML and after hydration.
   it('<Later>: a part that fails shows the <Later> fallback in the HTML and after hydration, asking nothing in the browser', async () => {
     await failedPartShows(server, browser);
+  });
+
+  it('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
+    await backAndForward(server, browser);
+  });
+
+  it('<Later> a full prefetch, then the click: nothing asked twice, and the part not lost when the prefetch came before the click', async () => {
+    await prefetchThenClick(server, browser);
+  });
+
+  it('<Later> a server action while the part is open (its refresh before the part), and one that changes what the part reads: the page shows the part as it is now', async () => {
+    await actionWhileOpen(server, browser);
+  });
+
+  it('<Later> under loading.tsx: the route\'s loading, then the first part with the pending fallback, then the part, never back to the loading; the HTML in the same order', async () => {
+    await laterUnderLoading(server, browser);
   });
 
   it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once; the browser hydrates without a request, and asks once per row after a soft navigation', async () => {
