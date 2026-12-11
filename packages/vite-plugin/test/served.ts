@@ -37,8 +37,6 @@ export interface Scenario {
   readonly steps: readonly Step[];
   /** The tools it runs with, when not all (one that cannot resolve what it needs). */
   readonly tools?: readonly Tool[];
-  /** Why the operations snapshot a dev server keeps is not compared after its steps: a known difference with a check of the whole project, there on main too. */
-  readonly snapshotDiffers?: string;
 }
 export type Tool = 'vite' | 'rollup' | 'esbuild';
 
@@ -615,7 +613,7 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
     if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, coldManifest(reference)));
-    if (live.snapshot && !scenario.snapshotDiffers && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
+    if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
   const step = async (label: string, options: StepOptions = {}) => {
@@ -867,7 +865,6 @@ export const scenarios: Scenario[] = [
     // What the project writes onto an object (see `ModuleAnalysis.writtenMembers`), also by a built-in and under a name it is
     // given (indexed under the built-ins that make it, `Compiler.filesSpelling`): a module that starts to.
     name: 'a module the caller does not import starts defining a member of the object it calls: by a name it is given, then render',
-    snapshotDiffers: 'the dev server lists the read in src/proto/patch.ts the view reaches through the member; a whole check finds the operations including its fragment by walking up importers (operationsIncluding), which do not reach the view',
     steps: [
       ['an instance of a class, an object with another render, a view calling the method, a module keeping the instance', (root) => {
         write(root, 'src/proto/renderers.ts', "import type { Todo } from '../graphql';\n\nexport class Base {\n  readonly kind = 'base';\n  render(todo: Todo): unknown {\n    return todo.text;\n  }\n}\nexport const noted = {\n  render(todo: Todo): unknown {\n    return todo.note;\n  },\n};\nexport const shared = new Base();\n");
@@ -1152,7 +1149,6 @@ export const scenarios: Scenario[] = [
   },
   {
     name: 'a document changes through a project reference',
-    snapshotDiffers: "after shared/show.ts changes, the dev server finds the reads of the operations made again in their modules and their fragments' (fieldModules) only, which leaves out show.ts, whose parameter is a structural type",
     steps: [
       ['the project references shared/, whose show() takes { text }; DetailPage calls it', (root) => {
         write(root, 'shared/tsconfig.json', JSON.stringify({ extends: '../tsconfig.base.json', compilerOptions: { composite: true, noEmit: false, emitDeclarationOnly: true, outDir: 'dist' }, include: ['*.ts'] }, null, 2) + '\n');

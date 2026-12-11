@@ -406,9 +406,9 @@ const COMPUTED = '[]';
 /** The parameter path segment for any element of a list (`props.columns[i].cell`, `columns.map((column) => column.cell)`). */
 export const ELEMENT = '[*]';
 /** The index name (`membersNamed`) of what sets an object's prototype: `Object.setPrototypeOf(r, P)`, `r.__proto__ = P`. */
-const PROTOTYPE = '__proto__';
+export const PROTOTYPE = '__proto__';
 /** The index name of a write of a member whose name the compiler cannot tell (`Object.defineProperty(r, key, ...)`). */
-const ANY_MEMBER = '\0any';
+export const ANY_MEMBER = '\0any';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 const CALLS_DEEP = 8;
 /**
