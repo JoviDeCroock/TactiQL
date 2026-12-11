@@ -256,19 +256,8 @@ function ensure(ledger: Ledger, operation: Operation): void {
   // An ask of the key after it took its place, as in urql's queue.
   const latest = ledger.asked.get(operation.key);
   if (latest && latest !== operation) return;
-  if (ledger.sent.has(idOf(operation)) || !fromBefore(ledger, operation.key)) return void ledger.asked.delete(operation.key);
-  // The cache's own ask (urql's document cache, as a mutation's result passes): the mutation's
-  // own re-ask (reason `mutation`, see optimistic.ts) comes after it, and is the one sent; this
-  // one only when nothing newer than the write is on its way by then.
-  if ((operation.context as { nogql?: { reason?: string } }).nogql?.reason === 'cache') {
-    setTimeout(() => {
-      if (ledger.asked.get(operation.key) !== operation) return;
-      ledger.asked.delete(operation.key);
-      if (!ledger.sent.has(idOf(operation)) && fromBefore(ledger, operation.key)) force(ledger, operation);
-    }, 0);
-    return;
-  }
   ledger.asked.delete(operation.key);
+  if (ledger.sent.has(idOf(operation)) || !fromBefore(ledger, operation.key)) return;
   force(ledger, operation);
 }
 
