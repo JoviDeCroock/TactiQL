@@ -7,31 +7,24 @@ export function head() {
 }
 
 export function Component() {
-  return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, pnpm 12.21.0, and a Vite project with TypeScript.">
+  return <Guide path="get-started" intro="Render the name of a country from a live GraphQL API in your React app. You’ll need Node.js 22.18 or newer, npm, and a Vite project with TypeScript.">
     <p>Using Preact or Next.js? Start with its <a href={base + 'frameworks'}>framework setup</a>.</p>
     <details class="recipe"><summary>Create a React project if you need one</summary>
       <Code file="Terminal">{`npm create vite@latest country-app -- --template react-ts
 cd country-app`}</Code>
     </details>
-    <h2 id="pack">Pack the NoGQL packages</h2>
-    <p>From your app directory, build the packages from a NoGQL checkout you have access to. Keep the tarballs your app uses with its lockfile for CI.</p>
+    <h2 id="pack">Install the packages</h2>
+    <p>Run these commands in the directory containing your app’s <code>package.json</code>. Skip the first command if you have a NoGQL checkout at <code>../NoGQL</code>.</p>
     <Code file="Terminal">{`git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL
-pnpm --dir ../NoGQL install --frozen-lockfile
-pnpm --dir ../NoGQL build
-mkdir -p vendor/nogql
-pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"`}</Code>
-    <h2>Install the packages</h2>
-    <p>Run these commands in the directory containing your app’s <code>package.json</code>. The runtime uses urql to send requests. The Vite plugin compiles the fields you read into GraphQL operations during development and production builds.</p>
-    <Code file="Terminal">{`npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6 graphql@17
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz typescript@7.1.1-rc`}</Code>
-    <p>The compiler needs the TypeScript 7.1 checker.</p>
+node ../NoGQL/scripts/install.mjs`}</Code>
+    <p>The installer builds NoGQL and runs npm to add the runtime, compiler, CLI, Vite plugin and missing urql dependencies. You can keep your TypeScript version. Commit <code>vendor/nogql/</code> with the lockfile so CI can install the same packages.</p>
     <h2>Give NoGQL the schema</h2>
     <p>Place your API’s GraphQL schema next to <code>package.json</code>. To try the public Countries API without a server or API key, save the fields this example uses:</p>
     <Code file="schema.graphql">{schema}</Code>
     <Code file="Terminal">{'npx nogql init'}</Code>
     <p>This creates <code>nogql.config.ts</code>, the schema types and helpers in <code>src/graphql.ts</code>, and a <code>QueryRoot</code> component for loading and retrying. In a Vite starter, point NoGQL at the TypeScript project that includes <code>src</code>. If that’s already <code>tsconfig.json</code>, keep the generated config.</p>
     <Code file="nogql.config.ts · Vite starter">{config}</Code>
-    <p>Add <code>nogql()</code> before the React plugin, keeping the other plugins your app uses.</p>
+    <p>If the CLI couldn’t edit your Vite config, add <code>nogql()</code> before the React plugin, keeping the other plugins your app uses.</p>
     <Code file="vite.config.ts">{vite}</Code>
     <h2>Read a country</h2>
     <p>Use <code>startQuery()</code> in a component and pass the country code as a field argument. The schema allows a missing country, so handle that case before reading its name.</p>

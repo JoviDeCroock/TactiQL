@@ -165,6 +165,7 @@ const sources = [];
 const setup = changed.filter(isSetup);
 const unread = [];
 for (const file of changed) {
+  if (file === 'scripts/install.mjs') add('packages/cli/test/install.test.ts', 'runs the source installer');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
   if (isTest(file)) {
     if (exists(file)) add(file, 'changed');
