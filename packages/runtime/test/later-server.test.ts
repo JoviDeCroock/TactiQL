@@ -12,7 +12,8 @@ import { execFile } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { cacheExchange, fetchExchange, type Client } from '@urql/core';
+import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { createElement, Suspense, use, type ReactNode } from 'react';
 import { renderToPipeableStream, renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,7 @@ import { Later, Provider, refetch, startMutation, startQuery } from '../src/reac
 import { h } from 'preact';
 import { Suspense as PreactSuspense } from 'preact/compat';
 import { Later as PreactLater, Provider as PreactProvider, startQuery as preactStartQuery } from '../src/preact.ts';
+import { afterCacheExchange } from '../src/reasons.ts';
 import { requestLog, resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
 import { todoPage } from './later.ts';
@@ -889,7 +891,7 @@ describe('in the browser, between the first part and the rest of a server that s
   });
 
   /** Hydrates the first flush with an api of its own (its requests counted), the rest's flush left for the test. */
-  async function hydrateShell() {
+  async function hydrateShell(exchanges: Exchange[] = [cacheExchange]) {
     const [shell, rest] = flushedPage.flushes!;
     state = 'loading';
     seen.texts = [];
@@ -897,7 +899,7 @@ describe('in the browser, between the first part and the rest of a server that s
     delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
     for (const script of shell!.scripts) new Function(script)();
     const server = createDeferServer();
-    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] });
+    const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [...exchanges, fetchExchange] });
     let log!: ReturnType<typeof requestLog>;
     const container = document.createElement('div');
     container.innerHTML = shell!.html;
@@ -935,8 +937,14 @@ describe('in the browser, between the first part and the rest of a server that s
     await unmount();
   });
 
-  it("a mutation between the first part and the rest: the rest, from before it, does not take the mutation's value back", async () => {
-    const { server, container, restCame, unmount } = await hydrateShell();
+  // Graphcache writes the rest into its store (a normalized write, not a document replaced): the
+  // rule has another way to fail there.
+  it.each([
+    ['document cache', () => [cacheExchange]],
+    ['Graphcache', () => [graphcache()]],
+    ['Graphcache, afterCacheExchange()', () => [graphcache(), afterCacheExchange()]],
+  ] as const)("a mutation between the first part and the rest (%s): the rest, from before it, does not take the mutation's value back", async (_name, exchanges) => {
+    const { server, container, restCame, unmount } = await hydrateShell(exchanges());
     await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't1', text: 'renamed' })));
     await until(() => expect(container.textContent).toMatch(/^renamed;/));
     const from = seen.texts.length;
