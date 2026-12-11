@@ -169,6 +169,40 @@ describe('nogql init in an app that uses urql', () => {
     expect(snapshot(dir)).toEqual(before);
   });
 
+  // ESLint (9 and 10, default settings) reports the generated module's /* eslint-disable */ as
+  // unused: create-vite's config gets the generated files in its globalIgnores.
+  it('adds the generated files to the globalIgnores of the ESLint config, or says to', () => {
+    const config = "import js from '@eslint/js'\nimport { defineConfig, globalIgnores } from 'eslint/config'\n\nexport default defineConfig([\n  globalIgnores(['dist']),\n  { files: ['**/*.{ts,tsx}'], extends: [js.configs.recommended] },\n])\n";
+    const dir = urqlApp('eslint', { 'eslint.config.js': config });
+    const first = init(dir);
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain('- ESLint: added src/graphql.ts and src/graphql.testing.ts (generated) to the globalIgnores of eslint.config.js.');
+    expect(readFileSync(join(dir, 'eslint.config.js'), 'utf8')).toBe(config.replace("globalIgnores(['dist'])", "globalIgnores(['dist', 'src/graphql.ts', 'src/graphql.testing.ts'])"));
+    expect(init(dir).stdout).toContain('- ESLint: eslint.config.js already ignores src/graphql.ts and src/graphql.testing.ts.');
+
+    const other = urqlApp('eslint-other', { 'eslint.config.mjs': 'export default [{ rules: {} }];\n' });
+    expect(init(other).stdout).toContain('- ESLint: eslint.config.mjs not edited (it has no globalIgnores([...])). Add src/graphql.ts and src/graphql.testing.ts to its ignores (generated).');
+    expect(readFileSync(join(other, 'eslint.config.mjs'), 'utf8')).toBe('export default [{ rules: {} }];\n');
+  });
+
+  // TypeScript 7 dropped baseUrl; the compiler follows paths, not baseUrl. TypeScript 5 apps still have it.
+  it('says what to do about a baseUrl in the tsconfig', () => {
+    const app = (name: string, baseUrl: string) => {
+      const dir = urqlApp(name);
+      const path = join(dir, 'tsconfig.app.json');
+      writeFileSync(path, readFileSync(path, 'utf8').replace('"compilerOptions": {', `"compilerOptions": {\n    "baseUrl": "${baseUrl}",`));
+      return dir;
+    };
+    const src = app('base-url-src', 'src');
+    const said = init(src, '--dry-run').stdout;
+    expect(said).toContain('- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: nogql does not follow an import through it');
+    expect(said).toContain('"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which nogql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package');
+    const root = app('base-url-root', '.');
+    const rootSaid = init(root, '--dry-run').stdout;
+    expect(rootSaid).toContain('"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which nogql follows.\n');
+    expect(init(urqlApp('base-url-none'), '--dry-run').stdout).not.toContain('baseUrl');
+  });
+
   it('--dry-run prints the decisions and writes nothing', () => {
     const dir = urqlApp('dry');
     const before = snapshot(dir);
@@ -220,15 +254,20 @@ describe('nogql init --schema <url>', () => {
     const graphql = createRequire(join(here, '..', '..', 'compiler', 'package.json'))('graphql') as typeof import('graphql');
     const schema = graphql.buildSchema(SCHEMA);
     server = createServer(async (req, res) => {
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      if (req.headers.authorization !== `Bearer ${TOKEN}`) {
-        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
-        return;
+      // A throw here answers with its message: a response never ended leaves init waiting for good.
+      try {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+          res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: 'Unauthorized' }] }));
+          return;
+        }
+        const { query } = JSON.parse(body);
+        const result = await graphql.graphql({ schema, source: query });
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+      } catch (error) {
+        res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: `the test's server threw: ${String((error as Error)?.message ?? error)}` }] }));
       }
-      const { query } = JSON.parse(body);
-      const result = await graphql.graphql({ schema, source: query });
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = `http://127.0.0.1:${(server.address() as { port: number }).port}/graphql`;

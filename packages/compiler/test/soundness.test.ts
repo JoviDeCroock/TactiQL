@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 
 /** The view library's again: the oracle's startQuery answers at once, and no key is temporary, so it never reads the client. */
-const again = createAgain(() => undefined as never);
+const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';

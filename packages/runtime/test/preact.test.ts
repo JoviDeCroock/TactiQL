@@ -7,6 +7,7 @@ import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { renderToStringAsync } from 'preact-render-to-string';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
 import type { OperationArtifact } from '../src/index.ts';
 import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
@@ -24,7 +25,7 @@ function Viewer() {
   return h('p', null, `Signed in as ${query.viewer.name}`);
 }
 
-it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: 5000 }, async () => {
+it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: compileLimit(1) }, async () => {
   const requests: unknown[] = [];
   const client = new Client({
     url: 'http://localhost/graphql',
@@ -54,7 +55,7 @@ it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: 5000 }
   expect(requests).toEqual([expect.objectContaining({ documentId: undefined, query: expect.stringContaining('query ViewerQuery') })]);
 });
 
-it('renders two readers of one query on the server with one request', { timeout: 5000 }, async () => {
+it('renders two readers of one query on the server with one request', { timeout: compileLimit(1) }, async () => {
   let requests = 0;
   const client = new Client({
     url: 'http://localhost/graphql',
@@ -88,7 +89,7 @@ it('renders two readers of one query on the server with one request', { timeout:
  * longer while the rest of the suite runs in parallel. Made once, under a limit that only
  * catches a hang, so no test's time depends on how busy the machine is.
  */
-const COLD_START = 240_000;
+const COLD_START = compileLimit(6);
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../../compiler/test/fixtures/app');
 let compiler: Compiler;
 beforeAll(async () => {
@@ -154,7 +155,14 @@ describe('executors in the browser (Preact)', () => {
               streams.push(stream);
               if (operation.kind === 'mutation') {
                 Promise.resolve().then(() => {
-                  sink.next(respond(stream.variables ?? {}));
+                  // A respond that throws must fail the render, not leave it waiting for good.
+                  let result: ExecutionResult;
+                  try {
+                    result = respond(stream.variables ?? {});
+                  } catch (error) {
+                    result = { errors: [{ message: `the test's respond threw: ${String((error as Error)?.message ?? error)}` }] } as never;
+                  }
+                  sink.next(result);
                   sink.complete();
                 });
               }

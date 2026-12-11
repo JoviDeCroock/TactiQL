@@ -59,7 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince } from './ledger.ts';
+import { now, passedSince, stamp } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -368,7 +368,10 @@ interface Store {
    */
   readonly reexecuting: Map<number, Overlay[]>;
   notifying: boolean;
-  /** Counts patches: when each typename was last patched, and when each key last had data from the network. */
+  /**
+   * The client's ledger tick (ledger.ts `stamp`) of the latest patch; by it, when each typename
+   * was last patched, and when each key last had data from the network.
+   */
   tick: number;
   readonly patchedAt: Map<string, number>;
   /**
@@ -377,6 +380,13 @@ interface Store {
    */
   readonly fieldsPatchedAt: Map<string, { readonly typename: string; readonly field: string; readonly root: boolean; tick: number }>;
   readonly freshAt: Map<number, number>;
+  /**
+   * The latest patches of types, oldest first (at most `HISTORY`), with what the refetch rule
+   * reads of a mutation's result: data from before one that the rule leaves alone is not older
+   * for it (see `stale`). `historyFrom`: the tick of the newest patch no longer in it.
+   */
+  readonly history: Patched[];
+  historyFrom: number;
   /** Mutations with a `refetch` option running: while there are, the cache's refetches wait a microtask (see `instrument`). */
   filtering: number;
   readonly claims: Claim[];
@@ -407,6 +417,17 @@ interface Store {
 }
 
 type DocumentNode = Operation['query'];
+
+/** A patch of types (see `Store.history`). */
+interface Patched {
+  readonly tick: number;
+  readonly types: ReadonlySet<string>;
+  /** A mutation's result with a keyed object: what the refetch rule decides by. */
+  rule?: { readonly result: Result; readonly raw: unknown; readonly changed: Changed | undefined; readonly inserts: readonly Inserted[] };
+}
+
+/** How many patches `Store.history` keeps: data older than all of them is older for any of its types. */
+const HISTORY = 32;
 /** What `sameVariables` reads of a document's fields and argument values. */
 interface FieldNode {
   readonly alias?: { readonly value: string } | undefined;
@@ -558,6 +579,8 @@ function storeOf(client: Client): Store {
       patchedAt: new Map(),
       fieldsPatchedAt: new Map(),
       freshAt: new Map(),
+      history: [],
+      historyFrom: -1,
       decided: new Map(),
       checking: false,
       movingFeeds: false,
@@ -1718,14 +1741,15 @@ export function watch(client: Client, view: View): () => void {
  * Whether the data a result of this key brought (recorded by `fetched`) is older than the
  * latest patch of a type its query can contain: the staleness rule, for a caller that is no view.
  */
-export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown): boolean {
+export function outdated(client: Client, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
   const store = stores.get(client);
-  return !!store && stale(store, key, typenames, data);
+  return !!store && stale(store, key, typenames, data, places);
 }
 
 /**
- * How many patches the client's queries saw so far: a first load compares it before and
- * after its request (see `awaitResult` and the hooks' first load in bindings.ts).
+ * The ledger tick of the client's latest patch (0 before any): a first load compares it
+ * before and after its request (see `awaitResult` and the hooks' first load in bindings.ts),
+ * and a request on its way sent after it is as new as the patch (`api.fetch`).
  */
 export function patches(client: Client): number {
   return stores.get(client)?.tick ?? 0;
@@ -1737,14 +1761,47 @@ export function patches(client: Client): number {
  * `patch` its data shows: a patch that writes `Ticket.commentCount` makes older the data that
  * shows a ticket's `commentCount`, not every query of tickets.
  */
-function stale(store: Store, key: number, typenames: readonly string[] | undefined, data: unknown): boolean {
+function stale(store: Store, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
   const fresh = store.freshAt.get(key) ?? -1;
-  if (typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh)) return true;
+  if (typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh) && !ruleLeavesAlone(store, key, typenames, data, fresh, places)) return true;
   for (const written of store.fieldsPatchedAt.values()) {
     if (written.tick <= fresh) continue;
     if (written.root ? isObject(data) && written.field in data : showsField(data, written.typename, written.field)) return true;
   }
   return false;
+}
+
+/**
+ * Whether every patch of the query's types since its data came is a mutation's result the
+ * refetch rule leaves it alone for, with data that shows the result's values already: a
+ * view that mounted after it settled (a row a render made again, one that suspended) is
+ * as new as a mounted one the rule left alone. Which needs the query's places.
+ */
+function ruleLeavesAlone(store: Store, key: number, typenames: readonly string[], data: unknown, fresh: number, places: Places | undefined): boolean {
+  if (!places || !hasPlaces(places) || fresh < store.historyFrom) return false;
+  for (const patch of store.history) {
+    if (patch.tick <= fresh || !typenames.some((typename) => patch.types.has(typename))) continue;
+    const rule = patch.rule;
+    if (!rule) return false;
+    const verdict = rule.changed
+      ? decideChanged(rule.result, places, typenames, data, rule.changed, (insertion) => hasList(store, rule.inserts[rule.changed!.inserts.indexOf(insertion)]!, key, data), rule.raw)
+      : decide(rule.result, places, typenames, data);
+    if (verdict.ask || !showsResult(rule.result, data)) return false;
+  }
+  return true;
+}
+
+/** Whether data shows the values the result carries wherever it shows its objects' fields (links aside: their objects are walked to). */
+function showsResult(result: Result, data: unknown): boolean {
+  if (Array.isArray(data)) return data.every((item) => showsResult(result, item));
+  if (!isObject(data)) return true;
+  const object = result.objects.get(result.keyOf(data) ?? '');
+  if (object) {
+    for (const [name, value] of object.fields) {
+      if (name in data && (typeof value !== 'object' || value === null) && !equal(data[name], value)) return false;
+    }
+  }
+  return Object.values(data).every((value) => showsResult(result, value));
 }
 
 /** Whether data has an object of the type with the field (its response key: a patch writes fields without arguments). */
@@ -1770,7 +1827,7 @@ function refreshStale(store: Store, view: View): void {
   if (!decided) return;
   for (const [key, data] of view.shown()) {
     if (decided.has(key) || view.loading(key)) continue;
-    if (!stale(store, key, view.typenames, data) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
+    if (!stale(store, key, view.typenames, data, view.stableUnder ? undefined : view.places) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
   }
 }
 
@@ -1781,10 +1838,15 @@ function refreshStale(store: Store, view: View): void {
 function patched(store: Store, types: Iterable<string>, fields: Iterable<Entity> = []): void {
   // What views show now is left to the overlays, unless it was stale already.
   for (const [view, decided] of store.decided) {
-    for (const [key, data] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames, data)) decided.add(key);
+    for (const [key, data] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames, data, view.stableUnder ? undefined : view.places)) decided.add(key);
   }
-  const tick = ++store.tick;
-  for (const type of types) store.patchedAt.set(type, tick);
+  const tick = (store.tick = stamp(store.client));
+  const named = new Set(types);
+  for (const type of named) store.patchedAt.set(type, tick);
+  if (named.size) {
+    store.history.push({ tick, types: named });
+    if (store.history.length > HISTORY) store.historyFrom = store.history.shift()!.tick;
+  }
   for (const entity of fields) {
     for (const field of entity.fields.keys()) {
       const name = `${entity.typename}.${field}`;
@@ -2574,14 +2636,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
 function decideViews(store: Store, artifact: OperationArtifact, data: unknown, overlay?: Overlay): Rule | undefined {
   const result = resultOf(artifact, data);
   if (!result) return undefined;
-  // `insert` and `remove`: what they name beside the result (see `decideChanged`).
-  // What it removes from one feed counts as removed: a query that holds it is asked.
-  const changed: Changed | undefined = overlay && (overlay.inserts.length || overlay.removed.size || overlay.scoped.length)
-    ? {
-        removed: new Map([...[...overlay.removed].map(([key, entity]) => [key, entity.typename] as const), ...overlay.scoped.map((each) => [each.entity, each.typename] as const)]),
-        inserts: overlay.inserts.map((inserted) => ({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at })),
-      }
-    : undefined;
+  const changed = overlay && changedOf(overlay);
   const verdicts = new Map<number, Verdict>();
   const unruled = new Set<number>();
   // The queries the cache would ask again: those that can contain a type of the result.
@@ -2611,6 +2666,18 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
   return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
+}
+
+/**
+ * `insert` and `remove`: what they name beside the result (see `decideChanged`). What it
+ * removes from one feed counts as removed: a query that holds it is asked.
+ */
+function changedOf(overlay: Overlay): Changed | undefined {
+  if (!overlay.inserts.length && !overlay.removed.size && !overlay.scoped.length) return undefined;
+  return {
+    removed: new Map([...[...overlay.removed].map(([key, entity]) => [key, entity.typename] as const), ...overlay.scoped.map((each) => [each.entity, each.typename] as const)]),
+    inserts: overlay.inserts.map((inserted) => ({ parent: inserted.feed !== undefined ? undefined : inserted.parent, parentType: inserted.parentType?.typename, key: inserted.key, type: inserted.type, at: inserted.at })),
+  };
 }
 
 /** What the rule reads of a mutation's result (see refetch-rule.ts): none without a keyed object to go by. */
@@ -2703,7 +2770,12 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       claim(store, typenamesIn(data), request.refetch === undefined, rule,
         request.refetch === undefined ? undefined : { refetch: request.refetch, why: currentReason() });
       settle();
+      const from = store.tick;
       confirm(store, overlay, artifact, value, data, pending, carried);
+      // What the refetch rule reads of the result: the staleness rule asks it of data that mounts later (see `stale`).
+      const last = store.history.at(-1);
+      const decidable = request.refetch === undefined && last && store.tick !== from && last.tick === store.tick ? resultOf(artifact, data) : undefined;
+      if (decidable) last!.rule = { result: decidable, raw: data, changed: changedOf(overlay), inserts: [...overlay.inserts] };
       if (Array.isArray(request.refetch)) refetchTypes(store, request.refetch);
     },
     fail() {

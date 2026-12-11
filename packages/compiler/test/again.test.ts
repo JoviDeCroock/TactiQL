@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, diffSnapshots, formatDiff, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'again');
@@ -22,7 +23,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler.close());
 
   const transform = (name: string) => compiler.transform(module(name))!;
@@ -171,7 +172,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the c
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'board' } }));
-  }, 300_000);
+  }, compileLimit(1));
   afterAll(() => compiler.close());
 
   it('asks the board by the field the config names', () => {

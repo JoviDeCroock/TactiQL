@@ -12,7 +12,7 @@ import { connect, errorsOf, isStale, refetch } from '../src/signals.ts';
 import { mock, mockLive, restoreLive } from '../src/testing.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { createServer as createOptimisticServer, gate, query as optimisticQuery, show as showTodos } from './optimistic.ts';
-import { createServer, until } from './scenarios.ts';
+import { createServer, quiet, until } from './scenarios.ts';
 
 interface Todo {
   id: string;
@@ -337,7 +337,7 @@ describe('api.live()', () => {
     limit.value = 3;
     await until(() => expect(todo.data.peek()).toBeDefined());
     await until(() => expect(states).toEqual(['undefined|true|', ' t2 |false|error']));
-    await sleep(120);
+    await quiet();
     expect(states).toEqual(['undefined|true|', ' t2 |false|error']);
     expect(errorsOf(todo)).toHaveLength(2);
     // The preload of A and B: two requests, and none for A from the subscriber.

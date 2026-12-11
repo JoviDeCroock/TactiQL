@@ -24,6 +24,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, mutationAsks, resolveConfig, type LinkedOperation, type MutationAsk } from '../../compiler/src/index.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -183,7 +184,7 @@ beforeAll(async () => {
   operations = await compile('tsrs', out);
   typescript = await compile('typescript');
   artifacts = new Map(['TicketPage', 'mutations'].flatMap((name) => [...artifactsIn(readFileSync(join(out, `${name}.tsx`), 'utf8'))]));
-}, 120_000);
+}, compileLimit(1));
 
 const queriesOf = (linked: readonly LinkedOperation[]) => linked.filter((operation) => operation.kind === 'query');
 
@@ -272,6 +273,6 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
       // With `NOGQL_PRINT_TABLE=<file>`, the table goes to that file (a passing test's console is not shown).
       if (process.env.NOGQL_PRINT_TABLE) appendFileSync(process.env.NOGQL_PRINT_TABLE, `[${cache}]\n${table.join('\n')}\n\n`);
       expect(disagreements).toEqual([]);
-    }, 240_000);
+    }, compileLimit(3));
   }
 });
