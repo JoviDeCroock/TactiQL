@@ -23839,6 +23839,40 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `functionMemberNames`: whether an `Object.assign` whose sources are not written out may copy a function onto its
+   * target, by the sources' types (a property or an index typed as a function, or a type that does not say). Schema data
+   * gives none of the project's: a field with arguments is read by a call of the runtime's. Any other write under a name
+   * the compiler cannot tell may.
+   */
+  private assignGivesFunction(entry: Member): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const call = entry.member;
+    if (entry.value || call.kind !== k.CallExpression) return true;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression || (callee as Ast.PropertyAccessExpression).name.text !== 'assign') return true;
+    const mayBeFunction = (type: Sync.Type, depth: number): boolean => {
+      const member = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(member)) return true;
+      if (member.flags & TypeFlags.Union) return (member as Sync.UnionOrIntersectionType).getTypes().some((each) => mayBeFunction(each, depth + 1));
+      return this.facts.callSignaturesOf(member).length > 0 || member.getSymbol()?.name === 'Function';
+    };
+    const gives = (type: Sync.Type, depth: number): boolean => {
+      const source = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(source)) return true;
+      if (source.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+        return (source as Sync.UnionOrIntersectionType).getTypes().some((each) => gives(each, depth + 1));
+      }
+      if (!(source.flags & TypeFlags.Object)) return false;
+      const declarations = source.getSymbol()?.declarations ?? [];
+      if (declarations.length && declarations.every((handle) => handle.path === this.host.generatedPath)) return false;
+      if (this.checker.getIndexInfosOfType(source).some((info) => mayBeFunction(info.valueType, 0))) return true;
+      return this.facts.typesOfSymbols(this.checker.getPropertiesOfType(source)).some((property) => mayBeFunction(property, 0));
+    };
+    return (call as Ast.CallExpression).arguments.slice(1).some((source) => source.kind === k.SpreadElement || gives(this.typeAt(source), 0));
+  }
+
+  /**
    * The names of the members this module writes (see `membersNamed`) that may hold a
    * function: a call of a member of that name elsewhere may run it (`memberImplementations`),
    * in a module that need not import this one. For questions about one part of the project
@@ -23862,8 +23896,9 @@ export class ModuleAnalysis {
       // receiver's type admits the object's (`memberImplementations`), so the call names a member of that type
       // (or of the prototype's). An object of a type that names none, or `any`: the name itself, which no text holds.
       for (const entry of list) {
-        // An object that never leaves its binding: no call elsewhere receives it.
-        if (entry.local?.() || (name === ANY_MEMBER && !holds(entry))) continue;
+        // An object that never leaves its binding: no call elsewhere receives it. `Object.assign(target, todo)`: what
+        // it copies are the sources' own properties, none of which is a function when their types say so.
+        if (entry.local?.() || (name === ANY_MEMBER && (!holds(entry) || !this.assignGivesFunction(entry)))) continue;
         // The object's type, the prototype's, and the object as the built-in returns it (`Object.assign({}, props)`:
         // `{} & typeof props`; `Object.setPrototypeOf` returns `any`, which says nothing).
         const types = [this.holderType(entry), ...(name === PROTOTYPE && entry.value ? [this.withoutNullish(this.typeAt(entry.value))] : [])];
@@ -25629,6 +25664,12 @@ export class ModuleAnalysis {
     const data = (node: Ast.Node | undefined, lists: boolean): string[] => {
       if (!node) return [];
       const value = this.skipOuter(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
+      // A list's own keys are its indices (`Object.values(todos)`, `for (const i in todos)`): its items, whose reads are followed.
+      if (lists) {
+        const type = this.withoutNullish(this.typeAt(value));
+        const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+        if (members.every((member) => this.facts.isList(member))) return [];
+      }
       const carried = this.carriedAt(value);
       // Typed with the fields it has (`todo: { id: string; text: string }`): those were selected where it was so typed.
       if (carried.length) return this.facts.carried(this.typeAt(value)).length ? [...carried] : [];
