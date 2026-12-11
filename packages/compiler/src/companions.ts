@@ -60,12 +60,13 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   const possible = types.filter(isAbstractType)
     .map((type) => `    ${type.name}: [${model.possibleTypes(type.name).map((name) => `'${name}'`).join(', ')}],`);
   const keys: string[] = [];
+  const keyless: string[] = [];
   let composite = false;
   if (options.keyFields.length) {
     for (const type of types) {
       if (!isObjectType(type) || roots.has(type.name)) continue;
       const fields = keyFieldsOf(model, options.keyFields, type.name);
-      if (!fields.length) keys.push(`    ${type.name}: () => null,`);
+      if (!fields.length) keyless.push(`  '${type.name}',`);
       else if (!graphcacheDefault(model, type.name, fields)) {
         composite = true;
         keys.push(`    ${type.name}: (data: Record<string, unknown>) => keyOf(data, [${fields.map((name) => `'${name}'`).join(', ')}]),`);
@@ -94,13 +95,18 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     out += "  return key === '' || key.startsWith('\"') ? JSON.stringify(key) : key;\n";
     out += '};\n\n';
   }
+  if (keyless.length) {
+    out += '/** The object types with none of the key fields: Graphcache keeps each inside its parent (`() => null` in `keys`). */\n';
+    out += `const keyless = [\n${keyless.join('\n')}\n];\n\n`;
+  }
   out += '/** Graphcache options that follow from the schema: spread them into `cacheExchange()`, before your own. */\n';
   out += 'export const graphcache = {\n';
   out += '  /** Each interface and union with its object types: fragments match by the schema, not by guessing. */\n';
   out += `  possibleTypes: {${possible.length ? `\n${possible.join('\n')}\n  ` : ''}} as Record<string, string[]>,\n`;
   if (options.keyFields.length) {
     out += "  /** What nogql identifies objects by (the config's keyFields): `() => null` for a type with none of them. */\n";
-    out += `  keys: {${keys.length ? `\n${keys.join('\n')}\n  ` : ''}},\n`;
+    const entries = [...(keyless.length ? ['    ...Object.fromEntries(keyless.map((name) => [name, () => null])),'] : []), ...keys];
+    out += `  keys: {${entries.length ? `\n${entries.join('\n')}\n  ` : ''}},\n`;
   }
   if (options.schema) {
     // A string the type checker does not look into, and a call a bundler may drop when unused.

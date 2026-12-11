@@ -59,6 +59,15 @@ describe('graphql.cache.ts', () => {
       // \`updates\`, \`optimistic\` and \`resolvers\` are the app's. Never a \`relayPagination()\` resolver on
       // a field that \`startPages()\` reads: it answers each page with every page merged.
 
+      /** The object types with none of the key fields: Graphcache keeps each inside its parent (\`() => null\` in \`keys\`). */
+      const keyless = [
+        'Board',
+        'PageInfo',
+        'SaveTodoPayload',
+        'TodoConnection',
+        'TodoEdge',
+      ];
+
       /** Graphcache options that follow from the schema: spread them into \`cacheExchange()\`, before your own. */
       export const graphcache = {
         /** Each interface and union with its object types: fragments match by the schema, not by guessing. */
@@ -69,11 +78,7 @@ describe('graphql.cache.ts', () => {
         } as Record<string, string[]>,
         /** What nogql identifies objects by (the config's keyFields): \`() => null\` for a type with none of them. */
         keys: {
-          Board: () => null,
-          PageInfo: () => null,
-          SaveTodoPayload: () => null,
-          TodoConnection: () => null,
-          TodoEdge: () => null,
+          ...Object.fromEntries(keyless.map((name) => [name, () => null])),
         },
       };
       "
