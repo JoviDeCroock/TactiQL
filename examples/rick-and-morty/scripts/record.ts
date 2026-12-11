@@ -8,9 +8,9 @@ import { ENDPOINT } from '../src/endpoint.ts';
 
 const all = { name: '', status: '', species: '' };
 const requests: [operation: string, variables: Record<string, unknown>][] = [
-  ['CharacterList_feedPagesQuery', { page: 1, filter: all }],
-  ['CharacterList_feedPagesQuery', { page: 2, filter: all }],
-  ['CharacterList_feedPagesQuery', { page: 1, filter: { ...all, status: 'Dead' } }],
+  ['queries_characterListPagesQuery', { page: 1, filter: all }],
+  ['queries_characterListPagesQuery', { page: 2, filter: all }],
+  ['queries_characterListPagesQuery', { page: 1, filter: { ...all, status: 'Dead' } }],
   ['queries_characterDetailsQuery', { id: '1' }],
   ['EpisodePageQuery', { id: '1' }],
   ['LocationPageQuery', { id: '3' }],

@@ -436,7 +436,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     };
     // Every page, one after another, as the runtime loads them.
     type Page = (query: unknown, param: unknown) => unknown;
-    const startPages = (artifact: Artifact, variablesOf: (param: unknown) => [Record<string, unknown>, unknown], ...rest: unknown[]) => {
+    type FeedDefinition = { artifact: Artifact; variables: (param: unknown, arg: unknown) => [Record<string, unknown>, unknown]; read: (query: unknown, param: unknown, arg: unknown) => unknown; next: Page; pages: true };
+    const startPages = (given: Artifact | FeedDefinition, defined: ((param: unknown) => [Record<string, unknown>, unknown]) | unknown, ...more: unknown[]) => {
+      // A feed definition (`startPages(todoFeed, arg)`): its functions, with the argument.
+      const definition = 'pages' in given ? given : undefined;
+      const artifact = definition ? definition.artifact : given as Artifact;
+      const variablesOf = definition ? (param: unknown) => definition.variables(param, defined) : defined as (param: unknown) => [Record<string, unknown>, unknown];
+      const rest = definition ? [(query: unknown, param: unknown) => definition.read(query, param, defined), definition.next] : more;
       // A list whose first page comes with its parent (`startPages(user, page, next)`): page
       // one is read from the parent's data; later pages from the entity read again.
       const feed = artifact.feed;
@@ -3827,6 +3833,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     } finally {
       provided = undefined;
     }
+  });
+
+  it('fetches what a reader of a feed definition reads, page by page, and checks each page\'s arguments', async () => {
+    const first = await run('feedDefinitions.ts', 'DefinedFeed', true, false);
+    expect(first.value).toEqual({ items: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
+    // The viewer with the first page only: the condition on the page parameter is computed for each page.
+    expect(first.sent.map((sent) => sent.operation)).toEqual(['feedDefinitions_todoFeedPagesQuery', 'feedDefinitions_todoFeedPagesQuery']);
+    expect(first.sent.map((sent) => sent.variables.after ?? null)).toEqual([null, '2']);
+    expect(Object.values(first.sent[0]!.variables).filter((value) => typeof value === 'boolean')).toContain(true);
+    expect(Object.values(first.sent[1]!.variables).filter((value) => typeof value === 'boolean')).not.toContain(true);
+    expect((await run('feedDefinitions.ts', 'DefinedFeed', false, true)).value).toEqual({ items: [false, true, false], viewer: null, authors: ['user 1', 'user 2', 'user 3'] });
   });
 
   it('fetches what is read through the pages of startPages(), page by page', async () => {

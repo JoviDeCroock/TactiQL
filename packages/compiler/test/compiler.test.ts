@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildSchema,
@@ -4039,12 +4039,109 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // One diagnostic for each mistake: no NOGQL1001 for reads of a source that is not traced.
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
         [
-          "16:18 NOGQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
-          "24:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
-          "30:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
-          "36:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
-          "42:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Here it is where the list starts (after ?? viewer.name), and page one is part of the parent's query, which cannot start at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.",
-          "9:16 NOGQL1165 Later pages of this list are read from Board again by its key, and the compiler finds no way to: Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "17:18 NOGQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
+          "25:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
+          "31:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
+          "37:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
+          "43:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Here it is where the list starts (after ?? viewer.name), and page one is part of the parent's query, which cannot start at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.",
+        ]
+      `);
+    });
+
+    it('reads later pages of a feed without a key lookup by the path each parent took', () => {
+      const result = compiler.transform(file('derived/derived.tsx'))!;
+      expect(result.diagnostics).toEqual([]);
+      // The feed's own pages operation is never sent: each parent's route has one.
+      expect(result.operations.map((operation) => operation.name).sort()).toEqual([
+        'derived_AfterBoardQuery',
+        'derived_AfterBoard_DerivedTodos_feedPagesQuery',
+        'derived_NamedBoardQuery',
+        'derived_NamedBoard_DerivedTodos_feedPagesQuery',
+        'derived_PinnedBoardQuery',
+        'derived_PinnedBoard_DerivedTodos_feedPagesQuery',
+        'derived_TwoBoardsQuery',
+        'derived_TwoBoards_1_DerivedTodos_feedPagesQuery',
+        'derived_TwoBoards_2_DerivedTodos_feedPagesQuery',
+        'derived_ViewerBoardQuery',
+        'derived_ViewerBoard_DerivedTodos_feedPagesQuery',
+      ]);
+      const operation = (name: string) => result.operations.find((candidate) => candidate.name === name)!;
+      expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').document).toMatchInlineSnapshot(`
+        "query derived_NamedBoard_DerivedTodos_feedPagesQuery($after: String, $name: String!) {
+          board_023fdf6d: board(name: $name) {
+            __typename
+            todoPages_2e050dfb: todoPages(after: $after, first: 10) {
+              __typename
+              edges {
+                __typename
+                node {
+                  __typename
+                  text
+                }
+              }
+              pageInfo {
+                __typename
+                endCursor
+              }
+            }
+          }
+        }
+        "
+      `);
+      expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').feed).toEqual({ type: 'Board', via: 'path', parent: 'derived_NamedBoardQuery', path: 'board(name: $name)' });
+      // A parent's variable named like one of the feed's is renamed, and bound to the parent's.
+      const after = operation('derived_AfterBoard_DerivedTodos_feedPagesQuery');
+      expect(after.variables.map((variable) => `${variable.name}: ${variable.type}`)).toEqual(['after: String', 'after_: String!']);
+      expect(after.document).toContain('board_0c9b8413: board(name: $after_)');
+      // Nullable steps, and a type condition on the last one.
+      expect(operation('derived_ViewerBoard_DerivedTodos_feedPagesQuery').document).toContain('viewer {\n    __typename\n    board {\n      __typename\n      todoPages_2e050dfb');
+      expect(operation('derived_PinnedBoard_DerivedTodos_feedPagesQuery').document).toContain('pinned {\n    __typename\n    ... on Board {\n      __typename\n      todoPages_2e050dfb');
+      expect(operation('derived_PinnedBoard_DerivedTodos_feedPagesQuery').feed?.path).toBe('pinned on Board');
+      // Two occurrences in one query: a route each.
+      expect(operation('derived_TwoBoards_1_DerivedTodos_feedPagesQuery').document).toContain('board(name: "a")');
+      expect(operation('derived_TwoBoards_2_DerivedTodos_feedPagesQuery').document).toContain('board(name: "b")');
+      // The parent's artifact carries its routes: the path, the pages operation and the variables it binds.
+      const artifact = (name: string) => JSON.parse(new RegExp(`const \\$nogql_${name} = (\\{.*?\\});(?:const|import| )`).exec(result.code!)![1]!);
+      const named = artifact('derived_NamedBoardQuery');
+      expect(named.routes).toHaveLength(1);
+      expect(named.routes[0]).toMatchObject({ feed: 'derived_DerivedTodos_feedPagesQuery', path: ['board_023fdf6d'], bind: { name: 'name' } });
+      expect(named.routes[0].pages).toMatchObject({
+        name: 'derived_NamedBoard_DerivedTodos_feedPagesQuery',
+        id: operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').id,
+        feed: { path: ['board_023fdf6d'], keys: [], type: 'Board', via: 'path' },
+        lists: [['board_023fdf6d', 'todoPages_2e050dfb', 'edges']],
+      });
+      expect(artifact('derived_AfterBoardQuery').routes[0].bind).toEqual({ after_: 'after' });
+      expect(artifact('derived_TwoBoardsQuery').routes.map((route: { path: string[] }) => route.path)).toEqual([['board_3f5b4dae'], ['board_16cde7cd']]);
+      expect(artifact('derived_DerivedTodos_feedPagesQuery')).toEqual({ kind: 'query', name: 'derived_DerivedTodos_feedPagesQuery', feed: { path: [], keys: [], type: 'Board', via: 'path' } });
+      // The manifest has the routes' pages operations, and not the feed's own.
+      const { manifest, operations } = compiler.check([file('derived/derived.tsx')]);
+      expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').id in manifest).toBe(true);
+      expect(operations.find((candidate) => candidate.name === 'derived_DerivedTodos_feedPagesQuery')).toMatchObject({ derived: true, id: '' });
+    });
+
+    it('reads later pages by the path in native fragment-arguments mode too', () => {
+      const result = native.transform(file('derived/derived.tsx'))!;
+      expect(result.diagnostics).toEqual([]);
+      const pages = result.operations.find((operation) => operation.name === 'derived_NamedBoard_DerivedTodos_feedPagesQuery')!;
+      // The route's pages operation spreads no fragment: what the client sends is what is persisted.
+      expect(pages.persistedDocument.trim()).toBe(pages.sent.trim());
+      expect(pages.document).toBe(compiler.transform(file('derived/derived.tsx'))!.operations.find((operation) => operation.name === pages.name)!.document);
+    });
+
+    it('reports a path the compiler cannot replay at the feed, naming the hop', () => {
+      const { diagnostics } = compiler.transform(file('derived/derivedErrors.tsx'))!;
+      expect(diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
+        [
+          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_ListedBoardsQuery reaches it by a path the compiler cannot replay: boards is a list, so the path does not say which item the entity is. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_MaybeBoardQuery reaches it by a path the compiler cannot replay: the Board at board(name: $name) is read under @include or @skip, so the request may not have read it. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_NodeBoardQuery reaches it by a path the compiler cannot replay: node.board is read under a type condition (... on User) before the entity. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+        ]
+      `);
+      // The parent's query is named where it is.
+      expect(diagnostics[0]!.related?.map((related) => `${relative(root, related.file)}:${related.line} ${related.message}`)).toMatchInlineSnapshot(`
+        [
+          "src/derived/derivedErrors.tsx:6 derivedErrors_ListedBoardsQuery reaches the Board by boards",
         ]
       `);
     });
@@ -4615,12 +4712,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('produces a persisted operation manifest for the project', () => {
     const { operations: all, manifest } = compiler.check();
     // The manifest holds the text urql sends (see persisted-wire.test.ts in the runtime), which hashes to the id.
-    for (const operation of all) {
+    // A nested feed read again by each parent's path is never sent (see derived routes): its routes' pages are.
+    expect(all.filter((operation) => operation.derived).every((operation) => !(operation.id in manifest))).toBe(true);
+    for (const operation of all.filter((operation) => !operation.derived)) {
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
-    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/ and src/fields/ (fields.test.ts) are covered by their own tests.
-    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields)\//.test(operation.file));
+    // The fixtures under src/executors/, src/soundness/, src/cascade/, src/print/, src/signals/, src/flows/, src/ambient/, src/context/, src/named/, src/registry/, src/computed/, src/fields/ (fields.test.ts) and src/derived/ are covered by their own tests.
+    const operations = all.filter((operation) => !/\/(executors|soundness|cascade|print|signals|flows|hoc|ambient|context|named|also|nothing|registry|computed|fields|derived)\//.test(operation.file));
     expect(operations.map((operation) => operation.name).sort()).toEqual([
       'ArgEdge_EdgeQuery',
       'ArgListQuery',
@@ -4901,9 +5000,9 @@ describe('schema module', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
     `);
   });
 
@@ -4926,20 +5025,20 @@ describe('schema module', () => {
       /** What \`startPages()\` returns: the pages loaded so far, and how to load the next one. */
       export type Pages<T> = $Pages<T>;
 
-      /** The page parameter of a \`startPages()\` page function, with its default applied. */
-      type $PageParam<F> = F extends (query: never, param: infer P) => unknown ? Exclude<P, undefined> : undefined;
-
       /**
        * Reads one list page by page. \`page\` reads one page from its query, given the page
        * parameter (the first page gets the parameter's default); \`next\` returns the parameter
        * of the page after a page, or \`null\` or \`undefined\` when there is none. Write both inline.
        * Given schema data first (\`startPages(issue, (issue, after = null) => issue.comments({ first: 10, after }), next)\`),
        * the first page comes with the query that data comes from, and later pages are read through the entity's
-       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`.
+       * key: \`node(id:)\`, the config's \`refetch\` field for its type, or \`refetchFrom\`. Given a definition of
+       * \`definePages()\` and its argument, reads that list.
        */
       export const startPages: {
-        <F extends (query: Query) => unknown>(page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions): Pages<ReturnType<F>>;
-        <S extends object, F extends (source: S) => unknown>(source: S, page: F, next: (page: ReturnType<F>, param: $PageParam<F>) => $PageParam<F> | null | undefined, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): Pages<ReturnType<F>>;
+        <R, P extends $Params>(definition: $PreviousPagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): $PreviousPages<R>;
+        <R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $PagesOptions>): Pages<R>;
+        <F extends (query: Query) => unknown, T extends $Paging<F>>(page: F, next: T, options?: $PagesOptions): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
+        <S extends object, F extends (source: S) => unknown, T extends $Paging<F>>(source: S, page: F, next: T, options?: $PagesOptions & { refetchFrom?: (query: Query) => S | null | undefined }): $ByDirection<T, Pages<ReturnType<F>>, $PreviousPages<ReturnType<F>>>;
       } = $startPages as never;
 
       /**
@@ -4965,11 +5064,17 @@ describe('schema module', () => {
          * cached; rejects only when \`signal\` aborts. Call it from a loader or an event handler,
          * not while rendering.
          */
-        preload<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
+        preload<R, P extends $Params>(definition: $QueryDefinition<R, P> | $PagesDefinition<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;
         /** Runs the definition (\`network-only\` unless \`requestPolicy\` says otherwise); rejects with \`CombinedError\` on any error, and with \`signal\`'s reason when it aborts. */
         fetch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;
         /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */
         query<R>(callback: (query: Query) => R, options?: $FetchOptions): globalThis.Promise<R>;
+        /**
+         * The pages of a feed definition, one request each (\`network-only\` unless \`requestPolicy\` says otherwise), as
+         * \`for await (const page of api.pages(definition, arg))\` reads them. Stops after the last page or when the loop is
+         * left; a failed page rejects with \`CombinedError\`, and \`signal\` aborting with its reason.
+         */
+        pages<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.AsyncIterable<R>;
         /** Calls the listener with \`{ data, loading, error }\` as the definition's result changes; returns what stops it. */
         watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
         /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
@@ -4986,8 +5091,8 @@ describe('schema module', () => {
     `);
     // A schema type called `Pages` keeps its name.
     const clash = generate('type Query { pages: Pages } type Pages { count: Int }');
-    expect(clash).not.toMatch(/export type Pages/);
-    expect(clash).toMatch(/\): \$Pages<ReturnType<F>>;/);
+    expect(clash).not.toMatch(/export type Pages\b/);
+    expect(clash).toMatch(/: \$ByDirection<T, \$Pages<ReturnType<F>>, \$PreviousPages<ReturnType<F>>>;/);
   });
 
   it('exports a type for each custom scalar the config types', () => {
@@ -5016,7 +5121,7 @@ describe('schema module', () => {
       { runtime: '@nogql/runtime' },
     );
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";"
     `);
     expect(code).toContain('export const defineQuery');
@@ -5043,9 +5148,9 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, connect as $connect } from "@nogql/runtime";
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {

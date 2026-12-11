@@ -98,5 +98,5 @@ it('renders every screen of the example on the mockClient fixture printed for it
   // The app's own screen: every query below it, answered from one fixture.
   const app = results.find((result) => result.name === 'App')!;
   expect(app.html).toContain('<h1>Todos</h1>');
-  expect(screens.find((screen) => screen.name === 'App')!.operations).toEqual(expect.arrayContaining(['TodoListQuery', 'useViewerQuery', 'SearchQuery', 'AllTodos_feedPagesQuery']));
+  expect(screens.find((screen) => screen.name === 'App')!.operations).toEqual(expect.arrayContaining(['TodoListQuery', 'useViewerQuery', 'SearchQuery', 'feeds_allTodosPagesQuery']));
 });

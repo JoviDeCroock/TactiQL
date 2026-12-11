@@ -131,6 +131,15 @@ export interface LiveLike<T> {
   dispose(): void;
 }
 
+/** What `api.live()` of a feed definition returns, as `mockLive()` takes it: by its shape, as `LiveLike`. */
+export interface LiveFeedLike<T> {
+  readonly pages: { readonly value: readonly T[] };
+  readonly hasMore: { readonly value: boolean };
+  readonly loading: { readonly value: boolean };
+  readonly error: { readonly value: Error | undefined };
+  dispose(): void;
+}
+
 /** What `mockLive()` sets besides the data. */
 export interface MockLiveState {
   /** `false` unless given. */
@@ -173,7 +182,9 @@ if (!onTestFinished && typeof globalAfterEach === 'function') {
  * global `afterEach` (Jest), after each test.
  * `nogql print --fixture <Component>` prints the call for each live query a component reads.
  */
-export function mockLive<T>(live: LiveLike<T>, data: T | undefined, state: MockLiveState = {}): () => void {
+export function mockLive<T>(feed: LiveFeedLike<T>, pages: readonly T[] | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: LiveLike<T>, data: T | undefined, state?: MockLiveState): () => void;
+export function mockLive<T>(live: LiveLike<T> | LiveFeedLike<T>, data: unknown, state: MockLiveState = {}): () => void {
   const set = liveMocks.get(live);
   if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });
@@ -365,7 +376,9 @@ export function lineOf(entry: RequestEntry): string {
   const what = entry.reason === 'consistency' ? entry.cause?.rule
     : entry.reason === 'refetch' || entry.reason === 'stale' ? (entry.cause?.name !== entry.reason ? entry.cause?.name : undefined)
       : entry.reason === 'mutation' || entry.reason === 'subscription' ? entry.cause?.name
-        : undefined;
+        // An earlier page of a `{ previous }` feed (`loadPrevious()`).
+        : entry.reason === 'page' ? entry.cause?.direction
+          : undefined;
   const reason = entry.reason === 'call' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
   return `${entry.kind} ${entry.operation}${reason}${entry.after !== undefined ? ` after ${entry.after}` : ''}`;
 }

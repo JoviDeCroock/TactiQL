@@ -1905,6 +1905,58 @@ async function signedIn(server: Server, browser?: Browser): Promise<void> {
   }
 }
 
+/**
+ * The inbox (src/app/inbox): a feed definition whose first page the server component fetches.
+ * The HTML has it and the server's log has one request, the server component's. In a browser
+ * (next start: happy-dom runs its client bundle, not next dev's) nothing more is asked on load,
+ * "Load more" asks for page two, and Compose's todo shows at the top while the server, slow for
+ * it, has not answered.
+ */
+async function inbox(server: Server, browser?: Browser): Promise<void> {
+  await clear(server);
+  browserRequests.length = 0;
+  const html = await (await fetch(`${server.url}/inbox`)).text();
+  expect(html).toMatch(/<ol id="inbox"><li>[^<]+<\/li><li>[^<]+<\/li><\/ol>/);
+  expect(await requestsOf(server)).toEqual({ server: ['queries_inboxPagesQuery'], html: [], browser: [] });
+  if (!browser) return;
+
+  const { page, requests } = await load(server, browser, '/inbox', (page) => isHydrated($(page, '#inbox')) && isHydrated($(page, '#compose button')));
+  expect(requests).toEqual({ server: ['queries_inboxPagesQuery'], html: [], browser: [] });
+  const items = () => [...page.mainFrame.document.querySelectorAll('#inbox li')].map((item) => item.textContent);
+  expect(items()).toHaveLength(2);
+  click(page, '#inbox-more');
+  await until(() => items().length === 4, 10_000, () => page.virtualConsolePrinter.readAsString());
+  expect(browserRequests).toEqual(['queries_inboxPagesQuery']);
+
+  const input = $(page, '#compose input') as unknown as { value: string };
+  input.value = 'Slow reply';
+  let status: string | null = null;
+  click(page, '#compose button');
+  await until(() => {
+    if (items()[0] === 'Slow reply') status ??= text(page, '#compose-status');
+    return status !== null;
+  }, 10_000, () => page.virtualConsolePrinter.readAsString());
+  // Shown at once: the server had not answered yet.
+  expect(status).toBe('Sending…');
+  await until(() => text(page, '#compose-status') === 'Added “Slow reply”', 10_000, () => page.virtualConsolePrinter.readAsString());
+  expect(items()[0]).toBe('Slow reply');
+  expect(page.virtualConsolePrinter.readAsString()).not.toMatch(/error|hydrat/i);
+  await page.close();
+  // The todo goes again: the other tests see the todos as they were.
+  const top = await (await fetch(`${server.url}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: 'query e2e_top { todoPages(first: 1) { edges { node { id text } } } }' }),
+  })).json() as { data: { todoPages: { edges: { node: { id: string; text: string } }[] } } };
+  const added = top.data.todoPages.edges[0]!.node;
+  expect(added.text).toBe('Slow reply');
+  await fetch(`${server.url}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: `mutation e2e_delete { deleteTodo(id: "${added.id}") }` }),
+  });
+}
+
 /** The document the server received for todoById on a request of a page, and what the page answered. */
 async function visit(server: Server, path: string): Promise<{ status: number; html: string; document: string | undefined }> {
   await clear(server);
@@ -2500,6 +2552,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     const manifest: Record<string, string> = JSON.parse(written);
     const operations = Object.values(manifest).map((document) => /^(?:query|mutation) (\w+)/.exec(document)?.[1]);
     expect(operations.sort()).toEqual([
+      'Compose_onSubmit_addTodoMutation',
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
       'RowQuery',
@@ -2514,6 +2567,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'queries_againTodosQuery',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
+      'queries_inboxPagesQuery',
       'queries_laterLiveQuery',
       'queries_laterTodoQuery',
       'queries_searchForQuery',
@@ -2848,6 +2902,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await page.close();
   });
 
+  it('the inbox: page one from the server, "Load more" from the browser, a new todo shown at its top while it is added', async () => {
+    await inbox(server, browser);
+  });
+
   it('asks for each query once per page: server components, the HTML pass and the browser', async () => {
     const pages: [string, (page: BrowserPage) => boolean, Requests][] = [
       ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery'], html: ['Feed_feedPagesQuery'], browser: [] }],
@@ -2860,6 +2918,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       ['/e2e/client-only', (page) => isHydrated($(page, '#live')), { server: [], html: ['queries_todoByIdQuery'], browser: [] }],
       ['/e2e/streamed', (page) => isHydrated($(page, '#streamed')), { server: ['queries_todoByIdQuery'], html: [], browser: [] }],
       ['/e2e/mixed', (page) => isHydrated($(page, '#panel')), { server: [], html: ['queries_allTodosQuery'], browser: [] }],
+      // A feed definition's page one, fetched by the page's server component: Inbox and Compose read what <Hydrate> sent.
+      ['/inbox', (page) => isHydrated($(page, '#inbox')) && isHydrated($(page, '#compose button')), { server: ['queries_inboxPagesQuery'], html: [], browser: [] }],
     ];
     for (const [path, ready, expected] of pages) {
       const { page, requests } = await load(server, browser, path, ready);
@@ -3171,6 +3231,15 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       expect([value('live'), value('bounded')]).toEqual([value('server'), value('server')]);
       expect(/id="live-count">(\d+)</.exec(html)?.[1]).toBe(/id="server-count">(\d+)</.exec(html)?.[1]);
       expect(names(await log(server)).sort()).toEqual(['queries_allTodosQuery', 'queries_todoByIdQuery']);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("the inbox's page one is in the HTML, fetched once by the page's server component", async () => {
+    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
+    try {
+      await inbox(server);
     } finally {
       await server.stop();
     }

@@ -413,7 +413,7 @@ describe('mockClient', () => {
       variables: (id) => [{ id }, id],
       read: (data) => (data as { viewer: { project_a1: { name: string } } }).viewer.project_a1.name,
     };
-    const live = api.live(projectName as never, 'p7');
+    const live = api.live(projectName as unknown, 'p7');
     const seen: unknown[] = [];
     const stop = effect(() => void seen.push(live.data.value));
     await until(() => expect(seen.at(-1)).toBe('project p7'));

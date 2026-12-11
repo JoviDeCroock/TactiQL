@@ -26,6 +26,9 @@ async function interact(): Promise<Record<string, any>> {
     configFile: false,
     logLevel: 'silent',
     plugins: [nogql({ verify: true }), preact()],
+    // The runtime (a workspace package) is bundled with the @preact/signals-core it imports: so is
+    // @preact/signals, so that components and the live queries share one copy and see each other's reads.
+    ssr: { noExternal: ['@preact/signals'] },
     build: { ssr: true, outDir, emptyOutDir: true, rollupOptions: { input: { interact: join(root, 'test/interact.tsx') } } },
   }).finally(() => {
     process.env.NODE_ENV = previous;
@@ -64,12 +67,12 @@ it('pages through characters, filters them, preloads a character on hover and na
   expect(result.fixture).toBe('Fixture RickAlive Human, MaleFrom unknown, last seen on Citadel of Ricks.EpisodesS01E01 Pilot');
   expect(result.requests).toEqual([
     // The first request failed (offline); Retry asked for it again, and only for it.
-    'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
-    'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
+    'queries_characterListPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
+    'queries_characterListPagesQuery {"filter":{"name":"","species":"","status":""},"page":1}',
     // Hovering Rick's card preloads his page: opening it later sends nothing.
     'queries_characterDetailsQuery {"id":"1"}',
-    'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":""},"page":2}',
-    'CharacterList_feedPagesQuery {"filter":{"name":"","species":"","status":"Dead"},"page":1}',
+    'queries_characterListPagesQuery {"filter":{"name":"","species":"","status":""},"page":2}',
+    'queries_characterListPagesQuery {"filter":{"name":"","species":"","status":"Dead"},"page":1}',
     'EpisodePageQuery {"id":"1"}',
     'LocationPageQuery {"id":"3"}',
   ]);

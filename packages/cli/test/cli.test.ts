@@ -298,6 +298,29 @@ describe('nogql CLI', () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
+  it('print and why: a nested feed read again by the path each parent took', async () => {
+    const { stdout } = await nogql('print', 'src/derived/derived.tsx');
+    // The feed's own pages operation is never sent; each query that selects page one has its own.
+    expect(stdout).toContain('# derived_DerivedTodos_feedPagesQuery (query) in src/derived/derived.tsx\n# never sent\n');
+    expect(stdout).toContain('# its pages operations: derived_AfterBoard_DerivedTodos_feedPagesQuery, derived_NamedBoard_DerivedTodos_feedPagesQuery, ');
+    expect(stdout).toContain('# page one comes with derived_NamedBoardQuery; Board through the path board(name: $name)\n');
+    expect(stdout).toContain('# page one comes with derived_PinnedBoardQuery; Board through the path pinned on Board\n');
+    // A variable of the parent's, renamed: its value is the one the parent's request was sent with.
+    expect(stdout).toContain('# $after_: String! = $after of derived_AfterBoardQuery\n');
+    const { json } = await nogql('print', 'src/derived/derived.tsx', '--json');
+    const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
+    expect(named('derived_DerivedTodos_feedPagesQuery')).toMatchObject({ sent: false, routes: expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']) });
+    expect(named('derived_NamedBoard_DerivedTodos_feedPagesQuery')).toMatchObject({
+      firstPageWith: 'derived_NamedBoardQuery',
+      refetch: { type: 'Board', via: 'path', path: 'board(name: $name)' },
+    });
+    // why names the pages operation of every route, at the path to its entity.
+    const why = (await nogql('why', 'src/derived/derived.tsx:10:75', '--json')).json;
+    expect(why.operations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ operation: expect.objectContaining({ name: 'derived_ViewerBoard_DerivedTodos_feedPagesQuery' }), path: ['viewer', 'board', 'todoPages_2e050dfb', 'edges', 'node', 'text'] }),
+    ]));
+  });
+
   it('print: what modules read from a live query, merged into its definition\'s query', async () => {
     const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
     const liveConfig = join(scratch, 'nogql.live.config.json');
@@ -315,6 +338,11 @@ describe('nogql CLI', () => {
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'queries_todoQueryQuery', file: 'src/queries.ts' }) })]);
     // A component that reads the live query itself: the fixture to put in it, for a test.
     expect((await run('print', '--fixture', 'Header')).stdout).toBe("// Header_current in src/Header.tsx\nmockLive(current, mock<Todo>({ id: '1' }))\n");
+    // A definition that returns an object: a mock of each member, with what the components it renders read of it themselves.
+    expect((await run('print', '--fixture', 'Dashboard')).stdout).toBe(
+      '// dashboard_Dashboard_dashboard_todo in src/dashboard.tsx, with what Greeting (src/dashboard.tsx), Done (src/dashboard.tsx) read of it itself\n' +
+        "mockLive(dashboard, { todo: mock<Todo>({ text: 'text', done: false }), me: mock<User>({ name: 'name' }) })\n",
+    );
   });
 
   it('print --fixture: a screen whose queries run on a module-level connect(client), and how a test gives that client the fixture, as code', async () => {
@@ -840,6 +868,33 @@ describe('nogql print', () => {
     const text = (await nogql('print', 'src/print/flatPages.ts')).stdout;
     expect(text).toContain('# typenames: PageInfo, Todo, TodoConnection, TodoEdge, User\n');
     expect(text).not.toContain('no operation includes it');
+  });
+
+  it('says a feed is read from its end ({ previous }); --json gives its direction', () => {
+    const dir = mkdtempSync(join(scratch, 'previous-'));
+    mkdirSync(join(dir, 'src'));
+    cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
+    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { messages(channel: ID!, last: Int!, before: String): MessageConnection! }\n' +
+      'type Message { id: ID! text: String! }\ntype MessageConnection { edges: [MessageEdge!]! pageInfo: PageInfo! }\n' +
+      'type MessageEdge { cursor: String! node: Message! }\ntype PageInfo { hasPreviousPage: Boolean! startCursor: String }\n');
+    writeFileSync(join(dir, 'src', 'Chat.tsx'), `import { startPages } from './graphql';
+
+export function Chat({ channel }: { channel: string }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
+}
+`);
+    const text = nogqlIn(dir, 'print', 'src/Chat.tsx');
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain('# typenames: Message, MessageConnection, MessageEdge, PageInfo\n' +
+      '# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded\n');
+    const { json } = nogqlIn(dir, 'print', 'src/Chat.tsx', '--json');
+    expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
 });
 

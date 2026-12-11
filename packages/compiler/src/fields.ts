@@ -261,6 +261,8 @@ export interface OperationFields {
 
 /** Why each field of an operation's document is there (see the module's comment). */
 export function operationFields(compiler: Compiler, operation: LinkedOperation, reads: ReadIndex): OperationFields {
+  // A feed read again by each parent's path has no document of its own: its routes' pages operations have the fields.
+  if (operation.derived) return { rows: [], annotated: '', ignoredGuards: 0, guards: [] };
   const { schema } = compiler;
   const root = { query: schema.queryType, mutation: schema.mutationType, subscription: schema.subscriptionType }[operation.kind] ?? operation.kind;
   const document = parse(operation.document);

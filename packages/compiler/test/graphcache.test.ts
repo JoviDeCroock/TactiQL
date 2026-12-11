@@ -64,6 +64,7 @@ describe('graphql.cache.ts', () => {
         /** Each interface and union with its object types: fragments match by the schema, not by guessing. */
         possibleTypes: {
           Node: ['Comment', 'Todo', 'User'],
+          Pinned: ['Board', 'Todo'],
           SearchResult: ['Todo', 'User'],
         } as Record<string, string[]>,
         /** What nogql identifies objects by (the config's keyFields): \`() => null\` for a type with none of them. */

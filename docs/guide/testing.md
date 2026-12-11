@@ -235,7 +235,10 @@ the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` 
 undone: by the function it returns, `restoreLive()`, or when the test that called it
 finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
 Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
-prints that call, with what the component and the children it hands the data to read.
+prints that call, with what the component and the children it hands the data to read, and
+what the components it renders read of the same live query themselves (the header names
+them). A definition that returns an object gets a mock of each member:
+`mockLive(dashboard, { todo: mock<Todo>({ text: 'text' }), me: mock<User>({ name: 'name' }) })`.
 
 ### With Vitest
 
@@ -312,7 +315,7 @@ expect(log.sent).toEqual([
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
-| `page` | `loadMore()` (the feed; `cause.param` is the page parameter) | Load fewer pages, or larger ones |
+| `page` | `loadMore()`, or `loadPrevious()` of a `{ previous }` feed (the feed; `cause.param` is the page parameter, `cause.direction` is `'previous'` for an earlier page, printed `page (page: previous)`) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
 | `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |

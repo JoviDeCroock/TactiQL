@@ -19,7 +19,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Backend, Sync } from './backend.ts';
-import { CONNECT, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
@@ -503,7 +503,15 @@ export interface LiveQuery {
   readonly fn: Ast.ArrowFunction | Ast.FunctionExpression;
   /** The definition's name, which its readers' fragments say they read from. */
   readonly definition: string;
+  /** A feed definition's: its data is `pages`, a list of what the page function returns. */
+  readonly feed?: boolean;
 }
+
+/** The signal of a live query that holds its data: `data`, or a live feed's `pages`. */
+const dataMember = (live: LiveQuery | undefined) => (live?.feed ? 'pages' : 'data');
+/** The members a live query has besides its data signal. */
+const LIVE_MEMBERS: ReadonlySet<string> = new Set(['loading', 'error', 'dispose']);
+const FEED_MEMBERS: ReadonlySet<string> = new Set(['hasMore', 'loading', 'error', 'loadMore', 'retry', 'dispose']);
 
 /** A reference to a live query, or to a module-level `computed()` of another module, and the base name of its reader fragments. */
 interface SignalSite {
@@ -807,7 +815,7 @@ const LATER_HOOKS = new Set([
 const RESOLVING_BUILTINS = new Set(['Promise.resolve', 'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any']);
 /** Array methods whose result is elements of the list they are called on, or a list of them. */
 /** The generated module's exports compiled code imports differently (see `importEdits`). */
-const WATCHED_IMPORTS = new Set([DEFINE_QUERY, CONNECT]);
+const WATCHED_IMPORTS = new Set([DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
 const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
 /** Array methods that call the function they are passed right away, with the elements. */
 const ARRAY_CALLBACKS = new Set([
@@ -901,8 +909,18 @@ interface PagesMeta {
   param: Ast.ParameterDeclaration | undefined;
   /** A definition's name: the `const` it is assigned to. */
   name?: string | undefined;
+  /**
+   * The argument of a feed definition, `filter` in `definePages((query, after = null, filter = {}) => ..., next)`:
+   * its `param` is the page parameter, as for `startPages()`, and `next` its second function.
+   */
+  arg?: Ast.ParameterDeclaration | undefined;
   /** Set for `startPages(source, page, next)`: the first page comes with the query `source` is read from. */
   nested?: NestedMeta | undefined;
+  /**
+   * `startPages(page, { previous })` and `definePages(page, { previous })`: the list is read from
+   * its end, and `next` (the function in the object) gives the parameter of the page before a page.
+   */
+  previous?: boolean | undefined;
   /**
    * `startPages()`'s `stableUnder` as the call writes it: the fields (an array of strings),
    * `none` (no options, or options without it), `unknown` (anything the compiler cannot read).
@@ -932,14 +950,19 @@ interface NestedPath {
   path: readonly string[];
   keys: readonly string[];
   type: string;
-  /** `root`, `node`, `refetchFrom` or `config:<field>`. */
+  /** `root`, `node`, `refetchFrom`, `config:<field>`, or `path`: each parent's path, replayed (see `OperationIR.derived`). */
   via: string;
 }
 
 /** How a call runs a definition (see `ModuleAnalysis.definitionUse`). */
 interface DefinitionUse {
-  /** `startQuery(def, arg)`, `api.fetch(def, arg)`, `api.watch(def, arg, listener)`, `api.preload(def, arg)`, `api.live(def, arg)`. */
-  kind: 'start' | 'fetch' | 'watch' | 'preload' | 'live';
+  /**
+   * `startQuery(def, arg)`, `api.fetch(def, arg)`, `api.watch(def, arg, listener)`, `api.preload(def, arg)`, `api.live(def, arg)`;
+   * for a feed definition (`definePages()`), `startPages(def, arg)` (`pages`) and `api.pages(def, arg)` (`iterate`).
+   */
+  kind: 'start' | 'fetch' | 'watch' | 'preload' | 'live' | 'pages' | 'iterate';
+  /** Whether the definition is a feed definition (`definePages()`), by its type. */
+  feed: boolean;
   /** The definition as passed. */
   arg: Ast.Node;
   /** The definition's callback, when the compiler can tell which definition it is. */
@@ -1685,6 +1708,10 @@ export class ModuleAnalysis {
   private ambientImported = new Map<string, { name: string; from: string; specifier: string }>();
   /** Consumer fragments of the whole of what `startQuery(definition, arg)` returned, directly or through hooks. */
   private wholeResults = new Set<FragmentIR>();
+  /** The module of the definition (or function) whose operation a consumer fragment is spread into: where `insert: { into }` finds its list. */
+  private consumerOrigins = new Map<FragmentIR, string>();
+  /** Where in what a definition returns a live query's reader fragment reads: `['todo']` of `{ todo, me }`, empty for all of it. */
+  private livePaths = new Map<FragmentIR, readonly string[]>();
   /** Modules whose queries spread this module's consumer fragments. */
   readonly feeds = new Set<string>();
   /**
@@ -3268,7 +3295,7 @@ export class ModuleAnalysis {
           const callee = this.skipOuter((init as Ast.CallExpression).expression);
           const calleeName = callee.kind === k.Identifier ? (callee as Ast.Identifier).text : callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : '';
           // A definition: its operation. A wrapper (`memo(() => ...)`): the component it wraps.
-          if (calleeName === DEFINE_QUERY) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
+          if (calleeName === DEFINE_QUERY || calleeName === DEFINE_PAGES) return void references.set(`${file}#${variable}#d`, { file, name: variable, definition: true });
           target = (init as Ast.CallExpression).arguments.find((argument) => this.isFnNode(this.skipOuter(argument)));
           if (target) return void references.set(`${file}#${variable}`, { file, name: variable, definition: false });
           return;
@@ -3822,9 +3849,9 @@ export class ModuleAnalysis {
     if (operation !== undefined) return operation ?? undefined;
     this.operationsByCall.set(key, null);
     const entry = this.schema.queryType ? this.generatedEntry(call) : undefined;
-    if (entry === DEFINE_QUERY) return this.definitionOperation(call);
-    // `startQuery(definition, arg)` runs the definition's operation.
-    if (entry === START_QUERY && call.arguments[0] && this.facts.isDefinition(this.typeAt(call.arguments[0]))) {
+    if (entry === DEFINE_QUERY || entry === DEFINE_PAGES) return this.definitionOperation(call, entry);
+    // `startQuery(definition, arg)` and `startPages(definition, arg)` run the definition's operation.
+    if ((entry === START_QUERY || entry === START_PAGES) && call.arguments[0] && this.facts.isDefinition(this.typeAt(call.arguments[0]))) {
       this.checkHookPlace(call, entry);
       return undefined;
     }
@@ -4103,12 +4130,16 @@ export class ModuleAnalysis {
     const source = all[0] && all[0].kind !== k.SpreadElement && !this.isFunctionLiteral(all[0]) && all[1] && this.isFunctionLiteral(all[1])
       ? call.arguments[0]!
       : undefined;
-    const [page, next, options] = source ? all.slice(1) : all;
+    const [page, then, options] = source ? all.slice(1) : all;
+    const chain = this.pagingOf(then, START_PAGES);
+    if (!chain) return undefined;
+    const next = chain.fn;
     const plain = !options || (options.kind !== this.kind.SpreadElement && !this.isFunctionLiteral(options));
     if (call.arguments.length > (source ? 4 : 3) || !plain || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
       this.report('error', codes.pagesCallbacks, call,
         `${START_PAGES}() takes two functions written inline: the page, (query, after = null) => query.field({ ..., after }), ` +
-        'and the parameter of the page after one, (page, after) => ... or undefined. The compiler builds the query from the first one ' +
+        'and the parameter of the page after one, (page, after) => ... or undefined (or { previous: (page, before) => ... } for a list ' +
+        'read from its end). The compiler builds the query from the first one ' +
         'and computes its variables per page, so it has to see both. For a list that belongs to an entity, its data comes first: ' +
         `${START_PAGES}(issue, (issue, after = null) => issue.comments({ first: 10, after }), next).`);
       return undefined;
@@ -4146,8 +4177,34 @@ export class ModuleAnalysis {
     const binding = declaration?.name.kind === k.Identifier ? `_${graphqlName((declaration.name as Ast.Identifier).text)}` : '';
     const operation = this.createOperation(call, 'query', `${binding}PagesQuery`, this.schema.queryType!);
     const nested = source ? { source, refetchFrom: this.refetchFromIn(options) } : undefined;
-    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested, stableUnder: this.stableUnderIn(options) };
+    this.operationMeta.get(operation)!.pages = { kind: 'pages', page, next, param: page.parameters[1], nested, stableUnder: this.stableUnderIn(options), ...(chain.previous ? { previous: true } : {}) };
     return operation;
+  }
+
+  /**
+   * The second argument of `startPages()` and `definePages()`: the function itself, or an object
+   * `{ next }` or `{ previous }` holding it (a list read from its end). Undefined once reported:
+   * both together (NOGQL1295), a feed pages one way for now.
+   */
+  private pagingOf(then: Ast.Node | undefined, entry: string): { fn: Ast.Node | undefined; previous: boolean } | undefined {
+    const k = this.kind;
+    if (!then || then.kind !== k.ObjectLiteralExpression) return { fn: then, previous: false };
+    const properties = (then as Ast.ObjectLiteralExpression).properties;
+    const named = (name: string) => properties.find((property) =>
+      property.kind === k.PropertyAssignment && this.nameOfProperty((property as Ast.PropertyAssignment).name) === name) as Ast.PropertyAssignment | undefined;
+    const next = named('next');
+    const previous = named('previous');
+    if (next && previous) {
+      this.report('error', codes.pagesBothWays, then,
+        `A feed pages one way for now: ${entry}() takes { next } or { previous }, not both. { previous } reads a list from its end ` +
+        '(a chat, a log: it opens at the newest entries and loadPrevious() reads older ones); { next } reads it from its start. For both ' +
+        'directions around an entry in the middle, start two feeds from its cursor, one with { previous } and one with { next }.',
+        { recipe: 'one-direction' });
+      return undefined;
+    }
+    const chosen = properties.length === 1 ? previous ?? next : undefined;
+    // Anything else (another property, a method) is not a function the compiler sees: reported as one.
+    return { fn: chosen ? this.skipOuter(chosen.initializer) : undefined, previous: !!previous && chosen === previous };
   }
 
   /** A `startPages()` options' `stableUnder`, as `PagesMeta` has it. */
@@ -4478,16 +4535,24 @@ export class ModuleAnalysis {
     if (node && !refetchProblem(this.schema, type, 'node') && this.schema.possibleTypes(getNamedType(node.type).name).includes(typenames[0]!)) {
       return byKey('node', 'node');
     }
+    // No lookup by key: later pages read the entity again by the path each parent's query
+    // took to it, replayed with the values that request was sent with (see `derivedRoutes`
+    // in link.ts, which reports NOGQL1165 for a path it cannot replay). The entity's key
+    // fields are selected on both sides: the runtime checks later pages against page one.
     const candidate = Object.values(this.schema.schema.getQueryType()!.getFields()).find((field) =>
       this.schema.possibleTypes(getNamedType(field.type).name).includes(type));
     const name = candidate?.name ?? graphqlName(type[0]!.toLowerCase() + type.slice(1));
     const args = candidate?.args.length ? `{ ${candidate.args.map((arg) => `${arg.name}: ${text}.${arg.name}`).join(', ')} }` : `{ ... }`;
-    this.report('error', codes.nestedNoRefetchPath, call,
-      `Later pages of this list are read from ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node ` +
-      `with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { ${type}: '${name}' } ` +
-      `(a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
-      `{ refetchFrom: (query) => query.${name}(${args}) }.`, { recipe: 'config-refetch' });
-    return undefined;
+    const entity = createSelectionSet(type);
+    const keys = this.host.identityOf(type);
+    selectKeys(keys, entity);
+    operation.derived = {
+      entity,
+      advice: `${type} does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, ` +
+        `refetch: { ${type}: '${name}' } (a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
+        `{ refetchFrom: (query) => query.${name}(${args}) }.`,
+    };
+    return { entity, path: [], keys, type, via: 'path' };
   }
 
   /** The path `refetchFrom` returns: the entity of its type in the pages operation, with its key fields. */
@@ -4588,11 +4653,12 @@ export class ModuleAnalysis {
    * parameter: what it computes becomes the variables, per argument. Readers anywhere in
    * the project add to it through consumer fragments, as callers of a hook do.
    */
-  private definitionOperation(call: Ast.CallExpression): OperationIR | undefined {
+  private definitionOperation(call: Ast.CallExpression, entry: string): OperationIR | undefined {
     const k = this.kind;
     const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
     const declaration = this.definitionBinding(call);
     const name = declaration && (declaration.name as Ast.Identifier).text;
+    if (entry === DEFINE_PAGES) return this.feedDefinitionOperation(call, name, declaration);
     if (call.arguments.length !== 1 || !callback || !this.isFunctionLiteral(callback)) {
       this.report('error', codes.definitionPlacement, call,
         `${DEFINE_QUERY}() takes one function written inline, (query, arg) => ...: the compiler builds the operation from its body ` +
@@ -4616,6 +4682,55 @@ export class ModuleAnalysis {
     operation.definition = name ?? DEFINE_QUERY;
     operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.fetch, a route loader)`;
     this.operationMeta.get(operation)!.pages = { kind: 'definition', page: callback, next: undefined, param: callback.parameters[1], name };
+    return operation;
+  }
+
+  /**
+   * `export const todoFeed = definePages((query, after = null, filter = {}) => query.todoPages({ ... }), next)`:
+   * a definition read page by page. Its page function is the body of one query operation,
+   * named after the binding (`todoFeedPagesQuery`), its page parameter and argument the
+   * variables; readers anywhere in the project add to it, as a definition's do.
+   */
+  private feedDefinitionOperation(call: Ast.CallExpression, name: string | undefined, declaration: Ast.VariableDeclaration | undefined): OperationIR | undefined {
+    const k = this.kind;
+    const [page, then] = call.arguments.map((arg) => this.skipOuter(arg));
+    const chain = this.pagingOf(then, DEFINE_PAGES);
+    if (!chain) return undefined;
+    const next = chain.fn;
+    if (call.arguments.length !== 2 || !page || !next || !this.isFunctionLiteral(page) || !this.isFunctionLiteral(next)) {
+      this.report('error', codes.definitionPlacement, call,
+        `${DEFINE_PAGES}() takes two functions written inline: the page, (query, after = null, arg) => query.field({ ..., after }), ` +
+        'and the parameter of the page after one, (page) => ... or null. The compiler builds the operation from the first one and ' +
+        'computes its variables per page, so it has to see both.', { recipe: 'write-inline' });
+      return undefined;
+    }
+    if (!name || !this.isModuleLevel(declaration!)) {
+      this.report('error', codes.definitionPlacement, call,
+        `A definition is a module-level const: export const ${name ?? 'feed'} = ${DEFINE_PAGES}((query, after = null) => ..., next). The binding ` +
+        'names the operation, and every reader in the project finds it by that name; one made inside a function, a component or a ' +
+        'factory would be a new definition each time it runs. Move it to the top level of a module and pass what changes as its argument.',
+        { recipe: 'define-top-level' });
+    }
+    const shape = (fn: Ast.ArrowFunction | Ast.FunctionExpression, max: number, what: string): boolean => {
+      const flags = fn.modifiers?.some((modifier) => modifier.kind === k.AsyncKeyword) || (fn as Ast.FunctionExpression).asteriskToken;
+      const rest = fn.parameters.find((parameter) => parameter.dotDotDotToken);
+      if (!flags && !rest && fn.parameters.length <= max) return true;
+      this.rejectedPages.add(keyOf(fn));
+      this.report('error', codes.definitionShape, rest ?? fn.parameters[max] ?? fn,
+        `The ${what} of ${DEFINE_PAGES}() must be a plain function of at most ${max} parameters, ` +
+        (max === 3 ? '(query, after, arg): the query root, the page parameter and at most one argument' : '(page, after): a page and its parameter') +
+        ', without rest parameters, async or function*. Pass several values as one object: (query, after = null, { status, first }: Filter) => ....');
+      return false;
+    };
+    if (!shape(page as Ast.ArrowFunction, 3, 'page function') || !shape(next as Ast.ArrowFunction, 2, 'second function')) return undefined;
+    const pageFn = page as Ast.ArrowFunction | Ast.FunctionExpression;
+    const operation = this.createOperation(call, 'query', 'PagesQuery', this.schema.queryType!, undefined, name ?? this.ownerName(call));
+    operation.definition = name ?? DEFINE_PAGES;
+    operation.outsideRender = `the definition "${operation.definition}" runs outside components (api.preload, api.pages, a route loader)`;
+    this.operationMeta.get(operation)!.pages = {
+      kind: 'definition', page: pageFn, next: next as Ast.ArrowFunction | Ast.FunctionExpression, param: pageFn.parameters[1], arg: pageFn.parameters[2], name,
+      ...(chain.previous ? { previous: true } : {}),
+    };
     return operation;
   }
 
@@ -4690,7 +4805,8 @@ export class ModuleAnalysis {
       if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return undefined;
       call = this.skipOuter(variable.initializer);
     }
-    if (call.kind !== k.CallExpression || this.generatedEntry(call as Ast.CallExpression) !== DEFINE_QUERY) return undefined;
+    const entry = call.kind === k.CallExpression ? this.generatedEntry(call as Ast.CallExpression) : undefined;
+    if (entry !== DEFINE_QUERY && entry !== DEFINE_PAGES) return undefined;
     const callback = (call as Ast.CallExpression).arguments[0];
     const fn = callback && this.skipOuter(callback);
     return fn && this.isFunctionLiteral(fn) ? fn : undefined;
@@ -4716,12 +4832,14 @@ export class ModuleAnalysis {
     const callee = this.skipOuter(call.expression);
     let kind: DefinitionUse['kind'] | undefined;
     const member = this.calleeMember(callee);
-    if (member && (member.name === 'preload' || member.name === 'fetch' || member.name === 'watch' || member.name === LIVE)) {
-      if (this.facts.isApi(this.typeAt(member.receiver))) kind = member.name === 'preload' ? 'preload' : member.name === LIVE ? 'live' : member.name;
-    } else if ((callee.kind === k.Identifier || member) && this.generatedEntry(call) === START_QUERY && this.facts.isDefinition(this.typeAt(arg))) {
-      kind = 'start';
+    if (member && (member.name === 'preload' || member.name === 'fetch' || member.name === 'watch' || member.name === LIVE || member.name === 'pages')) {
+      if (this.facts.isApi(this.typeAt(member.receiver))) kind = member.name === 'pages' ? 'iterate' : member.name === LIVE ? 'live' : member.name;
+    } else if (callee.kind === k.Identifier || member) {
+      // The generated module's entry first: the type of the argument of every other call is a round trip to the checker for nothing.
+      const entry = this.generatedEntry(call);
+      if ((entry === START_QUERY || entry === START_PAGES) && this.facts.isDefinition(this.typeAt(arg))) kind = entry === START_QUERY ? 'start' : 'pages';
     }
-    return kind && { kind, arg, fn: this.definitionOf(arg) };
+    return kind && { kind, arg, fn: this.definitionOf(arg), feed: this.facts.isFeedDefinition(this.typeAt(arg)) };
   }
 
   /**
@@ -4738,12 +4856,27 @@ export class ModuleAnalysis {
       this.checkConnect(call as Ast.CallExpression);
       const use = this.definitionUse(call as Ast.CallExpression);
       if (!use) continue;
-      const entry = use.kind === 'start' ? `${START_QUERY}()` : `api.${use.kind}()`;
+      const entry = this.useEntry(use);
+      if (this.mismatchedUse(use)) {
+        const text = this.text(use.arg);
+        this.report('error', codes.feedDefinitionUse, call,
+          use.feed
+            ? `"${text}" is a feed definition (${DEFINE_PAGES}()), read page by page, and ${entry} runs a definition for one result. ` +
+              `Read its pages: ${START_PAGES}(${text}, arg) in a component, for await (const page of api.pages(${text}, arg)) elsewhere, ` +
+              `api.preload(${text}, arg) for its first page.`
+            : `"${text}" is a definition of one result (${DEFINE_QUERY}()), and ${entry} reads a feed definition page by page. Run it with ` +
+              `${use.kind === 'pages' ? `${START_QUERY}(${text}, arg)` : `api.fetch(${text}, arg)`}, or define the list with ` +
+              `${DEFINE_PAGES}((query, after = null) => query.field({ ..., after }), next).`,
+          { recipe: use.kind === 'fetch' || use.kind === 'watch' || use.kind === 'iterate' ? 'pages-loop' : 'start-pages' });
+        continue;
+      }
       if (!use.fn && !(use.kind === 'preload' && this.facts.isDefinition(this.typeAt(use.arg)))) {
+        const define = use.feed ? `${DEFINE_PAGES}(...)` : `${DEFINE_QUERY}(...)`;
+        const name = use.feed ? 'feed' : 'todo';
         this.report('error', codes.notADefinition, use.arg,
           `${entry} runs a definition, and the compiler cannot tell which one "${this.text(use.arg)}" is, so what is read from its result ` +
-          `would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = ${DEFINE_QUERY}(...), ` +
-          `then ${use.kind === 'start' ? `${START_QUERY}(todo, id)` : `api.${use.kind}(todo, id)`}.`);
+          `would not be fetched. Pass a definition by its name, as it is declared or imported: export const ${name} = ${define}, ` +
+          `then ${entry.slice(0, -1)}${name}, ${use.feed ? 'arg' : 'id'}).`);
         continue;
       }
       if (use.kind === 'live') this.checkLive(call as Ast.CallExpression, use);
@@ -4794,13 +4927,29 @@ export class ModuleAnalysis {
       'fields would not be fetched. Breaking out of the loop unsubscribes.');
   }
 
+  /** How a definition use is written, for messages: `startQuery()`, `startPages()`, `api.fetch()`. */
+  private useEntry(use: DefinitionUse): string {
+    return use.kind === 'start' ? `${START_QUERY}()` : use.kind === 'pages' ? `${START_PAGES}()` : use.kind === 'iterate' ? 'api.pages()' : `api.${use.kind}()`;
+  }
+
+  /**
+   * A feed definition run for one result (`startQuery`, `api.fetch`, `api.watch`), or a
+   * definition of one result read page by page (`startPages`, `api.pages`): reported (NOGQL1150).
+   */
+  private mismatchedUse(use: DefinitionUse): boolean {
+    if (use.kind === 'preload' || use.kind === 'live') return false;
+    return use.feed !== (use.kind === 'pages' || use.kind === 'iterate');
+  }
+
   /** Whether a function is the callback of a `defineQuery()` call, in any module. */
   private isDefinitionCallback(fn: FnNode): boolean {
     if (!this.isFunctionLiteral(fn)) return false;
     let node: Ast.Node = fn;
     while (node.parent && this.isWrapper(node.parent)) node = node.parent;
     const call = node.parent;
-    return call?.kind === this.kind.CallExpression && this.generatedEntry(call as Ast.CallExpression) === DEFINE_QUERY;
+    if (call?.kind !== this.kind.CallExpression || !same((call as Ast.CallExpression).arguments[0], node)) return false;
+    const entry = this.generatedEntry(call as Ast.CallExpression);
+    return entry === DEFINE_QUERY || entry === DEFINE_PAGES;
   }
 
   /** The `api.watch(def, arg, listener)` call a function literal is the listener of. */
@@ -4820,8 +4969,16 @@ export class ModuleAnalysis {
   private pagesOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta; role: 0 | 1 } | undefined {
     if (!this.isFunctionLiteral(fn)) return undefined;
     let node: Ast.Node = fn;
-    while (node.parent && (node.parent.kind === this.kind.ParenthesizedExpression || node.parent.kind === this.kind.AsExpression ||
-      node.parent.kind === this.kind.SatisfiesExpression)) node = node.parent;
+    const outward = () => {
+      while (node.parent && (node.parent.kind === this.kind.ParenthesizedExpression || node.parent.kind === this.kind.AsExpression ||
+        node.parent.kind === this.kind.SatisfiesExpression)) node = node.parent;
+    };
+    outward();
+    // `{ next: fn }` or `{ previous: fn }`: the object is the argument.
+    if (node.parent?.kind === this.kind.PropertyAssignment && node.parent.parent?.kind === this.kind.ObjectLiteralExpression) {
+      node = node.parent.parent;
+      outward();
+    }
     const call = node.parent;
     if (!call || call.kind !== this.kind.CallExpression || !(call as Ast.CallExpression).arguments.some((arg) => same(arg, node))) return undefined;
     // Operations get their names in source order, whichever module asks first.
@@ -4997,11 +5154,12 @@ export class ModuleAnalysis {
   }
 
   /** What `startPages()` returns (`Pages<...>`), also when it may be null or undefined. */
-  private isFeedType(type: Sync.Type): boolean {
+  private isFeedType(type: Sync.Type, names: readonly string[] = ['Pages', 'PreviousPages', 'LiveFeed', 'LivePreviousFeed']): boolean {
     const { TypeFlags } = this.host.backend.sync;
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     const present = members.filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)));
-    return present.length > 0 && present.every((member) => member.getSymbol()?.name === 'Pages');
+    // What `startPages()` returned, or a live feed (`api.live(feedDefinition, arg)`).
+    return present.length > 0 && present.every((member) => names.includes(member.getSymbol()?.name ?? ''));
   }
 
   /** What `remove:` and `insert:` in the options of a mutation call are read with (see `listOptions`). */
@@ -5012,6 +5170,7 @@ export class ModuleAnalysis {
       direct: (type) => this.facts.direct(type),
       carried: (type) => this.facts.carried(type),
       isFeed: (type) => this.isFeedType(type),
+      isPreviousFeed: (type) => this.isFeedType(type, ['PreviousPages', 'LivePreviousFeed']),
       constantArgument: (node, type) => this.literalArgument(node, type),
       responseKey: (name, args) => (args.length ? `${name}_${shortHash(printArguments(args))}` : name),
       start: (node) => node.getStart(this.sourceFile),
@@ -5022,12 +5181,47 @@ export class ModuleAnalysis {
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
       feedOrigin: (node) => memo(() => this.feedOriginOf(node)),
+      definitionLists: (node) => {
+        // Data of a definition (or of a function returning its own query's data), whole: the
+        // consumer fragments readers read it through, spread where it lands in the operation.
+        if (!this.handedOut(node, 0)) return undefined;
+        const targets = this.resolve(node).targets;
+        const lists: { file: string; spread: string }[] = [];
+        for (const target of targets) {
+          const root = target.root;
+          const origin = root.kind === 'fragment' ? this.consumerOrigins.get(root as FragmentIR) : undefined;
+          if (origin === undefined || target.set !== root.set) return undefined;
+          lists.push({ file: origin, spread: `${root.file}#${root.name}` });
+        }
+        return lists.length ? lists : undefined;
+      },
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
         const path = responsePath(target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];
       }),
     };
+  }
+
+  /**
+   * Whether an expression is a value as `startQuery()` or `api.live()` handed it out, so the
+   * runtime finds it by identity where it shows: the call, a member of what it returned
+   * (`data.inbox`, `conversation.data.value`), through `const`s; not a copy the code made
+   * (`timeline.filter(...)`, `list ?? []`), whose identity no query has.
+   */
+  private handedOut(expression: Ast.Node, depth: number): boolean {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (depth > 8) return false;
+    if (node.kind === k.PropertyAccessExpression) return this.handedOut((node as Ast.PropertyAccessExpression).expression, depth + 1);
+    if (node.kind === k.CallExpression) return !!this.definitionUse(node as Ast.CallExpression);
+    if (node.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(node);
+    if (declaration?.kind !== k.VariableDeclaration) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (!this.isConstName(variable.name) || variable.name.kind !== k.Identifier || !variable.initializer) return false;
+    // `api.live(definition, arg)` at module level: what it hands out is in its signals.
+    return this.handedOut(variable.initializer, depth + 1);
   }
 
   /** An argument value that is a literal, or a constant the checker knows (`PAGE`, `PAGE + 1`): never a variable. */
@@ -5389,6 +5583,7 @@ export class ModuleAnalysis {
         // A definition's const locals computed from its argument are (see `argumentLocal`).
         if (meta.pages && within(declaration, meta.pages.page)) {
           if (meta.pages.param && within(declaration, meta.pages.param)) return true;
+          if (meta.pages.arg && within(declaration, meta.pages.arg)) return true;
           const initializer = this.argumentLocal(declaration);
           return !!initializer && this.checkHoist(initializer, meta);
         }
@@ -5523,7 +5718,8 @@ export class ModuleAnalysis {
       }
       if (node.kind === k.Identifier && !(node.parent?.kind === k.PropertyAccessExpression && same((node.parent as Ast.PropertyAccessExpression).name, node))) {
         const declaration = this.declarationOf(node);
-        if (declaration && !(meta.param && within(declaration, meta.param)) && !this.checkHoist(node, this.metaOfPages(meta))) found = node;
+        if (declaration && !(meta.param && within(declaration, meta.param)) && !(meta.arg && within(declaration, meta.arg)) &&
+          !this.checkHoist(node, this.metaOfPages(meta))) found = node;
         return;
       }
       node.forEachChild(visit);
@@ -5547,6 +5743,7 @@ export class ModuleAnalysis {
     const declaration = root.kind === this.kind.Identifier ? this.declarationOf(root) : undefined;
     if (!declaration) return false;
     if (meta.param && within(declaration, meta.param)) return true;
+    if (meta.arg && within(declaration, meta.arg)) return true;
     const initializer = this.argumentLocal(declaration);
     return !!initializer && this.rootOf(initializer).kind === this.kind.Identifier && !same(this.rootOf(initializer), root) &&
       this.readsArgument(initializer, meta);
@@ -11505,10 +11702,8 @@ export class ModuleAnalysis {
     const fn = this.fragmentFns.get(root);
     const param = fn && this.slotOf(node, fn);
     if (!param) {
-      // Read from a live query: what it reads is computed where the live query runs.
-      const live = this.liveReaders.get(root as FragmentIR);
-      if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
-      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read).
+      // A value every query can compute for itself, as when the child reads it (but a context, which a definition cannot read):
+      // in a reader of a live query, a signal's value, which the live query computes where it runs, as for a field it reads directly.
       const definition = this.definitionConsumers.has(root) ? this.consumers.get(root) : undefined;
       const ambient = this.ambientOf(node);
       if (ambient && !('fail' in ambient) && !(definition !== undefined && ambient.contexts.length)) {
@@ -11516,6 +11711,9 @@ export class ModuleAnalysis {
         this.ambientWritten(node, root as FragmentIR);
         return { kind: 'ambient', value: this.ambientSource(root as FragmentIR, ambient, node, this.variableHint(node, [])) };
       }
+      // Anything else read in a live query's reader: only what the live query can compute where it runs is known.
+      const live = this.liveReaders.get(root as FragmentIR);
+      if (live) return { ...this.unknownPassed('local', node), live } as PassedValue;
       // An object literal written here (`options={{ size: CFG.size }}`): each member, followed into the child's destructuring.
       const object = this.passedObject(node, root, timely, context);
       if (object) return object;
@@ -12148,15 +12346,23 @@ export class ModuleAnalysis {
   private definitionReads(expression: Ast.Node, pages: PagesMeta): void {
     const foreign = this.foreignName(expression, pages);
     const named = foreign && this.text(foreign);
-    const arg = pages.param ? `its argument ("${this.text(pages.param.name)}")` : 'an argument';
+    // A feed definition's `param` is its page parameter, and its argument comes after it.
+    const feed = !!pages.next;
+    const arg = feed
+      ? `its page parameter${pages.param ? ` ("${this.text(pages.param.name)}")` : ''}, its argument${pages.arg ? ` ("${this.text(pages.arg.name)}")` : ''}`
+      : pages.param ? `its argument ("${this.text(pages.param.name)}")` : 'an argument';
     // A signal's value is named after the signal (`limit.value`: `limit`).
     const signal = this.signalRead(expression) ? expression : foreign && this.signalRead(foreign) ? foreign : undefined;
     const key = (signal && this.nameOfValue(signal)) || (/[A-Za-z_$][\w$]*$/.exec(named ?? '')?.[0] ?? 'value');
+    const after = feed && pages.param ? `${this.text(pages.param.name)} = null, ` : '';
+    const runs = feed
+      ? `startPages(definition, { ${key} }), api.pages(definition, { ${key} })`
+      : `startQuery(definition, { ${key} }), api.preload(definition, { ${key} })`;
     this.report('error', codes.definitionReads, expression,
       `"${this.text(expression)}" must be known when the definition "${pages.name ?? DEFINE_QUERY}" runs, from ${arg} and module constants alone` +
       (named ? `, and "${named}" is neither` : '') + '. A definition runs outside components, so state, signals and stores are not ' +
-      `there to read: pass the value as the argument, (query, { ${key} }) => ..., and give it where the ` +
-      `definition is run: startQuery(definition, { ${key} }), api.preload(definition, { ${key} }). Without function calls.`);
+      `there to read: pass the value as the argument, (query, ${after}{ ${key} }) => ..., and give it where the ` +
+      `definition is run: ${runs}. Without function calls.`);
   }
 
   /**
@@ -12960,11 +13166,27 @@ export class ModuleAnalysis {
     if (this.looksLive(declaration) && declaration.name.kind === this.kind.Identifier && this.isConstName(declaration.name) && this.isModuleLevel(declaration)) {
       const use = this.definitionUse(this.skipOuter(declaration.initializer!) as Ast.CallExpression);
       if (use?.kind === 'live' && use.fn) {
-        found = { declaration, name: (declaration.name as Ast.Identifier).text, fn: use.fn, definition: this.functionName(use.fn) ?? this.text(use.arg) };
+        found = { declaration, name: (declaration.name as Ast.Identifier).text, fn: use.fn, definition: this.functionName(use.fn) ?? this.text(use.arg), ...(use.feed ? { feed: true } : {}) };
       }
     }
     this.lives.set(key, found ?? null);
     return found;
+  }
+
+  /**
+   * The module-level `const`s of this module that hold a live query, by name: what a dev
+   * server's hot update disposes when it replaces the module (`TransformOptions.hot`).
+   */
+  moduleLives(): string[] {
+    const out: string[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== this.kind.VariableStatement) continue;
+      for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+        const live = this.looksLive(declaration) ? this.liveOf(declaration) : undefined;
+        if (live) out.push(live.name);
+      }
+    }
+    return out;
   }
 
   /** The live queries of `fn` (a definition's callback) this module declares. */
@@ -13077,8 +13299,9 @@ export class ModuleAnalysis {
     const found = inner && this.liveAlias(inner, depth + 1);
     if (!found) return undefined;
     const full = [...found.path, ...members, ...path];
-    // The live query, or one of its three signals.
-    if (full.length > 1 || (full.length === 1 && full[0] !== 'data' && full[0] !== 'loading' && full[0] !== 'error')) return undefined;
+    // The live query, or one of its signals.
+    const signals = found.live.feed ? ['pages', 'hasMore', 'loading', 'error'] : ['data', 'loading', 'error'];
+    if (full.length > 1 || (full.length === 1 && !signals.includes(full[0]!))) return undefined;
     return { live: found.live, path: full };
   }
 
@@ -13223,6 +13446,11 @@ export class ModuleAnalysis {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.live) return EMPTY;
     const data = memo(() => this.fromSignalShape(this.host.summaryFor(site.live!.fn), (path, on) => this.liveFragment(site, path, on), []));
+    if (site.live.feed) {
+      // A live feed: `pages` holds a list of what the page function returns, one per page.
+      const pages = this.signalOf(memo(() => this.pagesOfResult(data())));
+      return { targets: EMPTY.targets, why: pages.why, definition: true, lazy: new Map([['pages', () => pages], ['hasMore', () => EMPTY], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
+    }
     const signal = this.signalOf(data);
     return { targets: signal.targets, why: signal.why, definition: true, lazy: new Map([['data', () => signal], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
   }
@@ -13280,6 +13508,8 @@ export class ModuleAnalysis {
       this.liveReaders.set(fragment, live.name);
       // What the definition returns whole: `refetch`, `errorsOf` and `isStale` take it.
       if (!path.length) this.wholeResults.add(fragment);
+      this.livePaths.set(fragment, path);
+      this.consumerOrigins.set(fragment, live.fn.getSourceFile().fileName);
       // Editing what this reads changes the definition's operation.
       this.feeds.add(live.fn.getSourceFile().fileName);
     }
@@ -13436,7 +13666,7 @@ export class ModuleAnalysis {
         'from it by that name, in every module that imports it, and what it cannot find would not be fetched. With a client per ' +
         'request (a server), run the definition with api.fetch() or api.watch() there instead.');
     }
-    if (!use.fn || use.fn.parameters.length < 2) return;
+    if (!use.fn || use.fn.parameters.length < (use.feed ? 3 : 2)) return;
     const arg = call.arguments[1];
     if (!arg || arg.kind === k.SpreadElement) return;
     const value = this.skipOuter(arg);
@@ -13533,15 +13763,18 @@ export class ModuleAnalysis {
       // `queries.todo` for a member of a namespace import.
       const parent = site.node.parent;
       const start = parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, site.node) ? parent : site.node;
+      const member = dataMember(site.live);
       // An alias of `loading` or `error` holds no data.
-      if (site.path?.length && site.path[0] !== 'data') continue;
-      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0);
+      if (site.path?.length && site.path[0] !== member) continue;
+      const at = this.liveHandoff(start, site.path?.length ? 'data' : 'live', 0, site.live);
       if (!at || reported.has(keyOf(at.node))) continue;
       reported.add(keyOf(at.node));
+      const name = site.live.name;
       this.report('error', codes.liveHandoff, at.node,
-        `${at.what} so the compiler cannot follow what is read from ${site.live.name}, and it would not be fetched. Read it where the ` +
-        `compiler can follow it (${site.live.name}.data.value in a component, an effect or a computed), pass ${site.live.name}.data.value or ` +
-        `${site.live.name}.data to a component, or hand on only what is needed: computed(() => ({ text: ${site.live.name}.data.value?.text })).`, { recipe: 'read-where-followed' });
+        `${at.what} so the compiler cannot follow what is read from ${name}, and it would not be fetched. Read it where the ` +
+        `compiler can follow it (${name}.${member}.value in a component, an effect or a computed), pass ${name}.${member}.value or ` +
+        `${name}.${member} to a component, or hand on only what is needed: ` +
+        (site.live.feed ? `computed(() => ${name}.pages.value.flatMap((page) => ...))).` : `computed(() => ({ text: ${name}.data.value?.text })).`), { recipe: 'read-where-followed' });
     }
   }
 
@@ -13549,7 +13782,7 @@ export class ModuleAnalysis {
    * Where a live query (`kind` `live`) or its data signal (`data`) is handed to something the
    * compiler cannot follow, and what that is; undefined when every use is followed.
    */
-  private liveHandoff(reference: Ast.Node, kind: 'live' | 'data', depth: number): { node: Ast.Node; what: string } | undefined {
+  private liveHandoff(reference: Ast.Node, kind: 'live' | 'data', depth: number, live?: LiveQuery): { node: Ast.Node; what: string } | undefined {
     const k = this.kind;
     let node = reference;
     while (node.parent && this.isWrapper(node.parent)) node = node.parent;
@@ -13569,23 +13802,24 @@ export class ModuleAnalysis {
           if (key === 'peek' && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) return undefined;
           return { node: parent, what: `"${this.text(parent)}" hands the data to a method of the signal,` };
         }
-        if (key === 'data') return this.liveHandoff(parent, 'data', depth + 1);
-        if (key === 'loading' || key === 'error' || key === 'dispose') return undefined;
-        return { node: parent, what: `"${this.text(parent)}" is not one of data, loading, error and dispose,` };
+        if (key === dataMember(live)) return this.liveHandoff(parent, 'data', depth + 1, live);
+        const members = live?.feed ? FEED_MEMBERS : LIVE_MEMBERS;
+        if (members.has(key)) return undefined;
+        return { node: parent, what: `"${this.text(parent)}" is not one of ${[dataMember(live), ...members].join(', ').replace(/, (\w+)$/, ' and $1')},` };
       }
       case k.VariableDeclaration: {
         const declaration = parent as Ast.VariableDeclaration;
         if (!same(declaration.initializer, node)) return undefined;
         if (!this.isConstName(declaration.name)) return { node: declaration, what: `"${this.text(declaration.name)}" is a variable that can be changed,` };
-        if (declaration.name.kind === k.Identifier) return this.aliasHandoff(declaration.name as Ast.Identifier, kind, depth);
+        if (declaration.name.kind === k.Identifier) return this.aliasHandoff(declaration.name as Ast.Identifier, kind, depth, live);
         if (declaration.name.kind !== k.ObjectBindingPattern) return { node: declaration.name, what: `"${this.text(declaration.name)}" takes it apart as a list,` };
         for (const element of (declaration.name as Ast.ObjectBindingPattern).elements) {
           const key = element.dotDotDotToken ? undefined : this.nameOfProperty(element.propertyName ?? element.name);
           if (kind === 'data' || key === undefined || element.name?.kind !== k.Identifier) {
             return { node: element, what: `"${this.text(element)}" takes it apart in a way the compiler does not follow,` };
           }
-          if (key !== 'data') continue;
-          const found = this.aliasHandoff(element.name as Ast.Identifier, 'data', depth);
+          if (key !== dataMember(live)) continue;
+          const found = this.aliasHandoff(element.name as Ast.Identifier, 'data', depth, live);
           if (found) return found;
         }
         return undefined;
@@ -13621,8 +13855,11 @@ export class ModuleAnalysis {
       case k.ReturnStatement:
       case k.ArrowFunction:
         return { node, what: `"${text}" is returned from a function,` };
-      case k.ShorthandPropertyAssignment:
       case k.PropertyAssignment:
+        // `insert: { into: feed }`, `remove: { from: feed }` of a mutation: the feed the runtime finds its list in.
+        if (kind === 'live' && live?.feed && this.isFeedOption(parent as Ast.PropertyAssignment)) return undefined;
+        return { node, what: `"${text}" is put in an object or a list that can be changed or passed on,` };
+      case k.ShorthandPropertyAssignment:
       case k.ArrayLiteralExpression:
       case k.SpreadElement:
       case k.SpreadAssignment:
@@ -13635,8 +13872,18 @@ export class ModuleAnalysis {
     return { node, what: `"${text}" is used as a value here,` };
   }
 
+  /** `into: feed` of an `insert` option, or `from: feed` of a `remove` one, written in a call. */
+  private isFeedOption(property: Ast.PropertyAssignment): boolean {
+    const k = this.kind;
+    const name = this.nameOfProperty(property.name);
+    const option = property.parent?.parent;
+    if ((name !== 'into' && name !== 'from') || option?.kind !== k.PropertyAssignment) return false;
+    const which = this.nameOfProperty((option as Ast.PropertyAssignment).name);
+    return (name === 'into' ? which === 'insert' : which === 'remove') && option.parent?.parent?.kind === k.CallExpression;
+  }
+
   /** The uses of a `const` that holds a live query or its data signal (see `liveHandoff`). */
-  private aliasHandoff(name: Ast.Identifier, kind: 'live' | 'data', depth: number): { node: Ast.Node; what: string } | undefined {
+  private aliasHandoff(name: Ast.Identifier, kind: 'live' | 'data', depth: number, live?: LiveQuery): { node: Ast.Node; what: string } | undefined {
     const declaration = name.parent;
     const scope = this.functionOf(name) ?? this.sourceFile;
     const uses: Ast.Identifier[] = [];
@@ -13648,7 +13895,7 @@ export class ModuleAnalysis {
     this.prefetchSymbols(uses);
     for (const use of uses) {
       if (!same(this.declarationOf(use), declaration)) continue;
-      const found = this.liveHandoff(use, kind, depth + 1);
+      const found = this.liveHandoff(use, kind, depth + 1, live);
       if (found) return found;
     }
     return undefined;
@@ -15063,6 +15310,7 @@ export class ModuleAnalysis {
         if (field) field.cond = mergeCondition(field.cond, cond);
         else set.fields.set(key, (field = { key, name: fieldName, args, set: undefined, cond }));
         if (note) field.note ??= note;
+        if (note && feed && feed.kind === 'operation') field.firstPageOf ??= feed;
         this.recordRead(access, { root: target.root, set, key, field: fieldName }, structural);
 
         const childType = this.schema.compositeFieldType(definition);
@@ -16027,7 +16275,8 @@ export class ModuleAnalysis {
   private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void {
     const at = lost ?? this.lossIn(node);
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
-    if (why === REPORTED) return;
+    // Read through a class field that holds a live query: NOGQL1148 at the field says why, once.
+    if (why === REPORTED || this.throughLiveField(node)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
@@ -16036,6 +16285,37 @@ export class ModuleAnalysis {
       const chosen = this.chosenFunctionOf(node)?.conditional;
       this.untracedOrigins.set(this.diagnostics[count]!, chosen ? `chosen:${chosen.getStart(this.sourceFile)}:${chosen.end}` : this.originOf(node));
     }
+  }
+
+  /**
+   * Whether a read starts at `this.field` (`this.todo.data.value`) where the class field holds
+   * a live query or one of its signals (`todo = current`): NOGQL1148 is reported at the field.
+   */
+  private throughLiveField(node: Ast.Node): boolean {
+    const k = this.kind;
+    let inner = this.skipOuter(node);
+    let field: Ast.Node | undefined;
+    while (inner.kind === k.PropertyAccessExpression || inner.kind === k.ElementAccessExpression || inner.kind === k.CallExpression) {
+      const expression = this.skipOuter((inner as Ast.PropertyAccessExpression).expression);
+      if (expression.kind === k.ThisKeyword) {
+        field = inner.kind === k.PropertyAccessExpression ? (inner as Ast.PropertyAccessExpression).name : undefined;
+        break;
+      }
+      inner = expression;
+    }
+    const declaration = field && this.declarationOf(field);
+    if (declaration?.kind !== k.PropertyDeclaration) return false;
+    let held: Ast.Node | undefined = (declaration as Ast.PropertyDeclaration).initializer;
+    while (held) {
+      const inside: Ast.Node = this.skipOuter(held);
+      if (inside.kind === k.Identifier) return !!this.signalSites().get(keyOf(inside))?.live;
+      // `queries.todo`, `current.data`: the reference is the name, or what the member is read of.
+      if (inside.kind !== k.PropertyAccessExpression) return false;
+      const access = inside as Ast.PropertyAccessExpression;
+      if (this.signalSites().get(keyOf(access.name))?.live) return true;
+      held = access.expression;
+    }
+    return false;
   }
 
   /**
@@ -16710,7 +16990,11 @@ export class ModuleAnalysis {
 
   /** One page of a `startPages()` call: what its page function returns. */
   private pageValue(meta: PagesMeta): Value {
-    const value = this.union(this.returnsOf(meta.page));
+    return this.pagesOfResult(this.union(this.returnsOf(meta.page)));
+  }
+
+  /** The pages of a feed, from what its page function returns: indexing and array callbacks keep its members. */
+  private pagesOfResult(value: Value): Value {
     return value.members || value.lazy ? { ...value, page: true } : value;
   }
 
@@ -16764,9 +17048,24 @@ export class ModuleAnalysis {
     if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
     if (use) {
       if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
+      // A feed definition read by a kind that does not read its pages is reported (see `checkDefinitionUses`).
+      if (this.mismatchedUse(use)) return { targets: EMPTY.targets, why: REPORTED };
       // Not bound where its readers find it, which is reported (see `checkLive`).
       if (use.kind === 'live') return { targets: EMPTY.targets, why: REPORTED };
       if (!use.fn) return { targets: EMPTY.targets, why: REPORTED };
+      if (use.kind === 'pages') {
+        // `startPages(feedDefinition, arg)`: its pages are what the page function returns, read through consumer fragments.
+        const fn = use.fn;
+        return {
+          targets: EMPTY.targets,
+          definition: true,
+          lazy: new Map([['pages', memo(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
+          why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
+            'functions for what it does with the feed: onMore={() => feed.loadMore()}',
+        };
+      }
+      // `api.pages(feedDefinition, arg)`: an async iterable of pages, read with `for await`.
+      if (use.kind === 'iterate') return this.pagesOfResult(this.callResult(call, use.fn) ?? EMPTY);
       const result = this.callResult(call, use.fn) ?? EMPTY;
       if (use.kind !== 'start') return result;
       for (const target of result.targets) if (this.consumers.has(target.root as FragmentIR) && target.set === target.root.set) this.wholeResults.add(target.root as FragmentIR);
@@ -17701,6 +18000,7 @@ export class ModuleAnalysis {
       this.consumers.set(fragment, fragment.consumer!);
       this.callConsumers.add(fragment);
       this.readerStarts.set(fragment, { node: call, context: false });
+      this.consumerOrigins.set(fragment, fn.getSourceFile().fileName);
       if (this.isDefinitionCallback(fn)) this.definitionConsumers.add(fragment);
       this.feeds.add(fn.getSourceFile().fileName);
     }
@@ -19049,7 +19349,12 @@ export class ModuleAnalysis {
     // `for (const todo of todos)`
     const statement = declaration.parent?.parent;
     if (statement && statement.kind === this.kind.ForOfStatement) {
-      return { targets: this.resolve((statement as Ast.ForOfStatement).expression).targets };
+      const list = this.resolve((statement as Ast.ForOfStatement).expression);
+      // The pages of a feed: each page keeps the members the page function returns.
+      if (list !== CYCLE && list.page) return list;
+      // What is iterated is reported already (a definition passed without its name): its elements say nothing more.
+      if (list !== CYCLE && list.why === REPORTED && !list.targets.length) return list;
+      return { targets: list.targets };
     }
     return EMPTY;
   }
@@ -24453,7 +24758,18 @@ export class ModuleAnalysis {
     }
     if (node.kind !== k.CallExpression) return undefined;
     const call = node as Ast.CallExpression;
-    if (this.schema.queryType && this.generatedEntry(call) === START_PAGES) return [call];
+    if (this.schema.queryType && this.generatedEntry(call) === START_PAGES) {
+      // `startPages(todoFeed, arg)`: the feed's pages are those of the definition's operation, at its `definePages()`.
+      const use = this.definitionUse(call);
+      const defined = use?.feed && use.fn?.parent;
+      return [defined && defined.kind === k.CallExpression ? defined as Ast.CallExpression : call];
+    }
+    // `api.live(todoFeed, arg)`: a live feed, whose pages are those of the definition's operation too.
+    const live = this.definitionUse(call);
+    if (live?.kind === 'live' && live.feed) {
+      const defined = live.fn?.parent;
+      return defined && defined.kind === k.CallExpression ? [defined as Ast.CallExpression] : undefined;
+    }
     const fn = this.calleeFunction(call);
     const returned = fn?.body ? this.returnsOf(fn) : [];
     if (!returned.length) return undefined;
@@ -25377,6 +25693,9 @@ export class ModuleAnalysis {
   private sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
     // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
     if (this.notReads.has(keyOf(this.skipOuter(expression)))) return;
+    // `mockLive(feed, pages)` of @nogql/runtime/testing reads nothing of the live query or live feed it sets.
+    const call = expression.parent;
+    if (call?.kind === this.kind.CallExpression && same((call as Ast.CallExpression).arguments[0], expression) && this.isMock(call as Ast.CallExpression, 'mockLive')) return;
     if (this.isLoose(expected)) {
       // `JSON.stringify(todos)`, `Response.json(data)`: whatever the place reads, it reads
       // all of it. Remembered, to warn when nothing selects a field of it (see `checkSerialized`).
@@ -26722,6 +27041,17 @@ export class ModuleAnalysis {
     return this.operationMeta.get(operation)?.pages?.kind === 'pages';
   }
 
+  /** Whether the operation is a feed's page: `startPages(page, next)` or a `definePages()` definition. */
+  isFeed(operation: OperationIR): boolean {
+    const pages = this.operationMeta.get(operation)?.pages;
+    return pages?.kind === 'pages' || (pages?.kind === 'definition' && pages.next !== undefined);
+  }
+
+  /** Whether `operation` is the pages operation of a feed read from its end (`{ previous }`). */
+  isPreviousFeed(operation: OperationIR): boolean {
+    return this.isFeed(operation) && this.operationMeta.get(operation)?.pages?.previous === true;
+  }
+
   /** The `stableUnder` of a `startPages()` call's options, as written (see `PagesMeta`). */
   stableUnderOf(operation: OperationIR): readonly string[] | 'none' | 'unknown' | undefined {
     const pages = this.operationMeta.get(operation)?.pages;
@@ -26840,7 +27170,9 @@ export class ModuleAnalysis {
       if (nextParam && this.nextBound.has(meta.pages)) bind(nextParam);
       // A definition's read takes the argument as resolved here: its defaults, and those
       // inside its destructuring, are evaluated once per run, and what is read is what was sent.
-      const definition = meta.pages.kind === 'definition' && param && param.name.kind !== this.kind.Identifier;
+      // (A feed definition's `param` is its page parameter, as for `startPages()`.)
+      const feed = meta.pages.kind === 'definition' && !!meta.pages.next;
+      const definition = meta.pages.kind === 'definition' && !feed && param && param.name.kind !== this.kind.Identifier;
       const resolved = definition
         ? `{ ${this.namesBound(param.name).map((name) => `${name.text}: ${this.pageParamText(name)}`).join(', ')} }`
         : paramName;
@@ -26855,11 +27187,26 @@ export class ModuleAnalysis {
           : entries;
         text = `() => [${sent}, ${captured.length ? `{ ${values.join(', ')} }` : 'undefined'}]`;
       } else {
-        const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}`;
+        // A feed definition's argument keeps its name and default: its variables take it after the page parameter.
+        const arg = feed ? meta.pages.arg : undefined;
+        const head = `${paramName}${this.sourceFile.text.slice(param.name.end, param.end)}${arg ? `, ${this.text(arg)}` : ''}`;
         text = bindings.length
           ? `(${head}) => { ${bindings.join(' ')} return [${entries}, ${resolved}]; }`
           : `(${head}) => [${entries}, ${resolved}]`;
       }
+    }
+    if (meta.pages?.kind === 'definition' && meta.pages.next) {
+      // A feed definition: what `startPages(definition, arg)` and the api read page by page
+      // (see the runtime's `CompiledFeedDefinition`). The page function takes the page
+      // parameter, then the argument, as written.
+      const arity = meta.pages.arg ? 1 : 0;
+      const page = meta.pages.page;
+      const second = meta.pages.next;
+      return [
+        { start: meta.call.getStart(this.sourceFile), end: page.getStart(this.sourceFile), text: `{ artifact: ${binding}, arity: ${arity}, variables: ${text}, read: ` },
+        { start: page.end, end: second.getStart(this.sourceFile), text: meta.pages.previous ? ', previous: ' : ', next: ' },
+        { start: second.end, end: meta.call.end, text: ', pages: true }' },
+      ];
     }
     if (meta.pages?.kind === 'definition') {
       // Plain data, so that a module of definitions imports no runtime: what every way of
@@ -26971,7 +27318,7 @@ export class ModuleAnalysis {
         let symbol = this.symbolAt(specifier.name);
         if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
         const generated = symbol?.declarations.some((handle) => handle.path === this.host.generatedPath) ? symbol!.name : undefined;
-        if (generated === DEFINE_QUERY) types.push(text);
+        if (generated === DEFINE_QUERY || generated === DEFINE_PAGES) types.push(text);
         else if (generated === CONNECT && core) moved.push(text);
         else {
           kept.push(text);
@@ -27022,7 +27369,7 @@ export class ModuleAnalysis {
       if (parent.kind === k.QualifiedName) continue;
       if (parent.kind !== k.PropertyAccessExpression || !same((parent as Ast.PropertyAccessExpression).expression, use)) return undefined;
       const member = this.text((parent as Ast.PropertyAccessExpression).name);
-      if (member === DEFINE_QUERY && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) continue;
+      if ((member === DEFINE_QUERY || member === DEFINE_PAGES) && parent.parent?.kind === k.CallExpression && same((parent.parent as Ast.CallExpression).expression, parent)) continue;
       if (member === CONNECT && connect) {
         edits.push({ start: parent.getStart(this.sourceFile), end: parent.end, text: connect });
         connected = true;
@@ -27795,13 +28142,16 @@ export class ModuleAnalysis {
   }
 
   /**
-   * For what a function reads of a live query as a whole (the fragment of `current.data.value`):
-   * the live query as the function names it (`current`, `queries.current`) and whether its data
-   * is a list, for `mockLive(current, mock<Todo>(...))` of `print --fixture`. Undefined for any
-   * other fragment, and for a part of what the definition returns.
+   * For what a function reads of a live query (a fragment of `current.data.value`, or of a member
+   * of what its definition returns, `current.data.value.todo`): the live query as the function
+   * names it (`current`, `queries.current`), whether its data is a list (a feed's pages, a list
+   * the definition returns), where in it the fragment reads (`['todo']`; empty for all of it) and
+   * whether that part is a list, for `mockLive(current, ...)` of `print --fixture`. Undefined for
+   * any other fragment.
    */
-  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean } | undefined {
-    if (!this.liveReaders.has(fragment) || !this.wholeResults.has(fragment)) return undefined;
+  liveFixtureOf(fragment: FragmentIR): { live: string; list: boolean; path: readonly string[]; partList: boolean } | undefined {
+    const path = this.livePaths.get(fragment);
+    if (!this.liveReaders.has(fragment) || !path) return undefined;
     const find = (node: Ast.Node): Ast.Node | undefined => {
       if (node.getStart(this.sourceFile) === fragment.start && node.end === fragment.end) return node;
       if (node.getStart(this.sourceFile) > fragment.start || node.end < fragment.end) return undefined;
@@ -27812,9 +28162,21 @@ export class ModuleAnalysis {
     // `queries.current` for a member of a namespace import.
     const parent = node.parent;
     if (parent?.kind === this.kind.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).name, node)) node = parent;
-    const data = this.checker.getTypeOfPropertyOfType(this.typeAt(node), 'data');
+    // A live feed's data is `pages`: a list, one entry per page.
+    const type = this.typeAt(node);
+    const data = this.checker.getTypeOfPropertyOfType(type, 'data') ?? this.checker.getTypeOfPropertyOfType(type, 'pages');
     const value = data && this.checker.getTypeOfPropertyOfType(data, 'value');
-    return { live: this.text(node), list: !!value && this.facts.isList(this.withoutNullish(value)) };
+    let part = value && this.withoutNullish(value);
+    const list = !!part && this.facts.isList(part);
+    if (!path.length) return { live: this.text(node), list, path, partList: false };
+    // The member's type, from an entry of the list.
+    const { IndexKind } = this.host.backend.sync;
+    if (part && list) part = this.checker.getIndexTypeOfType(part, IndexKind.Number);
+    for (const key of path) {
+      const member = part && this.checker.getTypeOfPropertyOfType(this.checker.getNonNullableType(part), key);
+      part = member && this.withoutNullish(member);
+    }
+    return { live: this.text(node), list, path, partList: !!part && this.facts.isList(part) };
   }
 
   /** Every read that starts in a range of this module (a line), in source order. */

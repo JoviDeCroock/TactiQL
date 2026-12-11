@@ -60,6 +60,13 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadMore(): Promise<void>;
   }
+  export interface PreviousPages<T> {
+    readonly pages: readonly T[];
+    readonly hasPrevious: boolean;
+    readonly loading: boolean;
+    readonly error: Error | undefined;
+    loadPrevious(): Promise<void>;
+  }
   export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
     context?: object;
     optimistic?: Optimistic;
@@ -97,6 +104,24 @@ declare module '@nogql/runtime/signals' {
     readonly data: ReadonlySignal<T | undefined>;
     readonly loading: ReadonlySignal<boolean>;
     readonly error: ReadonlySignal<Error | undefined>;
+    dispose(): void;
+  }
+  export interface LiveFeed<T> {
+    readonly pages: ReadonlySignal<readonly T[]>;
+    readonly hasMore: ReadonlySignal<boolean>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    loadMore(): Promise<void>;
+    retry(): Promise<void>;
+    dispose(): void;
+  }
+  export interface LivePreviousFeed<T> {
+    readonly pages: ReadonlySignal<readonly T[]>;
+    readonly hasPrevious: ReadonlySignal<boolean>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    loadPrevious(): Promise<void>;
+    retry(): Promise<void>;
     dispose(): void;
   }
 }

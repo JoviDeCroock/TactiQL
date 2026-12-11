@@ -132,6 +132,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(flows).toContain('shown.value?.note_a6c47aec');
   });
 
+  it('disposes the module-level live queries of a module a hot update replaces, in a dev server with hot updates only', () => {
+    const hot = compiler.transform(file('queries.ts'), undefined, { hot: true })!.code!;
+    expect(hot.trimEnd().split('\n').at(-1)).toBe('if (import.meta.hot) { import.meta.hot.data.nogqlLive?.forEach((live) => live.dispose()); import.meta.hot.data.nogqlLive = [todo, list, viewer]; import.meta.hot.prune((data) => data.nogqlLive?.forEach((live) => live.dispose())); }');
+    expect(compiler.transform(file('queries.ts'))!.code).not.toContain('import.meta.hot');
+    // A module without live queries is left as it was.
+    expect(compiler.transform(file('Detail.tsx'), undefined, { hot: true })!.code).not.toContain('import.meta.hot');
+  });
+
   it('recompiles the module of a live query when a module reads it, through a computed of another module too', () => {
     // Among everything the module's output depends on (see `Compiler.dependencyOf`): the readers.
     expect(compiler.transform(file('queries.ts'))!.dependencies).toEqual(expect.arrayContaining(
@@ -191,8 +199,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
       '29:38 NOGQL1110',
       // A field argument computed from the live query's own data.
       '33:48 NOGQL1149',
-      // A signal's value passed on as a field argument to a function.
+      // A value of the reader's own passed on as a field argument to a function; the live query's own data.
       '50:39 NOGQL1012',
+      '55:39 NOGQL1149',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -211,10 +220,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(message(40)).toContain('reads selected.peek() once');
     expect(message(42)).toContain('reads derived.data.value once');
     expect(message(50)).toBe(
-      '"count" of liveErrors_firstComments_todo is a field argument, so its value must be known when the query starts, but "selected.value.length" ' +
-        'is not one of this function\'s own parameters. derived computes where it runs the arguments its readers read fields with directly: ' +
-        'read the field here with "selected.value.length" as its argument, or pass a literal.',
+      '"count" of liveErrors_firstComments_todo is a field argument, so its value must be known when the query starts, but "extra" is not known ' +
+        'where derived runs, outside any render: it computes the arguments its readers pass from literals and module-level signals and values ' +
+        'only. Pass one of those: keep the value in a module-level signal, which derived then follows.',
     );
+    expect(message(55)).toContain('"derived.data.value?.tags.length ?? 0" is read from derived, and liveErrors_errorQueryQuery, which derived runs, would need it to start');
     // The module imports computed: the fix wraps the argument in it.
     const objected = diagnostics.find((diagnostic) => diagnostic.line === 41)!;
     expect(objected.fix?.edits.map((edit) => edit.text)).toEqual(['computed(() => ({ id: selected.value }))']);
@@ -319,10 +329,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
 
   const document = (name: string) => compiler.transform(source('queries.ts'))!.operations.find((operation) => operation.name === name)!.document;
 
-  it('reports a live query kept in a class field where it is kept, and nothing else', () => {
+  it('reports a live query, or its data signal, kept in a class field where it is kept, once, and not the reads through the field', () => {
     expect(compiler.check().diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      'src/classField.ts:7:12 NOGQL1001',
       'src/classField.ts:5:10 NOGQL1148',
+      'src/classField.ts:13:10 NOGQL1148',
     ]);
   });
 
@@ -476,11 +486,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 
   it('computes a field argument from a module-level signal or object where the definition runs', () => {
     expect(document('queries_argumentQueryQuery')).toMatchInlineSnapshot(`
-      "query queries_argumentQueryQuery($id: ID!, $locale: String, $size: Int) {
+      "query queries_argumentQueryQuery($id: ID!, $locale: String, $count: Int, $size: Int) {
         todo_ddac779b: todo(id: $id) {
           __typename
           note_e7ebe99e: note(locale: $locale)
+          ...argument_firstOf_todo_e92b2410
           ...argument_first_todo
+        }
+      }
+
+      fragment argument_firstOf_todo_e92b2410 on Todo {
+        __typename
+        comments_7460385b: comments(first: $count) {
+          __typename
         }
       }
 
@@ -492,7 +510,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
       }
       "
     `);
-    expect(transformed().code).toContain("locale: config.locale, size: size.value }");
+    // Passed on to a function as its parameter (firstOf), computed where the definition runs too.
+    expect(transformed().code).toContain("locale: config.locale, count: size.value + 1, size: size.value }");
   });
 
   it('widens a condition on a reader component\'s own props or state', () => {
@@ -524,8 +543,10 @@ describe('the generated module and api.live', () => {
     const live = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react', signals: true });
     expect(live).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
     expect(live).toContain('live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;');
+    // A feed definition's pages as signals.
+    expect(live).toContain('live<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;');
     // The definitions stay the framework-free core's.
-    expect(live).toContain('import { defineQuery as $defineQuery } from "@nogql/runtime";');
+    expect(live).toContain('import { defineQuery as $defineQuery, definePages as $definePages } from "@nogql/runtime";');
   });
 
   it.each<BackendName>(['typescript', 'tsrs'])('api.live() without signals: true is an error that names the option (%s)', async (backend) => {

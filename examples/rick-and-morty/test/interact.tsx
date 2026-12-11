@@ -12,12 +12,14 @@ import { Root } from '../src/Root';
 import { recordedFetch } from './recorded';
 import recordings from './recordings.json';
 
+let sent: readonly string[] = [];
+
 async function until(condition: () => boolean, what: string): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt++) {
     if (condition()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error(`Timed out waiting for ${what}. The page is:\n${document.body.innerHTML}`);
+  throw new Error(`Timed out waiting for ${what}. The page is:\n${document.body.innerHTML}\nThe requests sent:\n${sent.join('\n')}`);
 }
 
 const button = (container: Element, label: string) =>
@@ -28,6 +30,7 @@ const link = (container: Element, label: string) =>
 
 export async function interact(): Promise<Record<string, unknown>> {
   const recorded = recordedFetch(recordings);
+  sent = recorded.requests;
   const container = document.createElement('div');
   document.body.append(container);
   const text = () => container.textContent ?? '';

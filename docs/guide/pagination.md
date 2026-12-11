@@ -16,7 +16,9 @@ Three ways, from the least to the most machinery ([pattern 6](queries.md#pattern
 
 A list that belongs to something (an issue's comments, an author's todos) is
 `startPages(author, ...)`: its first page comes with the parent's query
-([below](#a-list-that-belongs-to-something)).
+([below](#a-list-that-belongs-to-something)). A list that code outside a component reads
+too (a route loader preloading its first page, a script reading every page) is a feed
+definition, `definePages()` ([below](#a-list-defined-outside-components-definepages)).
 
 Pages as components: each page starts its own query; the parent keeps the cursors.
 
@@ -151,9 +153,12 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   lower cap), the list is cut or reloaded from the first page whose parameter differs.
 - `refetch(feed)` loads the pages again from the first, one after the other, up to as many
   as are loaded (fewer when the list got shorter), and shows the new list once all are in.
-  Calls while one runs share it. When it fails it rejects, and the list stays as it was. It
-  resolves only on answers to requests sent since it started, or on their way when it started
-  (shared, as by `refetch(query)`), never on what a cache had,
+  Calls while one runs share it, unless this client sent or settled a mutation since it
+  started: the call then starts again, and both promises resolve with that one. When it
+  fails it rejects, and the list stays as it was. It resolves only on answers to requests
+  sent since it started, or on their way when it started (shared, as by `refetch(query)`,
+  when sent after this client's last mutation), never on what a cache had, nor on an answer
+  to a request sent before that mutation that arrives first,
   whenever it is called, a layout effect right after mount included. A `loadMore()` started
   meanwhile, before or after it, appends its page behind the refreshed ones (asked for again
   when it came from before the refresh): a list on screen never mixes pages from before and
@@ -163,14 +168,156 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   [Coming from urql and Graphcache](adopting.md#coming-from-urql-and-graphcache)).
 - A list that belongs to something is preloaded with its parent: `startPages(author, ...)`
   puts its first page in the query `author` comes from, so `api.preload` of that query (and
-  its first paint) has it. A standalone `startPages()` list cannot be preloaded from
-  outside a component yet; a definition (`defineQuery()`) loads one page, for the argument
-  it is given.
+  its first paint) has it. A list of its own is preloaded as a feed definition
+  ([below](#a-list-defined-outside-components-definepages)).
 
-There is no `loadPrevious` yet.
+### A list read from its end: `{ previous }`
+
+A chat, a log, an activity list opens at its newest entries, and the reader scrolls up for
+older ones. In place of the second function, `{ previous }` gives the parameter of the page
+*before* a page:
+
+```tsx
+// src/Chat.tsx
+import { startMutation, startPages, temporaryId } from './graphql';
+
+export function Chat({ channel }: { channel: string }) {
+  const feed = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  const mutation = startMutation();
+  const send = (text: string) =>
+    mutation.sendMessage({ channel, text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } });
+  return (
+    <section>
+      {feed.hasPrevious && <button disabled={feed.loading} onClick={() => feed.loadPrevious()}>Earlier</button>}
+      <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}</ul>
+      <button onClick={() => send('hi')}>Send</button>
+    </section>
+  );
+}
+```
+
+- `feed.pages` is in list order: the oldest page loaded comes first, and the page the feed
+  opened with comes last. `hasPrevious` and `loadPrevious()` are `hasMore` and `loadMore()`
+  for the other end: the same promise, the same errors, one page at a time. The feed is typed
+  by its direction: `loadMore()` on a `{ previous }` feed is a type error, and so is
+  `loadPrevious()` on a forward one. `{ next }` is the second function written as an object.
+- Every rule above holds with the ends swapped. Page one is the page the default parameter
+  asks for (the newest), and the feed grows outward from it. A refresh asks for page one again
+  with its own parameter, then for each earlier page with the parameter the refreshed page
+  gives, as many as were loaded, and shows them together. An object shows once, at its place
+  nearest page one. A page that says there is none before it is the last one.
+- An `insert` into a `{ previous }` feed names its end ([NOGQL1296](errors.md)). `at: 'end'`
+  (a message sent) shows at once, at the end of page one. With cursors, the feed asks for none
+  of its pages again, whatever `stableUnder` says: an item added at the end the feed is
+  anchored to moves no boundary of an earlier page, so the server's object takes the value's
+  place. The request log lists those pages under the mutation's `skipped`
+  ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
+  insert moves every boundary, so an offset feed's pages are asked for again, as for any
+  insert. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
+  asks again for the lists of a type when a mutation returns a new object of it, unless an
+  updater of the mutation's field says what changes (one that changes nothing will do: the
+  insert shows the message).
+- The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
+  with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
+  `{ previous }` feed, and with `first`/`after` in a forward one.
+- `definePages(page, { previous })` defines one outside components
+  ([below](#a-list-defined-outside-components-definepages)); `api.live()` of it has
+  `hasPrevious` and `loadPrevious()`. `preload` and `<Hydrate>` send page one, the newest: the
+  browser renders it without a request, and `loadPrevious()` asks for the page before it.
+- In tests, a `mockClient()` fixture answers a `{ previous }` feed as the server would: the
+  field's function gets `last` and `before` ([Testing](testing.md#testing)). `nogql print
+  --fixture` writes a fixture whose page one says there is a page before it, and whose earlier
+  page is empty and says there is none, so `loadPrevious()` ends. `nogql print` says
+  `a feed read from its end` on the feed's pages operation (`direction: 'previous'` with
+  `--json`).
+- One feed that loads both ways (a list opened in its middle) is not built yet: `{ next,
+  previous }` together is [NOGQL1295](errors.md). Start two feeds from the entry's cursor, one
+  each way.
 
 A feed polls with `startPages(page, next, { pollInterval })`: every loaded page is asked
 again on each tick, as described in [Polling](queries.md#polling).
+
+### A list defined outside components: `definePages()`
+
+A feed definition is the same two functions as `startPages()`, at module level, with at
+most one argument after the page parameter. Components read it with
+`startPages(definition, arg)`; code outside them preloads its first page or reads every page:
+
+```tsx
+// src/feeds.ts
+import { definePages, type Status } from './graphql';
+
+export const todoFeed = definePages(
+  (query, offset = 0, status: Status = 'OPEN') => query.todos({ status, limit: 10, offset }),
+  (page, offset) => (page.length === 10 ? offset + 10 : null),
+);
+
+// src/OpenTodos.tsx
+import { useClient } from 'urql';
+import { connect, startPages } from './graphql';
+import { todoFeed } from './feeds';
+
+export function OpenTodos({ status }: { status: 'OPEN' | 'DONE' }) {
+  const feed = startPages(todoFeed, status);
+  const api = connect(useClient());
+  // Hovering the other tab starts its first page; the click usually finds it in the cache.
+  const other = status === 'OPEN' ? 'DONE' : 'OPEN';
+  return (
+    <section>
+      <button onMouseEnter={() => void api.preload(todoFeed, other)}>{other}</button>
+      <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      {feed.hasMore && <button onClick={() => feed.loadMore()}>More</button>}
+    </section>
+  );
+}
+
+// src/export.ts
+import type { Client } from '@urql/core';
+import { connect } from './graphql';
+import { todoFeed } from './feeds';
+
+export async function doneTexts(client: Client): Promise<string[]> {
+  const texts: string[] = [];
+  for await (const page of connect(client).pages(todoFeed, 'DONE')) texts.push(...page.map((todo) => `${todo.text} (${todo.author.name})`));
+  return texts;
+}
+```
+
+```graphql
+query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
+  todos_0daaf967: todos(limit: 10, offset: $offset, status: $status) { author { id name } id text }
+}
+```
+
+- The definition is one operation, `<module>_<binding>PagesQuery`, with what every reader
+  reads, in any module: a component's `startPages(definition, arg)` (and what it hands to
+  others), the body of a `for await` over `api.pages()`. The page function's body follows a
+  definition's rules ([Queries outside components](definitions.md#queries-outside-components)): it reads
+  the query root, the page parameter, the argument, module constants and `const` locals
+  computed from them (NOGQL1092). Several values are one object as the argument.
+- `startPages(definition, arg, options?)` is the feed `startPages()` gives, with all of the
+  above: `loadMore`, `refetch(feed)`, `pollInterval`, `keepPrevious`, `partial`, `insert:
+  { into: feed }`. Two components with the same argument on one client share its pages;
+  a new argument starts it over from page one.
+- `api.preload(definition, arg)` preloads the first page under the rules of `api.preload`
+  ([Queries outside components](definitions.md#queries-outside-components)): the first render of that
+  feed with that argument on that client uses it, finished or on its way; after a failure
+  it asks again.
+- `api.pages(definition, arg, options?)` is an async iterable of the pages: one request per
+  page, when the loop asks for it (`network-only` unless `requestPolicy` says otherwise),
+  until the second function returns `null` or `undefined`. Leaving the loop (`break`,
+  `return`, a throw) requests nothing more; a page with any GraphQL error rejects the loop
+  with its `CombinedError`, as `api.fetch` does, and an aborted `signal` with its reason.
+- `startQuery()`, `api.fetch()` and `api.watch()` run definitions of one result, and
+  `startPages()` and `api.pages()` read feed definitions: given the other kind, NOGQL1150.
+- A nested feed (`startPages(author, ...)`) is not a definition: its first page is part of
+  its parent's query. Use it for a list that belongs to data a query already reads, and a
+  feed definition for a list that stands on its own and is read outside components too.
+
+### A list that belongs to something
 
 ### A list that belongs to something
 
@@ -229,10 +376,27 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   `refetchFrom: (query) => query.repository({ owner, name })`; the config's
   `refetch: { Board: 'board' }` (a Query field that returns the type and takes its key
   fields as arguments, checked against the schema, NOGQL1171); `node(id:)` when the type
-  implements `Node`. Without any of them it is NOGQL1165, which prints the config line and
-  the `refetchFrom` to write. `nogql print` notes both places: `# first page of
-  AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes with TodoAuthorQuery;
-  User through node(id:)` on the pages operation; `nogql why` lists both.
+  implements `Node`; and last, **the path each parent's query took to it**, replayed with the
+  values that request was sent with. A key reads the same entity whatever happened since; a
+  path reads whatever is there now, so it comes after them. `nogql print` notes both places:
+  `# first page of AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes
+  with TodoAuthorQuery; User through node(id:)` on the pages operation; `nogql why` lists both.
+- **The parent's path**, for a type nothing reads by its key (the example after this list).
+  Each query that selects page one gets a pages operation of its own, which walks the same
+  fields with the same arguments: `# page one comes with BoardScreenQuery; Board through the
+  path board(name: $name)` (`--json`: `refetch.path`); the feed's own is never sent. A path can be replayed when its fields are not lists, not under `@include`/`@skip`, take
+  literals or the parent's variables, and narrow by a type condition on the entity alone.
+  Otherwise it is NOGQL1165, which names the step and prints the config line and the
+  `refetchFrom` to write. Two places in one query (`left: project(id: $a)`, `right:
+  project(id: $b)`) each get their own. The parent's result notes its entity with the route as
+  it is handed out (a hook, `api.fetch()`, a live query, a preload, a restored server render);
+  an object no query handed out (plain data, a server component's props) has none, and
+  `loadMore()` sets `error` saying so. Other values of the parent's variables are another
+  list: the old pages are let go, late answers too. A later page whose path leads to no entity
+  now, or to one with other key fields than page one's (`viewer.currentProject` moved), is not
+  added: the pages stay and `error` says why until `refetch(feed)` or the parent's refetch.
+  This check runs in production too. A type without key fields cannot be told apart: a new
+  page-one object restarts the pages after it, as below, and nothing more.
 - **What the page function may use**: its first parameter, the page parameter with a
   literal default (NOGQL1168: the default is written into the parent's document), and the
   values a fragment argument may be: props and parameters of the function, literals,
@@ -263,9 +427,10 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   is the parent's: what is inserted at its start goes into the parent's list and shows until
   the parent's query has the server's data. A parent without key fields (a `refetchFrom`
   type) is found where the parent's query had it when the mutation was called: that
-  query, its variables and the path to the list.
+  query, its variables and the path to the list (read by the parent's path: where its result noted it).
 - In development, a later page whose entity is not the one page one came with (a
-  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry.
+  `refetchFrom` that reads another entity) throws, naming `refetchFrom` or the config entry
+  (read by the parent's path, it is the `error` above instead, in production too).
   The argument check compares page one with what the parent's query was started with (a
   value every query computes, read again where the parent starts) and later pages with
   their own request, so one list is never made of pages fetched with two values.
@@ -273,6 +438,44 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   and its later pages are not checked.
 - **Use the standalone form** for lists driven by local state (a search box, a filter in
   `useState`), and for top-level lists whose route does not render their parent.
+
+A `Board` has no id and no Query field that takes its key: later pages walk the path
+`BoardScreen`'s query took, `board(name: $name)`, with the `name` its request was sent with.
+
+```tsx
+// src/BoardTodos.tsx
+import { startPages, type Board } from './graphql';
+
+export function BoardTodos({ board }: { board: Board }) {
+  const feed = startPages(
+    board,
+    (board, after: string | null = null) => board.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
+}
+
+// src/BoardScreen.tsx
+import { startQuery } from './graphql';
+import { BoardTodos } from './BoardTodos';
+
+export function BoardScreen({ name }: { name: string }) {
+  const board = startQuery().board({ name });
+  return board && <BoardTodos board={board} />;
+}
+```
+
+```graphql
+query BoardScreen_BoardTodos_feedPagesQuery($after: String, $name: String!) {
+  board_023fdf6d: board(name: $name) {
+    todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
+  }
+}
+```
+
+## Queries outside components
+
+A query that something outside a component needs (a route loader, a hover handler, a
 
 ---
 
