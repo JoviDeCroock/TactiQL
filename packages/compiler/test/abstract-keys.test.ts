@@ -129,6 +129,21 @@ describe('keys under an interface or union', () => {
     `);
   });
 
+  it('notes the selected types without a key once, in a project with Graphcache', async () => {
+    const { operations } = compiler.check();
+    // Without Graphcache: no note (the document cache stores no object by its key).
+    expect(compiler.keylessNote(operations)).toBeUndefined();
+    const withGraphcache = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    try {
+      expect(withGraphcache.keylessNote(operations)).toBe(
+        'Mannequin, Team have no key (no id, and no keys in the config): Graphcache keeps each inside the object that holds it, and ' +
+          "startQuery(object) cannot read one again. Give a type its key fields, keys: { Mannequin: ['<field>'] }, or say it has none, " +
+          'keys: { Mannequin: null }, which ends this note for it.');
+    } finally {
+      withGraphcache.close();
+    }
+  }, COLD_START);
+
   it('groups the types by an interface that declares their key fields, when every type of the selection with it has them', () => {
     expect(compiler.keyFragmentsOf('Actor')).toEqual([{ on: 'Node', keys: ['id'], types: ['Bot', 'Organization', 'User'] }]);
     expect(compiler.keyFragmentsOf('Assignee')).toEqual([{ on: 'Node', keys: ['id'], types: ['Bot', 'User'] }]);
@@ -190,6 +205,16 @@ describe("the config's keys", () => {
         'Bot to ask for. Read what BotCard shows from "bot" itself: it comes with the query of the component that renders BotCard, in the same request.',
     ]);
   });
+
+  it('a type it names, with key fields or null, is no longer noted', async () => {
+    const withGraphcache = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, keys: { ...keys, Mannequin: null } }));
+    try {
+      expect(withGraphcache.keylessNote(withGraphcache.check().operations)).toContain('Team has no key');
+      expect(withGraphcache.keylessNote(withGraphcache.check().operations)).not.toContain('Mannequin');
+    } finally {
+      withGraphcache.close();
+    }
+  }, COLD_START);
 
   it('gives Graphcache the same keys', async () => {
     const graphcache = await graphcacheOf({ root, schema: 'schema.graphql', graphcache: true, keys });
