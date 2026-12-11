@@ -3001,6 +3001,23 @@ export class Compiler implements AnalysisHost {
     return { constants, takers };
   }
 
+  /**
+   * The key fields `startQuery(object)` calls ask by, by the fragment that reads the object: the call that asks
+   * (`startQuery(todo) in Row`), for a field and fragment (see `emptyPartsOf`). Read from the analyses of the modules
+   * whose fragments the document holds, which the link already depends on.
+   */
+  private askedKeys(files: readonly string[]): (fragment: string, field: string) => string | undefined {
+    const asked = new Map<string, string>();
+    for (const file of new Set(files)) {
+      for (const query of this.analysisOf(file)?.keyedQueries() ?? []) {
+        for (const fragment of query.fragments) {
+          for (const key of query.keys) if (!asked.has(`${fragment}.${key}`)) asked.set(`${fragment}.${key}`, `startQuery(${query.text}) in ${query.component}`);
+        }
+      }
+    }
+    return (fragment, field) => asked.get(`${fragment}.${field}`);
+  }
+
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
@@ -3031,7 +3048,7 @@ export class Compiler implements AnalysisHost {
       const linker = test ? this.linker : this.appLinker;
       result = linker.link(operation, this.config.fragmentArguments);
       if (operation.operation === 'query' && result.document.includes('@defer') && !result.problems.length) {
-        empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type));
+        empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type), this.askedKeys(result.fragments.map((fragment) => fragment.file)));
         deferred = new Set(operationParts(this.schema.schema, result.document).map((part) => part.label));
         if (empty.length) result = linker.link(operation, this.config.fragmentArguments, new Set(empty.map((part) => part.label)));
       }
@@ -4023,9 +4040,14 @@ function casedSpecifier(specifier: string, written: string, real: string): strin
  * `<Later>` of its fields (and where), or, when it selects nothing else, the key fields the compiler adds.
  */
 function laterDefersNothing(operation: string, fragment: string, part: EmptyPart): string {
-  const keys = part.fields.filter((field) => field.key).map((field) => field.name);
+  const keys = part.fields.filter((field) => field.key && field.asked === undefined).map((field) => field.name);
   const by = new Map<string, string[]>();
+  const asked = new Map<string, string[]>();
   for (const field of part.fields) {
+    if (field.asked !== undefined) {
+      asked.set(field.asked, [...(asked.get(field.asked) ?? []), field.name]);
+      continue;
+    }
     if (field.key) continue;
     const where = field.by === undefined ? `in ${operation} itself` : `by ${field.by}`;
     by.set(where, [...(by.get(where) ?? []), field.name]);
@@ -4033,6 +4055,8 @@ function laterDefersNothing(operation: string, fragment: string, part: EmptyPart
   const list = (names: readonly string[]) => names.join(', ');
   const reasons = [
     ...[...by].map(([where, names]) => `${list(names)} ${names.length > 1 ? 'are' : 'is'} also read outside <Later>, ${where}`),
+    // What startQuery(object) asks by: what its component needs to start its own request.
+    ...[...asked].map(([call, names]) => `${list(names)} ${names.length > 1 ? 'are the keys' : 'is the key'} ${call} asks by: it starts its own request with ${names.length > 1 ? 'them' : 'it'}`),
     // A key the compiler adds itself is no read outside, and said only when nothing else is there.
     ...(keys.length && !by.size ? [`${list(keys)} ${keys.length > 1 ? 'are key fields' : 'is a key field'}, which the compiler selects with every object`] : []),
   ];

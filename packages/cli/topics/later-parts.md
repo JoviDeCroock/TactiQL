@@ -43,8 +43,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 
 - Read the slow fields in a component inside `<Later>`, given the object: a read written inside it in the
   parent (`{todo.comments().length}`) runs before the part arrives (NOGQL1344).
-- A field also read outside `<Later>` comes with the first part, key fields always (`nogql print`, `nogql why`).
-  A component all of whose fields do is spread without `@defer`; a `<Later>` that defers nothing is NOGQL1345.
+- A field also read outside `<Later>` comes with the first part, as do key fields and what `startQuery(todo)` asks by.
+  A component all of whose fields do is spread without `@defer` (`nogql print`, `nogql why`); if none is left, NOGQL1345.
 - `<Later>` works in a feed's rows (each page's request has the part) and around `api.live()` data; around a mutation's
   or subscription's result it is NOGQL1346. A tag picked at run time (`open ? A : B`) is a part per component it may be.
 - A schema without `directive @defer` makes `<Later>` NOGQL1347: say `later: 'defer'` in the config if the

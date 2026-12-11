@@ -216,12 +216,23 @@ function typeErrors(compiler: Compiler, root: string, dir: string): { checked: n
   return { checked: lines.length, errors };
 }
 
-/** Whether `fn` of a module starts an operation of its own: one of the module's operations starts inside its fragment's function. */
-function startsOperation(compiler: Compiler, module: string, fn: string): boolean {
+/**
+ * Whether `fn` of a module starts an operation: one of the module's operations starts inside its fragment's function, or
+ * it calls a function of the module that does (`useTwice` calling `useConditional(...)`), found by name in its text.
+ */
+function startsOperation(compiler: Compiler, module: string, fn: string, seen: ReadonlySet<string> = new Set()): boolean {
   const analysis = compiler.analyze(module);
   if (!analysis) return false;
   const ranges = [...analysis.fragments.values()].filter((fragment) => fragment.name.includes(`_${fn}_`) && !fragment.consumer);
-  return analysis.operations.some((operation) => ranges.some((range) => operation.start >= range.start && operation.start < range.end));
+  if (analysis.operations.some((operation) => ranges.some((range) => operation.start >= range.start && operation.start < range.end))) return true;
+  const text = readFileSync(module, 'utf8');
+  const at = text.search(new RegExp(`\\bfunction ${fn}\\b`));
+  if (at < 0) return false;
+  const next = text.slice(at + 1).search(/\n(?:export )?(?:async )?function /);
+  const body = text.slice(at, next < 0 ? undefined : at + 1 + next);
+  const callees = new Set([...body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map((match) => match[1]!));
+  return [...callees].some((callee) => callee !== fn && !seen.has(callee) && new RegExp(`\\bfunction ${callee}\\b`).test(text) &&
+    startsOperation(compiler, module, callee, new Set([...seen, fn])));
 }
 
 /**
@@ -382,7 +393,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soun
   it('run each function of plain TypeScript that receives only schema data on the fixtures printed for it', () => {
     const { starts, failures } = runFailures(compiler, own);
     // Left out: hooks given schema data that start an operation (soundness.test.ts runs them, with the runtime).
-    expect(starts).toEqual(['againUnion.ts useLabel', 'feedContextFeeds.ts useUserFeed']);
+    expect(starts).toEqual(['againCoverage.ts useNarrowed', 'againCoverage.ts useTwice', 'againUnion.ts useLabel', 'feedContextFeeds.ts useUserFeed']);
     expect(failures).toEqual([]);
   });
 });

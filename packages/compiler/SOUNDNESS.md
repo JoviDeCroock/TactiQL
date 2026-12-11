@@ -215,6 +215,30 @@ The oracle matrix holds the family: `throwCells` runs each kind that may throw (
 function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they
 cannot throw on (12) compile.
 
+## What the compiled code evaluates again
+
+A getter or a call in a source expression the output writes a second time runs twice, and may answer otherwise the
+second time (QA13 #16). Each place, with its test:
+
+- **A guard before the call that starts the query** (an early return, `&&`, `? :` around the call) held when it
+  started: no variable, read once (`heldAtStart`; `guardHeldAtStart.ts` usePreviousGuard, useTernaryGuard,
+  usePlainGuard). Nor is it a condition of a value passed under it (`hoistContext`; usePassedUnderHeldGuard).
+- **A guard after the call** is evaluated in the call (`!!(open)`) and where the code tests it: the query needs it
+  before the code runs. One that reads a getter (`readsGetter`, not a signal's `value`) is not written into the call,
+  and what it guards is fetched whatever it answers (useGetterAfterStart). A getter typed as a plain property is out of
+  sight: the development check throws at the read the request left out (usePropertyAfterStart).
+- **A value passed for a field argument** (`count(todo, settings.first)`) is copied into the call and still passed
+  where it is written. A getter in it that may throw runs there only where its guards hold (usePassedUnderLaterGuard);
+  one that answers otherwise is caught by the development check (`verifyArguments`), which compares the value at the
+  read with the one sent.
+- **`$nogqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
+  with what was sent (`verifyNames.ts`, `verifyExact.ts`).
+- **`startQuery(object)`** reads the object's key twice (`id:` and `keyed:`) off one value: an identifier, or any other
+  expression bound once (`againObjectOnce.ts`; `again.test.ts`, the coalesced and conditional objects).
+
+Written once: a field argument (moved into the call, not copied), a mutation's passthrough input (bound once), a
+definition's parameter (destructured once in `variables`), a page's variables (computed per page, as the source does).
+
 ## The test
 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:

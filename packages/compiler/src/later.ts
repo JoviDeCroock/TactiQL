@@ -175,11 +175,20 @@ export function emptyParts(document: string): string[] {
 export interface EmptyPart {
   readonly label: string;
   /** Its fields but `__typename`: the response path, the field's name, whether it is a key field of its type, and the fragment that selects it outside (undefined: the operation itself). */
-  readonly fields: readonly { readonly path: string; readonly name: string; readonly key: boolean; readonly by: string | undefined }[];
+  readonly fields: readonly { readonly path: string; readonly name: string; readonly key: boolean; readonly by: string | undefined; readonly asked?: string }[];
 }
 
-/** `emptyParts`, with each part's fields: what a message says of it (QA12 #6, #7). `keysOf` gives a type's key fields. */
-export function emptyPartsOf(document: string, schema?: GraphQLSchema, keysOf?: (type: string) => readonly string[]): EmptyPart[] {
+/**
+ * `emptyParts`, with each part's fields: what a message says of it (QA12 #6, #7). `keysOf` gives a type's key fields.
+ * `askedBy` names the `startQuery(object)` that asks by a field a fragment reads (its key): the child needs it to start
+ * its request, so it belongs to the first part under any `keyFields` setting, as a key field does (QA13 #14).
+ */
+export function emptyPartsOf(
+  document: string,
+  schema?: GraphQLSchema,
+  keysOf?: (type: string) => readonly string[],
+  askedBy?: (fragment: string, field: string) => string | undefined,
+): EmptyPart[] {
   if (!document.includes('@defer')) return [];
   const all = selections(document, schema);
   const outside = all.filter((selection) => selection.part === undefined);
@@ -187,13 +196,15 @@ export function emptyPartsOf(document: string, schema?: GraphQLSchema, keysOf?: 
   for (const selection of all) if (selection.part !== undefined) parts.set(selection.part, [...(parts.get(selection.part) ?? []), selection]);
   const out: EmptyPart[] = [];
   for (const [label, inside] of parts) {
-    if (!inside.every((selection) => atOnce(outside, selection))) continue;
+    const asked = (selection: Selected) => (selection.fragment !== undefined ? askedBy?.(selection.fragment, selection.name) : undefined);
+    if (!inside.every((selection) => atOnce(outside, selection) || asked(selection) !== undefined)) continue;
     const fields: EmptyPart['fields'][number][] = [];
     for (const selection of inside) {
       if (selection.name === '__typename' || fields.some((field) => field.path === selection.path)) continue;
       const key = selection.on !== undefined && !!keysOf?.(selection.on).includes(selection.name);
       const by = outside.find((other) => other.path === selection.path && implied(other.conditions, selection.conditions) && other.fragment !== undefined)?.fragment;
-      fields.push({ path: selection.path, name: selection.name, key, by });
+      const askedBy_ = by === undefined ? asked(selection) : undefined;
+      fields.push({ path: selection.path, name: selection.name, key, by, ...(askedBy_ !== undefined ? { asked: askedBy_ } : {}) });
     }
     out.push({ label, fields });
   }
