@@ -18,6 +18,7 @@
 import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
 import { createClient } from './hydration.ts';
+import type { PartAsked } from './parts.ts';
 
 /** What `graphql.testing.ts` knows of the schema, from codegen. */
 export interface SchemaTable {
@@ -433,6 +434,27 @@ function prepare(operation: Operation): { definition: Definition; run: Run } | E
   return { definition, run: { name: definition.name?.value ?? 'the operation', variables, fragments, errors: [] } };
 }
 
+/**
+ * The selections of `selections` that lead down `path` (response keys), through inline fragments
+ * and fragment spreads (each kept as an inline fragment on its type), with `leaf` at its end.
+ */
+function down(selections: readonly Selection[], path: readonly string[], fragments: ReadonlyMap<string, Definition>, leaf: readonly Selection[]): readonly Selection[] | undefined {
+  const [step, ...rest] = path;
+  for (const selection of selections) {
+    if (selection.kind === 'Field' && (selection.alias?.value ?? selection.name?.value) === step) {
+      const inner = rest.length ? down(selection.selectionSet?.selections ?? [], rest, fragments, leaf) : leaf;
+      if (inner) return [{ ...selection, selectionSet: { selections: inner } }];
+      continue;
+    }
+    const definition = selection.kind === 'FragmentSpread' ? fragments.get(selection.name!.value) : undefined;
+    const set = selection.kind === 'InlineFragment' ? selection.selectionSet?.selections : definition?.selectionSet.selections;
+    if (!set) continue;
+    const inner = down(set, path, fragments, leaf);
+    if (inner) return [{ kind: 'InlineFragment', typeCondition: selection.typeCondition ?? definition?.typeCondition, directives: selection.directives?.filter((directive) => directive.name.value !== 'defer'), selectionSet: { selections: inner } } as Selection];
+  }
+  return undefined;
+}
+
 function asyncIterable(value: unknown): AsyncIterable<unknown> | undefined {
   return typeof value === 'object' && value !== null && Symbol.asyncIterator in value ? (value as AsyncIterable<unknown>) : undefined;
 }
@@ -449,6 +471,9 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     const prepared = prepare(operation);
     if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
     const { definition, run } = prepared;
+    // A `<Later>`'s retry of one part (see parts.ts): answered from the fixture as its query would answer it there.
+    const asked = (operation.context as { nogqlPart?: PartAsked }).nogqlPart;
+    if (asked && kind === 'query') return emit(await partAnswer(operation, asked, definition, run, root, rootType));
     /** The last result handed out: a subscription's end hands it out again, as urql's subscription exchange does. */
     let last: OperationResult | undefined;
     const send = (result: OperationResult) => emit((last = result));
@@ -559,6 +584,33 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
       await respond({ ...root, [name]: step.value }, { ...run, errors: [] });
     }
     close();
+  };
+
+  /**
+   * A part's retry, answered as its query would answer the part: the query's fields down to the
+   * part's object (with the query's variables), and there the retry's selection. So a test needs no
+   * fixture of `node` or of the field the retry asks by: the query's fixture answers it.
+   */
+  const partAnswer = async (operation: Operation, asked: PartAsked, definition: Definition, own: Run, root: object, rootType: string): Promise<OperationResult> => {
+    const parent = prepare(asked.query);
+    if (parent instanceof Error) return makeErrorResult(operation, parent);
+    const leaf = asked.by === 'root' ? definition.selectionSet.selections : (definition.selectionSet.selections[0]?.selectionSet?.selections ?? []);
+    const fragments = new Map([...parent.run.fragments, ...own.fragments]);
+    const selections = asked.path.length ? down(parent.definition.selectionSet.selections, asked.path.map(String), fragments, leaf) : leaf;
+    const run: Run = { name: own.name, variables: parent.run.variables, fragments, errors: [] };
+    let data: Record<string, unknown> | null;
+    try {
+      data = await executor.object(run, selections ?? [], root, rootType, []);
+    } catch (error) {
+      if (isNetworkError(error)) return makeErrorResult(operation, error as Error);
+      if (!(error instanceof Bubble)) return makeResult(operation, { data: null, errors: [{ message: (error as Error).message }] });
+      data = null;
+    }
+    let object: unknown = data;
+    for (const step of asked.path) object = typeof object === 'object' && object !== null ? (object as Record<string, unknown>)[step] : undefined;
+    const errors = run.errors.map((error) => ({ ...error, path: asked.by === 'root' ? error.path : [asked.by, ...error.path.slice(asked.path.length)] }));
+    const answer = asked.by === 'root' ? object ?? null : { [asked.by]: object ?? null };
+    return makeResult(operation, errors.length ? { data: answer, errors } : { data: answer });
   };
 
   const exchange: Exchange = () => (operations$) => {
