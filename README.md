@@ -2822,8 +2822,8 @@ query queries_todoQuery($id: ID!) {
 
 | `api.` | |
 | --- | --- |
-| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in, and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
-| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise: the answer to a request sent after this client's last mutation as of the call, not one urql shares from before it); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts |
+| `preload(definition, arg, { signal }?)` | starts the request unless the cache has it (from the network, whatever the client's default policy); resolves when it is in (on a server whose api streams, a query in parts with its first part: see `<Later>`, On the server), and rejects only when `signal` aborts. The first render of that request on that client within 30 seconds uses it, whatever its policy (with `network-only` or `cache-and-network`, the call's or the client's, it reads the cache); a later render, or one on another client, follows its policy. After a failure, or partial data with errors, the render asks again and follows the first-load rule ([Errors](#errors)); a render that started while the preload was still on its way shares that request, and its failure. `retry` of a `QueryBoundary` asks again either way. When the definition's default throws, nothing is sent and it resolves: the render throws the error. Throws while rendering, in development |
+| `fetch(definition, arg, options?)` | the definition's result (`network-only` unless `requestPolicy` says otherwise: the answer to a request sent after this client's last mutation as of the call, not one urql shares from before it); rejects with `CombinedError` on any GraphQL error, partial data included (there is no `partial` here), with the error of a default that throws, and with `signal`'s reason when it aborts. On a server whose api streams, a query in parts answers with its first part, and the objects get each part when it comes (see `<Later>`, On the server) |
 | `watch(definition, arg, listener)` | calls the listener with `{ data, loading, error }` as the result changes (cache updates, optimistic values); returns `stop`, and `stop.update(arg)` runs it with a new argument, keeping `data` until that is in |
 | `query((query) => ..., options?)` | an operation of its own per call site, written inline; values it captures are variables, evaluated when it is called, and what it returns is read with that call's values: the properties it reads of an object around it (`settings.limit`, `flags[key]`, `'wide' in flags`, `settings.page?.limit`, and `this.limit`, `this.#limit` or `#limit in this` where the function is an arrow in a method, an accessor or a field of a class or an object literal) are copied at the call, so calls in flight at once each get their own (an argument that is an input object or a list is copied as deep as its input type goes, a type that holds itself included, so changing it while the request is in flight changes neither what is sent nor what the result is read with; an object it uses whole, `Object.keys(flags)`, passed to a function or with a method called on it (`this.#describe()`), is the object itself: a condition on its properties fetches the field regardless, and an argument read from it is an error that says to read it into a `const` before the call) |
 | `mutation.field(args, options?)` | as `startMutation()`: optimistic values show in the components mounted on the client |
@@ -2981,8 +2981,8 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   new when it arrives, so memoized components beside it do not render again. A server that
   answers in one piece never shows `pending`.
 - **Only a first load shows parts as they come.** A refetch, a poll, an ask after a mutation,
-  `keepPrevious` with new variables and a server's render show what they bring once the
-  response is complete; a `<Later>` never goes back to `pending` for data on screen. With
+  `keepPrevious` with new variables and the render of a server that does not stream show what
+  they bring once the response is complete; a `<Later>` never goes back to `pending` for data on screen. With
   `keepPrevious`, the previous object and its parts stay until the new one's response is complete.
 - **A part that fails** shows that `<Later>`'s `fallback(error, retry)` with the errors that came
   under its object; the rest of the page stays. `retry` asks the query again (`refetch: retry`)
@@ -3006,8 +3006,9 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
   request (`query ... (refetch: retry)`).
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
-  only when complete: the HTML has every part, and the browser hydrates it without a request.
-  That is what a renderer that cannot wait for a suspended boundary needs (`renderToString`).
+  only when complete, unless the server's api streams (below; under `@nogql/next` it does):
+  the HTML has every part, and the browser hydrates it without a request. That is what a
+  renderer that cannot wait for a suspended boundary needs (`renderToString`).
   A server whose renderer streams says so on its api: `connect({ url, stream: true })`
   (React's `renderToPipeableStream` or `renderToReadableStream`). There a query in parts
   answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
@@ -3060,12 +3061,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   settle (a fixture's field may be a promise), after the rest; a field that throws fails its
   part. `mockClient(fixture, { defer: false })` never splits.
 
-**In Next.js** (webpack and Turbopack, `next dev` and `next build`): the HTML does not stream
-the first part yet. A server component's `api.fetch`, a preload for `<Hydrate>` and the HTML pass
-use the response once complete, so nothing below them is sent until the part came. The browser
-hydrates the part from what the server sent, without a request or a recoverable error. A soft
-navigation renders it from the server's payload; a client component's query the server did not
-preload is asked in the browser, which shows `pending`, then the part. `<Link>`'s default
+**In Next.js** (webpack and Turbopack, `next dev` and `next build`) a server api streams unless
+it says `stream: false`. A server component's `api.fetch` answers with the first part, and a
+preload for `<Hydrate>` sends it with a promise of the rest: the HTML streams the first part with
+each `<Later>`'s `pending`, and the part's HTML when it came. The shell hydrates before a slow
+part's HTML arrived, and the part after it, without a request or a recoverable error. A soft
+navigation's payload streams the same way and renders the part from it, asking nothing; a
+client component's query the server did not preload is asked in the HTML pass, and in the
+browser after a navigation, which shows `pending`, then the part. A part that failed shows its
+`<Later>`'s fallback in the HTML and after hydration, asking nothing. `<Link>`'s default
 prefetch of a dynamic route holds no data. A full prefetch (`prefetch={true}`), and with Cache
 Components a runtime prefetch of a `'use cache: private'`, end once the part came and hold it.
 A `'use cache'` around `api.fetch` stores the result once complete, never half: a request it
@@ -3545,7 +3549,10 @@ fragment Author_todo on Todo { author { id name } id }
   `<Hydrate>` sends the results of the definitions the request's api fetched and
   preloaded (`void api.preload(definition, arg)` for one only the client components read);
   the tab's client takes them before its children render, so they render with no request
-  and do not suspend, whatever the request policy (the policy applies from then on). The
+  and do not suspend, whatever the request policy (the policy applies from then on). A
+  reader above it (a client layout around the `<Hydrate>` that runs the same query) renders
+  before that and asks the network itself, once, whether the server streams or not: put the
+  `<Hydrate>` above it. The
   rule: a `<Hydrate>` gives its children the newest result its request has for each query,
   and a result newer than what the tab's client holds replaces it for every reader. So a
   `<Hydrate>` nested or inside a `Suspense` boundary that streams later sends what the ones

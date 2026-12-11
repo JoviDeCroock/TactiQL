@@ -78,9 +78,36 @@ const clientOf = (fetch: typeof globalThis.fetch, stream?: boolean): Client =>
   connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange], ...(stream ? { stream } : {}) }).client;
 const boundary = (client: Client) =>
   createElement(Provider, { value: client }, createElement(HydrateClient, { config, results: {}, sentAt: Date.now() }, createElement(Suspense, { fallback: 'loading' }, createElement(TodoPage, { id: 't1' }))));
-/** The page under `<Hydrate>` with nothing around it: the shell is the page with its first part. */
-const page_ = (client: Client, results: HydrationPayload['results'] = {}) =>
-  createElement(Provider, { value: client }, createElement(HydrateClient, { config, results, sentAt: Date.now() }, createElement(TodoPage, { id: 't1' })));
+/**
+ * The page under `<Hydrate>` with nothing around it: the shell is the page with its first part.
+ * `framed`: in `Frame`, a second reader of its query, under the `<Hydrate>` or above it.
+ */
+const page_ = (client: Client, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false) => {
+  const hydrate = (children: ReactNode) => createElement(HydrateClient, { config, results, sentAt: Date.now() }, children);
+  const todo = createElement(TodoPage, { id: 't1' });
+  const tree = framed === 'above' ? createElement(Frame, { id: 't1' }, hydrate(todo)) : hydrate(framed ? createElement(Frame, { id: 't1' }, todo) : todo);
+  return createElement(Provider, { value: client }, tree);
+};
+
+function FrameComments({ todo }: { todo: Data['todo'] }) {
+  return createElement('span', null, `frame ${todo.comments.length} comments;`);
+}
+/** A component around the page that reads the page's query too (a layout of the route): it shows the first part, and its own <Later> the part. */
+function Frame({ id, children }: { id: string; children?: ReactNode }) {
+  const data = startQuery(todoPage, { id }) as Data;
+  return createElement(
+    'section',
+    null,
+    createElement('h2', null, `frame ${data.todo.text};`),
+    createElement(Later, {
+      pending: createElement('p', null, 'frame pending;'),
+      fallback: (error: Error) => `frame failed: ${error.message}`,
+      $parts: [{ label: 'TodoPage_Comments', of: data.todo, has: [['comments', '*', 'body'], ['comments', '*', 'id']] }],
+      children: createElement(FrameComments, { todo: data.todo }),
+    } as never),
+    children,
+  );
+}
 
 /** Renders a tree as one request of a server: its HTML, and the scripts its inserted HTML sent (see hydrate-stream.test.ts). */
 function renderRequest(tree: ReactNode): Promise<{ html: string; scripts: string[] }> {
@@ -168,6 +195,8 @@ function streamRequest(tree: ReactNode): { flushes: Flush[]; flushed: (count: nu
 
 /** What the HTML pass sent, for the browser half. */
 const streamed: { html?: string; scripts?: string[] } = {};
+/** What the HTML pass sent of the page in `Frame` (two readers of its query): complete, and flush by flush from a server that streams. */
+const framedPage: { complete?: Flush; flushes?: Flush[]; above?: Flush[]; aboveComplete?: Flush } = {};
 /** Whether a promise settled by now. */
 const settled = async (promise: Promise<unknown>) => {
   let done = false;
@@ -219,6 +248,24 @@ describe('on the server', () => {
     expect(scripts).toHaveLength(1);
     expect(scripts[0]).toContain('hello');
     Object.assign(streamed, { html, scripts });
+  });
+
+  it('two readers of the query (the page in a frame that reads it too): the HTML pass renders both from one request, complete', async () => {
+    const server = createDeferServer();
+    const { html, scripts } = await renderRequest(page_(clientOf(server.fetch), {}, 'under'));
+    expect(html).toContain('frame 1 comments;');
+    expect(html).toContain('<li>hello</li>');
+    expect(html).not.toContain('pending');
+    expect(server.requests).toHaveLength(1);
+    Object.assign(framedPage, { complete: { html, scripts } });
+  });
+
+  it('a reader of the query above the <Hydrate> (a layout around it): the HTML pass renders it from the same request, complete', async () => {
+    const server = createDeferServer();
+    const { html, scripts } = await renderRequest(page_(clientOf(server.fetch), {}, 'above'));
+    expect(html).toContain('frame 1 comments;');
+    expect(server.requests).toHaveLength(1);
+    framedPage.aboveComplete = { html, scripts };
   });
 });
 
@@ -301,6 +348,34 @@ describe('on a server that streams (connect({ stream: true }))', () => {
     expect(flushes[1]!.scripts[0]).not.toContain('"hasNext"');
     expect(server.requests).toHaveLength(1);
     flushedPage.flushes = flushes;
+  });
+
+  it('two readers of the query (the page in a frame that reads it too): the first flush holds both with the first part and pending, a later flush both parts; one request', async () => {
+    const server = createDeferServer();
+    const comments = gate();
+    server.hold = () => comments.promise;
+    const { flushes, flushed, done } = streamRequest(page_(clientOf(server.fetch, true), {}, 'under'));
+    await flushed(1);
+    expect(flushes[0]!.html).toContain('frame first;');
+    expect(flushes[0]!.html).toContain('frame pending;');
+    expect(flushes[0]!.html).toContain('Loading comments…');
+    expect(flushes[0]!.html).not.toContain('hello');
+    comments.release();
+    await done;
+    const html = flushes.map((flush) => flush.html).join('');
+    expect(html).toContain('frame 1 comments;');
+    expect(html).toContain('<li>hello</li>');
+    expect(server.requests).toHaveLength(1);
+    framedPage.flushes = flushes;
+  });
+
+  it('a reader of the query above the <Hydrate> (a layout around it): the HTML pass renders it from the same request', async () => {
+    const server = createDeferServer();
+    const { flushes, done } = streamRequest(page_(clientOf(server.fetch, true), {}, 'above'));
+    await done;
+    expect(flushes.map((flush) => flush.html).join('')).toContain('frame 1 comments;');
+    expect(server.requests).toHaveLength(1);
+    framedPage.above = flushes;
   });
 
   it("a part that fails: the later flush holds the <Later>'s fallback, and its script the failure, for the browser to show the same", async () => {
@@ -619,7 +694,7 @@ describe('in the browser, from a server that streams', () => {
   });
 
   /** Hydrates the page in a container holding `html`, with what a server sent in `results`, counting the requests and React's errors. */
-  async function hydrate(html: string, results: HydrationPayload['results'] = {}) {
+  async function hydrate(html: string, results: HydrationPayload['results'] = {}, framed: false | 'under' | 'above' = false) {
     const server = createDeferServer();
     const container = document.createElement('div');
     container.innerHTML = html;
@@ -628,7 +703,7 @@ describe('in the browser, from a server that streams', () => {
     const caught: unknown[] = [];
     let root!: ReturnType<typeof ReactDOM.hydrateRoot>;
     await React.act(async () => {
-      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results), {
+      root = ReactDOM.hydrateRoot(container as unknown as Element, page_(clientOf(server.fetch), results, framed), {
         onRecoverableError: (error) => errors.push(error),
         onCaughtError: (error) => caught.push(error),
       });
@@ -663,6 +738,71 @@ describe('in the browser, from a server that streams', () => {
     } finally {
       state = 'complete';
       said.mockRestore();
+    }
+  });
+
+  const FRAMED_FIRST = 'frame first;frame pending;first;viewer me;Loading comments…';
+  const FRAMED = 'frame first;frame 1 comments;first;viewer me;hello';
+
+  it('two readers of the query, from a server that does not stream: both hydrate the complete result, without a request', async () => {
+    const { html, scripts } = framedPage.complete!;
+    for (const script of scripts) new Function(script)();
+    const { server, container, errors, unmount } = await hydrate(html, {}, 'under');
+    expect(container.textContent).toBe(FRAMED);
+    expect(server.requests).toEqual([]);
+    expect(errors).toEqual([]);
+    await unmount();
+  });
+
+  it('two readers of the query, streamed: both hydrate the first flush with the first part, then both the part, without a request', async () => {
+    const [shell, ...rest] = framedPage.flushes!;
+    state = 'loading';
+    const said = vi.spyOn(console, 'error');
+    try {
+      for (const script of shell!.scripts) new Function(script)();
+      const { server, container, errors, unmount } = await hydrate(shell!.html, {}, 'under');
+      expect(container.textContent).toBe(FRAMED_FIRST);
+      expect(server.requests).toEqual([]);
+      await React.act(async () => {
+        for (const flush of rest) {
+          for (const script of flush.scripts) new Function(script)();
+          container.insertAdjacentHTML('beforeend', flush.html);
+        }
+        reveal(container);
+      });
+      expect(container.textContent).toBe(FRAMED);
+      state = 'complete';
+      await React.act(async () => void window.dispatchEvent(new Event('load')));
+      expect(container.textContent).toBe(FRAMED);
+      expect(server.requests).toEqual([]);
+      expect(errors).toEqual([]);
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      await unmount();
+    } finally {
+      state = 'complete';
+      said.mockRestore();
+    }
+  });
+
+  it('two readers of the query, streamed, whose code loads after the whole stream came: both parts at once, without a request', async () => {
+    const flushes = framedPage.flushes!;
+    for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
+    const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''), {}, 'under');
+    expect(container.textContent).toBe(FRAMED);
+    expect(server.requests).toEqual([]);
+    expect(errors).toEqual([]);
+    await unmount();
+  });
+
+  it('a reader of the query above the <Hydrate> renders before it gave the tab its results: it asks, once, streamed or not (put the <Hydrate> above it)', async () => {
+    for (const flushes of [[framedPage.aboveComplete!], framedPage.above!]) {
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
+      for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
+      const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''), {}, 'above');
+      await until(() => expect(container.textContent).toBe(FRAMED));
+      expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
+      expect(errors).toEqual([]);
+      await unmount();
     }
   });
 
