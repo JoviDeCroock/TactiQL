@@ -260,7 +260,9 @@ name), through `Object.values`/`Object.entries`, `filter`, `slice`, `find`, a sp
 list, mapped out (`todoColumns.map((column) => column.cell)`), or handed to a function of the
 project that calls it. A call with data of a function the compiler cannot follow to every
 function it may be is NOGQL1055, never a call of the first one: a function a call returns, one a
-`Map` holds, `.call`/`.apply`, a callback a function of the project calls with the items.
+`Map` holds, a callback a function of the project calls with the items. A function of the project
+run through `.call()`, `.apply()` with a list written out, or `.bind()` whose result is only called
+is followed as the call it is; data handed as `this` is NOGQL1055.
 
 ### Assumptions
 

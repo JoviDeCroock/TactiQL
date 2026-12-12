@@ -162,6 +162,7 @@ export const codes = {
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
   wholeRead: 'NOGQL1351',
+  libraryAny: 'NOGQL1352',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -657,6 +658,17 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'function-not-added-member',
+        when: 'Data is read through a member the project adds to a library type with an interface (declare global { interface ReadonlyArray<T> { ... } }), whose code is a patched prototype',
+        title: 'Write the member as a function of the project that takes the data, and call it',
+        before: 'return <li>{todos.firstDone()?.text}</li>;',
+        after: 'return <li>{firstDone(todos)?.text}</li>;',
+        setup: 'declare global {\n  interface ReadonlyArray<T> {\n    firstDone(): T | undefined;\n  }\n}\n' +
+          'function firstDone(list: readonly Todo[]) {\n  return list.find((todo) => todo.done);\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
       {
         id: 'consume-as-source',
@@ -1314,8 +1326,10 @@ const entries = {
       'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
       'written out that nothing adds to, or a list of another module handed to a table that calls its functions. A call with ' +
       'schema data of a function that may be one of several (`cells[key](todo)`) selects what each reads; one whose functions ' +
-      'the compiler cannot follow (returned by a call, held in a `Map`, called through `.call`/`.apply`, given to a callback ' +
-      'by a function of the project) is this error, rather than a call of the first of them.',
+      'the compiler cannot follow (returned by a call, held in a `Map`, given to a callback by a function of the project) is ' +
+      'this error, rather than a call of the first of them. A function of the project run through `.call()`, `.apply()` with ' +
+      'a list written out, or `.bind()` whose result is only called is followed as the call it is; schema data handed as ' +
+      '`this`, an `.apply()` list whose items cannot be seen, or what `.bind()` returns handed on is this error.',
     recipes: [
       {
         id: 'write-loader-in-place',
@@ -1402,19 +1416,19 @@ const entries = {
       },
       {
         id: 'bind-in-function',
-        when: 'Schema data is bound to a function with .bind()',
+        when: 'Schema data is bound to a function with .bind(), and what it returns is handed on rather than called there',
         title: 'Call the function with the data in a function written there',
         before: 'const run = show.bind(null, todo);',
         after: 'const run = () => show(todo);',
         setup: 'function show(todo: Todo) {\n  return todo.text;\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <p>{run()}</p>;\n}",
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <button onClick={run}>Show</button>;\n}",
         reads: ['Todo.text'],
       },
       {
         id: 'call-directly',
-        when: 'The function is called through .call() or .apply()',
+        when: 'The function is called through .apply() with a list whose items the compiler cannot see',
         title: 'Call the function directly',
-        before: 'cells.text.call(undefined, todo)',
+        before: 'cells.text.apply(undefined, [todo].slice(0, 1) as [Todo])',
         after: 'cells.text(todo)',
         setup: 'const cells = { text: (todo: Todo) => todo.text };\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
@@ -2019,9 +2033,9 @@ const entries = {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
-      'The compiler selects the fields code reads. postMessage(), console.log() and other functions that take any value ' +
-      'read every field the object has at runtime (JSON.stringify() and Response.json() are NOGQL1351, ' +
-      'an error whatever else reads the data). When nothing else reads a ' +
+      'The compiler selects the fields code reads. console.log() prints every field the object has at runtime ' +
+      '(JSON.stringify() and Response.json() are NOGQL1351, and a library typed to take any value, postMessage() ' +
+      'included, is NOGQL1352: errors whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -2037,12 +2051,12 @@ const entries = {
       },
       {
         id: 'pass-typed',
-        when: 'The data is handed to a function that takes any value',
+        when: 'The data is logged whole, where a function typed with its fields can take it',
         title: 'Pass it where it is typed with the fields it needs',
-        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(todo)}>Send</button>;\n}',
-        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(todo);\n}\n' +
-          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
-        setup: 'declare function send(body: unknown): void;\n{{recipe}}',
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => console.log(todo)}>Log</button>;\n}',
+        after: 'function logTodo(todo: { id: string; text: string }) {\n  console.log(todo);\n}\n' +
+          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && logTodo(todo)}>Log</button>;\n}',
+        setup: '{{recipe}}',
         reads: ['Todo.text'],
       },
     ],
@@ -3848,6 +3862,38 @@ const entries = {
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+    ],
+  },
+  NOGQL1352: {
+    title: 'Schema data is handed to a library typed to read any field',
+    rule: 'Hand it the fields it needs as a plain object',
+    explanation:
+      'The compiler selects the fields code reads, and follows data handed to a library by the library\'s types: a parameter ' +
+      'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
+      'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
+      'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
+      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
+      'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
+    recipes: [
+      {
+        id: 'map-to-fields',
+        when: 'A list is handed to a library typed any[]',
+        title: 'Map the list to plain objects of the fields it needs',
+        before: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos);',
+        after: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos.map((todo) => ({ text: todo.text, done: todo.done })));',
+        setup: 'declare function plot(rows: any[]): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'hand-the-fields',
+        when: 'One object is handed to a library typed unknown or object',
+        title: 'Hand it an object of the fields it needs',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && track(todo);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && track({ id: todo.id, text: todo.text });",
+        setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },

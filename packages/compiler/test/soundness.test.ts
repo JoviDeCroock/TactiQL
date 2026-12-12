@@ -1352,6 +1352,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
     expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
+    // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
+    // was a NOGQL1013 for each column when the key walk met the table, before it opened the helper's call.
+    expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
     const rows = compile('tableRows.tsx');
     expect(failures(rows.diagnostics)).toEqual([]);
     expect(rows.operations[0]!.document.replace(/\s+/g, ' ')).toContain('author { __typename name } id text }');
@@ -1492,11 +1495,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
-    expect(errors('actionsBoundData.ts')).toEqual(['12:14 NOGQL1055']);
-    expect(compile('actionsBoundData.ts').diagnostics[0]!.message).toBe(
-      '"todo" is schema data bound to "remove" with .bind(), which the compiler does not follow into the function a call of what it returns runs, ' +
-        'so what "remove" reads of it cannot be added to the query. Call "remove" with it in a function written here: const go = () => remove(todo).',
-    );
+    // Data bound with .bind() to an action whose bound function is only called (`const go = remove.bind(null, todo); go()`):
+    // followed as the call it is since .bind() of a project function is (it was NOGQL1055 at 12:14). Handed on, it still is
+    // NOGQL1055 (invokedProjectFunctionsErrors.ts).
+    expect(errors('actionsBoundData.ts')).toEqual([]);
+    expect(compile('actionsBoundData.ts').operations.find((operation) => operation.name === 'actionsBoundData_BoundDataQuery')!.document).toMatch(/\bdone\b/);
     expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
     // An object holding an action, passed whole where the function called calls the action with data: followed as an argument's
     // property, held in a const, nested deeper, or returned by a hook, also by a hook of another module (asked of that module what
@@ -2976,10 +2979,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
-    expect(errors('functionValueForms.ts')).toEqual(['17:10 NOGQL1055', '23:10 NOGQL1055', '41:10 NOGQL1055']);
+    // .bind() and .apply() with a list written out, of a value of several functions, are followed to each since a project
+    // function run through them is (they were NOGQL1055 at 17:10 and 23:10): what both candidates read is selected.
+    for (const name of ['Bind', 'Apply']) {
+      const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
+      expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
+    }
+    expect(errors('functionValueForms.ts')).toEqual(['41:10 NOGQL1055']);
     expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
-      expect.stringContaining('read.bind(undefined)'),
-      expect.stringContaining('.apply()'),
       expect.stringContaining('readers[index]'),
     ]);
     // A function typed any handed schema data: NOGQL1160, naming why it is typed any.
@@ -3046,8 +3053,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
       ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} NOGQL1351`));
     expect(exported('wholeReadErrors.ts')).toHaveLength(10);
-    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it.
-    expect(errors('wholeReadImported.ts')).toEqual([]);
+    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it:
+    // its stringify is a library typed to read any field, NOGQL1352 (was nothing before the library rule).
+    expect(errors('wholeReadImported.ts')).toEqual(['7:35 NOGQL1352']);
     const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
     expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
@@ -3061,6 +3069,51 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A list's own keys are its indices: Object.values(), Object.entries() and for...in of a list hand out its items,
     // whose reads are followed (was NOGQL1351, twice, in the review's fill4_C).
     expect(document('ValuesOfList')).toMatch(/\bdone\s+text\b/);
+  });
+
+  it('selects the fields a library names by a string of its type parameter, and refuses data where it may read any (owner #2)', () => {
+    // Was (867fe39c): each compiled clean and selected `id` only: a declared parameter typed with a type parameter, `any`,
+    // `unknown`, `object` or `{}` was taken to read nothing, so `sortBy(todos, 'text')`, an `accessorKey` and a chart's
+    // `data: any[]` read fields that were never fetched.
+    const docs = documents('libraryKeys.ts');
+    const fields = (name: string) => new Set(docs[`libraryKeys_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(Object.fromEntries(exported('libraryKeys.ts').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
+      Sorted: ['text'], SortedByCallback: ['done'], Ordered: ['done', 'text'], Matched: ['done', 'text'], Grouped: ['done'],
+      Got: ['author', 'done', 'name'], SortedByUnion: ['done', 'text'], Table: ['text'],
+    });
+    // A key known only at run time (a parameter, columns handed in), and data handed where a library's type lets it
+    // read any field. Columns of another module are followed (TableImported selects done); NOGQL1055 there is
+    // `registryHandedOut`'s, for the functions an item of another module's list may hold.
+    expect(errors('libraryKeysErrors.ts')).toEqual(
+      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352',
+        // Columns some code adds to are read by type (NOGQL1013), and NOGQL1001 says the list is filled where it is handed on.
+        '62:60 NOGQL1013', '62:60 NOGQL1001']);
+    expect(exported('libraryKeysErrors.ts')).toHaveLength(9);
+    expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
+      .toMatch(/\bdone\b/);
+    expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 NOGQL1352']);
+    const chart = compile('libraryAnyErrors.tsx');
+    expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as a plain object: [...todos].map((todo) => ({ text: todo.text })).');
+    expect(chart.operations.find((operation) => operation.name === 'libraryAnyErrors_ChartAdvisedQuery')!.document).toContain('text');
+    // The language's built-ins that only compare, keep or convert a reference, console.log and React's hooks: quiet.
+    expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
+  });
+
+  it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
+    // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
+    // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
+    // helper's calls were NOGQL1001 at `columns`.
+    const docs = documents('libraryColumnsMade.tsx');
+    const fields = (name: string) => new Set(docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(errors('libraryColumnsMade.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('libraryColumnsMade.tsx').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
+      FnColumn: ['done'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'], MappedPath: ['author', 'name'],
+    });
+    // A column's function that hands the row on whole: NOGQL1001 at the row, with plain rows.
+    expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 NOGQL1001']);
+    const handedOn = compile('libraryColumnsMadeErrors.tsx').diagnostics[0]!;
+    expect(handedOn.message).toContain('"todo" is an item of "todos" that "useReactTable" calls');
+    expect(handedOn.recipe).toBe('plain-rows');
   });
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
@@ -3095,6 +3148,28 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
     // What useMemo or useState runs may throw; so may use(), a project's hook, a global one declared without code.
     expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} NOGQL1015`));
+  });
+
+  it('follows a function of the project run through .call(), .apply() with a list written out, or .bind() as the call it is', async () => {
+    // Was (merge/an-16): each NOGQL1055 but Reflected, a correct program refused. Now each parameter gets the argument the
+    // built-in hands it (after `this`, and after a function's own `this: T`), and each runs against the server with the guard on.
+    expect(errors('invokedProjectFunctions.ts')).toEqual([]);
+    const table: [string, unknown][] = [
+      ['Called', ['1', 'todo 1']], ['Applied', ['1', 'todo 1']], ['AppliedConst', ['1', 'todo 1']], ['Reflected', ['1', 'todo 1']],
+      ['OwnThis', ['1', '2: todo 1']], ['BoundAndCalled', ['1', 'todo 1']], ['BoundEmpty', ['1', 'todo 1']], ['BoundConst', ['1', 'todo 1']],
+      ['BoundThenGiven', ['1', '2', ['todo 1', true]]],
+      // What a call of what .bind() made returns: the bound arguments come first; each function a value may be.
+      ['BoundResult', ['1', 'todo 1', false]], ['BoundResultOfSeveral', ['1', 'todo 1']],
+    ];
+    expect(table.map(([fn]) => fn).sort()).toEqual(exported('invokedProjectFunctions.ts').sort());
+    for (const [fn, value] of table) expect([fn, (await run('invokedProjectFunctions.ts', fn)).value]).toEqual([fn, value]);
+    expect((await run('invokedProjectFunctions.ts', 'BoundResultOfSeveral', true)).value).toEqual(['1', 'user 1']);
+    // A list whose items cannot be seen, schema data as `this` (and its read in readThis), what .bind() returns handed on.
+    // (And what .bind() made of a function with a `this` parameter returns, read: 42:20. A list pushed to before .apply()
+    // is not taken from its literal: 54:25.)
+    expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
+      '10:10 NOGQL1001', '42:20 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055', '54:25 NOGQL1055',
+    ]);
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
@@ -3430,6 +3505,41 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // What runs is the language's own: the guard is sent, and holds.
     expect((await run('guardImplicit.ts', 'KeepPrimitives', { on: false, n: 1, s: 'a', list: [1] })).value).toBeNull();
     expect((await run('guardImplicit.ts', 'KeepAwaitPromise', { on: false }, Promise.resolve(1))).value).toBeNull();
+  });
+
+  it('takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library\'s', async () => {
+    // Was: an interface the project adds counted as code of the project's. KeepAugmented's guard was dropped (each of its
+    // statements alone did it), QuietAugmented's value was refused (NOGQL1015), and a read through a Set or Map of todos
+    // could not be traced (NOGQL1001). The augmentation is global, so every fixture of this project compiles with it too.
+    expect(errors('libraryAugmented.ts')).toEqual([]);
+    const operations = documents('libraryAugmented.ts');
+    expect(operations.libraryAugmented_KeepAugmentedQuery).toContain('@include');
+    expect(operations.libraryAugmented_SetOfTodosQuery).toMatch(/\btext\b/);
+    expect(operations.libraryAugmented_MapOfTodosQuery).toMatch(/\bdone\b/);
+    const p = { on: false, list: [1], at: new Date(0), failure: new Error('failed'), iterator: [1].values() };
+    expect((await run('libraryAugmented.ts', 'KeepAugmented', p)).value).toBeNull();
+    const quiet = (divisor: bigint) => run('libraryAugmented.ts', 'QuietAugmented', [1], new Set([2]), new Map([['k', 3]]), divisor);
+    expect((await quiet(1n)).value).toEqual([2, 1]);
+    await expect(quiet(0n)).rejects.toThrow(RangeError);
+    expect((await run('libraryAugmented.ts', 'SetOfTodos')).value).toBe('todo 1');
+    expect((await run('libraryAugmented.ts', 'MapOfTodos')).value).toBe(false);
+  });
+
+  it('reports a member the project adds to a library type, read or called on schema data, as code it cannot see (NOGQL1007)', () => {
+    // Was: `todos.eachItem((todo) => todo.text)` and `todos.firstItem?.text` selected nothing and said nothing (a patched
+    // prototype's code reads the data); `new Set(todos).anyItem()` was NOGQL1001 as a method of a project type. One
+    // diagnostic each, at the access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
+    const source = readFileSync(file('libraryAugmentedErrors.ts'), 'utf8').split('\n');
+    const written = ['todos.eachItem(', 'todos.firstItem?', 'new Set(todos).anyItem(', 'todos.countDone(', '[...todos].lastItem(', 'query.todos.firstItem?'];
+    const accesses = written.map((text) => {
+      const index = source.findIndex((line) => line.includes(` ${text}`));
+      return `${index + 1}:${source[index]!.indexOf(` ${text}`) + 2} NOGQL1007`;
+    });
+    expect(errors('libraryAugmentedErrors.ts').sort()).toEqual(accesses.sort());
+    for (const diagnostic of compile('libraryAugmentedErrors.ts').diagnostics) {
+      expect(diagnostic.message).toMatch(/is a member the project adds to (ReadonlyArray|Array|Set) with an interface/);
+      expect(diagnostic.recipe).toBe('function-not-added-member');
+    }
   });
 
   it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(

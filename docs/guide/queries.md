@@ -827,6 +827,87 @@ The rows are made where the query's data is, so every field they take is fetched
 holds for a chart's accessors, a virtual list's item renderer typed by a schema type, or any
 library that calls back with data it was given.
 
+## Libraries that read fields by name
+
+A library's declared types say what one call ties to the data it is handed: whatever else that
+call hands the library in terms of the data's type parameter (`T` in
+`sortBy<T>(collection: List<T>, ...)`, `TData` in a table's options).
+
+**A string typed as a key of `T`** names a field of that data, and the field is fetched. The key
+may be written in the call, in a `const` the call is handed, or in a column a helper makes
+(`accessorKey: 'text'`, `helper.accessor('text')`). A dotted string is a path
+(`'author.name'`), as are lodash's shorthands for one.
+
+**A function taking `T`** is called with the data's items. Handed in the call that has the data
+(`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Written in a column
+handed beside the data (`accessorFn: (todo) => todo.author?.name`), the fields it reads of its
+parameter are fetched; one that hands the row on whole is an error. Handed to a call
+without the data (a column helper's `accessor((todo) => ...)`), it gets rows the compiler cannot
+tie to a query, and is reported where it is handed: give the library plain rows
+([Tables](#tables)).
+
+**Data handed where the type lets the library read anything** (`any`, `unknown`, `object`, an
+index signature) ties nothing, and is an error too (below).
+
+```tsx
+// src/SortedTodos.tsx
+import { get, sortBy } from 'lodash';
+import { startQuery } from './graphql';
+export function SortedTodos() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <ul>{sortBy(todos, 'text').map((todo) => <li key={todo.id}>{get(todo, 'author.name')}</li>)}</ul>;
+}
+
+// src/TodoTable.tsx
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { startQuery, type Todo } from './graphql';
+const columns: ColumnDef<Todo>[] = [{ accessorKey: 'status', header: 'Status' }];
+export function TodoTable() {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
+  return <p>{table.getRowModel().rows.length} todos</p>;
+}
+```
+
+```graphql
+query SortedTodosQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
+```
+
+A string there that is known only when the program runs (`sortBy(todos, column)` with
+`column: string`) is an error (NOGQL1013): write the names out, or a union of them
+(`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
+case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
+
+**Data handed where the library's type lets it read anything** (a list of those types too): no
+type says which fields it reads. A chart whose `data` is typed `any[]`:
+
+```tsx error NOGQL1352
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={[...todos]} dataKey="status" />;
+}
+```
+
+Hand it the fields it needs as plain objects; the strings it is given then name fields of those:
+
+```tsx
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={todos.map((todo) => ({ status: todo.status }))} dataKey="status" />;
+}
+```
+
+The language's own functions that only compare or keep a value (`Object.is`, `Array.isArray`,
+`Object.freeze`, a `Set`, a `Map`, `includes`), React's hooks and `console.log` stay quiet
+(NOGQL1096 warns about a log that would lack fields).
+
 ## Fragment arguments
 
 Props of a component that aren't schema data can drive its fragment. A prop used in a

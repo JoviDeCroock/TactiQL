@@ -1233,7 +1233,8 @@ describe('nogql agents', () => {
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
     // Then the costs topic's line in the index, the workflow's step after a change (nogql diff) and diff's JSON: 3 lines.
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(397);
+    // (397, then 400: three lines for what a library reads by name, NOGQL1013 and NOGQL1352.)
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
   });
