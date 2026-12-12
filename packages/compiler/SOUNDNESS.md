@@ -627,6 +627,14 @@ the mark for:
   helper's NOGQL1343 warning stayed). Two things hide most other cases:
   - webpack builds a module that failed again at every compilation;
   - a helper with any caller left depends on every file its search read.
+- **base names** need no mark. A file of a module's name that comes or goes renames only names:
+  - names are in the code of a module with operations, which webpack and Rspack never cache and
+    which depends on the project's directories under Next;
+  - a module of fragments alone holds none in its code.
+
+  A dev server compiles every module again when a file comes or goes (`BuildSession.changed`).
+  The served scenario "a file of the same name as the module of a fragment comes in another
+  directory, then goes" and the cut's `moduleName` row hold this.
 
 The edit matrix's webpack model (`test/editMatrix.ts`) compiles every module of the project at
 each step. Webpack compiles only the modules in its graph, and a module that leaves the graph
