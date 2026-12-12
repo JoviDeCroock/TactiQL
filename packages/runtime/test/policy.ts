@@ -8,7 +8,7 @@ import { Client, cacheExchange, fetchExchange, ssrExchange } from '@urql/core';
 import { afterEach, expect, it } from 'vitest';
 import { toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { createServer, gate, quiet, until, type Bindings, type View } from './scenarios.ts';
+import { createServer, gate, heldTimers, quiet, until, type Bindings, type View } from './scenarios.ts';
 
 interface Todo {
   id: string;
@@ -267,43 +267,66 @@ export function policyScenarios(view: View, bindings: PolicyBindings): void {
   // Polling
 
   it('pollInterval refetches while mounted, one request at a time, keeps the data when one fails, and stops on unmount', async () => {
-    const server = createServer();
-    const client = server.client();
-    view.render(app(client, h(Todos, { limit: 2, options: { pollInterval: 15 } })));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    server.revise('!');
-    await until(() => expect(view.text()).toBe('t1!,t2!'));
-    // Slow responses: the next refetch waits for the one in flight.
-    server.delay = () => 60;
-    server.requests.length = 0;
-    await quiet(100);
-    expect(server.requests.length).toBeLessThanOrEqual(4);
-    // A failed refetch is ignored: the data stays.
-    server.delay = () => 5;
-    server.fail = 2;
-    await until(() => expect(view.text()).toBe('t1!,t2!'));
-    await until(() => expect(server.fail).toBe(0));
-    await quiet();
-    expect(view.text()).toBe('t1!,t2!');
-    view.unmount();
-    // A refetch started just before reaches the server just after.
-    await sleep(20);
-    const after = server.requests.length;
-    await sleep(60);
-    expect(server.requests.length).toBe(after);
+    // The poll's ticks are the test's to fire: each is counted, not timed.
+    const interval = 60_000;
+    const ticks = heldTimers(interval / 2);
+    try {
+      const server = createServer();
+      const client = server.client();
+      view.render(app(client, h(Todos, { limit: 2, options: { pollInterval: interval } })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      await until(() => expect(ticks.pending()).toBe(1));
+      server.revise('!');
+      await ticks.until(() => expect(view.text()).toBe('t1!,t2!'));
+      // A slow response: while it is on its way no timer is set, so no second refetch goes out.
+      await until(() => expect(ticks.pending()).toBe(1));
+      const slow = gate();
+      server.hold = () => slow.promise;
+      const before = server.requests.length;
+      ticks.fire();
+      await until(() => expect(server.requests.length).toBe(before + 1));
+      expect(ticks.pending()).toBe(0);
+      slow.release();
+      await until(() => expect(ticks.pending()).toBe(1));
+      expect(server.requests.length).toBe(before + 1);
+      server.hold = () => undefined;
+      // A failed refetch is ignored: the data stays.
+      server.fail = 1;
+      ticks.fire();
+      await until(() => expect(server.fail).toBe(0));
+      await until(() => expect(ticks.pending()).toBe(1));
+      expect(view.text()).toBe('t1!,t2!');
+      view.unmount();
+      // Its timer goes with it (in Preact once the passive cleanups ran, after paint).
+      await until(() => expect(ticks.pending()).toBe(0));
+    } finally {
+      ticks.restore();
+    }
   });
 
   it('pollInterval waits while the page is hidden, and refetches at once on becoming visible after an interval', async () => {
-    const server = createServer();
-    view.render(app(server.client(), h(Todos, { limit: 2, options: { pollInterval: 80 } })));
-    await until(() => expect(view.text()).toBe('t1,t2'));
-    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
-    const before = server.requests.length;
-    await quiet(100);
-    expect(server.requests.length).toBe(before);
-    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
-    document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);
-    await until(() => expect(server.requests.length).toBe(before + 1), 40);
+    const interval = 60_000;
+    const ticks = heldTimers(interval / 2);
+    try {
+      const server = createServer();
+      view.render(app(server.client(), h(Todos, { limit: 2, options: { pollInterval: interval } })));
+      await until(() => expect(view.text()).toBe('t1,t2'));
+      await until(() => expect(ticks.pending()).toBe(1));
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      const before = server.requests.length;
+      // A tick while hidden sends nothing and sets no timer: becoming visible resumes the poll.
+      ticks.fire();
+      expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({ requests: 0, timers: 0 });
+      ticks.advance(interval);
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);
+      // An interval passed: the refetch is due now, not after another interval.
+      expect(ticks.pending()).toBe(0);
+      await until(() => expect(server.requests.length).toBe(before + 1));
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      ticks.restore();
+    }
   });
 
   // keepPrevious
