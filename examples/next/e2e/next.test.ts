@@ -373,6 +373,35 @@ export default async function SharedVariablePage() {
   return <Hydrate api={shared} url="/graphql"><p id="server">{todo?.text}</p><SharedTodo id={id} /></Hydrate>;
 }
 `,
+  // The same in a shared 'use cache' component (Cache Components builds), the variable its
+  // argument: Alice and Carol ask for t1, anyone else for t2. Alice's entry renders after Bob's.
+  'shared-cached/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { headers } from 'next/headers';
+import { Hydrate } from '@tactiql/runtime/react';
+import { connect } from '../../../graphql';
+import { todoById } from '../../../queries';
+import { SharedTodo } from '../shared-variable/Todo';
+
+const shared = connect({ url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`, preferGetMethod: false, shared: true });
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await shared.fetch(todoById, id);
+  if (id === 't1') await new Promise((resolve) => setTimeout(resolve, 400));
+  return <Hydrate api={shared} url="/graphql"><p id="server">{todo?.text}</p><SharedTodo id={id} /></Hydrate>;
+}
+
+async function Visitor() {
+  const user = (await headers()).get('x-user');
+  return <Cached id={user === 'alice' || user === 'carol' ? 't1' : 't2'} />;
+}
+
+export default function SharedCachedPage() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Visitor /></Suspense></main>;
+}
+`,
   // A signed-in app: the api is the visitor's (their token from a cookie), and a client
   // component's query, which no server component fetched, is sent by the server's HTML pass.
   // With clientComponentsAsVisitor it goes out as the visitor; without, anonymously, and the
@@ -2403,6 +2432,39 @@ async function sharedApiEachItsOwn(server: Server): Promise<void> {
 }
 
 /**
+ * A shared api in a shared 'use cache' component (Cache Components builds), its query told apart
+ * by the component's argument: two visitors rendering at once each get a page with their own
+ * result only, and the entry stored for one answers another only for the same argument (part of
+ * the cache key), asking nothing and holding nothing of the other argument's result.
+ */
+async function sharedApiCached(server: Server): Promise<void> {
+  const page = async (user: string) => (await fetch(`${server.url}/e2e/shared-cached`, { headers: { 'x-user': user } })).text();
+  const shown = (html: string) => ['server', 'live'].map((id) => new RegExp(`id="${id}">([^<]+)<`).exec(html)?.[1]);
+  const [T1, T2] = ['Write the compiler', 'Wire up urql'];
+  await clear(server);
+  const alice = page('alice');
+  // Bob's entry renders while Alice's does.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const [aliceHtml, bobHtml] = await Promise.all([alice, page('bob')]);
+  expect(shown(aliceHtml)).toEqual([T1, T1]);
+  expect(shown(bobHtml)).toEqual([T2, T2]);
+  expect(aliceHtml).not.toContain(T2);
+  expect(bobHtml).not.toContain(T1);
+  // One request each: the HTML pass was given its result, and asked nothing.
+  expect((await log(server)).map((entry) => entry.variables['id']).sort()).toEqual(['t1', 't2']);
+
+  // Carol asks for t1: Alice's entry answers her, asking nothing; Bob's still answers t2.
+  await clear(server);
+  const carolHtml = await page('carol');
+  expect(shown(carolHtml)).toEqual([T1, T1]);
+  expect(carolHtml).not.toContain(T2);
+  const bobAgain = await page('bob');
+  expect(shown(bobAgain)).toEqual([T2, T2]);
+  expect(bobAgain).not.toContain(T1);
+  expect(await log(server)).toEqual([]);
+}
+
+/**
  * A signed-in visitor (a cookie) whose client component's query no server component
  * fetched: with clientComponentsAsVisitor the server's HTML pass sends it as the visitor, the
  * page holds the data, the browser does not ask again, the token is in no page, two visitors
@@ -4381,6 +4443,17 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
       expect(await cached.text()).not.toContain('id="cached"');
       await until(() => server.output().includes("an api with clientComponentsAsVisitor: true was made inside a 'use cache' function or component"), 10_000, () => server.output());
       expect(await log(server)).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("a shared api in a shared 'use cache' component, its query told apart by the component's argument: two visitors at once each get their own result only, and an entry answers another visitor only for the same argument", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    try {
+      await sharedApiCached(server);
+      expect(server.output()).not.toMatch(/tactiql:/);
     } finally {
       await server.stop();
     }
