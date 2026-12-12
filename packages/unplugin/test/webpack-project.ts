@@ -25,11 +25,11 @@ interface Compiler {
   watch(options: object, handler: (error: Error | null, stats?: { hasErrors(): boolean; toString(options: object): string }) => void): Watching;
 }
 
-/** A compiler of `tool` over a copy of the fixture project, its bundle in dist/main.js. */
-export function compiler(tool: 'webpack' | 'rspack', name: string): { root: string; compiler: Compiler } {
+/** A compiler of `tool` over a copy of the fixture project, its bundle in dist/main.js, the plugin given `options` too. */
+export function compiler(tool: 'webpack' | 'rspack', name: string, options: { verify?: boolean } = {}): { root: string; compiler: Compiler } {
   const root = join(scratch, name);
   cpSync(join(here, 'fixture'), root, { recursive: true });
-  const options = {
+  const settings = {
     context: root,
     mode: 'development',
     devtool: false,
@@ -44,10 +44,10 @@ export function compiler(tool: 'webpack' | 'rspack', name: string): { root: stri
           : { test: /\.ts$/, loader: 'builtin:swc-loader', options: { jsc: { parser: { syntax: 'typescript' } } } },
       ],
     },
-    plugins: [(tool === 'webpack' ? nogqlWebpack : nogqlRspack)({ config: { schema: 'schema.graphql' } })],
+    plugins: [(tool === 'webpack' ? nogqlWebpack : nogqlRspack)({ config: { schema: 'schema.graphql' }, ...options })],
   };
   const create = tool === 'webpack' ? require('webpack') : require('@rspack/core').rspack;
-  return { root, compiler: create(options) as Compiler };
+  return { root, compiler: create(settings) as Compiler };
 }
 
 /** The builds of a watch: how many ended, and the bundle and the warnings after each. */

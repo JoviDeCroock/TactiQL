@@ -4,7 +4,7 @@
  * The watchers poll (see the Vite plugin's `watching.ts`); `os-events.test.ts` runs them on the
  * operating system's file events.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -64,6 +64,44 @@ describe.each(['webpack', 'rspack'] as const)('%s watch mode', (tool) => {
       expect(await until(wide), 'the helper without a caller reads every field a key names').toBe(true);
       await next(() => writeFileSync(file('sorted.ts'), caller('./sort')));
       expect(await until(() => !wide()), 'the helper with its caller back reads the field the caller names').toBe(true);
+      expect(watching.errors).toEqual([]);
+    } finally {
+      await watching.close();
+    }
+  });
+
+  // A read whose arguments are checked at run time (`verify`, on in next dev) names its fragment in the module's code,
+  // though the module runs no operation. A file of the module's base name in another directory gives that name its
+  // directory (`title` becomes `sized_title`), and the file going takes it away: the module is built again only because
+  // a module whose code holds a module's name is built at every change (`SessionResult.watchesEveryFile`). Before, it
+  // kept the old name, which the query that spreads its fragment no longer has.
+  it('renames the fragment a checked read names when a file of its module\'s name comes in another directory, and when it goes', { timeout: compileLimit(2) }, async () => {
+    const { root, compiler: created } = compiler(tool, `${tool}-namesake`, { verify: true });
+    const file = (name: string) => join(root, 'src', name);
+    writeFileSync(join(root, 'schema.graphql'), readFileSync(join(root, 'schema.graphql'), 'utf8').replace('  done: Boolean!\n', '  done: Boolean!\n  title(size: Int!): String!\n'));
+    mkdirSync(file('sized'));
+    mkdirSync(file('other'));
+    // A size a class holds, which can change at run time: the read is checked against the query's arguments.
+    writeFileSync(file('sized/title.ts'), "import type { Todo } from '../graphql';\n\nexport class Sizes {\n  static size = 40;\n}\nexport function sizedTitle(todo: Todo) {\n  return todo.title({ size: Sizes.size });\n}\n");
+    writeFileSync(file('titles.ts'), "import { startQuery } from './graphql';\nimport { sizedTitle } from './sized/title';\n\nexport const titles = () => startQuery().todos({ limit: 1 }).map((todo) => sizedTitle(todo));\n");
+    writeFileSync(file('app.ts'), `import './titles';\n${readFileSync(file('app.ts'), 'utf8')}`);
+    const watching = watch(created, root, webpackWatch);
+    // The fragment the checked read names, and the one the query spreads.
+    const names = () => ({ read: /\[\s*\[\s*["'](\w+)_sizedTitle_todo["']/.exec(watching.bundles.at(-1)!)?.[1], spread: /\.\.\.(\w+)_sizedTitle_todo\b/.exec(watching.bundles.at(-1)!)?.[1] });
+    // webpack hears of no file outside its graph: an edit of the entry starts the build that catches up with it.
+    const next = async (edit: () => void) => {
+      const builds = watching.bundles.length;
+      edit();
+      writeFileSync(file('app.ts'), `${readFileSync(file('app.ts'), 'utf8')}// ${builds}\n`);
+      expect(await until(() => watching.bundles.length > builds), watching.errors.join('\n')).toBe(true);
+    };
+    try {
+      expect(await until(() => watching.bundles.length > 0), watching.errors.join('\n')).toBe(true);
+      expect({ errors: watching.errors, names: names() }).toEqual({ errors: [], names: { read: 'title', spread: 'title' } });
+      await next(() => writeFileSync(file('other/title.ts'), 'export const title = 1;\n'));
+      expect(names()).toEqual({ read: 'sized_title', spread: 'sized_title' });
+      await next(() => rmSync(file('other/title.ts')));
+      expect(names()).toEqual({ read: 'title', spread: 'title' });
       expect(watching.errors).toEqual([]);
     } finally {
       await watching.close();

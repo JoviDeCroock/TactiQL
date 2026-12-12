@@ -87,7 +87,8 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  * `watchesEveryFile`: a file the module's `dependencies` do not name can change its output. A
  * module that starts importing or calling one whose importers it searched (`depends.importersOf`:
  * the keys its callers pass, the readers of a context), that starts writing a member it looked up
- * by name (`depends.names`), or any module (`depends.anything`). A tool that compiles a module
+ * by name (`depends.names`), a file of the base name of a module whose name its code holds
+ * created or deleted (`namesInCode`), or any module (`depends.anything`). A tool that compiles a module
  * again only when one of its dependencies changes (webpack, Rspack, Next) compiles this one at
  * every change, as it does a module with operations.
  */
@@ -649,7 +650,9 @@ export class BuildSession {
       // Rspack) is given the modules importing those whose importers it searched too: one
       // of them becoming a server module, say, changes it (NOGQL1185).
       dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
-      ...(result.depends.anything || result.depends.importersOf.length || result.depends.names.length ? { watchesEveryFile: true as const } : {}),
+      ...(result.depends.anything || result.depends.importersOf.length || result.depends.names.length || result.namesInCode.length
+        ? { watchesEveryFile: true as const }
+        : {}),
       errors: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error'),
       warnings: result.diagnostics.filter((diagnostic) => diagnostic.severity === 'warning'),
       // Made for a dev server or a watched build only: a one-off build prints no notes. A cache

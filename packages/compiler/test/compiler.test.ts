@@ -4151,12 +4151,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
     });
 
-    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and reports a list that is not a feed', () => {
+    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and reports a from that is not read where it is named', () => {
       const { code, diagnostics, operations } = compiler.transform(file('executors/removeFrom.tsx'))!;
       expect(diagnostics).toEqual([]);
       const errors = compiler.transform(file('executors/removeFromErrors.tsx'))!.diagnostics;
       expect(errors.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([
-        'NOGQL1126 "todos" is not what startPages() returned, so deleteTodo() cannot remove from it: remove: { from: feed, value } names a feed; to hide the object from every list, write remove: value.',
+        // A list read from query data is named where it is read, as insert.into names it: a local that holds it is not followed.
+        'NOGQL1126 "todos" is not a list the compiler can find on screen, so deleteTodo() cannot remove from it: it is not read from query data where it is named, and no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). Name the list where it is read from query data (from: issue.labels({ first: 10 })), what startPages() returned (from: feed), or hide the object from every list: remove: value.',
       ]);
       expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
       // The key fields of what is removed are selected where it is read.

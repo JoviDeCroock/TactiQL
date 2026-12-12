@@ -68,7 +68,7 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
   const text = (selector: string) => container.querySelector(selector)?.textContent;
   await until(() => text('#feed') === 'onetwo' && text('#status') === 'OPEN');
   expect([text('#feed'), text('#status')]).toEqual(['onetwo', 'OPEN']);
-  expect(sent().sort()).toEqual(['page Feed_feedPagesQuery (mount)', 'query queries_todoByIdQuery (mount)']);
+  expect(sent().sort()).toEqual(['page queries_inboxPagesQuery (mount)', 'query queries_todoByIdQuery (mount)']);
   log.clear();
 
   await act(async () => (container.querySelector('#more') as HTMLButtonElement).click());
@@ -76,7 +76,7 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
   expect(text('#feed')).toBe('onetwothree');
   expect(container.querySelector('#more')).toBeNull();
   // One page, from the cursor of the last item.
-  expect(network().map(what)).toEqual([['page', 'Feed_feedPagesQuery', 'page', { after: '2' }]]);
+  expect(network().map(what)).toEqual([['page', 'queries_inboxPagesQuery', 'page', { after: '2' }]]);
   log.clear();
 
   await act(async () => (container.querySelector('#toggle') as HTMLButtonElement).click());
@@ -91,8 +91,8 @@ it('pages a feed, runs a mutation shown at once, and follows a live query, each 
   const [mutation, ...refetched] = network();
   expect(what(mutation!)).toEqual(['mutation', 'toggleTodo', 'call', { id: 't1' }]);
   expect(refetched.map(what).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))).toEqual([
-    ['page', 'Feed_feedPagesQuery', 'mutation', { after: '2' }],
-    ['page', 'Feed_feedPagesQuery', 'mutation', { after: null }],
+    ['page', 'queries_inboxPagesQuery', 'mutation', { after: '2' }],
+    ['page', 'queries_inboxPagesQuery', 'mutation', { after: null }],
   ]);
   for (const entry of refetched) expect(entry.after).toBe(mutation!.id);
   expect(mutation!.skipped).toEqual([{ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, rule: 'patched' }]);

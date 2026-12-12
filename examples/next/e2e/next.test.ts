@@ -10,12 +10,13 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
 import type { Traced, TracedCall } from '@nogql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1463,7 +1464,7 @@ export default async function LaterLoadingPage() {
 }
 `,
   'later/action/actions.ts': `'use server';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag, updateTag } from 'next/cache';
 import { getApi } from '../../../../api';
 
 /** The page renders again; nothing it reads changed. */
@@ -1476,17 +1477,36 @@ export async function toggleLater() {
   await getApi().mutation.toggleTodo({ id: 't1' });
   revalidatePath('/e2e/later/action');
 }
+
+/** A tag revalidated instead of the path: stale while it revalidates (a profile), which Next.js renders nothing again for. */
+export async function retagLater() {
+  revalidateTag('later-action', 'max');
+}
+
+/** A tag expired at once (an action's read-your-writes): the page renders again. */
+export async function updateLater() {
+  updateTag('later-action');
+}
 `,
   'later/action/Act.tsx': `'use client';
-import { useTransition } from 'react';
-import { refreshLater, toggleLater } from './actions';
+import { useState, useTransition } from 'react';
+import { refreshLater, retagLater, toggleLater, updateLater } from './actions';
 
 export function Act() {
   const [acting, start] = useTransition();
+  // How many of the tag actions answered: one Next.js renders nothing again for shows no other change.
+  const [tagged, setTagged] = useState(0);
+  const tag = (action: () => Promise<void>) => start(async () => {
+    await action();
+    setTagged((count) => count + 1);
+  });
   return (
     <p>
       <button id="refresh-action" onClick={() => start(() => refreshLater())}>Refresh</button>
       <button id="toggle-action" onClick={() => start(() => toggleLater())}>Toggle</button>
+      <button id="retag-action" onClick={() => tag(retagLater)}>Revalidate the tag</button>
+      <button id="update-action" onClick={() => tag(updateLater)}>Update the tag</button>
+      <span id="tagged">{tagged}</span>
       <span id="acting">{acting ? 'acting' : 'idle'}</span>
     </p>
   );
@@ -1494,10 +1514,17 @@ export function Act() {
 `,
   'later/action/Acted.tsx': `import type { Todo } from '../../../../graphql';
 import { Comments } from '../Comments';
+import { toggleLater } from './actions';
 
-/** The part: the todo's status (which an action changes) and its comments. */
+/** The part: the todo's status (which an action changes), its comments, and a form whose action changes the status. */
 export function Acted({ todo }: { todo: Todo }) {
-  return <><p id="action-status">{todo.status}</p><Comments todo={todo} name="action-comments" /></>;
+  return (
+    <>
+      <p id="action-status">{todo.status}</p>
+      <Comments todo={todo} name="action-comments" />
+      <form action={toggleLater}><button id="part-toggle" type="submit">Toggle from the part</button></form>
+    </>
+  );
 }
 `,
   'later/action/page.tsx': `import { getApi } from '../../../../api';
@@ -1554,6 +1581,82 @@ async function Dynamic() {
 
 export default function LaterCached() {
   return <main><Suspense fallback={<p id="hole">Loading</p>}><Dynamic /></Suspense></main>;
+}
+`,
+  // <Later> under a shared 'use cache' that fills at the build (a prerender): no GraphQL server
+  // listens then, so the api answers in the process, in parts as the example's server does. A
+  // build with NOGQL_E2E_LATER_PART_FAILS=1 has the comments fail (the part's field errors).
+  'later-built/page.cc.tsx': `import { cacheLife } from 'next/cache';
+import { connect, Later } from '../../../graphql';
+import { execute, respond } from '../../../server/todos';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+const builtApi = connect({
+  url: 'http://in-process.invalid/graphql',
+  preferGetMethod: false,
+  fetch: async (_url, init) =>
+    respond(await execute(JSON.parse(String(init?.body)), process.env.NOGQL_E2E_LATER_PART_FAILS === '1' ? 'Bearer comments-down' : \`Bearer \${process.env.API_TOKEN ?? 'server-token'}\`)),
+  shared: true,
+});
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await builtApi.fetch(laterTodo, id);
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+export default function LaterBuilt() {
+  return <main><Cached id="t4" /></main>;
+}
+`,
+  // The same at a request (after connection()), on the example's server, whose comments a test
+  // fails (PATCH /graphql?fail); an error boundary of the app's own.
+  'later-cached-fails/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { connection } from 'next/server';
+import { getApi } from '../../../api';
+import { Later } from '../../../graphql';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await getApi().fetch(laterTodo, id);
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+async function Dynamic() {
+  await connection();
+  return <Cached id="t3" />;
+}
+
+export default function LaterCachedFails() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Dynamic /></Suspense></main>;
+}
+`,
+  'later-cached-fails/error.cc.tsx': `'use client';
+
+export default function LaterCachedFailsError({ reset }: { error: Error; reset: () => void }) {
+  return <p id="cached-error">Something went wrong. <button id="cached-retry" onClick={reset}>Try again</button></p>;
 }
 `,
   'later-private/page.cc.tsx': `import { Suspense } from 'react';
@@ -1728,13 +1831,13 @@ function env(distDir: string, { plain = false, env: extra = {} }: { plain?: bool
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
-function build(bundler: Bundler, distDir: string): Promise<string> {
+function build(bundler: Bundler, distDir: string, extra: Record<string, string> = {}): Promise<string> {
   const started = Date.now();
   // Next keeps `unstable_cache` and fetch entries in the build directory across builds: an
   // entry an earlier run stored would answer this one (a year's revalidate by default).
   rmSync(join(root, distDir, 'cache', 'fetch-cache'), { recursive: true, force: true });
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir) });
+    const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir, { env: extra }) });
     let output = '';
     child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (output += chunk));
@@ -1906,11 +2009,21 @@ function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
 }
 
-/** Each worker that compiled has written the snapshot after its last loader call. */
+/**
+ * Each worker that compiled one of the example's modules has written the snapshot after its last
+ * such call. A call on a file outside the project (NoGQL's own packages' `dist`, which Turbopack
+ * runs the loader on too) compiles nothing and schedules no write: a worker whose last call was
+ * one of those wrote after the module before it, or never compiled the project at all.
+ */
 function wroteAfterCompiling(lines: Traced[]): boolean {
-  const last = new Map<number, Traced>();
-  for (const line of lines) last.set(line.pid, line);
-  return lines.some((line) => 'file' in line) && [...last.values()].every((line) => 'snapshot' in line);
+  const project = (file: string) => file.startsWith(root + sep) && !file.includes(`${sep}node_modules${sep}`);
+  const pending = new Map<number, boolean>();
+  for (const line of lines) {
+    if ('file' in line) {
+      if (project(line.file)) pending.set(line.pid, true);
+    } else if (pending.has(line.pid)) pending.set(line.pid, false);
+  }
+  return pending.size > 0 && [...pending.values()].every((open) => !open);
 }
 
 async function log(server: Server): Promise<Logged[]> {
@@ -2533,6 +2646,58 @@ async function prefetchesLater(server: Server): Promise<void> {
  * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
  * `'use cache: private'` waits for the part and holds it.
  */
+/** The ids of a `<Later>` page under 'use cache' that a response's HTML has, outside React's hidden streamed content. */
+const CACHED_IDS = ['hole', 'title', 'pending', 'comments', 'failed', 'cached-error'];
+function cachedIdsIn(html: string): string {
+  const shown = html.replace(/<div hidden[^>]*>[\s\S]*?<\/div>/g, '');
+  return CACHED_IDS.filter((id) => shown.includes(`id="${id}"`)).join(',') || 'none';
+}
+
+/** What `next build` printed about a route: its row in the route table, or what a failed build said of it and of the part. */
+function buildSays(output: string, route: string): string {
+  const lines = output.split('\n').map((line) => line.trim());
+  const row = lines.find((line) => new RegExp(`\\s${route.replaceAll('/', '\\/')}(\\s|$)`).test(line));
+  if (row) return row.replace(/^[├└┌│]\s*/, '').replace(/\s+/g, ' ');
+  const named = [...new Set(lines.filter((line) => line.includes(route)))];
+  // The part's error, once (each prerender worker that tried says it).
+  const error = lines.find((line) => /comments service is down/.test(line));
+  return [...named, ...(error ? [error] : [])].join(' | ');
+}
+
+/**
+ * `<Later>` under a shared 'use cache' at a request (`/e2e/later-cached-fails`, todo t3): the
+ * part's field errors (PATCH /graphql?fail) at the first visit, then the comments come back.
+ * At each step what the HTML has, what the browser shows once hydrated, and what the example
+ * server answered.
+ */
+async function cachedLaterFails(server: Server, browser: Browser): Promise<Record<string, string>> {
+  const seen: Record<string, string> = {};
+  const visit = async (step: string) => {
+    await clear(server);
+    browserRequests.length = 0;
+    const response = await fetch(`${server.url}/e2e/later-cached-fails`);
+    const html = await response.text();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const server_ = names(await log(server)).join(' ') || 'nothing';
+    const { page } = await load(server, browser, '/e2e/later-cached-fails', (page) => $(page, '#title') !== null || $(page, '#cached-error') !== null || $(page, '#failed') !== null);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const shown = shows(page, CACHED_IDS);
+    await page.close();
+    await clear(server);
+    seen[step] = `${response.status}, the HTML has ${cachedIdsIn(html)}, asked ${server_}; the browser shows ${shown}, asked ${browserRequests.join(' ') || 'nothing'}`;
+  };
+  await failParts(server);
+  try {
+    await visit('failing');
+  } finally {
+    await releaseParts(server);
+  }
+  await visit('then not failing');
+  await visit('again');
+  seen.open = String((await stateOf(server)).open);
+  return seen;
+}
+
 async function cachesLater(server: Server): Promise<void> {
   const html = (path: string, member: string) => fetch(server.url + path, { headers: { cookie: `member=${member}` } }).then((response) => response.text());
   // The shared cache: filled while the part is held, then a request it answers.
@@ -3122,6 +3287,83 @@ async function leavesLater(server: Server): Promise<void> {
 /** The server component's `<Later>` page on the edge runtime (`/e2e/later/edge`). */
 const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'later_queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
 
+/**
+ * More server actions on the `<Later>` page with server actions (`/e2e/later/action`), reached
+ * with the part held: one that revalidates a tag while the part is open; one started from a
+ * form inside the part's own content as soon as the part arrived; two in a row while the part is
+ * open. What the page shows at each step, what the example server saw, and that no answer in
+ * parts is left open once the parts came.
+ */
+async function moreActionsWithLater(server: Server, browser: Browser): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  const ids = ['action-title', 'action-pending', 'action-comments'];
+  const QUERY = 'later_queries_laterActedQuery';
+  const MUTATION = 'later_action_actions_toggleLater_toggleTodoMutation';
+  const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
+  const renders = (count: number) => untilProgress(async () => (await sentFirstPart(server, QUERY)) >= count, server.output, { quiet: 60_000, cap: 180_000 });
+  for (const scenario of ['revalidateTag', 'updateTag', 'a form in the part, once it came', 'two in a row'] as const) {
+    const before = await stateOf(server);
+    const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
+    await clear(server);
+    browserRequests.length = 0;
+    await holdParts(server);
+    const steps: string[] = [];
+    try {
+      click(page, '#to-later-action');
+      await until(() => isHydrated($(page, '#refresh-action')) && $(page, '#action-pending') !== null, 15_000, () => `${scenario}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
+      steps.push(`opened: ${shows(page, ids)}`);
+      if (scenario === 'revalidateTag' || scenario === 'updateTag') {
+        click(page, scenario === 'revalidateTag' ? '#retag-action' : '#update-action');
+        await until(() => text(page, '#tagged') === '1', 30_000, () => `${scenario}: the action did not answer. ${page.virtualConsolePrinter.readAsString()}`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        steps.push(`acted (rendered ${(await sentFirstPart(server, QUERY)) - 1} time(s) again): ${shows(page, ids)}`);
+        await releaseParts(server);
+      } else if (scenario === 'two in a row') {
+        click(page, '#refresh-action');
+        await renders(2);
+        click(page, '#toggle-action');
+        await renders(3);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        steps.push(`acted twice: ${shows(page, ids)}`);
+        await releaseParts(server);
+      } else {
+        await releaseParts(server);
+        await until(() => isHydrated($(page, '#part-toggle')), 15_000, () => `${scenario}: the part's form did not hydrate. ${shows(page, ids)}`);
+        steps.push(`the part came: ${shows(page, ids)}`);
+        click(page, '#part-toggle');
+        await renders(2);
+      }
+      const now = await status();
+      try {
+        await until(() => text(page, '#action-status') === now && $(page, '#action-comments') !== null && text(page, '#acting') === 'idle', 15_000);
+        steps.push(`then ${shows(page, ids)} with the status as it is now`);
+      } catch {
+        steps.push(`then ${shows(page, ids)}, the status ${text(page, '#action-status')} where it is ${now}, ${text(page, '#acting')}`);
+      }
+    } finally {
+      await releaseParts(server);
+    }
+    await until(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
+    const { open } = await stateOf(server);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const asked = names(await log(server));
+    await toggleBack(server, before);
+    seen[scenario] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}; open: ${open}`;
+    const opened = 'opened: action-title,action-pending';
+    const after = 'then action-title,action-comments with the status as it is now';
+    expected[scenario] = {
+      // Next.js renders nothing again for a tag revalidated with a profile (stale while it revalidates).
+      revalidateTag: `${opened}; acted (rendered 0 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY}, browser nothing; open: 0`,
+      updateTag: `${opened}; acted (rendered 1 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY}, browser nothing; open: 0`,
+      'a form in the part, once it came': `${opened}; the part came: action-title,action-comments; ${after}; asked: server ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
+      'two in a row': `${opened}; acted twice: action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
+    }[scenario];
+    await page.close();
+  }
+  expect(seen).toEqual(expected);
+}
+
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
@@ -3329,7 +3571,6 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     const operations = Object.values(manifest).map((document) => /^(?:query|mutation) (\w+)/.exec(document)?.[1]);
     expect(operations.sort()).toEqual([
       'Compose_onSubmit_addTodoMutation',
-      'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
       'RowQuery',
       // Routes of the test (see FIXTURES): e2e_faces_page_lead, e2e_nested_page_Later, viewer_me. A module that shares
@@ -3345,7 +3586,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'e2e_later_loading_page_LaterLoadingPage_Comments_retry',
       'e2e_later_server_page_LaterServerPage_Comments_retry',
       'e2e_later_throws_page_LaterThrowsPage_Comments_retry',
+      'e2e_laterbuilt_page_Cached_Comments_retry',
       'e2e_latercached_page_Cached_Comments_retry',
+      'e2e_latercachedfails_page_Cached_Comments_retry',
       'e2e_laterprivate_page_Private_Comments_retry',
       'e2e_nested_page_Later_toggleTodoMutation',
       'keyed_queries_keyedLeadQuery',
@@ -3432,6 +3675,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('<Later> a server action while the part is open (its refresh before the part), and one that changes what the part reads: the page shows the part as it is now', async () => {
     await actionWhileOpen(server, browser);
+  });
+
+  it('<Later> more server actions while the part is open: one that revalidates a tag, one that updates it, one from a form in the part as soon as it came, two in a row; the page shows the part as it is now, and nothing is left open', async () => {
+    await moreActionsWithLater(server, browser);
   });
 
   it('<Later> under loading.tsx: the route\'s loading, then the first part with the pending fallback, then the part, never back to the loading; the HTML in the same order', async () => {
@@ -3723,7 +3970,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect($(page, '#feed')!.children.length).toBe(2);
     click(page, '#more');
     await until(() => $(page, '#feed')!.children.length === 4, 10_000);
-    expect(names(await log(server)).filter((name) => name === 'Feed_feedPagesQuery').length).toBeGreaterThanOrEqual(2);
+    // Page one preloaded by the page on the server, the next from the browser.
+    expect(names(await log(server)).filter((name) => name === 'queries_inboxPagesQuery').length).toBeGreaterThanOrEqual(2);
     await page.close();
   });
 
@@ -3733,7 +3981,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('asks for each query once per page: server components, the HTML pass and the browser', async () => {
     const pages: [string, (page: BrowserPage) => boolean, Requests][] = [
-      ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery'], html: ['Feed_feedPagesQuery'], browser: [] }],
+      // The feed's page one, preloaded by the page with the request's api beside its list: Feed reads
+      // what <Hydrate> sent, so the HTML pass asks nothing (it would ask without the api's
+      // credentials, which development warns about) and neither does the browser.
+      ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery', 'queries_inboxPagesQuery'], html: [], browser: [] }],
       [
         '/todos/t1',
         (page) => isHydrated($(page, '#toggle')) && isHydrated($(page, '#open')),
@@ -3748,7 +3999,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     ];
     for (const [path, ready, expected] of pages) {
       const { page, requests } = await load(server, browser, path, ready);
-      expect({ path, ...requests }).toEqual({ path, ...expected });
+      // Once each: a page's server components may start theirs side by side, in any order.
+      expect({ path, ...requests, server: [...requests.server].sort() }).toEqual({ path, ...expected, server: [...expected.server].sort() });
       expect(page.virtualConsolePrinter.readAsString(), path).not.toMatch(/error|hydrat/i);
       await page.close();
     }
@@ -3931,6 +4183,68 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     }
   });
 
+  it("<Later> under a shared 'use cache' when the part's field errors and when it does not, at the build: what next build says and what the page shows", async () => {
+    const output = await cacheComponentsBuild(bundler);
+    const seen: Record<string, string> = { 'not failing, build': buildSays(output, '/e2e/later-built') };
+    const server = await serve('start', bundler, distDir);
+    try {
+      await clear(server);
+      const html = await (await fetch(`${server.url}/e2e/later-built`)).text();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      seen['not failing, page'] = `the HTML has ${cachedIdsIn(html)}, comments ${/<ul id="comments">(.*?)<\/ul>/.exec(html)?.[1]}, asked ${names(await log(server)).join(' ') || 'nothing'}`;
+    } finally {
+      await server.stop();
+    }
+    // The comments fail at the build: a build of its own.
+    const failing = `.next-e2e-cc-fails-${bundler}`;
+    let built: string | undefined;
+    try {
+      built = await build(bundler, failing, { NOGQL_E2E_LATER_PART_FAILS: '1' });
+      seen['failing, build'] = `built: ${buildSays(built, '/e2e/later-built')}`;
+    } catch (error) {
+      seen['failing, build'] = `failed: ${buildSays((error as Error).message, '/e2e/later-built')}`;
+    }
+    if (built !== undefined) {
+      const server = await serve('start', bundler, failing, { env: { NOGQL_E2E_LATER_PART_FAILS: '1' } });
+      try {
+        await clear(server);
+        const response = await fetch(`${server.url}/e2e/later-built`);
+        const html = await response.text();
+        seen['failing, page'] = `${response.status}, the HTML has ${cachedIdsIn(html)}, asked ${names(await log(server)).join(' ') || 'nothing'}`;
+      } finally {
+        await server.stop();
+      }
+    }
+    // A part that fails in a prerender fails the query (docs/guide/later.md), and so the build:
+    // nothing of the page is kept, its <Later>'s fallback neither.
+    expect(seen).toEqual({
+      'not failing, build': '○ /e2e/later-built 1h 1d',
+      'not failing, page': 'the HTML has title,comments, comments <li>Looks good</li><li>Ship it</li>, asked nothing',
+      'failing, build':
+        'failed: Error occurred prerendering page "/e2e/later-built". Read more: https://nextjs.org/docs/messages/prerender-error | Export encountered an error on /e2e/later-built/page: /e2e/later-built, exiting the build. | ⨯ Error [CombinedError]: [GraphQL] The comments service is down',
+    });
+  });
+
+  it("<Later> under a shared 'use cache' at a request: the part's field errors at the first visit, then it does not", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    const browser = newBrowser();
+    try {
+      const QUERY = 'later_queries_laterTodoQuery';
+      // The query fails in a 'use cache' scope (docs/guide/later.md): the route's error boundary, not
+      // the <Later>'s fallback; nothing cached, so the next visit asks again and the one after it does not.
+      expect(await cachedLaterFails(server, browser)).toEqual({
+        failing: `200, the HTML has hole, asked ${QUERY}; the browser shows cached-error, asked nothing`,
+        'then not failing': `200, the HTML has hole, asked ${QUERY}; the browser shows title,comments, asked nothing`,
+        again: '200, the HTML has hole, asked nothing; the browser shows title,comments, asked nothing',
+        open: '0',
+      });
+    } finally {
+      await browser.close();
+      await server.stop();
+    }
+  });
+
   it("'use cache: private' around a flagged <Hydrate> renders each visitor as themselves, asking once; a shared 'use cache' around a fetch as the visitor is refused", async () => {
     await cacheComponentsBuild(bundler);
     const server = await serve('start', bundler, distDir);
@@ -3978,6 +4292,36 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     }
   });
 });
+
+/** A wait on a dev server's compile: as long as it keeps writing output (see `untilProgress`). */
+const COMPILING = { quiet: 60_000, cap: 180_000 };
+
+/** The describe of a case with a cold `next dev` of its own (`coldDev`). */
+const COLD_DEV = 'with a cold next dev of its own';
+
+/**
+ * A cold `next dev` (`serve`: "Ready in", then /graphql compiled) alone on a quiet machine,
+ * with webpack, the slower bundler: the limit of the hook that starts a case's own server.
+ */
+const COLD_DEV_LIMIT = compileLimit(30);
+
+/**
+ * A case's own cold `next dev`, started in a `beforeAll` of the case's describe with the limit
+ * of a cold start, not inside the case: under load webpack's start alone took most of a case's
+ * limit before anything was checked. `prepare` writes what must exist before the server starts
+ * (webpack's next dev can miss a route directory created while it starts) and its `remove()`
+ * runs after the case; the top-level afterEach stops the server once the case ran.
+ */
+function coldDev<T extends { remove(): void } | undefined = undefined>(bundler: Bundler, distDir: string, prepare?: () => T): { server: () => Server; prepared: () => T } {
+  let server: Server | undefined;
+  let made: T | undefined;
+  beforeAll(async () => {
+    made = prepare?.();
+    server = await serve('dev', bundler, distDir);
+  }, COLD_DEV_LIMIT);
+  afterAll(() => made?.remove());
+  return { server: () => server!, prepared: () => made as T };
+}
 
 describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
   it("with Cache Components, a signed-in visitor's hole asks once, as the visitor: the development validation's HTML passes of the page ask nothing, and nothing is refused as seen in two requests", async () => {
@@ -4120,189 +4464,207 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     });
   });
 
-  it('compiles the server query again when a client component it renders reads more, into its own manifest: a production build\'s stays as it was', async () => {
-    const production = join(root, 'persisted-operations.json');
-    const read = (file: string) => {
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`);
+    it('compiles the server query again when a client component it renders reads more, into its own manifest: a production build\'s stays as it was', async () => {
+      const production = join(root, 'persisted-operations.json');
+      const read = (file: string) => {
+        try {
+          return readFileSync(file, 'utf8');
+        } catch {
+          return undefined;
+        }
+      };
+      const before = read(production);
+      const distDir = `.next-e2e-dev-${bundler}`;
+      const server = dev.server();
+      const page = () => fetch(`${server.url}/todos/t1`).then((response) => response.text());
       try {
-        return readFileSync(file, 'utf8');
-      } catch {
-        return undefined;
-      }
-    };
-    const before = read(production);
-    const distDir = `.next-e2e-dev-${bundler}`;
-    const server = await serve('dev', bundler, distDir);
-    const page = () => fetch(`${server.url}/todos/t1`).then((response) => response.text());
-    try {
-      expect(await page()).toContain('by <!-- -->Ada');
-      expect(await page()).not.toContain('id="big"');
-      const change = edit(AUTHOR, ...BIGGER);
-      try {
-        await until(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), 30_000, () => server.output());
-        // The dev server's manifest, which the route handler reads (process.env.NOGQL_MANIFEST), has the new document.
-        await until(() => !!read(join(root, distDir, 'nogql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), 30_000, () => server.output());
-        expect(read(production)).toBe(before);
+        expect(await page()).toContain('by <!-- -->Ada');
+        expect(await page()).not.toContain('id="big"');
+        const change = edit(AUTHOR, ...BIGGER);
+        try {
+          await untilProgress(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), () => server.output(), COMPILING);
+          // The dev server's manifest, which the route handler reads (process.env.NOGQL_MANIFEST), has the new document.
+          await untilProgress(() => !!read(join(root, distDir, 'nogql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), () => server.output(), COMPILING);
+          expect(read(production)).toBe(before);
+        } finally {
+          change.restore();
+        }
+        await untilProgress(async () => !(await page()).includes('id="big"'), () => server.output(), COMPILING);
+        expect(server.output()).not.toMatch(/NOGQL\d+/);
       } finally {
-        change.restore();
+        await server.stop();
       }
-      await until(async () => !(await page()).includes('id="big"'), 30_000, () => server.output());
-      expect(server.output()).not.toMatch(/NOGQL\d+/);
-    } finally {
-      await server.stop();
-    }
+    });
   });
 
-  it('checks what client components read of server data, however it arrives: a field the document lacks throws, naming it', async () => {
-    const routes = addUnchecked();
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    try {
-      for (const way of UNCHECKED_WAYS) {
-        const before = server.output().length;
-        const response = await fetch(`${server.url}/unchecked/${way}`);
-        const html = await response.text();
-        await until(() => /"secret" was read from the data of \w+ \(props from a server component\)/.test(server.output().slice(before)), 20_000, () => `${way}: ${response.status}\n${server.output().slice(before)}`);
-        // Never the page with the field silently empty.
-        expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addUnchecked);
+    it('checks what client components read of server data, however it arrives: a field the document lacks throws, naming it', async () => {
+      const routes = dev.prepared();
+      const server = dev.server();
+      try {
+        for (const way of UNCHECKED_WAYS) {
+          const before = server.output().length;
+          const response = await fetch(`${server.url}/unchecked/${way}`);
+          const html = await response.text();
+          await until(() => /"secret" was read from the data of \w+ \(props from a server component\)/.test(server.output().slice(before)), 20_000, () => `${way}: ${response.status}\n${server.output().slice(before)}`);
+          // Never the page with the field silently empty.
+          expect(html, way).not.toMatch(/<p>Write the compiler<\/p>/);
+        }
+        // Two sizes on one user across the boundary, with the development checks on: each site reads its own key.
+        const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
+        const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
+        expect(sizes).toEqual([['24', '24'], ['96', '96']]);
+      } finally {
+        routes.remove();
+        await server.stop();
       }
-      // Two sizes on one user across the boundary, with the development checks on: each site reads its own key.
-      const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
-      const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
-      expect(sizes).toEqual([['24', '24'], ['96', '96']]);
-    } finally {
-      routes.remove();
-      await server.stop();
-    }
+    });
   });
 
-  it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
-    // Written before the server starts: webpack's next dev can miss a route directory created
-    // while it is starting (see `serve`). The change the test is about comes after.
-    const island = addIsland();
-    let server: Server | undefined;
-    try {
-      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-      let html = '';
-      await until(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), 30_000, () => server!.output());
-      expect(html).toContain('<p id="island">5</p>');
-      expect(server.output()).not.toContain('NOGQL1185');
-      island.serverImports();
-      await until(async () => {
-        await fetch(`${server!.url}/island`);
-        return server!.output().includes('NOGQL1185');
-      }, 30_000, () => server!.output());
-    } finally {
-      island.remove();
-      await server?.stop();
-    }
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addIsland);
+    it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
+      // Written before the server started (coldDev): webpack's next dev can miss a route directory
+      // created while it is starting (see `serve`). The change the test is about comes after.
+      const island = dev.prepared();
+      let server: Server | undefined;
+      try {
+        server = dev.server();
+        let html = '';
+        await untilProgress(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), () => server!.output(), COMPILING);
+        expect(html).toContain('<p id="island">5</p>');
+        expect(server.output()).not.toContain('NOGQL1185');
+        island.serverImports();
+        await untilProgress(async () => {
+          await fetch(`${server!.url}/island`);
+          return server!.output().includes('NOGQL1185');
+        }, () => server!.output(), COMPILING);
+      } finally {
+        island.remove();
+        await server?.stop();
+      }
+    });
   });
 
-  it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
-    const shelled = addShelled();
-    let server: Server | undefined;
-    try {
-      server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-      const status = async (path: string) => (await fetch(server!.url + path)).status;
-      let html = '';
-      await until(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), 30_000, () => server!.output());
-      expect(html).toContain('<div id="shell">empty</div>');
-      expect(server!.output()).not.toContain('NOGQL1185');
-      // The shell does not import the module with the hook: what it renders changes what the server runs there.
-      shelled.render(true);
-      await until(async () => (await status('/shelled')) === 500 && server!.output().includes('NOGQL1185'), 30_000, () => server!.output());
-      expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
-      shelled.render(false);
-      await until(async () => (await status('/shelled')) === 200, 30_000, () => server!.output());
-      const before = server!.output().length;
-      shelled.reexport();
-      await until(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('NOGQL1185'), 30_000, () => server!.output().slice(before));
-      expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
-    } finally {
-      shelled.remove();
-      await server?.stop();
-    }
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addShelled);
+    it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
+      const shelled = dev.prepared();
+      let server: Server | undefined;
+      try {
+        server = dev.server();
+        const status = async (path: string) => (await fetch(server!.url + path)).status;
+        let html = '';
+        await untilProgress(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), () => server!.output(), COMPILING);
+        expect(html).toContain('<div id="shell">empty</div>');
+        expect(server!.output()).not.toContain('NOGQL1185');
+        // The shell does not import the module with the hook: what it renders changes what the server runs there.
+        shelled.render(true);
+        await untilProgress(async () => (await status('/shelled')) === 500 && server!.output().includes('NOGQL1185'), () => server!.output(), COMPILING);
+        expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
+        shelled.render(false);
+        await untilProgress(async () => (await status('/shelled')) === 200, () => server!.output(), COMPILING);
+        const before = server!.output().length;
+        shelled.reexport();
+        await untilProgress(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('NOGQL1185'), () => server!.output().slice(before), COMPILING);
+        expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
+      } finally {
+        shelled.remove();
+        await server?.stop();
+      }
+    });
   });
 
-  it('serves a route added while it runs with the current documents, and drops a removed reader', async () => {
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    const route = addRoute();
-    try {
-      route.remove();
-      const before = await visit(server, '/todos/t1');
-      expect(before.document).toBeDefined();
-      expect(before.document).not.toContain(AVATAR_48);
-      addRoute();
-      // Each answer is the new field or an error naming it; never the page without it.
-      let added = await visit(server, '/added');
-      await until(async () => (added = await visit(server, '/added')).status !== 404, 30_000, () => server.output());
-      expect({ status: added.status, document: added.document?.includes(AVATAR_48) }).toEqual({ status: 200, document: true });
-      expect(added.html).toContain('<p id="added">https://i.pravatar.cc/48?u=ada</p>');
-      // The route that was there first sends the same document.
-      expect((await visit(server, '/todos/t1')).document).toContain(AVATAR_48);
-      route.remove();
-      await until(async () => !(await visit(server, '/todos/t1')).document?.includes(AVATAR_48), 30_000, () => server.output());
-      expect(server.output()).not.toMatch(/NOGQL\d+/);
-    } finally {
-      route.remove();
-      await server.stop();
-    }
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`);
+    it('serves a route added while it runs with the current documents, and drops a removed reader', async () => {
+      const server = dev.server();
+      const route = addRoute();
+      try {
+        route.remove();
+        const before = await visit(server, '/todos/t1');
+        expect(before.document).toBeDefined();
+        expect(before.document).not.toContain(AVATAR_48);
+        addRoute();
+        // Each answer is the new field or an error naming it; never the page without it.
+        let added = await visit(server, '/added');
+        await untilProgress(async () => (added = await visit(server, '/added')).status !== 404, () => server.output(), COMPILING);
+        expect({ status: added.status, document: added.document?.includes(AVATAR_48) }).toEqual({ status: 200, document: true });
+        expect(added.html).toContain('<p id="added">https://i.pravatar.cc/48?u=ada</p>');
+        // The route that was there first sends the same document.
+        expect((await visit(server, '/todos/t1')).document).toContain(AVATAR_48);
+        route.remove();
+        await untilProgress(async () => !(await visit(server, '/todos/t1')).document?.includes(AVATAR_48), () => server.output(), COMPILING);
+        expect(server.output()).not.toMatch(/NOGQL\d+/);
+      } finally {
+        route.remove();
+        await server.stop();
+      }
+    });
   });
 
   // A cold build reports NOGQL1002 in keyed/field.ts once a page hands it 'avatar'. The running server must too: a route
   // no existing file imports changes none of the helper's files, so the helper compiles again only because a module a
   // file it was not told of can change compiles again at every change (before that, Turbopack kept the helper's old
   // output: no error, and the page failed at run time on the read its document left out).
-  it('reports the error of a keyed helper when a route added while it runs hands it a key whose field takes arguments, and drops it when the route goes', async () => {
-    const added = join(root, FIXTURES_DIR, 'keyed', 'added');
-    const addKeyed = () => {
-      mkdirSync(added, { recursive: true });
-      writeFileSync(
-        join(added, 'page.tsx'),
-        `import { getApi } from '../../../../api';
-import { field } from '../field';
-import { keyedLead } from '../queries';
+  describe(COLD_DEV, () => {
+    const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`);
+    it('reports the error of a keyed helper when a route added while it runs hands it a key whose field takes arguments, and drops it when the route goes', async () => {
+      const added = join(root, FIXTURES_DIR, 'keyed', 'added');
+      const addKeyed = () => {
+        mkdirSync(added, { recursive: true });
+        writeFileSync(
+          join(added, 'page.tsx'),
+          `import { getApi } from '../../../../api';
+  import { field } from '../field';
+  import { keyedLead } from '../queries';
 
-export const dynamic = 'force-dynamic';
+  export const dynamic = 'force-dynamic';
 
-export default async function KeyedAdded() {
-  const todo = await getApi().fetch(keyedLead);
-  return todo && <p id="keyed-added">{String(field(todo.author, 'avatar'))}</p>;
-}
-`,
-      );
-    };
-    const server = await serve('dev', bundler, `.next-e2e-dev-${bundler}`);
-    const page = async (path: string) => {
-      const response = await fetch(server.url + path);
-      return { status: response.status, html: await response.text() };
-    };
-    const ERROR = /field\.ts[^]{0,200}NOGQL1002|NOGQL1002[^]{0,200}"avatar" takes arguments/;
-    try {
-      await step('the helper\'s page before', async () => {
-        const before = await page('/e2e/keyed');
-        expect(before.html).toContain('<p id="keyed">Ada</p>');
-        expect(server.output()).not.toMatch(/NOGQL1002/);
-      });
-      const from = server.output().length;
-      addKeyed();
-      let answer = { status: 404, html: '' };
-      await step('the added route compiled', () =>
-        untilProgress(async () => (answer = await page('/e2e/keyed/added')).status !== 404, server.output, { quiet: 60_000, cap: 180_000 }));
-      // Its output reaches the terminal by the next answer.
-      await page('/e2e/keyed/added');
-      // What the server said about the added route, for a run that fails.
-      writeFileSync(join(root, '.next-e2e-journal', `keyed-${bundler}.txt`), server.output().slice(from));
-      await step('the helper\'s error reported', async () => {
-        expect({ status: answer.status, error: ERROR.test(server.output().slice(from)) }, `${answer.html.slice(0, 300)}\n${server.output().slice(from)}`).toEqual({ status: 500, error: true });
-      });
-      rmSync(added, { recursive: true, force: true });
-      await step('the helper\'s page after the route went', () =>
-        untilProgress(async () => (await page('/e2e/keyed')).html.includes('<p id="keyed">Ada</p>'), server.output, { quiet: 60_000, cap: 180_000 }));
-      const after = server.output().length;
-      await page('/e2e/keyed');
-      expect(server.output().slice(after)).not.toMatch(/NOGQL1002/);
-    } finally {
-      rmSync(added, { recursive: true, force: true });
-      await server.stop();
-    }
+  export default async function KeyedAdded() {
+    const todo = await getApi().fetch(keyedLead);
+    return todo && <p id="keyed-added">{String(field(todo.author, 'avatar'))}</p>;
+  }
+  `,
+        );
+      };
+      const server = dev.server();
+      const page = async (path: string) => {
+        const response = await fetch(server.url + path);
+        return { status: response.status, html: await response.text() };
+      };
+      const ERROR = /field\.ts[^]{0,200}NOGQL1002|NOGQL1002[^]{0,200}"avatar" takes arguments/;
+      try {
+        await step('the helper\'s page before', async () => {
+          const before = await page('/e2e/keyed');
+          expect(before.html).toContain('<p id="keyed">Ada</p>');
+          expect(server.output()).not.toMatch(/NOGQL1002/);
+        });
+        const from = server.output().length;
+        addKeyed();
+        let answer = { status: 404, html: '' };
+        await step('the added route compiled', () =>
+          untilProgress(async () => (answer = await page('/e2e/keyed/added')).status !== 404, server.output, { quiet: 60_000, cap: 180_000 }));
+        // Its output reaches the terminal by the next answer.
+        await page('/e2e/keyed/added');
+        // What the server said about the added route, for a run that fails.
+        writeFileSync(join(root, '.next-e2e-journal', `keyed-${bundler}.txt`), server.output().slice(from));
+        await step('the helper\'s error reported', async () => {
+          expect({ status: answer.status, error: ERROR.test(server.output().slice(from)) }, `${answer.html.slice(0, 300)}\n${server.output().slice(from)}`).toEqual({ status: 500, error: true });
+        });
+        rmSync(added, { recursive: true, force: true });
+        await step('the helper\'s page after the route went', () =>
+          untilProgress(async () => (await page('/e2e/keyed')).html.includes('<p id="keyed">Ada</p>'), server.output, { quiet: 60_000, cap: 180_000 }));
+        const after = server.output().length;
+        await page('/e2e/keyed');
+        expect(server.output().slice(after)).not.toMatch(/NOGQL1002/);
+      } finally {
+        rmSync(added, { recursive: true, force: true });
+        await server.stop();
+      }
+    });
   });
 });

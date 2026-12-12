@@ -21,38 +21,12 @@ mutation Compose_onSubmit_addTodoMutation($text: String!) {
     text
   }
 }
-# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
 # after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), when the result names another User than it holds: link to User from Comment
 # after this mutation: queries_inboxPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, inserts into the feed
 # after this mutation: queries_searchForQuery: asked again: list of Todo, list of User
 # after this mutation: queries_slowOpenTodosQuery: asked again: list of Todo
 # after this mutation: queries_todoByIdQuery: patched
-
-# Feed_feedPagesQuery · query · src/app/Feed.tsx › Feed · id fd792b2e9abb
-query Feed_feedPagesQuery($after: String) {
-  #@ read at src/app/Feed.tsx › Feed › feed
-  todoPages(after: $after, first: 2) {
-    #@ read at src/app/Feed.tsx › Feed
-    edges {  # list
-      #@ read at src/app/Feed.tsx › Feed
-      cursor  # per item of todoPages(after: $after, first: 2).edges
-      #@ read at src/app/Feed.tsx › Feed
-      node {  # per item of todoPages(after: $after, first: 2).edges
-        id  # per item of todoPages(after: $after, first: 2).edges · key
-        #@ read at src/app/Feed.tsx › Feed
-        text  # per item of todoPages(after: $after, first: 2).edges
-      }
-    }
-    #@ read at src/app/Feed.tsx › Feed › feed
-    pageInfo {
-      #@ read at src/app/Feed.tsx › Feed › feed
-      endCursor
-      #@ read at src/app/Feed.tsx › Feed › feed
-      hasNextPage
-    }
-  }
-}
 
 # LiveStatus_toggleTodoMutation · mutation · src/app/todos/[id]/LiveStatus.tsx › LiveStatus · id 57fba6b4ded0
 mutation LiveStatus_toggleTodoMutation($id: ID!) {
@@ -67,7 +41,6 @@ mutation LiveStatus_toggleTodoMutation($id: ID!) {
     text  # for other queries
   }
 }
-# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
 # after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), when the result names another User than it holds: link to User from Comment
 # after this mutation: queries_inboxPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo
@@ -90,7 +63,6 @@ mutation actions_toggleOnServer_toggleTodoMutation($id: ID!) {
     text  # for other queries
   }
 }
-# after this mutation: Feed_feedPagesQuery: asked again: list of Todo
 # after this mutation: queries_allTodosQuery: asked again: list of Todo
 # after this mutation: queries_commentsOfQuery: asked again: when it holds the todo: reads Todo.comments(first:), when the result names another User than it holds: link to User from Comment
 # after this mutation: queries_inboxPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo
@@ -150,17 +122,19 @@ query queries_commentsOfQuery($id: ID!) {
   }
 }
 
-# queries_inboxPagesQuery · query · src/queries.ts · id 4e573f6212a5
+# queries_inboxPagesQuery · query · src/queries.ts · id 6f3ef4f4c6a2
 query queries_inboxPagesQuery($after: String) {
   #@ read at src/queries.ts › inbox
   todoPages(after: $after, first: 2) {
-    #@ read at src/app/inbox/Inbox.tsx › Inbox
+    #@ read at src/app/Feed.tsx › Feed, src/app/inbox/Inbox.tsx › Inbox
     edges {  # list
-      #@ read at src/app/inbox/Inbox.tsx › Inbox
+      #@ read at src/app/Feed.tsx › Feed
+      cursor  # per item of todoPages(after: $after, first: 2).edges
+      #@ read at src/app/Feed.tsx › Feed, src/app/inbox/Inbox.tsx › Inbox
       node {  # per item of todoPages(after: $after, first: 2).edges
         #@ read at src/app/inbox/Inbox.tsx › Inbox
         id  # per item of todoPages(after: $after, first: 2).edges · key
-        #@ read at src/app/inbox/Inbox.tsx › Inbox
+        #@ read at src/app/Feed.tsx › Feed, src/app/inbox/Inbox.tsx › Inbox
         text  # per item of todoPages(after: $after, first: 2).edges
       }
     }

@@ -17,9 +17,11 @@ export const searchFor = defineQuery((query, text: string) => query.search({ tex
 
 /**
  * The inbox, two todos a page by cursor: the page fetches page one on the server, Inbox shows it
- * with "Load more" from the browser, and Compose inserts a new todo at its top.
+ * with "Load more" from the browser, and Compose inserts a new todo at its top. The home page's
+ * Feed shows the same pages, page one preloaded by the home page.
  */
 export const inbox = definePages(
   (query, after: string | null = null) => query.todoPages({ first: 2, after }),
   (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
 );
+
