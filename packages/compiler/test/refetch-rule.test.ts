@@ -527,6 +527,24 @@ describe('what Graphcache keeps of a returned object a query reads', () => {
     // In `fields` without being a list the result writes whole (its items have keys, or it is not one): asked, as the run time asks.
     expect(rows(['reactionGroups', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}']);
   });
+
+  // `comments[]` is a list of IssueComment and `author` a link to a User, both with keys. The
+  // mutation may have added a comment or moved the link, and the cache writes only what the
+  // result carries: one the result does not carry is asked, on purpose, not as a fall-through.
+  const keyed = (fields: readonly string[]) => afterMutationGraphcache(
+    { Issue: { keys: ['id'], fields: ['id', ...fields] } }, ['AddReactionPayload', 'Issue'], [{ name: 'IssuePageQuery', typenames: ['Issue', 'IssueComment', 'User'] }],
+    ['Issue'], [], () => ['author', 'comments[]'], { lists: [] },
+  ).map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
+
+  it('asks the query that reads a link or a list of objects with keys the result does not carry', () => {
+    expect(keyed([])).toEqual(['IssuePageQuery: asked reads Issue.author, reads Issue.comments[]']);
+  });
+
+  it('counts a link the result carries as carried, and still asks a list of objects with keys it carries', () => {
+    expect(keyed(['author'])).toEqual(['IssuePageQuery: asked reads Issue.comments[]']);
+    // The patch writes the comments by key and no list of them: the run time asks it too.
+    expect(keyed(['author', 'comments'])).toEqual(['IssuePageQuery: asked reads Issue.comments[]']);
+  });
 });
 
 // GitHub's reaction groups have no key fields. A mutation whose result carries them whole under
