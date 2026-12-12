@@ -10,11 +10,11 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
-import type { Traced, TracedCall } from '@nogql/next/loader';
+import { wroteAfterScheduling, type Traced, type TracedCall } from '@nogql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared';
 
@@ -2026,23 +2026,6 @@ function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
 }
 
-/**
- * Each worker that compiled one of the example's modules has written the snapshot after its last
- * such call. A call on a file outside the project (NoGQL's own packages' `dist`, which Turbopack
- * runs the loader on too) compiles nothing and schedules no write: a worker whose last call was
- * one of those wrote after the module before it, or never compiled the project at all.
- */
-function wroteAfterCompiling(lines: Traced[]): boolean {
-  const project = (file: string) => file.startsWith(root + sep) && !file.includes(`${sep}node_modules${sep}`);
-  const pending = new Map<number, boolean>();
-  for (const line of lines) {
-    if ('file' in line) {
-      if (project(line.file)) pending.set(line.pid, true);
-    } else if (pending.has(line.pid)) pending.set(line.pid, false);
-  }
-  return pending.size > 0 && [...pending.values()].every((open) => !open);
-}
-
 async function log(server: Server): Promise<Logged[]> {
   return (await fetch(`${server.url}/graphql`)).json();
 }
@@ -3536,14 +3519,14 @@ describe('the operations snapshot the example commits', () => {
             await step(`${bundler} ${path} answered`, async () => expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200));
           }
           // Turbopack writes once a worker's compiles settle (300 ms after its last loader call), which
-          // the loader traces: each worker that compiled wrote after its last call. Webpack writes as it
-          // emits, before the page answers.
-          if (bundler === 'turbopack') await step(`${bundler} next dev wrote the snapshot`, () => untilProgress(() => wroteAfterCompiling(traced(trace)), server.output, { quiet: 60_000, cap: 180_000 }));
+          // the loader traces: each worker whose calls scheduled a write wrote after the last of them.
+          // Webpack writes as it emits, before the page answers.
+          if (bundler === 'turbopack') await step(`${bundler} next dev wrote the snapshot`, () => untilProgress(() => wroteAfterScheduling(traced(trace)), server.output, { quiet: 60_000, cap: 180_000 }));
         } finally {
           await server.stop();
         }
         // Nothing compiled after the last write: none was cut short by the stop.
-        if (bundler === 'turbopack') expect(wroteAfterCompiling(traced(trace)), 'each worker wrote after its last loader call').toBe(true);
+        if (bundler === 'turbopack') expect(wroteAfterScheduling(traced(trace)), 'each worker wrote after its last call that scheduled a write').toBe(true);
         expect(readFileSync(join(root, file), 'utf8'), bundler).toBe(committed);
       }
     } finally {
