@@ -1462,13 +1462,15 @@ export class Compiler implements AnalysisHost {
   /**
    * What query data selects, as the document of its query sends it (what the query's readers
    * read merged in), or for data a fragment receives, as the fragment and those it spreads
-   * select it. Undefined where the compiler does not know (a mutation's result).
+   * select it, or for a later page of a feed read again by the path, as its entity is selected in
+   * each route's pages operation. Undefined where the compiler does not know (a mutation's result).
    */
   private dataView(source: DataSource, itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>): DataView | undefined {
     const { root, path } = source;
-    if (root.kind === 'fragment') {
+    // A derived pages operation has no document of its own: each route's copies its entity's set.
+    if (root.kind === 'fragment' || root.derived) {
       // The sets at the path, inline fragments included.
-      let sets: SelectionSet[] = [root.set];
+      let sets: SelectionSet[] = [root.kind === 'fragment' ? root.set : root.derived!.entity];
       for (const key of path) {
         const next: SelectionSet[] = [];
         const visit = (set: SelectionSet) => {

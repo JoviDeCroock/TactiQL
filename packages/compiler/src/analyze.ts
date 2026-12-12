@@ -5408,7 +5408,9 @@ export class ModuleAnalysis {
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
       removeCheck: (check) => void (operation.removeLists ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
-        const path = responsePath(target.root.set, target.set);
+        // A nested feed read again by the path: later pages select the entity's set, not the root's.
+        const derived = target.root.kind === 'operation' ? target.root.derived : undefined;
+        const path = responsePath(derived?.entity ?? target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];
       }),
     };
