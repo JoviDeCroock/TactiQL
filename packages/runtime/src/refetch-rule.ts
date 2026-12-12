@@ -276,11 +276,26 @@ export function nullPlace(result: Result, places: Places, shown: readonly unknow
   return named;
 }
 
-/** The types and the links of an `open` entry's `from` (`Customer.activeOrder,Query.activeOrder`); no links for one written without them (`Customer,Query`). */
+/**
+ * The types and the links of an `open` entry's `from` (`Customer.activeOrder,Query.viewer`), a key
+ * written once after the types that hold the link under it (`Customer,Query.activeOrder`: both at
+ * `activeOrder`); no links for one written without keys (`Customer,Query`).
+ */
 function linkFrom(from: string): { types: string[]; sites?: { type: string; key: string }[] } {
   const parts = from.split(',');
-  if (!parts.every((part) => part.includes('.'))) return { types: parts };
-  const sites = parts.map((part) => ({ type: part.slice(0, part.indexOf('.')), key: part.slice(part.indexOf('.') + 1) }));
+  if (!parts.some((part) => part.includes('.'))) return { types: parts };
+  const sites: { type: string; key: string }[] = [];
+  let waiting: string[] = [];
+  for (const part of parts) {
+    const dot = part.indexOf('.');
+    if (dot < 0) {
+      waiting.push(part);
+      continue;
+    }
+    const key = part.slice(dot + 1);
+    for (const type of [...waiting, part.slice(0, dot)]) sites.push({ type, key });
+    waiting = [];
+  }
   return { types: [...new Set(sites.map((site) => site.type))], sites };
 }
 

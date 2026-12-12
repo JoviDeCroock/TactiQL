@@ -20,7 +20,8 @@
  * result that carries such a list whole can be proven to patch it), `[Ticket]` for a list of
  * any other kind (the root's, one with arguments), `Member from Query.viewer,Ticket.assignee` for a
  * link from objects of those types that nothing anchors, by each object's type and the link's
- * response key (where the run time finds the link null: see `nullPlace` in the runtime's rule),
+ * response key (written once for types next to each other that share it: `Actor from
+ * ClosedEvent,LabeledEvent.actor`) (where the run time finds the link null: see `nullPlace` in the runtime's rule),
  * `Ticket ticket(status:)` for a root field with
  * other arguments than the key. `reads` lists, per keyed type held anchored, what the query reads there: a field the
  * patch can write (`subject`, `assignee`), or one it never writes, with a mark: arguments
@@ -505,6 +506,25 @@ export function pagedArguments(document: string, lists: readonly (readonly strin
   return sorted(out);
 }
 
+/**
+ * The links of an `open` entry, sorted by the type each is on, a key written once after the
+ * types next to each other that hold the link under it (`AssignedEvent,ClosedEvent.actor`, not
+ * `AssignedEvent.actor,ClosedEvent.actor`): a link the members of a union share costs its key
+ * once, not once per member. The run time's `linkFrom` reads it back.
+ */
+function linkSites(sites: Iterable<string>): string {
+  const out: string[] = [];
+  let previous: string | undefined;
+  for (const site of sorted(sites)) {
+    const dot = site.indexOf('.');
+    const key = site.slice(dot + 1);
+    if (key === previous) out[out.length - 1] = `${out.at(-1)!.slice(0, -key.length - 1)},${site}`;
+    else out.push(site);
+    previous = key;
+  }
+  return out.join(',');
+}
+
 /** The lists as an artifact carries them. */
 export function compactPlaces(places: QueryPlaces): CompactPlaces {
   const out: CompactPlaces = {};
@@ -515,7 +535,7 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
     return [
       ...sorted(place.lists).map((list) => `[${type}] ${list}`),
       // Each link by the type it is on and its response key: the types of `from`, in their order.
-      ...(place.sites.size ? [`${type} from ${sorted(place.sites.keys()).join(',')}`] : []),
+      ...(place.sites.size ? [`${type} from ${linkSites(place.sites.keys())}`] : []),
       ...sorted(place.filtered).map((field) => `${type} ${field}`),
     ];
   });

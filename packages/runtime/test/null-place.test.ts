@@ -55,6 +55,19 @@ describe('a null link beside an order the query holds', () => {
     expect(nullPlace(result(), { open: ['Order from Customer.lastOrder,Query.activeOrder'] }, [shown])).toBe('link to Order from Customer, Query');
   });
 
+  it('at a key written once for the types that share it (`Customer,Query.activeOrder`): at each of them', () => {
+    const atRoot = { activeOrder: null, activeCustomer: { __typename: 'Customer', id: 'u1', activeOrder: past } };
+    expect(nullPlace(result(), { open: ['Order from Customer,Query.activeOrder'] }, [atRoot])).toBe('link to Order from Customer, Query');
+    const onCustomer = { activeOrder: past, activeCustomer: { __typename: 'Customer', id: 'u1', activeOrder: null } };
+    expect(nullPlace(result(), { open: ['Order from Customer,Query.activeOrder'] }, [onCustomer])).toBe('link to Order from Customer, Query');
+    const both = { activeOrder: past, activeCustomer: { __typename: 'Customer', id: 'u1', activeOrder: past } };
+    expect(nullPlace(result(), { open: ['Order from Customer,Query.activeOrder'] }, [both])).toBeUndefined();
+    // Beside a link at a key of its own, before and after the shared one.
+    const last = { lastOrder: null, activeCustomer: { __typename: 'Customer', id: 'u1', activeOrder: past, lastOrder: past } };
+    expect(nullPlace(result(), { open: ['Order from Customer,Query.activeOrder,Query.lastOrder'] }, [{ ...last, activeOrder: past }])).toBe('link to Order from Customer, Query');
+    expect(nullPlace(result(), { open: ['Order from Customer,Query.activeOrder,Query.lastOrder'] }, [{ ...both, lastOrder: past }])).toBeUndefined();
+  });
+
   it('under a list of customers, one with an order and one without', () => {
     const shown = { team: [{ __typename: 'Customer', id: 'u2', activeOrder: past }, { __typename: 'Customer', id: 'u1', activeOrder: null }] };
     expect(nullPlace(result(), { open: ['[Customer]', 'Order from Customer.activeOrder'] }, [shown])).toBe('link to Order from Customer');

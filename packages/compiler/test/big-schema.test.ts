@@ -243,13 +243,15 @@ function declarationsIn(code: string): Map<string, string> {
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
  * that share it (`timelineActors`: 26,047 B as it is, 732 B by type, 346 B with the members'
  * shapes grouped too). Its document selects `actor` in each of the 40 types: no interface they
- * share has the field. The mutation selects what the other queries read on the types it returns,
+ * share has the field. An `open` link names the response key it is at, where the run time looks
+ * for it null: `issue_372d95d0` once on the root (15 B in each artifact under `issue`), `actor`
+ * once for the 40 types that hold it (240 B when each wrote it). The mutation selects what the other queries read on the types it returns,
  * `actor { login }` included.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
   nodeTitle: { artifact: 443, document: 154 },
-  timeline: { artifact: 756, document: 299 },
-  timelineActors: { artifact: 11549, document: 9582 },
+  timeline: { artifact: 771, document: 299 },
+  timelineActors: { artifact: 11570, document: 9582 },
   mutation: { artifact: 1602, document: 1019 },
 };
 
@@ -261,9 +263,10 @@ const LISTS_BUDGET = 8445;
  * route's pages artifact names the union's 40 types in `typenames`, `open`, `nullable` and
  * `keys`, and is written compact on its own, inside the artifact that holds it (7,961 B when it
  * was written as it is). A part's retry holds its operation's name, id and document, and no field by type.
+ * The issue's `open` link names its key on the root, as in `timeline`.
  */
 const ROUTES_BUDGET: Record<'BoardPage' | 'IssuePage' | 'lists', number> = {
   BoardPage: 1996,
-  IssuePage: 1688,
+  IssuePage: 1703,
   lists: 926,
 };
