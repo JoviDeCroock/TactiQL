@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { printValue } from './print.ts';
+import { printValue, type KeyFragment } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -27,7 +27,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic } from './companions.ts';
+import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -37,7 +37,7 @@ import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
-import { identityFields, keyFieldsOf, nullableShapes, type RefetchOption } from './optimistic.ts';
+import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
 import { abstractResultTypes, afterMutation, carriedFields, compactPlaces, selectedOn, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
@@ -60,7 +60,7 @@ import {
 import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
 import { testReadProblems, type TestReadsHost } from './test-reads.ts';
 import { MIN_PREFETCHABLE_STALE } from './next.ts';
-import { refetchProblem, SchemaModel } from './schema.ts';
+import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
@@ -429,14 +429,15 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
  * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
  */
 export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
+  checkKeys(config, schema);
   const files = [{
     path: config.output,
-    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, signals: config.signals }),
+    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals }),
   }];
   if (config.graphcache ?? dependsOnGraphcache(config.root)) {
     files.push({
       path: companionPath(config.output, 'cache'),
-      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, schema: config.graphcache === 'schema' }),
+      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' }),
     });
   }
   // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
@@ -448,6 +449,12 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
     });
   }
   return files;
+}
+
+/** The config's `keys` must fit the schema: said when the config is first used, as for `refetch`. */
+function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
+  const problems = keysProblems(schema, config.keys);
+  if (problems.length) throw new Error(`nogql: the config's keys do not fit the schema. ${problems.join(' ')}`);
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
@@ -640,10 +647,24 @@ export class Compiler implements AnalysisHost {
     }
   }
 
+  /**
+   * In a project that uses Graphcache: the note that names the object types the operations
+   * select without a key (see `keylessSelected`), with the config's two ways to settle each.
+   */
+  keylessNote(operations: readonly Pick<LinkedOperation, 'document'>[]): string | undefined {
+    if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
+    return keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys));
+  }
+
   /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
   graphcacheDiagnostic(): Diagnostic | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
     return graphcacheVersionDiagnostic(this.config.root);
+  }
+
+  /** Whether the config's `keys` says a type has no key (`keys: { Money: null }`). */
+  keyless(type: string): boolean {
+    return Object.hasOwn(this.config.keys, type) && this.config.keys[type] === null;
   }
 
   /** The `Query` field the config's `refetch` names for a type. */
@@ -754,6 +775,7 @@ export class Compiler implements AnalysisHost {
     this.linkUses.clear();
     this.indexFresh = false;
     this.keyFields.clear();
+    this.keyFragments.clear();
     this.canTake.clear();
     const host: LinkHost = {
       schema: this.schema.schema,
@@ -775,6 +797,7 @@ export class Compiler implements AnalysisHost {
         return at ? `${basename(file)}:${at.line}:${at.column}` : basename(file);
       },
       keyFields: (type) => this.keyFieldsOf(type),
+      keyFragments: (type) => this.keyFragmentsOf(type),
       // What a module's key plan reads (see `Linker.plan`): its roots, and the fragments it spreads.
       rootsOf: (file) => {
         this.linkUsesOf()?.analyses.add(file);
@@ -1511,10 +1534,22 @@ export class Compiler implements AnalysisHost {
   keyFieldsOf(type: string): readonly string[] {
     let keys = this.keyFields.get(type);
     if (!keys) {
-      keys = keyFieldsOf(this.schema, this.config.keyFields, type);
+      keys = keyFieldsOf(this.schema, this.config.keyFields, type, this.config.keys);
       this.keyFields.set(type, keys);
     }
     return keys;
+  }
+
+  private keyFragments = new Map<string, readonly KeyFragment[]>();
+
+  /** For an interface or union: the inline fragments that select the key fields of each type it can be. */
+  keyFragmentsOf(type: string): readonly KeyFragment[] {
+    let fragments = this.keyFragments.get(type);
+    if (!fragments) {
+      fragments = keyFragmentsOf(this.schema, (each) => this.keyFieldsOf(each), type);
+      this.keyFragments.set(type, fragments);
+    }
+    return fragments;
   }
 
   /**
@@ -1522,7 +1557,7 @@ export class Compiler implements AnalysisHost {
    * key fields, or `id` when the config turns adding them to selections off.
    */
   identityOf(type: string): readonly string[] {
-    return this.config.keyFields.length ? this.keyFieldsOf(type) : identityFields(this.schema, [], type);
+    return this.config.keyFields.length ? this.keyFieldsOf(type) : identityFields(this.schema, [], type, this.config.keys);
   }
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
@@ -1647,6 +1682,7 @@ export class Compiler implements AnalysisHost {
       identityOf: (type) => compiler.identityOf(type),
       keyFieldsOf: (type) => compiler.keyFieldsOf(type),
       refetchFieldOf: (type) => compiler.refetchFieldOf(type),
+      keyless: (type) => compiler.keyless(type),
       // What another module's analysis says of its own functions and values.
       entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
       summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),

@@ -173,10 +173,14 @@ query queries_inboxPagesQuery($after: String) {
   }
 }
 
-# queries_searchForQuery · query · src/queries.ts · id d6480e31c96d
+# queries_searchForQuery · query · src/queries.ts · id c48e2698317a
 query queries_searchForQuery($text: String!) {
   #@ read at src/queries.ts › searchFor
   search(text: $text) {  # list
+    ... on Node {
+      #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
+      id  # per item of search(text: $text) · key
+    }
     ... on Todo {
       #@ read at src/app/search/Results.tsx › Results · from src/queries.ts › searchFor `query.search({ text })`
       id  # per item of search(text: $text) · key

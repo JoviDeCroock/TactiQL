@@ -215,7 +215,7 @@ export interface $Api {
   /** Calls the listener with `{ data, loading, error }` as the definition's result changes; returns what stops it. */
   watch<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $Listen<P, (state: $WatchState<R>) => void>): $Watching<P extends [] ? undefined : P[0]>;
   /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
-  accept(result: unknown, options?: { refetch?: readonly $Typename[]; keyFields?: readonly string[] }): void;
+  accept(result: unknown, options?: { refetch?: readonly $Typename[]; keyFields?: readonly string[]; keys?: Readonly<Record<string, readonly string[] | null>> }): void;
   readonly mutation: $Mutation;
   readonly subscription: $SubscriptionStream;
 }

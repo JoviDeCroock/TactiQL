@@ -564,6 +564,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `position` | nothing: the line and column of a node, for a message |
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
+| `keyless` | nothing: the config |
 | `refetchFieldOf` | nothing: the schema and the config |
 | `entryFor` | analyses: the function's file |
 | `summaryFor` | analyses: the function's file |

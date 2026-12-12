@@ -203,6 +203,52 @@ export class SchemaModel {
 }
 
 /**
+ * The inline fragments that select the key fields of each object type an interface or union
+ * can be (see `withKeyFragments` in print.ts), sorted by type: none for an object type, and
+ * none for a type whose own key fields cover every type it can be (`Node { id }`). Types with
+ * the same key fields share a fragment on an interface that declares them, when each type of
+ * the selection that has that interface has those key fields (`... on Node { id }` for the
+ * `Actor`s that are a `Bot`, an `Organization`, ...): one fragment where a union of forty types
+ * would print forty. The others get one each (`... on Repository { nameWithOwner }`).
+ */
+export function keyFragmentsOf(model: SchemaModel, keysOf: (type: string) => readonly string[], type: string): { on: string; keys: readonly string[]; types: readonly string[] }[] {
+  if (!model.isAbstract(type)) return [];
+  const inherited = keysOf(type);
+  const possible = model.possibleTypes(type);
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((key, i) => key === b[i]);
+  // The types whose keys the set does not select itself, by their key fields.
+  const groups = new Map<string, { keys: readonly string[]; types: string[] }>();
+  for (const each of possible) {
+    const keys = keysOf(each);
+    if (!keys.length || keys.every((key) => inherited.includes(key))) continue;
+    const id = JSON.stringify(keys);
+    const group = groups.get(id) ?? { keys, types: [] };
+    group.types.push(each);
+    groups.set(id, group);
+  }
+  const out: { on: string; keys: readonly string[]; types: readonly string[] }[] = [];
+  const interfaces = Object.values(model.schema.getTypeMap()).filter((one) => isInterfaceType(one) && one.name !== type && !one.name.startsWith('__'));
+  for (const { keys, types } of groups.values()) {
+    const left = new Set(types);
+    for (;;) {
+      let best: { on: string; types: string[] } | undefined;
+      for (const candidate of interfaces) {
+        if (!keys.every((key) => model.field(candidate.name, key)?.args.length === 0)) continue;
+        const shared = model.possibleTypes(candidate.name).filter((one) => possible.includes(one));
+        if (!shared.every((one) => same(keysOf(one), keys))) continue;
+        const covered = shared.filter((one) => left.has(one));
+        if (covered.length > (best?.types.length ?? 1) || (best && covered.length === best.types.length && candidate.name < best.on)) best = { on: candidate.name, types: covered };
+      }
+      if (!best) break;
+      out.push({ on: best.on, keys, types: best.types });
+      for (const one of best.types) left.delete(one);
+    }
+    for (const one of left) out.push({ on: one, keys, types: [one] });
+  }
+  return out.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
+}
+
+/**
  * Why a `Query` field cannot read an object of `type` again by its key (`refetch` in the
  * config, and `node(id:)`): undefined when it can. It must return the type (or one it
  * may be), and each of its arguments must be a field of the type without arguments, of
