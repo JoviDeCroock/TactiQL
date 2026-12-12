@@ -34,10 +34,10 @@ import {
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
+import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
+import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -105,6 +105,18 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * word: on under Next.js (`@nogql/next`), off elsewhere.
    */
   stream?: boolean;
+  /**
+   * On a server: the signal of the visitor's response, or a function that gives it each time
+   * the client sends a request (an api made once at module level reads each request's). When it
+   * aborts (the visitor left, a redirect or a not-found page answered early), the queries and
+   * subscriptions this client sent under it that are still open are torn down: the request to
+   * the GraphQL server is aborted, and a query in parts reads no more of its response. A
+   * mutation runs to its end (aborting its request would not undo it). By default the
+   * framework's (`requestSignal` of `@nogql/runtime/request`; under `@nogql/next`, Next.js's
+   * request), none elsewhere. Not read in the browser. A call's own `signal` (`api.fetch(q, {
+   * signal })`) still aborts that call alone.
+   */
+  signal?: AbortSignal | (() => AbortSignal | undefined);
 };
 
 /** A result as it crosses to the browser (JSON text, as urql's `ssrExchange` sends it), and when it was fetched. */
@@ -246,6 +258,10 @@ interface Hydration {
   held: Map<number, Restored>;
   /** The queries the network answered complete since a server's first part of them reached their readers (see `awaitRest`). */
   completed: Set<number>;
+  /** On a server: `connect({ signal })` (see `readUnder`). */
+  signal: ConnectOptions['signal'];
+  /** On a server: each request still open that a reader under a signal reads, with the signals of its readers, by key (see `readUnder`). */
+  readers: Map<number, { operation: Operation; signals: Set<AbortSignal | null> }>;
   /** When each request of a server started, by this process's clock (see `startOf`). */
   starts: Map<string, number>;
   /** The request this client serves, on a server: what its payloads and scripts name. */
@@ -324,6 +340,7 @@ function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss
   // The errors parts brought are their `<Later>`'s here too (see parts.ts `pageError`).
   sent.error?.graphQLErrors.forEach((each, index) => typeof each === 'object' && each.part && markPartError(error!.graphQLErrors[index]!));
   const restored = makeOperation(operation.kind, operation, { ...context, meta: { ...context.meta, cacheOutcome: outcome } });
+  markSentByServer(restored);
   if (sent.hasNext) markRestoredPart(restored);
   return {
     operation: restored,
@@ -402,12 +419,14 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           map((decided) => decided.operation),
           onPush((operation) => {
             if (hydration.withheld && operation.kind === 'query') noteWithheld(operation);
+            if (onServer() && operation.kind === 'teardown') hydration.readers.delete(operation.key);
           }),
         ),
       ),
       onPush((result) => {
         const at = now();
         const { kind, key } = result.operation;
+        if (!result.hasNext) hydration.readers.delete(key);
         if (kind === 'query') {
           hydration.latest.set(key, at);
           hydration.held.delete(key);
@@ -424,6 +443,51 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
   };
 };
 
+/** On a server, by signal: the clients with readers under it (see `readUnder`). */
+const readingUnder = new WeakMap<AbortSignal, Set<Hydration>>();
+
+/**
+ * On a server, a reader of a query or a subscription (`executeRequestOperation`), under the
+ * signal of the visitor's response it was asked for (`connect({ signal })`, by default the
+ * framework's; `null`: none). urql shares one request among the readers of a key, the ones of
+ * other responses too (an api made once for every request): the request is torn down when the
+ * signal of every reader of it aborted, through the client, as when its readers leave: the fetch
+ * is aborted, and urql holds nothing of the key after. A reader under no signal keeps it. A
+ * mutation runs to its end.
+ */
+function readUnder(hydration: Hydration, operation: Operation): void {
+  if (operation.kind !== 'query' && operation.kind !== 'subscription') return;
+  const given = hydration.signal;
+  const signal = (typeof given === 'function' ? given() : (given ?? requestSignal())) ?? null;
+  let reading = hydration.readers.get(operation.key);
+  if (!reading) hydration.readers.set(operation.key, (reading = { operation, signals: new Set() }));
+  reading.operation = operation;
+  reading.signals.add(signal);
+  if (!signal) return;
+  if (signal.aborted) return void queueMicrotask(() => aborted(signal, [hydration]));
+  let hydrationsUnder = readingUnder.get(signal);
+  if (!hydrationsUnder) {
+    const under = (hydrationsUnder = new Set());
+    readingUnder.set(signal, under);
+    signal.addEventListener('abort', () => aborted(signal, [...under]), { once: true });
+  }
+  hydrationsUnder.add(hydration);
+}
+
+/** A signal aborted: each request read under it whose every reader's signal aborted is torn down. */
+function aborted(signal: AbortSignal, under: Hydration[]): void {
+  readingUnder.delete(signal);
+  for (const hydration of under) {
+    const client = clientsOf.get(hydration);
+    for (const [key, reading] of [...hydration.readers]) {
+      if (!reading.signals.delete(signal)) continue;
+      if ([...reading.signals].some((each) => !each || !each.aborted)) continue;
+      hydration.readers.delete(key);
+      client?.reexecuteOperation(makeOperation('teardown', reading.operation, reading.operation.context));
+    }
+  }
+}
+
 /**
  * A urql client with the exchanges of hydration around the user's: one in front that sees
  * every query, and one before the exchange that sends (the last one of `exchanges`,
@@ -431,7 +495,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
  * `<Hydrate>`; restored results are handed out without a request.
  */
 export function createClient(given: ConnectOptions, tab?: string): Client {
-  const { clientComponentsAsVisitor, shared, session, stream, ...options } = given;
+  const { clientComponentsAsVisitor, shared, session, stream, signal, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
       'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
@@ -478,6 +542,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
     withheld: false,
     stream,
+    signal,
+    readers: new Map(),
     partial: new Map(),
     waiters: new Set(),
     rests: new Set(),
@@ -487,6 +553,14 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
+  if (onServer()) {
+    // Every reader, also one urql gives a request already on its way (its operation goes no further).
+    const execute = client.executeRequestOperation.bind(client);
+    client.executeRequestOperation = (operation) => {
+      readUnder(hydration, operation);
+      return execute(operation);
+    };
+  }
   // On a server, the payloads of each response in parts the network sends, for `record`: a
   // response cut midway ends with the last result urql made, and nothing more of it comes.
   if (onServer()) {

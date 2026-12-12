@@ -214,7 +214,13 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   a server component fetched shares its one request. Next.js renders so: under `@nogql/next` a
   server api streams unless it says `stream: false`. What holds the render (and the request)
   open is the response: it is read until its last part came, a part failed, the stream was
-  cut, or the call's `signal` aborted. In a render whose output serves other visitors (a
+  cut, or the call's `signal` aborted. A page's response that ends before the part (the
+  visitor left, the server's timeout, a redirect or a not-found page answered first) ends the
+  request to the GraphQL server too when the api knows the response's signal:
+  `connect({ url, stream: true, signal })`, or `signal: () => …` returning the current
+  request's when the api is made once for every request. The queries and subscriptions still
+  open under it are torn down, as when their reader leaves; a mutation runs to its end.
+  Without a signal the request runs to its end, and nothing reads it. In a render whose output serves other visitors (a
   prerender, a `'use cache'` scope) the result is complete, as without the setting: a cache
   never keeps half a result. `stream: true` under a renderer that does not stream sends the
   first part with `pending` and nothing after: once the page loaded, the browser says so in
