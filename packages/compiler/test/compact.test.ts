@@ -129,7 +129,7 @@ describe('an object of members in a nullable entry', () => {
     const lists = new TypeLists();
     const compact = compactArtifact(artifact, lists, 0)!;
     expect(JSON.stringify(compact.nullable)).not.toContain('"|Bot"');
-    const read = expanding({ name: 'Q' }, JSON.parse(JSON.stringify(compact)), lists.lists);
+    const read = expanding<Record<string, unknown>>({ name: 'Q' }, JSON.parse(JSON.stringify(compact)), lists.lists);
     expect(sorted(read.nullable)).toEqual(sorted(artifact.nullable));
   });
 
