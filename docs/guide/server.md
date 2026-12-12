@@ -192,7 +192,7 @@ fragment Author_todo on Todo { author { id name } id }
   config's key fields given as `{ keyFields, keys }`). A `QueryBoundary` in a server component
   takes a node as its `fallback`: a function cannot be passed to a client component.
 
-```ts fragment
+```tsx
 // src/app/actions.ts
 'use server';
 import { revalidatePath } from 'next/cache';
@@ -204,8 +204,16 @@ export async function toggle(id: string) {
   return { __typename: todo.__typename, id: todo.id, status: todo.status };
 }
 
-// in a client component: const api = connect(useClient());
-// <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>
+// src/app/ToggleButton.tsx
+'use client';
+import { useClient } from 'urql';
+import { connect } from '../graphql';
+import { toggle } from './actions';
+
+export function ToggleButton({ id }: { id: string }) {
+  const api = connect(useClient());
+  return <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>;
+}
 ```
 
 With `{ refetch }`, `accept` also asks again the queries that can hold those types:
