@@ -1,0 +1,29 @@
+# A shop as a storefront has it: the guest's order and customer are null until a call makes them.
+type Query {
+  activeOrder: Order
+  activeCustomer: Customer
+}
+
+type Customer {
+  id: ID!
+  name: String!
+  activeOrder: Order
+  orders: [Order!]!
+}
+
+type Order {
+  id: ID!
+  code: String!
+  totalQuantity: Int!
+}
+
+type InsufficientStockError {
+  errorCode: String!
+  message: String!
+}
+
+union UpdateOrderItemsResult = Order | InsufficientStockError
+
+type Mutation {
+  addItemToOrder(productVariantId: ID!, quantity: Int!): UpdateOrderItemsResult!
+}

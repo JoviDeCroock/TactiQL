@@ -715,6 +715,10 @@ export function afterMutationGraphcache(
     for (const [type, entity] of held) {
       // A root field that takes the key and other arguments can stop matching the object: the cache keeps the link.
       for (const field of sorted(query.places?.open.get(type)?.filtered ?? [])) why.push({ rule: `${field} may stop matching`, when: `when it holds ${theObject(type)}`, type });
+      // A null link or an empty list holds nothing the result writes: the cache does not read the
+      // query again (the run time's `nullPlace`), unless the result carries the place itself.
+      const open = nullPlaceOf(query.places, type, returned);
+      if (open) why.push({ rule: open, when: `when it holds no ${type}`, type });
       // A nested key-only link identifies its target: the cache writes nothing of it.
       if (onlyLinked(type, entity)) continue;
       for (const entry of selections(query.name, type) ?? []) {
@@ -726,11 +730,34 @@ export function afterMutationGraphcache(
       continue;
     }
     // Narrowed in the code, the result would carry the fields it can for these types (see `forTheCache` in link.ts).
-    const narrow = sorted(new Set(why.map((each) => each.type))).filter((type) => abstractTypes.includes(type) &&
-      why.filter((each) => each.type === type).every((each) => !unpatched(each.rule.slice(`reads ${type}.`.length))));
+    // A null link or an empty list is asked whatever the result carries: narrowing changes the reads alone.
+    const reads = (type: string) => why.filter((each) => each.type === type && !each.when.startsWith('when it holds no '));
+    const narrow = sorted(new Set(why.map((each) => each.type))).filter((type) => abstractTypes.includes(type) && reads(type).length > 0 &&
+      reads(type).every((each) => each.rule.startsWith(`reads ${type}.`) && !unpatched(each.rule.slice(`reads ${type}.`.length))));
     out.push({ query: query.name, outcome: 'asked', why, ...(narrow.length ? { narrow } : {}) });
   }
   return out;
+}
+
+/**
+ * The open place of a type a query asks for under Graphcache where it shows no object of the type
+ * (the run time's `nullPlace`): its words (`list of Order`, `link to Order from Query`), the first
+ * the result does not write itself (an object it returns of a type the place hangs from, carrying
+ * the list's field or a link to the type), as the artifact's `open` lists them.
+ */
+function nullPlaceOf(places: QueryPlaces | undefined, type: string, returned: readonly (readonly [string, ResultEntities[string]])[]): string | undefined {
+  const open = places?.open.get(type);
+  if (!open) return undefined;
+  const entity = (holder: string) => returned.find(([each]) => each === holder)?.[1];
+  const lists = open.list && open.lists.has('') ? [''] : sorted(open.lists);
+  for (const list of lists) {
+    const dot = list.indexOf('.');
+    if (dot > 0 && entity(list.slice(0, dot))?.fields.includes(list.slice(dot + 1))) continue;
+    return `list of ${type}`;
+  }
+  if (!open.from.size) return undefined;
+  const written = [...open.from].some((holder) => entity(holder)?.fields.some((field) => places!.links.get(holder)?.get(field)?.includes(type)));
+  return written ? undefined : `link to ${type} from ${sorted(open.from).join(', ')}`;
 }
 
 /**
