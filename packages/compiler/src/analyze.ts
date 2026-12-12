@@ -23510,7 +23510,7 @@ export class ModuleAnalysis {
         // `todos.map(helpers.byText)`: a function of the project the compiler does not follow to by name is each one it may be.
         if (!input.nested && input.name === undefined && this.isCallLike(node) && this.mayBeProjectFunction(expression) &&
             (external ??= this.isExternalCallLike(node)) && this.rowsHandedAt(node, input).length) {
-          this.spreadPicked(node, input, expression, inputs, receiver);
+          this.spreadPicked(node, input, expression, inputs, receiver, true);
         } else if (fn && !(external ??= this.isExternalCallLike(node))) {
           const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(other.expression)).map((other) => other.expression);
           this.followThroughGeneric(node, input, fn, undefined, expression, [receiver, ...others]);
@@ -23631,7 +23631,7 @@ export class ModuleAnalysis {
    * the fragments of each function it may be are spread on the data handed alongside, which is what the
    * library calls it with. One the compiler cannot follow is TACTIQL1055, with a function written there.
    */
-  private spreadPicked(node: CallLike, input: Input, expression: Ast.Node, inputs: readonly Input[], receiver: Ast.Node | undefined): void {
+  private spreadPicked(node: CallLike, input: Input, expression: Ast.Node, inputs: readonly Input[], receiver: Ast.Node | undefined, byName = false): void {
     if (this.carriedAt(expression).length) return;
     const type = this.withoutNullish(this.typeAt(expression));
     if (!this.fixedDataParameters(type).length && !this.looseCalledWithData(node, input, type) && !this.rowsHandedAt(node, input).length) return;
@@ -23643,7 +23643,10 @@ export class ModuleAnalysis {
     let unknown = found.unknown;
     for (const param of found.params) {
       const binders = this.host.bindersOf(param.fn, param.index, param.path);
-      fns.push(...binders.fns);
+      // (Handed on by name, `todos.map(props.renderItem)`: a function written in place where the prop is given,
+      // `renderItem={(todo) => ...}`, is followed there with what the component hands it, as for `todos.map((todo) =>
+      // props.renderItem(todo))`; one given by its name, `renderItem={label}`, is followed here.)
+      fns.push(...(byName ? binders.fns.filter((fn) => !this.writtenInPlace(fn)) : binders.fns));
       unknown ??= binders.unknown ?? (binders.overflow ? expression : undefined);
     }
     if (unknown) {
@@ -23668,6 +23671,15 @@ export class ModuleAnalysis {
       }
       this.followHanded(node, input, fn, entry, targets, expression);
     }
+  }
+
+  /** For `spreadPicked`: a function expression written where it is given (an argument, a prop, a property), not one held by a name. */
+  private writtenInPlace(fn: FnNode): boolean {
+    const k = this.kind;
+    if (fn.kind !== k.ArrowFunction && fn.kind !== k.FunctionExpression) return false;
+    let at: Ast.Node = fn;
+    while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.AsExpression || at.parent.kind === k.SatisfiesExpression)) at = at.parent;
+    return at.parent?.kind !== k.VariableDeclaration;
   }
 
   /**
