@@ -8,6 +8,7 @@ import { introspectionFromSchema } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   companionPath,
+  finiteKeysNotes,
   generatedFiles,
   generateGraphcacheModule,
   graphcacheVersionDiagnostic,
@@ -209,5 +210,42 @@ describe('NOGQL1250', () => {
     expect(graphcacheVersionDiagnostic(installed('9.0.3'))).toBeUndefined();
     expect(graphcacheVersionDiagnostic(installed('8.0.9'))).toBeDefined();
     expect(graphcacheVersionDiagnostic(project({ 'package.json': '{}' }))).toBeUndefined();
+  });
+});
+
+describe('keys whose every field is an enum or a Boolean', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { issue: Issue, plan(tier: Tier!): Plan }
+    interface Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type Issue implements Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type Comment implements Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type ReactionGroup { content: ReactionContent!, viewerHasReacted: Boolean!, createdAt: String }
+    type Plan { tier: Tier!, price: Int }
+    type Seat { taken: Boolean!, row: Int! }
+    type Theater { seats: [Seat!]! }
+    enum ReactionContent { THUMBS_UP THUMBS_DOWN LAUGH HOORAY CONFUSED HEART ROCKET EYES }
+    enum Tier { FREE PRO }
+  `);
+
+  it('get a note each with how many objects the key tells apart, and the null to write', () => {
+    expect(finiteKeysNotes(schema, {
+      ReactionGroup: ['content'],
+      Plan: ['tier'],
+      Seat: ['taken'],
+    })).toEqual([
+      'Plan is keyed by tier alone, an enum of 2 values: the cache can hold at most 2 Plan objects. If there is one per object that holds it, ' +
+        'set keys: { Plan: null }.',
+      'ReactionGroup is keyed by content alone, an enum of 8 values: the cache can hold at most 8 ReactionGroup objects. If there is one ' +
+        'per Reactable, set keys: { ReactionGroup: null }.',
+      'Seat is keyed by taken alone, a Boolean: the cache can hold at most 2 Seat objects. If there is one per Theater, set keys: { Seat: null }.',
+    ]);
+    expect(finiteKeysNotes(schema, { ReactionGroup: ['content', 'viewerHasReacted'] })).toEqual([
+      'ReactionGroup is keyed by content and viewerHasReacted, an enum of 8 values and a Boolean: the cache can hold at most 16 ReactionGroup ' +
+        'objects. If there is one per Reactable, set keys: { ReactionGroup: null }.',
+    ]);
+  });
+
+  it('say nothing of a key with any other field, of null, or of no entry', () => {
+    expect(finiteKeysNotes(schema, { ReactionGroup: ['content', 'createdAt'], Seat: ['taken', 'row'], Plan: null })).toEqual([]);
   });
 });

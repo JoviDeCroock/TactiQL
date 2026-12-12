@@ -528,6 +528,8 @@ updates them.
   subject and `content`, so `['content']` would make the `HEART` groups of an issue and of its
   comments one object, in Graphcache and in nogql's matching of results and optimistic values
   (a heart the viewer gives the issue would show as theirs on each comment with hearts); it is `null`.
+  `nogql check` notes an entry whose every key field is an enum or a Boolean, with how many
+  objects such a key can tell apart (`ReactionGroup` by `content`: at most 8).
   Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
   `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
   with Graphcache, `nogql check` notes once the types the operations select that have no key

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { minifyIntrospectionQuery } from '@urql/introspection';
-import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isInputObjectType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType } from 'graphql';
+import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isEnumType, isInputObjectType, isInterfaceType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
@@ -174,6 +174,51 @@ export function keylessNote(names: readonly string[]): string | undefined {
     `holds it, and startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one ` +
     `of its type anywhere in the data, not only from those beside it in the object that holds it, keys: { ${names[0]}: ['<field>'] }; ` +
     `otherwise say it has none, keys: { ${names[0]}: null }, which ends this note for it.`;
+}
+
+/**
+ * The notes `nogql check` prints for the config's `keys` entries whose every key field is an enum
+ * or a Boolean: such a key tells apart only as many objects as its fields have values together,
+ * in the whole cache. Right for a type with one object per value; wrong for one each object that
+ * holds it has its own of (GitHub's ReactionGroup by `content`), which is `null`.
+ */
+export function finiteKeysNotes(model: SchemaModel, keys: Readonly<Record<string, readonly string[] | null>>): string[] {
+  const notes: string[] = [];
+  for (const [type, fields] of Object.entries(keys).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!fields?.length) continue;
+    const kinds: { field: string; what: string; values: number }[] = [];
+    for (const name of fields) {
+      const field = model.field(type, name);
+      const named = field && getNamedType(field.type);
+      if (named && isEnumType(named)) kinds.push({ field: name, what: `an enum of ${named.getValues().length} values`, values: named.getValues().length });
+      else if (named?.name === 'Boolean') kinds.push({ field: name, what: 'a Boolean', values: 2 });
+      else break;
+    }
+    if (kinds.length !== fields.length) continue;
+    const most = kinds.reduce((product, kind) => product * kind.values, 1);
+    const names = kinds.map((kind) => kind.field);
+    const keyedBy = names.length === 1 ? `${names[0]} alone, ${kinds[0]!.what}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}, ${kinds.map((kind) => kind.what).join(' and ')}`;
+    notes.push(`${type} is keyed by ${keyedBy}: the cache can hold at most ${most} ${type} object${most === 1 ? '' : 's'}. ` +
+      `If there is one per ${holdersOf(model, type)}, set keys: { ${type}: null }.`);
+  }
+  return notes;
+}
+
+/** What holds objects of a type, for the note above: the interfaces that declare a field of it, else the object types with one. */
+function holdersOf(model: SchemaModel, type: string): string {
+  const interfaces: string[] = [];
+  const objects: string[] = [];
+  for (const named of Object.values(model.schema.getTypeMap())) {
+    if (named.name.startsWith('__') || (!isObjectType(named) && !isInterfaceType(named))) continue;
+    // The root types hold no object of their own: a field there reads one, it does not own one.
+    if ([model.schema.getQueryType(), model.schema.getMutationType(), model.schema.getSubscriptionType()].includes(named as GraphQLObjectType)) continue;
+    if (!Object.values(named.getFields()).some((field) => getNamedType(field.type).name === type)) continue;
+    (isInterfaceType(named) ? interfaces : objects).push(named.name);
+  }
+  const covered = new Set(interfaces.flatMap((name) => model.possibleTypes(name)));
+  const shown = interfaces.length ? interfaces.sort() : objects.filter((name) => !covered.has(name) && !name.endsWith('Payload')).sort();
+  if (!shown.length) return 'object that holds it';
+  return shown.length > 3 ? `${shown.slice(0, 3).join(', ')} or other object that holds it` : shown.join(' or ');
 }
 
 /** A single-quoted JavaScript string of a JSON text. */

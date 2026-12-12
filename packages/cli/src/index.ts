@@ -854,6 +854,8 @@ async function run(
         const stale = staleGuide(context.config.root);
         // Object types the operations select without a key, once, where Graphcache stores objects by theirs.
         const keyless = compiler.keylessNote(result.operations);
+        // Key fields that are enums or Booleans only: how few objects such a key tells apart.
+        const finite = compiler.finiteKeysNotes();
         const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
           `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
         // What graphql-js says of the server's schema, once: documents are validated against it as it is.
@@ -866,7 +868,7 @@ async function run(
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note || unkept || invalid || keyless ? { notes: [invalid, note, unkept, keyless].filter(Boolean) } : {}),
+            ...(note || unkept || invalid || keyless || finite.length ? { notes: [invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
             diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -895,6 +897,7 @@ async function run(
           if (note) context.log(`Note: ${note}`);
           if (unkept) context.log(`Note: ${unkept}`);
           if (keyless) context.log(`Note: ${keyless}`);
+          for (const each of finite) context.log(`Note: ${each}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
           if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }

@@ -30,7 +30,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
+import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -680,6 +680,15 @@ export class Compiler implements AnalysisHost {
   keylessNote(operations: readonly Pick<LinkedOperation, 'document'>[]): string | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
     return keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys));
+  }
+
+  /**
+   * One note per entry of the config's `keys` whose every key field is an enum or a Boolean: how
+   * many objects of the type such a key can tell apart (see `finiteKeysNotes`). With any cache:
+   * nogql's own matching of results and optimistic values goes by the same keys.
+   */
+  finiteKeysNotes(): string[] {
+    return finiteKeysNotes(this.schema, this.config.keys);
   }
 
   /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
