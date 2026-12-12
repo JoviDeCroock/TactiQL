@@ -98,6 +98,10 @@ operation: who contributes to it, down to the function (`readsFrom` names the ho
 operation or fragment a merged fragment's fields landed in). Its `fragments` list each
 fragment of the modules asked for as written (`document`)
 and as the operations that include it send it (`sent`).
+A feed read again by its parent's path is never sent itself: its entry in `operations`
+has `sent: false`, `variables`, `firstPageWith`, `refetch` and `routes` (the pages
+operations that send its pages), and no `id`, `document`, `rootFields` or `typenames`.
+Skip it when you send or persist documents.
 `print --json --fields` adds `fields` to each operation: a row per field its document
 selects, `{ path, on, field, when?, because }`. `path` is by response keys and `when` is
 as in `why --brief` rows, so the two join on `operation`, `path` and `when`. `because`
