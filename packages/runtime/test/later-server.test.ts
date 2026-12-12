@@ -1428,6 +1428,22 @@ describe('in the browser, between the first part and the rest of a server that s
     await unmount();
   });
 
+  // A page whose rest never came (its navigation's promise pending for good) and that is gone:
+  // the next page's query of the same key is its own. Its remount after a write asks once.
+  it.each(caches)("a navigation's page left before its rest came, then the next page (%s): a write in its window, the reader gone and back, asks once and shows the part", async (_name, exchanges) => {
+    const left = await hydrateShell(exchanges(), 'payload');
+    await left.unmount();
+    resetHydration();
+    const { server, container, restCame, reading, unmount } = await hydrateShell(exchanges(), 'script');
+    await reading(false);
+    await React.act(async () => void (await seen.mutate!(renameTodoMutation, 'renameTodo', { id: 't2', text: 'other' })));
+    await restCame(false);
+    await reading(true);
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    expect(server.requests.map((request) => request.operation)).toEqual(['RenameTodoMutation', 'TodoPageQuery']);
+    await unmount();
+  });
+
   // Any write of the tab in the window is newer than the rest, as for every result a server sent
   // (`holdsNewer`): which data a mutation touched is the cache's to know, not the tab's. The cost
   // is at most one request, when a reader mounts and lacks the part.
