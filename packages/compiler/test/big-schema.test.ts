@@ -1,7 +1,7 @@
 /**
  * What grows with the schema instead of with what the app reads, held down on a schema of GitHub's
  * size and shape (`big-schema.ts`): the work of a compiler start and a check (schema builds and
- * generations of the module, counted), and the bytes of the document and artifact of three small
+ * generations of the module, counted), and the bytes of the document and artifact of four small
  * operations at its abstract positions.
  */
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,6 +32,11 @@ export function timeline(number: number) {
 export function act() {
   const mutation = startMutation();
   return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
+}
+
+// An interface below each of the union's 40 types, in a list: a shape per member of each.
+export function timelineActors(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
 }
 `;
 
@@ -109,7 +114,7 @@ describe('a schema of GitHub’s size', () => {
         const object = text.slice(text.indexOf('{'));
         return [name.slice('$nogql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
       }));
-      expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineQuery'].sort());
+      expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineActorsQuery', 'shapes_timelineQuery'].sort());
       // Bytes today, a ceiling: they may only go down.
       const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
         const measured = artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
@@ -156,13 +161,18 @@ function declarationsIn(code: string): Map<string, string> {
  * each of the 300 Node types: this budget comes down as that is written once. The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
- * the module's lists.
+ * the module's lists, and in `nullable` each shape of an interface's members once for the members
+ * that share it (`timelineActors`: 26,047 B as it is, 732 B by type, 346 B with the members'
+ * shapes grouped too). Its document selects `actor` in each of the 40 types: no interface they
+ * share has the field. The mutation selects what the other queries read on the types it returns,
+ * `actor { login }` included.
  */
-const BUDGET: Record<'nodeTitle' | 'timeline' | 'mutation', { artifact: number; document: number }> = {
+const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
   nodeTitle: { artifact: 21127, document: 19618 },
   timeline: { artifact: 756, document: 299 },
-  mutation: { artifact: 1058, document: 615 },
+  timelineActors: { artifact: 11549, document: 9582 },
+  mutation: { artifact: 1602, document: 1019 },
 };
 
 /** The module's lists of types (`$nogqlTypes`), which its compact artifacts point at. */
-const LISTS_BUDGET = 7274;
+const LISTS_BUDGET = 8445;

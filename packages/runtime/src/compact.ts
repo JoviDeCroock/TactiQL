@@ -27,6 +27,24 @@ function typesOf(set: TypeSet, lists: readonly (readonly string[])[]): string[] 
   return [...out];
 }
 
+/** The key an object of members is written under in a `nullable` entry: `{ '|': [[types, shape], …] }` for `{ '|<type>': shape, … }`. */
+const MEMBERS = '|';
+
+/** A `nullable` entry as the artifact had it: each object of members written by group, given back by type. */
+function unnested(value: unknown, lists: readonly (readonly string[])[]): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const entries = Object.entries(value);
+  if (entries.length === 1 && entries[0]![0] === MEMBERS && Array.isArray(entries[0]![1])) {
+    const members: [string, unknown][] = [];
+    for (const [set, shape] of entries[0]![1] as [TypeSet, unknown][]) {
+      const each = unnested(shape, lists);
+      for (const type of typesOf(set, lists)) members.push([`|${type}`, each]);
+    }
+    return Object.fromEntries(members.sort((a, b) => byName(a[0], b[0])));
+  }
+  return Object.fromEntries(entries.map(([key, each]) => [key, unnested(each, lists)]));
+}
+
 /** A compact field as the artifact had it. */
 export function expandField(field: CompactField, lists: readonly (readonly string[])[]): unknown {
   switch (field[0]) {
@@ -38,10 +56,13 @@ export function expandField(field: CompactField, lists: readonly (readonly strin
       return Object.fromEntries(entries.sort((a, b) => byName(a[0], b[0])));
     }
     case 'k': {
-      const entries: [string, unknown][] = Object.entries(field[2]);
+      const entries: [string, unknown][] = Object.entries(field[2]).map(([path, value]) => [path, unnested(value, lists)]);
       for (const [set, byPath] of field[1]) {
         const types = typesOf(set, lists);
-        for (const [path, value] of Object.entries(byPath)) for (const type of types) entries.push([`${path}|${type}`, value]);
+        for (const [path, value] of Object.entries(byPath)) {
+          const each = unnested(value, lists);
+          for (const type of types) entries.push([`${path}|${type}`, each]);
+        }
       }
       return Object.fromEntries(entries.sort((a, b) => byName(a[0], b[0])));
     }

@@ -22,7 +22,10 @@ export type CompactField =
   | ['s', TypeSet]
   /** `reads`, `entities`, `keys`: an entry per type, by the type's name, sorted. */
   | ['r', [TypeSet, unknown][]]
-  /** `nullable`: entries by `<path>|<type>`, a type's entries by path; and the entries of no type. */
+  /**
+   * `nullable`: entries by `<path>|<type>`, a type's entries by path; and the entries of no type.
+   * In an entry, an object of members (`{ '|<type>': shape }`) is `{ '|': [[types, shape], …] }`.
+   */
   | ['k', [TypeSet, Record<string, unknown>][], Record<string, unknown>]
   /** `open`: strings whose first word names a type, written with `$` for it, by type, in their order. */
   | ['t', [TypeSet, string[]][]];
@@ -91,6 +94,41 @@ export class TypeLists {
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The key an object of members is written under in a `nullable` entry: a type's name is never empty. */
+const MEMBERS = '|';
+
+/**
+ * A `nullable` entry with each object in it whose keys are all `|<type>` (a shape per member)
+ * written as one entry per group of members. An object is encoded once per field (`seen`, by its text).
+ */
+function nested(value: unknown, lists: TypeLists, seen: Map<string, unknown>): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const id = JSON.stringify(value);
+  if (seen.has(id)) return seen.get(id);
+  const entries = Object.entries(value);
+  const members = entries.length > 0 && entries.every(([key]) => key.length > 1 && key.startsWith('|'));
+  const out = members
+    ? { [MEMBERS]: grouped(new Map(entries.map(([key, each]) => [key.slice(1), nested(each, lists, seen)])), lists) }
+    : Object.fromEntries(entries.map(([key, each]) => [key, nested(each, lists, seen)]));
+  seen.set(id, out);
+  return out;
+}
+
+/** A `nullable` entry as it was (see `nested`). */
+function unnested(value: unknown, lists: readonly (readonly string[])[]): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const entries = Object.entries(value);
+  if (entries.length === 1 && entries[0]![0] === MEMBERS && Array.isArray(entries[0]![1])) {
+    const members: [string, unknown][] = [];
+    for (const [set, shape] of entries[0]![1] as [TypeSet, unknown][]) {
+      const each = unnested(shape, lists);
+      for (const type of typesOf(set, lists)) members.push([`|${type}`, each]);
+    }
+    return Object.fromEntries(members.sort((a, b) => byName(a[0], b[0])));
+  }
+  return Object.fromEntries(entries.map(([key, each]) => [key, unnested(each, lists)]));
+}
+
 /** Each type's entry, grouped by equality; the groups and their types sorted. */
 function grouped<T>(entries: Map<string, T>, lists: TypeLists): [TypeSet, T][] {
   const groups = new Map<string, { value: T; types: string[] }>();
@@ -117,16 +155,17 @@ function encode(name: keyof typeof FIELDS, value: unknown, lists: TypeLists): Co
       if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
       const byType = new Map<string, Record<string, unknown>>();
       const rest: Record<string, unknown> = {};
+      const seen = new Map<string, unknown>();
       for (const [key, entry] of Object.entries(value)) {
         const bar = key.lastIndexOf('|');
         if (bar === -1) {
-          rest[key] = entry;
+          rest[key] = nested(entry, lists, seen);
           continue;
         }
         const type = key.slice(bar + 1);
         let own = byType.get(type);
         if (!own) byType.set(type, (own = {}));
-        own[key.slice(0, bar)] = entry;
+        own[key.slice(0, bar)] = nested(entry, lists, seen);
       }
       return ['k', grouped(byType, lists), rest];
     }
@@ -170,10 +209,13 @@ export function expandField(field: CompactField, lists: readonly (readonly strin
       return Object.fromEntries(entries.sort((a, b) => byName(a[0], b[0])));
     }
     case 'k': {
-      const entries: [string, unknown][] = Object.entries(field[2]);
+      const entries: [string, unknown][] = Object.entries(field[2]).map(([path, value]) => [path, unnested(value, lists)]);
       for (const [set, byPath] of field[1]) {
         const types = typesOf(set, lists);
-        for (const [path, value] of Object.entries(byPath)) for (const type of types) entries.push([`${path}|${type}`, value]);
+        for (const [path, value] of Object.entries(byPath)) {
+          const each = unnested(value, lists);
+          for (const type of types) entries.push([`${path}|${type}`, each]);
+        }
       }
       return Object.fromEntries(entries.sort((a, b) => byName(a[0], b[0])));
     }

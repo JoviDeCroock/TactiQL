@@ -47,6 +47,8 @@ function roundTrip(artifacts: readonly Record<string, unknown>[]): { compacted: 
     }
     // Every field there is written compact: none falls back for not expanding to what it was.
     expect(Object.keys(compact ?? {}).sort(), String(artifact.name)).toEqual([...present].sort());
+    // An object of members in a `nullable` entry (`{ '|User': shape, ... }`) is written by group, at any depth.
+    if (compact?.nullable) expect(JSON.stringify(compact.nullable), `${String(artifact.name)}.nullable`).not.toMatch(/"\|\w/);
     const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !present.includes(name)));
     const read = expanding(JSON.parse(JSON.stringify(rest)) as Record<string, unknown>, JSON.parse(JSON.stringify(compact)), lists.lists);
     for (const name of Object.keys(artifact)) {
@@ -94,10 +96,13 @@ export function act() {
   const mutation = startMutation();
   return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
 }
+export function timelineActors(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
+}
 `);
     const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
     const { compacted } = roundTrip(artifacts);
-    expect(compacted).toBe(3);
+    expect(compacted).toBe(4);
   }, compileLimit(8));
 
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('in the %s example', async (name) => {
@@ -105,6 +110,32 @@ export function act() {
     expect(artifacts.length).toBeGreaterThan(0);
     roundTrip(artifacts);
   }, compileLimit(12));
+});
+
+describe('an object of members in a nullable entry', () => {
+  const shape = { __typename: 0, id: 0, login: 0 };
+  const members = Object.fromEntries(['Bot', 'Mannequin', 'Organization', 'User'].map((type) => [`|${type}`, shape]));
+
+  it('is written once per group of members, below a member and in an entry of no type', () => {
+    const artifact = {
+      name: 'Q',
+      nullable: {
+        'issue.nodes|Closed': { __typename: 0, actor: members, id: 0 },
+        'issue.nodes|Closed.actor': members,
+        'issue.nodes|Labeled': { __typename: 0, actor: { ...members, '|User': { ...shape, name: 0 } }, id: 0 },
+        'issue.comments.nodes': { author: members, body: 0 },
+      },
+    };
+    const lists = new TypeLists();
+    const compact = compactArtifact(artifact, lists, 0)!;
+    expect(JSON.stringify(compact.nullable)).not.toContain('"|Bot"');
+    const read = expanding({ name: 'Q' }, JSON.parse(JSON.stringify(compact)), lists.lists);
+    expect(sorted(read.nullable)).toEqual(sorted(artifact.nullable));
+  });
+
+  it('is told from an object the artifact holds with the key `|` alone: that field is written as it is', () => {
+    expect(compactArtifact({ name: 'Q', nullable: { a: { '|': [[['X'], 0]] }, 'b|T': { x: 0 } } }, new TypeLists(), 0)).toBeUndefined();
+  });
 });
 
 /** Each artifact compiled code holds, by operation name, as its JSON text. */
