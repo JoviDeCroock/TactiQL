@@ -3214,6 +3214,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.libraryEnumerators_GetQuery).toMatch(/author \{[^}]*\bname\b/);
   });
 
+  it('follows a library copy of schema data typed by a type the library computes from it (merge, mergeRight, set)', () => {
+    // Was: ramda's mergeRight, remeda's merge and set, es-toolkit's merge selected nothing of what was read of the copy and said nothing.
+    const name = 'libraryCopies.ts';
+    expect(errors(name)).toEqual(['25:22 TACTIQL1351', '30:19 TACTIQL1352']);
+    const docs = documents(name);
+    expect(['MergeRight', 'Merge', 'MergeLater', 'SetField'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';

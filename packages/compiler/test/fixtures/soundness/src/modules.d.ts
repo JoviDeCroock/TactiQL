@@ -200,4 +200,15 @@ declare module 'ramda' {
   export function toPairs<O extends object>(obj: O): Array<{ [key in keyof O]: [key, O[key]] }[keyof O]>;
   export function clone<T>(value: T): T;
   export function pick<U, Keys extends keyof U>(names: readonly Keys[], obj: U): Pick<U, Keys>;
+  type Assign<L, R> = { [K in keyof L | keyof R]: K extends keyof R ? R[K] : K extends keyof L ? L[K] : never };
+  export function mergeRight<L extends object, R extends object>(l: L, r: R): Assign<L, R>;
+}
+declare module 'remeda' {
+  type Merge<T, S> = Omit<T, keyof S> & S;
+  export function merge<T, Source>(data: T, source: Source): Merge<T, Source>;
+  export function merge<Source>(source: Source): <T>(data: T) => Merge<T, Source>;
+  export function set<T, K extends keyof T>(data: T, key: K, value: T[K]): { [P in keyof T]: T[P] };
+}
+declare module 'any-copy' {
+  export function mergeAll<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;
 }
