@@ -3365,6 +3365,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('guardImplicit.ts', 'KeepAwaitPromise', { on: false }, Promise.resolve(1))).value).toBeNull();
   });
 
+  it('takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library\'s', async () => {
+    // Was: an interface the project adds counted as code of the project's. KeepAugmented's guard was dropped (each of its
+    // statements alone did it), QuietAugmented's value was refused (NOGQL1015), and a read through a Set or Map of todos
+    // could not be traced (NOGQL1001). The augmentation is global, so every fixture of this project compiles with it too.
+    expect(errors('libraryAugmented.ts')).toEqual([]);
+    const operations = documents('libraryAugmented.ts');
+    expect(operations.libraryAugmented_KeepAugmentedQuery).toContain('@include');
+    expect(operations.libraryAugmented_SetOfTodosQuery).toMatch(/\btext\b/);
+    expect(operations.libraryAugmented_MapOfTodosQuery).toMatch(/\bdone\b/);
+    const p = { on: false, list: [1], at: new Date(0), failure: new Error('failed'), iterator: [1].values() };
+    expect((await run('libraryAugmented.ts', 'KeepAugmented', p)).value).toBeNull();
+    const quiet = (divisor: bigint) => run('libraryAugmented.ts', 'QuietAugmented', [1], new Set([2]), new Map([['k', 3]]), divisor);
+    expect((await quiet(1n)).value).toEqual([2, 1]);
+    await expect(quiet(0n)).rejects.toThrow(RangeError);
+    expect((await run('libraryAugmented.ts', 'SetOfTodos')).value).toBe('todo 1');
+    expect((await run('libraryAugmented.ts', 'MapOfTodos')).value).toBe(false);
+  });
+
   it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
     'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
       const { code, diagnostics } = compile('adhocCaptures.ts', true);

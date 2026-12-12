@@ -6758,8 +6758,7 @@ export class ModuleAnalysis {
   /** For `codeMayThrow`: a library's iterable whose iterator does not throw (`Set`, `Map`, what their methods return). */
   private quietIterable(type: Sync.Type): boolean {
     const symbol = type.getSymbol();
-    if (!symbol || !QUIET_ITERABLES.has(symbol.name)) return false;
-    return symbol.declarations.every((handle) => /(^|\/)lib\.[\w.]*\.d\.ts$/.test(handle.path));
+    return !!symbol && QUIET_ITERABLES.has(symbol.name) && this.libraryType(symbol);
   }
 
 
@@ -7932,7 +7931,7 @@ export class ModuleAnalysis {
     if (bodies.length) return this.followedOpaque(bodies, tagged ? undefined : invoked ? invoked.args : args, owner, depth, pending, roots, handed) ? 'opaque' : 'leaves';
     // `f.call(self, ...)` of a function out of sight: as a call of it.
     const handled = invoked ? this.calleeTarget(invoked.fn)?.symbol?.declarations ?? [] : handles;
-    if (!handled.length || !handled.every((handle) => isExternalPath(handle.path))) return 'opaque';
+    if (!this.outOfSight(handled)) return 'opaque';
     // Code out of sight runs what it is handed: a function whose code is out of sight too, or one of the project's that runs such code.
     const later = LATER_BUILTINS.has(target?.text ?? '') || LATER_HOOKS.has(target?.text ?? '');
     if (!invoked && !later && this.handsHidden(call as Ast.CallExpression | Ast.NewExpression, args, owner, depth, pending)) return 'opaque';
@@ -7942,7 +7941,7 @@ export class ModuleAnalysis {
       return !this.isFunctionLiteral(value) && this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length > 0 &&
         (!this.functionsOf(value).length || this.followedOpaque(this.functionsOf(value), undefined, owner, depth, pending));
     })) return 'opaque';
-    if (handled.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return this.builtinLeaves(callee, args);
+    if (this.libraryDeclarations(handled)) return this.builtinLeaves(callee, args);
     if (invoked) return 'opaque';
     if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
     // A library function sees what it is given: an object of `roots`, or something holding one.
@@ -8100,9 +8099,7 @@ export class ModuleAnalysis {
     }
     // A function converts with `Function.prototype.toString`, unless it has a method of its own.
     const symbol = type.getSymbol();
-    const handles = symbol?.declarations ?? [];
-    const builtin = handles.length > 0 && handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path));
-    return !builtin;
+    return !symbol || !this.libraryType(symbol);
   }
 
   /** Whether `await` of a value may run the program's code: a thenable that is no promise of the language. */
@@ -8127,8 +8124,29 @@ export class ModuleAnalysis {
    * to it (`declare global { interface Promise<T> { ... } }`), which change its type, not what runs (QA13 #17).
    */
   private libraryType(symbol: Sync.Symbol): boolean {
-    const lib = (handle: { path: string }) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path);
-    return symbol.declarations.some(lib) && symbol.declarations.every((handle) => lib(handle) || handle.kind === this.kind.InterfaceDeclaration);
+    return this.libraryDeclarations(symbol.declarations);
+  }
+
+  /**
+   * `libraryType` by declarations: some in a default lib file, the others only types an interface adds (an interface, or a
+   * member of one: a member merges only with the members of interfaces of the same name). A patched prototype
+   * (`Array.prototype.x = ...`) is outside the model (SOUNDNESS.md).
+   */
+  private libraryDeclarations(handles: Sync.Symbol['declarations']): boolean {
+    return this.declaredBy(handles, (path) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(path));
+  }
+
+  /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`). */
+  private outOfSight(handles: Sync.Symbol['declarations']): boolean {
+    return this.declaredBy(handles, isExternalPath);
+  }
+
+  /** Some declaration in a file `where` accepts, the others only interfaces or their members, which add types and no code. */
+  private declaredBy(handles: Sync.Symbol['declarations'], where: (path: string) => boolean): boolean {
+    const k = this.kind;
+    const typesOnly = (kind: number) => kind === k.InterfaceDeclaration || kind === k.PropertySignature || kind === k.MethodSignature ||
+      kind === k.CallSignature || kind === k.ConstructSignature || kind === k.IndexSignature;
+    return handles.some((handle) => where(handle.path)) && handles.every((handle) => where(handle.path) || typesOnly(handle.kind));
   }
 
   /**
@@ -8147,8 +8165,7 @@ export class ModuleAnalysis {
       const base = (classes.at(-1)!.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword)?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
       return own || (!!base && this.hasInstanceRuns(base));
     }
-    const handles = this.calleeTarget(constructor)?.symbol?.declarations ?? [];
-    return !handles.length || !handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path));
+    return !this.libraryDeclarations(this.calleeTarget(constructor)?.symbol?.declarations ?? []);
   }
 
   /**
@@ -8316,7 +8333,7 @@ export class ModuleAnalysis {
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return false;
     // A type of the language (a `Date`, a `Map`) holds methods of its own, which run code of the language.
     const symbol = type.getSymbol();
-    if (symbol?.declarations.some((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return false;
+    if (symbol && this.libraryType(symbol)) return false;
     const properties = this.checker.getPropertiesOfType(type);
     if (!properties.length || properties.length > 64) return false;
     const types = this.facts.typesOfSymbols(properties);
@@ -8600,8 +8617,7 @@ export class ModuleAnalysis {
     if (classes.some(ambient)) return true;
     const base = (classes.at(-1)!.heritageClauses?.find((clause) => clause.token === k.ExtendsKeyword)?.types[0] as Ast.ExpressionWithTypeArguments | undefined)?.expression;
     if (base) {
-      const handles = this.calleeTarget(base)?.symbol?.declarations ?? [];
-      if (!handles.length || !handles.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path))) return true;
+      if (!this.libraryDeclarations(this.calleeTarget(base)?.symbol?.declarations ?? [])) return true;
     }
     for (const made of classes) {
       const answer = this.host.opaqueFor(made as unknown as FnNode, depth + 1);
@@ -9673,7 +9689,7 @@ export class ModuleAnalysis {
     if (index < 0 || args.slice(0, index).some((arg) => arg.kind === k.SpreadElement)) return undefined;
     const target = this.calleeTarget((call as Ast.CallExpression).expression);
     const handles = target?.symbol?.declarations ?? [];
-    if (!handles.length || !handles.every((handle) => isExternalPath(handle.path)) || handles.some((handle) => handle.path === this.host.generatedPath)) return undefined;
+    if (!this.outOfSight(handles) || handles.some((handle) => handle.path === this.host.generatedPath)) return undefined;
     if (LATER_BUILTINS.has(target!.text) || LATER_HOOKS.has(target!.text)) return undefined;
     return this.takesFunctionAt(call as Ast.CallExpression, index) ? call : undefined;
   }
@@ -13091,14 +13107,15 @@ export class ModuleAnalysis {
     const name = target?.symbol?.name ?? target?.text;
     if (name !== 'useContext' && name !== 'use') return undefined;
     const declarations = target?.symbol?.declarations ?? [];
-    if (!declarations.length || !declarations.every((handle) => isExternalPath(handle.path))) return undefined;
+    if (!this.outOfSight(declarations)) return undefined;
     // `use(promise)` reads no context (see `promiseUse`).
     if (name === 'use' && this.isThenable(call.arguments[0]!)) return undefined;
     const callee = this.skipOuter(call.expression);
     const imported = this.importOf(callee);
     if (imported) return { name, binding: { module: imported.module, export: imported.name, local: name } };
     // A global declaration (`declare function useContext`): called by its name.
-    return callee.kind === this.kind.Identifier && !this.symbolAt(callee)?.declarations.some((handle) => !isExternalPath(handle.path))
+    const handles = this.symbolAt(callee)?.declarations ?? [];
+    return callee.kind === this.kind.Identifier && (!handles.length || this.outOfSight(handles))
       ? { name, binding: { export: undefined, local: (callee as Ast.Identifier).text } }
       : undefined;
   }
@@ -13113,7 +13130,7 @@ export class ModuleAnalysis {
     const target = this.calleeTarget(call.expression, 'literal');
     if ((target?.symbol?.name ?? target?.text) !== 'use') return undefined;
     const declarations = target?.symbol?.declarations ?? [];
-    if (!declarations.length || !declarations.every((handle) => isExternalPath(handle.path))) return undefined;
+    if (!this.outOfSight(declarations)) return undefined;
     return this.isThenable(call.arguments[0]!) ? call.arguments[0] : undefined;
   }
 
@@ -13144,7 +13161,7 @@ export class ModuleAnalysis {
     if (!node || node.kind !== this.kind.CallExpression) return false;
     const target = this.calleeTarget((node as Ast.CallExpression).expression, 'literal');
     const declarations = target?.symbol?.declarations ?? [];
-    return (target?.symbol?.name ?? target?.text) === 'createContext' && declarations.length > 0 && declarations.every((handle) => isExternalPath(handle.path));
+    return (target?.symbol?.name ?? target?.text) === 'createContext' && this.outOfSight(declarations);
   }
 
   // ---------------------------------------------------------------------------
@@ -15544,7 +15561,7 @@ export class ModuleAnalysis {
     const callee = this.skipOuter(created.expression);
     if (callee.kind !== k.Identifier || !['Map', 'Set', 'WeakMap', 'WeakSet'].includes((callee as Ast.Identifier).text)) return false;
     const declarations = this.symbolAt(callee)?.declarations ?? [];
-    if (!declarations.length || !declarations.every((declaration) => isExternalPath(declaration.path))) return false;
+    if (!this.outOfSight(declarations)) return false;
     const args = created.arguments ?? [];
     return !args.length || (args.length === 1 && (this.isEmptyLiteral(args[0]!) || this.isNullish(args[0]!)));
   }
@@ -15907,7 +15924,7 @@ export class ModuleAnalysis {
         const construct = node as Ast.NewExpression;
         const symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
         const declarations = symbol?.declarations ?? [];
-        if (!declarations.length || !declarations.every((declaration) => isExternalPath(declaration.path))) return EMPTY;
+        if (!this.outOfSight(declarations)) return EMPTY;
         // A copy of a collection made empty here that nothing is put into or handed on from (`new Map(empty)`): empty too.
         // (What is put into the copy itself is the copy's: see `fillsOf`.)
         const copied = this.isContainer(construct) && construct.arguments?.length === 1 ? this.skipOuter(construct.arguments[0]!) : undefined;
@@ -22162,7 +22179,8 @@ export class ModuleAnalysis {
           return !expected || !this.isGenericData(expected);
         });
         if (fixed && target) continue;
-        if (fixed && node.kind === k.NewExpression && this.symbolAt((node as Ast.NewExpression).expression)?.declarations.some((d) => !isExternalPath(d.path))) {
+        const made = fixed && node.kind === k.NewExpression ? this.symbolAt((node as Ast.NewExpression).expression)?.declarations ?? [] : [];
+        if (made.length && !this.outOfSight(made)) {
           // A class of the project keeps what it is given, and its methods call it later.
           this.report('error', codes.callbackData, expression,
             `"new ${callee}()" keeps "${label}", and the compiler does not follow what the instance calls it with later, so it cannot tell ` +
