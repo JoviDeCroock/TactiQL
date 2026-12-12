@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
 import type { Fix, TextEdit } from './diagnostics.ts';
+import { displayed, notJson } from './schema.ts';
 import { isNextProject, loadNextOptions, nextRoutes, type NextOptions, type NextRoutes } from './next.ts';
 
 export interface PersistedConfig {
@@ -316,11 +317,15 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
     throw new Error(`tactiql: no config found in ${cwd}. Create a tactiql.config.ts that exports { schema: "schema.graphql" }.`);
   }
   let config: TactiqlConfig;
-  if (path.endsWith('.json')) {
-    config = JSON.parse(readFileSync(path, 'utf8'));
-  } else {
-    const module = await import(pathToFileURL(path).href);
-    config = module.default ?? module;
+  try {
+    if (path.endsWith('.json')) {
+      config = jsonConfig(path);
+    } else {
+      const module = await import(pathToFileURL(path).href);
+      config = module.default ?? module;
+    }
+  } catch (error) {
+    throw unloadable(path, error);
   }
   const root = resolve(dirname(path), config.root ?? '.');
   if (config.serverComponents && !next && isNextProject(root)) {
@@ -343,11 +348,7 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
 export function reloadConfig(file: string, options: { next?: NextOptions; previous?: ResolvedConfig } = {}): ResolvedConfig {
   let config: TactiqlConfig;
   if (file.endsWith('.json')) {
-    try {
-      config = JSON.parse(readFileSync(file, 'utf8'));
-    } catch (error) {
-      throw new Error(`tactiql: the config ${file} could not be loaded: ${(error as Error).message}`);
-    }
+    config = jsonConfig(file);
   } else {
     const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(JSON.stringify(m.default ?? m));`;
     try {
@@ -361,7 +362,8 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
       // Node prints the source line and a caret first: the error is the first line that names one.
       const lines = output.split('\n');
       const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
-      throw new Error(`tactiql: the config ${file} could not be loaded: ${message}`);
+      const at = moduleLine(lines[0]);
+      throw new Error(`tactiql: the config ${displayed(file)} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
     }
   }
   const resolved = resolveConfig(config, dirname(file), options.next);
@@ -369,6 +371,42 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
   // those of `next.config.*`, which this process does not load again: they stay.
   const next = !options.next && resolved.next && options.previous?.next ? options.previous.next : resolved.next;
   return { ...resolved, next, configFile: file, configFiles: configModules(file) };
+}
+
+/** A JSON config, or a `tactiql:` error naming the line where it is not JSON. */
+function jsonConfig(file: string): TactiqlConfig {
+  const text = readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    const { at, why } = notJson(text);
+    throw new Error(`tactiql: the config ${displayed(file)} could not be loaded (${displayed(file)}:${at}): it is not JSON, ${why}.`);
+  }
+}
+
+/**
+ * A config that did not load, as a `tactiql:` error naming it, and where a module does not parse:
+ * Node says that on the first line of the stack for TypeScript, and to `node --check` for JavaScript.
+ */
+function unloadable(path: string, error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith('tactiql:')) return error as Error;
+  let at = error instanceof Error ? moduleLine(String(error.stack ?? '').split('\n')[0]) : undefined;
+  if (!at && error instanceof SyntaxError) {
+    try {
+      execFileSync(process.execPath, ['--check', path], { stdio: ['ignore', 'ignore', 'pipe'] });
+    } catch (check) {
+      at = moduleLine(String((check as { stderr?: unknown }).stderr ?? '').split('\n')[0]);
+    }
+  }
+  return new Error(`tactiql: the config ${displayed(path)} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
+}
+
+/** `tactiql.config.ts:3` from the `file:///…/tactiql.config.ts:3` line Node prints above a syntax error. */
+function moduleLine(line: string | undefined): string | undefined {
+  const match = /^(file:\/\/\S+|\/\S+):(\d+)$/.exec(line?.trim() ?? '');
+  if (!match) return undefined;
+  return `${displayed(match[1]!.startsWith('file:') ? fileURLToPath(match[1]!) : match[1]!)}:${match[2]}`;
 }
 
 /** A config file and the project modules it imports, followed through theirs (by their relative specifiers). */

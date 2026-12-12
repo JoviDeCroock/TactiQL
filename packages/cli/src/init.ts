@@ -28,7 +28,7 @@ const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 export interface InitOptions {
   agents: boolean;
   dryRun: boolean;
-  /** `--schema`: a file, or an endpoint (http, https) to introspect into schema.graphql. */
+  /** `--schema`: a file (SDL, or an introspection result in .json), or an endpoint (http, https) to introspect into schema.graphql. */
   schema: string | undefined;
   /** `--header "Name: value"`, sent to the endpoint when introspecting; written nowhere. */
   headers: readonly string[];
@@ -492,7 +492,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
     decisions.push(`Schema: introspected ${options.schema}${sent}; ${same ? 'schema.graphql is up to date' : `${dryRun ? 'would write' : 'wrote'} its SDL to schema.graphql`}. Run "tactiql init --schema ${options.schema}" again when it changes.`);
     if (!same) write(path, sdl, existsSync(path) ? edited : created);
   } else if (options.schema) {
-    if (!existsSync(resolve(cwd, options.schema))) throw new UsageError(`--schema ${options.schema}: no such file. Give an SDL file, or an http(s) URL to introspect.`);
+    if (!existsSync(resolve(cwd, options.schema))) throw new UsageError(`--schema ${options.schema}: no such file. Give an SDL file, an introspection result (.json), or an http(s) URL to introspect.`);
     schemaFile = relative(cwd, resolve(cwd, options.schema)).split(sep).join('/');
     decisions.push(`Schema: ${schemaFile} (--schema).`);
   } else if (!existing) {
