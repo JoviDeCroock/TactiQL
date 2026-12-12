@@ -4118,9 +4118,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(artifact('derived_TwoBoardsQuery').routes.map((route: { path: string[] }) => route.path)).toEqual([['board_3f5b4dae'], ['board_16cde7cd']]);
       expect(artifact('derived_DerivedTodos_feedPagesQuery')).toEqual({ kind: 'query', name: 'derived_DerivedTodos_feedPagesQuery', feed: { path: [], keys: [], type: 'Board', via: 'path' } });
       // The manifest has the routes' pages operations, and not the feed's own.
-      const { manifest, operations } = compiler.check([file('derived/derived.tsx')]);
+      const { manifest, operations, unsent } = compiler.check([file('derived/derived.tsx')]);
       expect(operation('derived_NamedBoard_DerivedTodos_feedPagesQuery').id in manifest).toBe(true);
-      expect(operations.find((candidate) => candidate.name === 'derived_DerivedTodos_feedPagesQuery')).toMatchObject({ derived: true, id: '' });
+      expect(operations.map((candidate) => candidate.name)).not.toContain('derived_DerivedTodos_feedPagesQuery');
+      expect(unsent.find((candidate) => candidate.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy.sort()).toEqual([
+        'derived_AfterBoard_DerivedTodos_feedPagesQuery',
+        'derived_NamedBoard_DerivedTodos_feedPagesQuery',
+        'derived_PinnedBoard_DerivedTodos_feedPagesQuery',
+        'derived_TwoBoards_1_DerivedTodos_feedPagesQuery',
+        'derived_TwoBoards_2_DerivedTodos_feedPagesQuery',
+        'derived_ViewerBoard_DerivedTodos_feedPagesQuery',
+      ]);
     });
 
     it('reads later pages by the path in native fragment-arguments mode too', () => {
@@ -4721,6 +4729,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(all.filter((operation) => operation.derived || !operation.document || !operation.id)).toEqual([]);
     expect(unsent.find((operation) => operation.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy)
       .toEqual(expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']));
+    // Board has no lookup and no parent of NoPath selects page one: never sent, by no route.
+    expect(unsent.find((operation) => operation.name === 'nestedErrors_NoPath_feedPagesQuery')?.sentBy).toEqual([]);
     expect(Object.keys(manifest)).not.toContain('');
     for (const operation of all) {
       expect(manifest[operation.id]).toBe(operation.sent);
@@ -4877,7 +4887,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nestedErrors_Computed_feedPagesQuery',
       'nestedErrors_Filtered_feedPagesQuery',
       'nestedErrors_Foreign_feedPagesQuery',
-      'nestedErrors_NoPath_feedPagesQuery',
       'nestedErrors_Picked_feedPagesQuery',
       'nestedErrors_WrongType_feedPagesQuery',
       'nestedInsert_UserTodosAdd_feedPagesQuery',
@@ -4982,7 +4991,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'whyDestructured_DestructuredQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
-    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
+    expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([223, 21, 6]);
   });
 });
 
