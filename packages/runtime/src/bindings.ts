@@ -1029,6 +1029,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
     if (!reducer && reducerOrOptions !== undefined) options = reducerOrOptions as SubscriptionOptions | undefined;
     const client = hooks.useClient('startSubscription');
+    // The client's values of the config's operation directives: sent, and in the request's key.
+    variables = sentWith(client, artifact, variables);
     const request = createRequest(toDocument(artifact), variables);
     const pause = !!options?.pause;
     const context = options?.context;

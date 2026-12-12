@@ -7,17 +7,19 @@
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { cacheExchange, Client, fetchExchange } from '@urql/core';
+import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
 import { Window } from 'happy-dom';
+import { createElement as h } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fingerprintsOf, type DirectiveValues } from '../src/directives.ts';
 import { HydrateNow } from '../src/hydrate.ts';
+import { fetchQuery, type OperationArtifact } from '../src/index.ts';
 import { HydrateClient } from '../src/hydrate-client.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
-import { CONFIG, FILES, SDL, server, type Exports } from './operation-directives.ts';
+import { CONFIG, FILES, LIVE_FILES, SDL, server, subscriptions, type Exports } from './operation-directives.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -29,10 +31,12 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 describe('operation directives: the client\'s values are sent with every operation', () => {
   let exports: Exports;
   let shop: { Shop: unknown };
+  let more: { ProductPage: unknown; Row: unknown; Watch: unknown };
   beforeAll(async () => {
     const built = await build('operation-directives', 'react', SDL, FILES, 'queries.ts', CONFIG);
     exports = built.exports as Exports;
     shop = (await import(pathToFileURL(join(built.out, 'Shop.tsx')).href)) as { Shop: unknown };
+    more = (await import(pathToFileURL(join(built.out, 'More.tsx')).href)) as typeof more;
   }, compileLimit(5));
 
   const api = (fetch: typeof globalThis.fetch, directives?: Record<string, unknown>) =>
@@ -155,6 +159,80 @@ describe('operation directives: the client\'s values are sent with every operati
     expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 
+  /** Renders `children` under the client's Provider and a boundary; `stop` unmounts. */
+  const mount = async (client: Client, ...children: unknown[]) => {
+    const view = await viewOf('react', window as never);
+    const { Provider, QueryBoundary } = view.bindings;
+    view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, ...children)));
+    return view;
+  };
+
+  it('a <Later> retry is sent with the values its query was sent with', async () => {
+    const { sent, fetch } = server({ failReviews: (request) => request === 0 });
+    const canada = api(fetch, { inContext: { country: 'CA' } });
+    const view = await mount(canada.client, h(more.ProductPage as never, { id: 'p1' }));
+    try {
+      await until(() => expect(view.text()).toBe('Kettle CA 10Again'));
+      view.click('Again');
+      await until(() => expect(view.text()).toBe('Kettle CA 10great in CA'));
+      expect(sent.map((each) => [each.operation, each.variables, each.country])).toEqual([
+        ['More_ProductPageQuery', { id: 'p1', inContext_country: 'CA' }, 'CA'],
+        ['More_ProductPage_Reviews_retry', { key: 'p1', inContext_country: 'CA' }, 'CA'],
+      ]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('a Provider of a client the app made, given values with connect(client, { directives }): its queries, an object read again by its key, its subscriptions', async () => {
+    const { sent, fetch } = server();
+    const streams = subscriptions();
+    const own = new Client({
+      url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false,
+      exchanges: [cacheExchange, subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }), fetchExchange],
+    });
+    const us = exports.connect(own, { directives: { inContext: { country: 'US' } } });
+    const view = await mount(own, h(more.Row as never, {}), h(more.Watch as never, { id: 'p2' }));
+    try {
+      await until(() => expect(view.text()).toBe('Kettle US 10US 20'));
+      expect(sent.map((each) => [each.operation, each.variables, each.country])).toEqual([
+        ['More_RowQuery', { inContext_country: 'US' }, 'US'],
+        // node(id:), under `@include(if: $keyed)`.
+        ['More_PriceQuery', { id: 'p1', keyed: true, inContext_country: 'US' }, 'US'],
+      ]);
+      // The component's subscription, and one the code starts (api.subscription).
+      expect(await exports.firstPrice(us, 'p1')).toBe('US 10');
+      expect(streams.sent.map((each) => [each.operation, each.variables, each.country])).toEqual([
+        ['More_Watch_priceChangedSubscription', { id: 'p2', inContext_country: 'US' }, 'US'],
+        ['queries_firstPrice_priceChangedSubscription', { id: 'p1', inContext_country: 'US' }, 'US'],
+      ]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('api.watch, for each argument, and fetchQuery', async () => {
+    const { sent, fetch } = server();
+    const canada = api(fetch, { inContext: { country: 'CA' } });
+    const prices: unknown[] = [];
+    const watching = canada.watch(exports.product, 'p1', (state: { data?: { price: string } }) => prices.push(state.data?.price));
+    try {
+      await until(() => expect(prices.at(-1)).toBe('CA 10'));
+      watching.update('p2');
+      await until(() => expect(prices.at(-1)).toBe('CA 20'));
+    } finally {
+      watching();
+    }
+    const definition = exports.product as { artifact: OperationArtifact };
+    // The raw data: the root field under its alias.
+    expect(Object.values(await fetchQuery<object>(canada.client, definition.artifact, { id: 'p1' }, { requestPolicy: 'network-only' }))).toEqual([expect.objectContaining({ price: 'CA 10' })]);
+    expect(sent.map((each) => each.variables)).toEqual([
+      { id: 'p1', inContext_country: 'CA' },
+      { id: 'p2', inContext_country: 'CA' },
+      { id: 'p1', inContext_country: 'CA' },
+    ]);
+  });
+
   it('a mutation is sent with them', async () => {
     const { sent, fetch } = server();
     const us = api(fetch, { inContext: { country: 'US', language: 'EN' } });
@@ -163,6 +241,30 @@ describe('operation directives: the client\'s values are sent with every operati
       ['queries_rename_renameMutation', { id: 'p1', title: 'Kettle 2', inContext_country: 'US', inContext_language: 'EN' }],
     ]);
   });
+});
+
+describe('operation directives with signals (Preact): api.live', () => {
+  it('a live query is sent with them, for each value of its signal', async () => {
+    const built = await build('operation-directives-live', 'preact', SDL, LIVE_FILES, 'live.ts', { ...CONFIG, signals: true });
+    const live = built.exports as { connect: Exports['connect']; product: unknown; selected: { value: string } };
+    const { effect } = await import('@preact/signals-core');
+    const { sent, fetch } = server();
+    const canada = live.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: { inContext: { country: 'CA' } } });
+    const query = canada.live(live.product, live.selected) as { data: { value: { price: string } | undefined }; dispose(): void };
+    const stop = effect(() => void query.data.value);
+    try {
+      await until(() => expect(query.data.value?.price).toBe('CA 10'));
+      live.selected.value = 'p2';
+      await until(() => expect(query.data.value?.price).toBe('CA 20'));
+      expect(sent.map((each) => [each.variables, each.country])).toEqual([
+        [{ id: 'p1', inContext_country: 'CA' }, 'CA'],
+        [{ id: 'p2', inContext_country: 'CA' }, 'CA'],
+      ]);
+    } finally {
+      stop();
+      query.dispose();
+    }
+  }, compileLimit(5));
 });
 
 // The types: `<Hydrate api>` of an api whose type has the config's operation directives (the
