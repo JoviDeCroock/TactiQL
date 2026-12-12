@@ -28,7 +28,7 @@ import { h } from 'preact';
 import { Suspense as PreactSuspense } from 'preact/compat';
 import { Later as PreactLater, Provider as PreactProvider, startQuery as preactStartQuery } from '../src/preact.ts';
 import { afterCacheExchange } from '../src/reasons.ts';
-import { requestLog, resetHydration } from '../src/testing.ts';
+import { lineOf, requestLog, resetHydration } from '../src/testing.ts';
 import { createDeferServer, gate } from './incremental.ts';
 import { todoPage, todoPageAlone } from './later.ts';
 import { until } from './scenarios.ts';
@@ -1253,7 +1253,8 @@ describe('in the browser, between the first part and the rest of a server that s
    * `script`: the first flush hydrated, the rest's flush left for the test (the page's scripts).
    * `payload`: a soft navigation's payload rendered, the rest a promise the test resolves.
    */
-  async function hydrateShell(exchanges: Exchange[] = [cacheExchange], via: 'script' | 'payload' = 'script') {
+  /** `logFirst`: the request log is made before the page's first render (an app's `requestLog(client, console.log)`), not once it hydrated. */
+  async function hydrateShell(exchanges: Exchange[] = [cacheExchange], via: 'script' | 'payload' = 'script', logFirst = false) {
     const [shell, rest] = flushedPage.flushes!;
     state = 'loading';
     seen.texts = [];
@@ -1264,6 +1265,7 @@ describe('in the browser, between the first part and the rest of a server that s
     const server = createDeferServer();
     const api = connect({ url: 'http://localhost/graphql', fetch: server.fetch, preferGetMethod: false, exchanges: [...exchanges, fetchExchange] });
     let log!: ReturnType<typeof requestLog>;
+    if (logFirst) log = requestLog(api.client);
     const container = document.createElement('div');
     if (!payload) {
       container.innerHTML = shell!.html;
@@ -1284,7 +1286,7 @@ describe('in the browser, between the first part and the rest of a server that s
     const switchTo = (client: Client) => React.act(async () => root.render(tree(client)));
     /** The page's reader of the query unmounts (`false`, the route left) or mounts again (`true`). */
     const reading = (mounted: boolean) => React.act(async () => root.render(tree(api.client, mounted)));
-    log = requestLog(api.client);
+    if (!logFirst) log = requestLog(api.client);
     expect({ text: container.textContent, requests: server.requests }).toEqual({ text: 'first;viewer me;Loading comments…', requests: [] });
     /** The rest's flush: its scripts, and its HTML unless the page that showed the part is gone (a navigation: its promise). */
     const restCame = (html = true) =>
@@ -1307,15 +1309,6 @@ describe('in the browser, between the first part and the rest of a server that s
     return { server, api, log, container, restCame, switchTo, reading, unmount };
   }
 
-  it('the request log of a hydrated streamed query says nothing was sent, before the rest and after it', async () => {
-    const { server, log, restCame, unmount } = await hydrateShell();
-    expect(log.sent).toEqual([]);
-    await restCame();
-    expect(log.sent).toEqual([]);
-    expect(server.requests).toEqual([]);
-    await unmount();
-  });
-
   const caches = [
     ['document cache', () => [cacheExchange]],
     ['Graphcache', () => [graphcache()]],
@@ -1326,6 +1319,26 @@ describe('in the browser, between the first part and the rest of a server that s
   const windows = (['script', 'payload'] as const).flatMap((via) =>
     caches.map(([name, exchanges]) => [`${name}, ${via === 'script' ? "the page's script" : "a navigation's payload"}`, exchanges, via] as const),
   );
+
+  // The log is made before the page's first render, as an app's is: it hears the reads that
+  // hydration answers too. What the server's render sent is no request of this tab.
+  it.each(windows)("the request log of a hydrated streamed query: what the server's render sent is `cache` and not in log.sent, before the rest and after it; a refetch() after is `network` and in log.sent (%s)", async (_name, exchanges, via) => {
+    const { server, log, container, restCame, unmount } = await hydrateShell(exchanges(), via, true);
+    const fromServer = () => log.filter((entry) => entry.detail?.includes("sent by the server's render")).map((entry) => entry.outcome);
+    expect(log.sent).toEqual([]);
+    await restCame();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    expect({ sent: log.sent, requests: server.requests.length, unsettled: log.filter((entry) => entry.outcome === undefined).map(lineOf) }).toEqual({ sent: [], requests: 0, unsettled: [] });
+    expect(fromServer().length).toBeGreaterThan(0);
+    expect(new Set(fromServer())).toEqual(new Set(['cache']));
+    // The tab asks for the same query itself: that one went out.
+    server.todos[0]!.text = 'newer';
+    await React.act(async () => void (await refetch(seen.data!)));
+    await until(() => expect(container.textContent).toBe('newer;viewer me;hello'));
+    expect({ sent: log.sent, requests: server.requests.map((request) => request.operation) }).toEqual({ sent: ['query TodoPageQuery (refetch)'], requests: ['TodoPageQuery'] });
+    expect(log.filter((entry) => entry.reason === 'refetch').map((entry) => entry.outcome)).toEqual(['network']);
+    await unmount();
+  });
 
   // Graphcache writes the rest into its store (a normalized write, not a document replaced): the
   // rule has another way to fail there.

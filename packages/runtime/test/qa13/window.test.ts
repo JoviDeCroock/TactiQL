@@ -138,12 +138,12 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
   const trace = (step: string, server: ReturnType<typeof createDeferServer>, container: { textContent: string | null }, log?: { sent: string[] }) => process.env.QA13_TRACE && console.log(`TRACE ${step}: ${container.textContent} | ${sentTo(server).join(', ')} | ${JSON.stringify(log?.sent)}`);
 
   // QA13 finding 4.
-  open(4, ALL)('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
+  it('the request log, kept from before the first render: nothing was sent for the hydrated query, before the rest and after it', async () => {
     const { server, log, container, restCame, loaded } = await hydrateShell();
     expect(container.textContent).toBe('first;viewer me;Loading comments…');
     const dump = (step: string) => process.env.QA13_TRACE && console.log(`LOG ${step}`, JSON.stringify(log.map((entry) => [entry.id, lineOf(entry), entry.outcome, entry.detail])), JSON.stringify(log.parts));
     dump('shell');
-    expect.soft({ sent: log.sent, network: log.filter((entry) => entry.outcome === 'network').map(lineOf) }).toEqual({ sent: [], network: [] });
+    expect({ sent: log.sent, network: log.filter((entry) => entry.outcome === 'network').map(lineOf) }).toEqual({ sent: [], network: [] });
     await restCame();
     await loaded();
     expect(container.textContent).toBe('first;viewer me;hello');

@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
+import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -340,6 +340,7 @@ function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss
   // The errors parts brought are their `<Later>`'s here too (see parts.ts `pageError`).
   sent.error?.graphQLErrors.forEach((each, index) => typeof each === 'object' && each.part && markPartError(error!.graphQLErrors[index]!));
   const restored = makeOperation(operation.kind, operation, { ...context, meta: { ...context.meta, cacheOutcome: outcome } });
+  markSentByServer(restored);
   if (sent.hasNext) markRestoredPart(restored);
   return {
     operation: restored,
