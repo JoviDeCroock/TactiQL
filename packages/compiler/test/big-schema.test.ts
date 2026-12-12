@@ -4,7 +4,7 @@
  * generations of the module, counted), and the bytes of the document and artifact of three small
  * operations at its abstract positions.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -86,11 +86,15 @@ describe('a schema of GitHub’s size', () => {
     expect(readFileSync(config.output, 'utf8')).toBe(written);
     edited.result.close();
 
-    // Another schema is another module.
+    // Another schema is another module. Writing its record drops the record of a module that is gone.
+    const records = join(root, 'node_modules', '.cache', 'nogql');
+    writeFileSync(join(records, 'gone.json'), JSON.stringify({ inputs: 'x', files: { [join(root, 'gone', 'graphql.ts')]: 'x' } }));
     appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
     const changed = await counted(() => Compiler.create(config));
     expect([changed.schemaBuilds, changed.generations]).toEqual([1, 1]);
     expect(readFileSync(config.output, 'utf8')).toContain('export interface Extra');
+    expect(readdirSync(records)).toHaveLength(1);
+    expect(existsSync(join(records, 'gone.json'))).toBe(false);
     changed.result.close();
     writeFileSync(join(root, 'schema.graphql'), schema.sdl);
   }, compileLimit(8));

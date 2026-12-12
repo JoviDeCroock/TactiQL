@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -83,12 +83,26 @@ export function generatedUpToDate(root: string, output: string, inputs: string):
   return Object.entries(record.files).every(([path, hash]) => existsSync(path) && sha256(readFileSync(path, 'utf8')) === hash);
 }
 
-/** Notes what was generated from these inputs, for the next start (best effort: a read-only `node_modules` keeps no record). */
+/**
+ * Notes what was generated from these inputs, for the next start (best effort: a read-only
+ * `node_modules` keeps no record). Drops the records of generated modules that are gone (a
+ * project moved or deleted, a test's copy of one), so they do not pile up.
+ */
 export function recordGenerated(root: string, output: string, inputs: string, files: readonly { path: string; code: string }[]): void {
   const file = recordFile(root, output);
   if (!file) return;
   try {
     mkdirSync(dirname(file), { recursive: true });
+    for (const name of readdirSync(dirname(file))) {
+      const other = join(dirname(file), name);
+      if (other === file || !name.endsWith('.json')) continue;
+      try {
+        const record = JSON.parse(readFileSync(other, 'utf8')) as GeneratedRecord;
+        if (!Object.keys(record.files).some((path) => existsSync(path))) rmSync(other, { force: true });
+      } catch {
+        // Another start writing it.
+      }
+    }
     writeFileSync(file, JSON.stringify({ inputs, files: Object.fromEntries(files.map(({ path, code }) => [path, sha256(code)])) } satisfies GeneratedRecord));
   } catch {
     // Generated again at the next start.
