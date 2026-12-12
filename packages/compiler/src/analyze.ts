@@ -1649,6 +1649,8 @@ export class ModuleAnalysis {
   private notReads = new Set<string>();
   /** What `libraryKeys` said of a key or a field read by key, once. */
   private readonly reportedKeys = new Set<string>();
+  /** The accesses `reportAddedMember` reported, once each. */
+  private readonly reportedAdded = new Set<string>();
   /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
   private placeOptions = new Set<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
@@ -2925,6 +2927,9 @@ export class ModuleAnalysis {
 
   private callbackAt(fn: Ast.ArrowFunction | Ast.FunctionExpression, found: NonNullable<ReturnType<ModuleAnalysis['callbackSite']>>): Callback | undefined {
     this.prefetchTypes([...found.siblings, ...fn.parameters]);
+    // Handed to a member the project adds to a library type (`todos.mine((todo) => ...)`): what it calls it with is not seen.
+    const added = found.node.kind === this.kind.CallExpression ? this.skipOuter((found.node as Ast.CallExpression).expression) : undefined;
+    if (added?.kind === this.kind.PropertyAccessExpression && this.reportAddedMember(added as Ast.PropertyAccessExpression)) return { why: REPORTED };
     // A function passed alongside (`make={() => todo}`) passes on what it returns.
     const siblings = this.returnSources(found.siblings);
     const site = { ...found, siblings: typeof siblings === 'string' ? [] : siblings };
@@ -13968,6 +13973,62 @@ export class ModuleAnalysis {
    * NOGQL1148 at a reference to a live query handed somewhere the compiler cannot follow
    * what is read from it: what is read there would not be fetched.
    */
+  /** Every access of a member the project adds to a library type on schema data (see `reportAddedMember`). */
+  private checkAddedMembers(): void {
+    const k = this.kind;
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.PropertyAccessExpression) this.reportAddedMember(node as Ast.PropertyAccessExpression);
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+  }
+
+  /**
+   * A member the project adds to a library type with an interface (`declare global { interface Array<T> { mine(): T } }`),
+   * read or called on schema data: its code is a patched prototype the compiler does not see (SOUNDNESS.md), so what
+   * that code reads of the data, gives back, or calls a function with, is not followed. NOGQL1007, once, at the access.
+   * True when the access is one (reported here or before), so a read of what it gives says nothing more.
+   */
+  private reportAddedMember(access: Ast.PropertyAccessExpression): boolean {
+    const key = keyOf(access);
+    if (this.reportedAdded.has(key)) return true;
+    const owner = this.addedMemberOwner(access);
+    if (!owner || !this.heldTypenames(this.typeAt(access.expression)).length) return false;
+    this.reportedAdded.add(key);
+    const name = access.name.text;
+    const receiver = this.shortText(access.expression);
+    this.report('error', codes.slotNotTraceable, access,
+      `"${this.shortText(access)}" is a member the project adds to ${owner} with an interface (declare global), so its code is a patched ` +
+        `prototype the compiler cannot see: it cannot tell which fields of "${receiver}" that code reads, what it gives back, or what it ` +
+        `calls a function with, so those fields would not be fetched. Write it as a function of the project that takes the data ` +
+        `(${name}(${receiver}, ...)) and call that, or use the language's own methods.`,
+      { recipe: 'function-not-added-member' });
+    return true;
+  }
+
+  /**
+   * The library type a property access reads a member the project adds to: one declared only by signatures of the
+   * project's interfaces (no code), on a type whose code is out of sight (`outOfSight`). Undefined otherwise.
+   */
+  private addedMemberOwner(access: Ast.PropertyAccessExpression): string | undefined {
+    const k = this.kind;
+    const handles = this.symbolAt(access.name)?.declarations ?? [];
+    if (!handles.length || handles.some((handle) => isExternalPath(handle.path) || (handle.kind !== k.MethodSignature && handle.kind !== k.PropertySignature))) {
+      return undefined;
+    }
+    // (A list field with optional arguments is a list and a function at once: the list's.)
+    const type = this.withoutNullish(this.typeAt(access.expression));
+    const types = type.flags & this.host.backend.sync.TypeFlags.Intersection ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    for (const each of types) {
+      // The augmentation itself is an interface of the project merged into the library's type (not a mapped type of the
+      // library's over the project's properties, `Readonly<{ viewer: User }>`, whose members are the project's too).
+      const owner = each.getSymbol();
+      const augmented = owner?.declarations.some((handle) => handle.kind === k.InterfaceDeclaration && !isExternalPath(handle.path));
+      if (owner && augmented && this.outOfSight(owner.declarations)) return owner.name;
+    }
+    return undefined;
+  }
+
   private checkSignalSites(): void {
     const reported = new Set<string>();
     for (const site of this.signalSites().values()) {
@@ -16354,6 +16415,10 @@ export class ModuleAnalysis {
       }
       return this.fieldValue(this.selectField(base.targets, typenames, name, access), access);
     }
+    // A member the project adds to a library type (a getter of a patched prototype): its code is not seen.
+    if (access.kind === this.kind.PropertyAccessExpression && this.reportAddedMember(access as Ast.PropertyAccessExpression)) {
+      return { targets: EMPTY.targets, why: REPORTED };
+    }
     const base = this.resolve(receiver);
     const member = this.memberOf(base, name, access, receiver);
     // Narrowed to `never` (`isUser(todo)` with a Todo): the checker says so too, but a
@@ -17866,6 +17931,10 @@ export class ModuleAnalysis {
         const passed = declared && (declared.kind === k.Parameter || declared.kind === k.BindingElement || declared.kind === k.PropertySignature);
         // A method an interface or type declares (`getter.get()` of `Getter<Todo>`): which object's runs is not followed to what it returns.
         const member = !body && !passed && (fn?.kind === k.MethodSignature || fn?.kind === k.PropertySignature) ? fn : undefined;
+        const calleeNode = this.skipOuter(call.expression);
+        if (member && calleeNode.kind === k.PropertyAccessExpression && this.reportAddedMember(calleeNode as Ast.PropertyAccessExpression)) {
+          return { targets: EMPTY.targets, why: REPORTED };
+        }
         return {
           targets: EMPTY.targets,
           why: body
@@ -20193,6 +20262,7 @@ export class ModuleAnalysis {
     }
 
     const callback = this.callbackOf(fn);
+    if (callback?.why === REPORTED) return { targets: EMPTY.targets, why: REPORTED };
     if (callback?.why) {
       // Reported once, at the callback, rather than at each read.
       this.report('error', codes.callbackData, parameter, `Cannot tell which query the data in "${this.text(parameter.name)}" comes from: ${callback.why}.`,
@@ -26638,6 +26708,7 @@ export class ModuleAnalysis {
           return;
         }
       }
+      if (value.kind === k.CallExpression && this.libraryColumn(value as Ast.CallExpression, (argument) => walk(argument, [], true, false, path, depth + 1))) return;
       // Any other value (a call's result, a parameter, a prop): what its type says it holds at each key position.
       typed(this.typeAt(value), type, key, path, value, [], 0);
     };
@@ -26913,6 +26984,35 @@ export class ModuleAnalysis {
     if (type.isTypeParameter()) return next(type.getConstraint());
     if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
     return false;
+  }
+
+  /**
+   * For `libraryKeys`: a value made by a call of code out of sight (`helper.accessor('text', { header })` of TanStack's
+   * column helper, declared `accessor<K extends keyof T>(key: K, ...)`). Each argument at a position its declaration
+   * types `keyof` something names fields: `key` is given it. A function it is given reads the data itself, as any
+   * callback: followed, or reported where it is handed (`groupKept`). True when either says what the value holds.
+   */
+  private libraryColumn(call: Ast.CallExpression, key: (argument: Ast.Node) => void): boolean {
+    const k = this.kind;
+    const made = this.signatureOf(call);
+    const handle = this.checker.isUnknownSignature(made) ? undefined : made.declaration;
+    if (!handle || !isExternalPath(handle.path)) return false;
+    const declaration = handle.resolve();
+    if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
+    const generic = this.checker.getSignatureFromDeclaration(declaration);
+    const keyOf = (type: Sync.Type): boolean => type.isIndexType() || (type.isTypeParameter() && !!type.getConstraint() && keyOf(type.getConstraint()!)) ||
+      (!!(type.flags & this.host.backend.sync.TypeFlags.Union) && (type as Sync.UnionOrIntersectionType).getTypes().some(keyOf));
+    let said = false;
+    call.arguments.forEach((argument, index) => {
+      if (argument.kind === k.SpreadElement) return;
+      if (keyOf(this.facts.parameterType(generic, index))) {
+        key(argument);
+        said = true;
+      } else if (this.isFunctionLiteral(this.skipOuter(argument)) || this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(argument))).length) {
+        said = true;
+      }
+    });
+    return said;
   }
 
   /**
@@ -28056,6 +28156,7 @@ export class ModuleAnalysis {
     for (const operation of this.operations) if (this.operationMeta.get(operation)?.keyed) this.keyedPath(operation);
     this.checkDefinitionUses(calls);
     this.checkSignalSites();
+    this.checkAddedMembers();
     this.checkLater(calls);
 
     // Every fragment a caller may spread has to exist, even when nothing is read.

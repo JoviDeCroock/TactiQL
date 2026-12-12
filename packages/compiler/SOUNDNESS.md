@@ -82,6 +82,7 @@ The **Takes** column says which of three things a place uses:
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
 | `libraryKeys` | 3 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
 | `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is NOGQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
+| `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
@@ -251,9 +252,11 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
 - **A library type the project adds to** (`declare global { interface Map<K, V> { ... } }`, a member or an overload in
   such an interface) is still the library's: an interface adds types, not code (`libraryType`, and `outOfSight` for any
-  declaration out of sight). A patched prototype (`Array.prototype.x = function ...`, `Map.prototype.get = ...`) is
-  outside the model: a call runs what the library declares. `libraryAugmented.ts` compiles by this, and with it every
-  fixture of the soundness project.
+  declaration out of sight). The library's own members patched (`Map.prototype.get = ...`) are outside the model: a
+  call runs what the library declares. `libraryAugmented.ts` compiles by this, and with it every fixture of the
+  soundness project. A member only the project's interface declares (`interface ReadonlyArray<T> { firstDone(): T }`)
+  has its code in a patched prototype the compiler does not see: read or called on schema data, a getter, a method,
+  one handed a callback, it is NOGQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
   the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
   compiles by this.
@@ -398,6 +401,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `assignGivesFunction` | 1 | path |  |
 | `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
+| `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |

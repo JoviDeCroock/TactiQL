@@ -1352,6 +1352,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
     expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
+    // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
+    // was a NOGQL1013 for each column when the key walk met the table, before it opened the helper's call.
+    expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
     const rows = compile('tableRows.tsx');
     expect(failures(rows.diagnostics)).toEqual([]);
     expect(rows.operations[0]!.document.replace(/\s+/g, ' ')).toContain('author { __typename name } id text }');
@@ -3503,6 +3506,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     await expect(quiet(0n)).rejects.toThrow(RangeError);
     expect((await run('libraryAugmented.ts', 'SetOfTodos')).value).toBe('todo 1');
     expect((await run('libraryAugmented.ts', 'MapOfTodos')).value).toBe(false);
+  });
+
+  it('reports a member the project adds to a library type, read or called on schema data, as code it cannot see (NOGQL1007)', () => {
+    // Was: `todos.eachItem((todo) => todo.text)` and `todos.firstItem?.text` selected nothing and said nothing (a patched
+    // prototype's code reads the data); `new Set(todos).anyItem()` was NOGQL1001 as a method of a project type. One
+    // diagnostic each, at the access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
+    const source = readFileSync(file('libraryAugmentedErrors.ts'), 'utf8').split('\n');
+    const written = ['todos.eachItem(', 'todos.firstItem?', 'new Set(todos).anyItem(', 'todos.countDone(', '[...todos].lastItem(', 'query.todos.firstItem?'];
+    const accesses = written.map((text) => {
+      const index = source.findIndex((line) => line.includes(` ${text}`));
+      return `${index + 1}:${source[index]!.indexOf(` ${text}`) + 2} NOGQL1007`;
+    });
+    expect(errors('libraryAugmentedErrors.ts').sort()).toEqual(accesses.sort());
+    for (const diagnostic of compile('libraryAugmentedErrors.ts').diagnostics) {
+      expect(diagnostic.message).toMatch(/is a member the project adds to (ReadonlyArray|Array|Set) with an interface/);
+      expect(diagnostic.recipe).toBe('function-not-added-member');
+    }
   });
 
   it.each(readFileSync(file('adhocCaptures.ts'), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []))(
