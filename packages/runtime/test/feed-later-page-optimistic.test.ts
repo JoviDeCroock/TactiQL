@@ -11,13 +11,17 @@
  * the mutation fails; and it holds beside an `insert` into and a `remove` from the same feed
  * while all three run. Compiled by the compiler (compiled-project.ts), on urql's document cache
  * and on Graphcache, React and Preact.
+ *
+ * And with the pages operation's artifact as compilers before wrote it for a feed asked by key (no
+ * `nullable`), the written value cannot show there: development says so, naming the query and the
+ * path, instead of dropping the write without a word.
  */
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
@@ -225,9 +229,59 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
   return { server, log, view, settled, stop };
 }
 
+/** A compiled module without the `nullable` of its artifacts, as compilers before wrote a pages operation's. */
+function withoutShapes(code: string): string {
+  let out = code;
+  for (let at = out.indexOf(',"nullable":{'); at !== -1; at = out.indexOf(',"nullable":{')) {
+    let depth = 0;
+    let end = at + ',"nullable":'.length;
+    for (; end < out.length; end++) {
+      if (out[end] === '{') depth++;
+      else if (out[end] === '}' && --depth === 0) break;
+    }
+    out = out.slice(0, at) + out.slice(end + 1);
+  }
+  return out;
+}
+
 /** What a row rendered since `from`, each change once: a value that flashes shows here. */
 const rendered = (seen: readonly string[], text: string, from = 0) =>
   seen.slice(from).filter((each) => each.startsWith(`${text}:`)).filter((each, index, all) => each !== all[index - 1]);
+
+// Once per process: development says it once per query and path, whichever view library shows it.
+describe('a pages operation without shapes, on React and the document cache', () => {
+  it('without the pages operation\'s shapes, a value written over null and into an empty list on page two does not show, and development says where', async () => {
+    const files = { 'Row.tsx': row, ...feeds.key };
+    const { exports } = await build('feed-later-unshaped', 'react', sdl, files, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } }, [], (file, code) => (file === 'Todos.tsx' ? withoutShapes(code) : code));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { server, view, settled, stop } = await mount('react', exports, 'document cache');
+    try {
+      await until(() => expect(view.text()).toBe('First:-:-;'));
+      await settled();
+      await exports.calls.more();
+      await until(() => expect(view.text()).toBe('First:-:-;Second:-:-;'));
+      await settled();
+      server.hold = ['Mutation'];
+      const assigning = exports.assigns.a2({ id: 'u1', name: 'Ann' });
+      await until(() => expect(server.waiting()).toBe(1));
+      // Page one shows the written values (its shapes are the parent query's); page two cannot.
+      expect(view.text()).toBe('First:-:-;Second:-:-;');
+      const said = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('is not shown at'));
+      expect(said.map((message) => /not shown at (\S+) in (\S+):/.exec(message)?.slice(1).join(' in ').replace(/_[0-9a-f]{8}/g, '')).sort()).toEqual([
+        'node.todos.nodes.assignee in Todos_feedPagesQuery',
+        'node.todos.nodes.checks in Todos_feedPagesQuery',
+      ]);
+      server.release();
+      await assigning;
+      await settled();
+      expect(view.text()).toBe('First:-:-;Second:Ann Lee:review+build;');
+    } finally {
+      warn.mockRestore();
+      stop();
+    }
+  }, compileLimit(3));
+
+});
 
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<Feed, Promise<Awaited<ReturnType<typeof build>>>>();
