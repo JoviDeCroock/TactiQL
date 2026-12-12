@@ -23,7 +23,8 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 describe.each(['key', 'ref', 'children', 'slug'])('the first component of a field whose argument is %s', (argument) => {
   it('renders, asking for the field with the prop it was given', async () => {
     const sdl = `type Query { codeOfConduct(${argument}: String!): CodeOfConduct }\ntype CodeOfConduct { id: ID! name: String }\n`;
-    const printed = firstComponent(SchemaModel.fromSDL(sdl), 'graphql')!;
+    // The compiler's sources' model; init's types name the built package's, the same class.
+    const printed = firstComponent(SchemaModel.fromSDL(sdl) as never, 'graphql')!;
     // The props, as its signature names them.
     const prop = /^export function \w+\(\{ (\w+) \}/m.exec(printed.code)![1]!;
     expect(prop).toBe(argument === 'slug' ? 'slug' : `codeOfConduct${argument[0]!.toUpperCase()}${argument.slice(1)}`);
