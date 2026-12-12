@@ -1658,6 +1658,7 @@ export class ModuleAnalysis {
   private readonly reportedKeys = new Set<string>();
   /** The accesses `reportAddedMember` reported, once each. */
   private readonly reportedAdded = new Set<string>();
+  private accessesInModule: readonly Ast.PropertyAccessExpression[] | undefined;
   /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
   private placeOptions = new Set<string>();
   /** Schema data handed to `remove` or `insert` whose key fields the runtime reads: selected where it comes from. */
@@ -13978,12 +13979,25 @@ export class ModuleAnalysis {
    */
   /** Every access of a member the project adds to a library type on schema data (see `reportAddedMember`). */
   private checkAddedMembers(): void {
+    for (const access of this.propertyAccesses()) this.reportAddedMember(access);
+  }
+
+  /**
+   * The module's property accesses, their members' symbols looked up in one round trip the first time: each is asked
+   * whether it is a member the project adds (`addedMemberOwner`), and most are not, which is all that is asked of them.
+   */
+  private propertyAccesses(): readonly Ast.PropertyAccessExpression[] {
+    if (this.accessesInModule) return this.accessesInModule;
     const k = this.kind;
+    const accesses: Ast.PropertyAccessExpression[] = [];
     const visit = (node: Ast.Node): void => {
-      if (node.kind === k.PropertyAccessExpression) this.reportAddedMember(node as Ast.PropertyAccessExpression);
+      if (node.kind === k.PropertyAccessExpression) accesses.push(node as Ast.PropertyAccessExpression);
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
+    this.accessesInModule = accesses;
+    this.prefetchSymbols(accesses.map((access) => access.name));
+    return accesses;
   }
 
   /**
@@ -14015,6 +14029,7 @@ export class ModuleAnalysis {
    */
   private addedMemberOwner(access: Ast.PropertyAccessExpression): string | undefined {
     const k = this.kind;
+    this.propertyAccesses();
     const handles = this.symbolAt(access.name)?.declarations ?? [];
     if (!handles.length || handles.some((handle) => isExternalPath(handle.path) || (handle.kind !== k.MethodSignature && handle.kind !== k.PropertySignature))) {
       return undefined;
@@ -26684,7 +26699,7 @@ export class ModuleAnalysis {
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration) return false;
-    const declared = this.checker.getSignatureFromDeclaration(declaration);
+    const declared = this.facts.declaredSignature(declaration);
     const parameters = declared.typeParameters ?? [];
     if (!parameters.length) return false;
     const call = this.isCallLike(node);
@@ -27203,7 +27218,7 @@ export class ModuleAnalysis {
     if (!handle || !isExternalPath(handle.path)) return false;
     const declaration = handle.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
-    const generic = this.checker.getSignatureFromDeclaration(declaration);
+    const generic = this.facts.declaredSignature(declaration);
     // The type parameters of what declares it (`TData` of `ColumnHelper<TData>`), not its own: a key of one of those is a
     // key of the data the column is for (`TAccessor extends AccessorFn<TData> | DeepKeys<TData>`, TanStack Table 8).
     const own = new Set<number>(generic.typeParameters ?? []);
