@@ -5,13 +5,13 @@
  * items, say, would be missing from the query. That is an error (TACTIQL1353), in each module
  * that imports an entry, and nothing where the runtime resolves.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
-import { Compiler, resolveConfig, type Diagnostic, type LinkedOperation } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, type Diagnostic, type LinkedOperation } from '../src/index.ts';
 
 const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
 
@@ -89,5 +89,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
     expect(errors('missing')).toEqual([
       expect.stringMatching(/^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/),
     ]);
+  });
+
+  it('comes and goes in a dev session as the generated module\'s runtime import does', async () => {
+    const root = roots[0]!;
+    const members = join(root, 'src', 'Members.tsx');
+    const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+    try {
+      await session.start(root, { serve: true, production: false });
+      const output = session.compiler!.config.output;
+      const text = readFileSync(output, 'utf8');
+      const codes = () => (session.transform(members, readFileSync(members, 'utf8'))?.diagnostics ?? []).map((diagnostic) => diagnostic.code);
+      expect(codes()).toEqual([]);
+      // The generated module is in each importing module's closure: an edit of it compiles them again.
+      writeFileSync(output, text.replace(/^(import type \{[^}]*\} from )"@tactiql\/runtime\/react";/m, '$1"@tactiql/runtime/gone";'));
+      expect(session.changed([{ file: output, event: 'update' }])).toContain(members);
+      expect(codes()).toEqual(['TACTIQL1353']);
+      writeFileSync(output, text);
+      expect(session.changed([{ file: output, event: 'update' }])).toContain(members);
+      expect(codes()).toEqual([]);
+    } finally {
+      session.close();
+    }
   });
 });

@@ -4023,7 +4023,7 @@ const entries = {
       {
         id: 'install-runtime',
         when: 'The generated module\'s imports of @tactiql/runtime do not resolve',
-        title: 'Install @tactiql/runtime in the package of the app (the version of tactiql)',
+        title: 'Install @tactiql/runtime in the package of the generated module (the version of tactiql)',
         before: 'pnpm add -D tactiql',
         after: 'pnpm add -D tactiql\npnpm add @tactiql/runtime',
       },
