@@ -352,6 +352,8 @@ export function viteEdit(root: string): ViteEdit {
 /** The names of the generated module's types an argument needs, and its TypeScript type. */
 interface Arg {
   name: string;
+  /** The component's prop for it: the argument's name, or the field's with it for a reserved one. */
+  prop: string;
   type: string;
   imports: string[];
 }
@@ -383,6 +385,8 @@ function shape(type: SchemaType): { list: boolean; itemNullable: boolean; nullab
 }
 
 const SCALAR_TYPES: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
+/** Props a component never receives as passed: `key` and `ref` are React's, `children` is what it nests. */
+const RESERVED_PROPS = new Set(['key', 'ref', 'children']);
 const LABELS = ['name', 'title', 'text', 'label', 'displayName', 'login', 'username', 'email', 'code', 'slug'];
 
 function pascal(name: string): string {
@@ -409,10 +413,13 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
       const argShape = shape(arg.type);
       const base = SCALAR_TYPES[argShape.name] ?? argShape.name;
       const imports = SCALAR_TYPES[argShape.name] ? [] : [argShape.name];
-      return { name: arg.name, type: argShape.list ? `readonly ${base}[]` : base, imports };
+      // React gives a component no `key`, `ref` (before 19) or `children` it was not passed as such:
+      // such an argument is a prop named after the field (`codeOfConductKey`).
+      const prop = RESERVED_PROPS.has(arg.name) ? `${field.name}${pascal(arg.name)}` : arg.name;
+      return { name: arg.name, prop, type: argShape.list ? `readonly ${base}[]` : base, imports };
     });
   const call = field.args.length
-    ? `query.${field.name}(${args.length ? `{ ${args.map((arg) => arg.name).join(', ')} }` : ''})`
+    ? `query.${field.name}(${args.length ? `{ ${args.map((arg) => (arg.prop === arg.name ? arg.name : `${arg.name}: ${arg.prop}`)).join(', ')} }` : ''})`
     : `query.${field.name}`;
 
   const fields = target?.getFields?.() ?? {};
@@ -444,7 +451,7 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
     body = `${result.nullable ? `  if (${variable} == null) return <p>Not found</p>;\n` : ''}  return <p>{${show(variable, false)}}</p>;`;
   }
   const imports = [...new Set(args.flatMap((arg) => arg.imports))];
-  const props = args.length ? `{ ${args.map((arg) => arg.name).join(', ')} }: { ${args.map((arg) => `${arg.name}: ${arg.type}`).join('; ')} }` : '';
+  const props = args.length ? `{ ${args.map((arg) => arg.prop).join(', ')} }: { ${args.map((arg) => `${arg.prop}: ${arg.type}`).join('; ')} }` : '';
   const code =
     `import { startQuery${imports.length ? `, type ${imports.join(', type ')}` : ''} } from './${generated}';\n\n` +
     `export function ${name}(${props}) {\n  const query = startQuery();\n  const ${variable} = ${call};\n${body}\n}\n`;

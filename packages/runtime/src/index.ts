@@ -181,6 +181,7 @@ export type { NullableShape, OptimisticShape };
 
 import { TEMPORARY_KEY } from './again.ts';
 export { setRuntimeGuard, unguarded, verifyArguments } from './guard.ts';
+export { compactArtifact } from './compact.ts';
 export { connect, defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
 export { afterCacheExchange } from './reasons.ts';
 export type { Api, CompiledDefinition, CompiledFeedDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';

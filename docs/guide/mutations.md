@@ -900,7 +900,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
 - `keys`: what nogql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
-  parent rather than warning "Invalid key"), and a function for a type keyed by anything
+  parent rather than warning "Invalid key"; for a type with no `id` or `_id` either, that warning
+  is all it stops, so production builds leave those out), and a function for a type keyed by anything
   else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
   JSON when it is empty or starts with a quote: Graphcache takes an empty key for none), of
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
