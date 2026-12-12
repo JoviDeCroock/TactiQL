@@ -5,7 +5,7 @@
  * option sets. The loader runs with withTactiql's current options whatever a call carries, and a
  * worker holds one session per project.
  */
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import { withTactiql } from '../src/index.ts';
-import tactiqlLoader, { isCall, optionsVariable, sessionCount, type LoaderOptions, type Traced } from '../src/loader.ts';
+import tactiqlLoader, { isCall, optionsVariable, sessionCount, wroteAfterScheduling, type LoaderOptions, type Traced } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-next-loader-options-')));
@@ -39,10 +39,9 @@ function project(name: string): string {
 const snapshot = (root: string) => (existsSync(join(root, SNAPSHOT)) ? readFileSync(join(root, SNAPSHOT), 'utf8') : undefined);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
-/** The loader of a `next dev` worker, called for every module of the project with `options`. */
-async function compile(root: string, options: LoaderOptions): Promise<void> {
-  for (const file of readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))) {
-    const resourcePath = join(root, 'src', file);
+/** The loader of a `next dev` worker, called for every module of the project with `options` (or for `files`). */
+async function compile(root: string, options: LoaderOptions, files = readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.')).map((name) => join(root, 'src', name))): Promise<void> {
+  for (const resourcePath of files) {
     await new Promise<void>((resolve, reject) => {
       tactiqlLoader.call(
         {
@@ -119,6 +118,40 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(start).toHaveBeenCalledTimes(1);
     expect(sessionCount(root)).toBe(1);
     expect(snapshot(root)).toBeUndefined();
+  });
+});
+
+describe("the loader's trace of next dev's snapshot writes", { timeout: compileLimit(2) }, () => {
+  const lines = (file: string) => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Traced);
+
+  it('says of each call whether it scheduled a write: a module of the project does, a file the project does not compile does not', async () => {
+    const root = project('scheduled');
+    const traced = join(scratch, 'scheduled-trace.jsonl');
+    vi.stubEnv('TACTIQL_NEXT_LOADER_TRACE', traced);
+    const outside = join(scratch, 'outside.js');
+    writeFileSync(outside, 'export const outside = 1;\n');
+    const options = ruleOptions(root, { snapshot: true });
+    await compile(root, options);
+    // Last: a call that compiles nothing, as Turbopack hands a worker the generated module or TactiQL's own dist.
+    await compile(root, options, [outside]);
+    const calls = lines(traced).filter(isCall);
+    expect(calls.filter((call) => call.file === outside).map((call) => call.scheduled)).toEqual([false]);
+    expect(calls.filter((call) => call.file !== outside).every((call) => call.scheduled)).toBe(true);
+    const deadline = Date.now() + 30_000;
+    while (!wroteAfterScheduling(lines(traced)) && Date.now() < deadline) await settle();
+    expect(wroteAfterScheduling(lines(traced))).toBe(true);
+  });
+
+  it('waits only for workers whose calls scheduled a write: one whose only call compiled nothing has none to wait for', () => {
+    const call = (pid: number, file: string, scheduled: boolean): Traced => ({ pid, file, given: true, used: true, current: true, scheduled });
+    // A failed run's trace, in short: two workers wrote after their last compile; one was handed only the generated module.
+    const kept: Traced[] = [call(1, '/app/src/app/page.tsx', true), call(2, '/app/src/queries.ts', true), { pid: 1, snapshot: false }, { pid: 2, snapshot: true }, call(3, '/app/src/graphql.ts', false)];
+    expect(wroteAfterScheduling(kept)).toBe(true);
+    // A worker that compiled after its last write has one still to come.
+    expect(wroteAfterScheduling([...kept, call(2, '/app/src/app/layout.tsx', true)])).toBe(false);
+    // Nothing scheduled yet: nothing written either.
+    expect(wroteAfterScheduling([call(3, '/app/src/graphql.ts', false)])).toBe(false);
+    expect(wroteAfterScheduling([])).toBe(false);
   });
 });
 

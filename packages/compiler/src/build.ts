@@ -643,10 +643,11 @@ export class BuildSession {
 
   /**
    * `writeSnapshot` after changes settle: one write for a burst of saves. `written` is told, once
-   * the write ran, whether it changed the file (a test's way to wait for it).
+   * the write ran, whether it changed the file (a test's way to wait for it). False when no write
+   * was scheduled (no compiler, or no snapshot to keep), and `written` is never told.
    */
-  scheduleSnapshot(delay = 300, written?: (wrote: boolean) => void): void {
-    if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return;
+  scheduleSnapshot(delay = 300, written?: (wrote: boolean) => void): boolean {
+    if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return false;
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = setTimeout(() => {
       let wrote = false;
@@ -658,6 +659,7 @@ export class BuildSession {
       written?.(wrote);
     }, delay);
     this.snapshotTimer.unref?.();
+    return true;
   }
 
   close(): void {
