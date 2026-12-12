@@ -857,6 +857,68 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     }
   });
 
+  /** A second reader of ticket t1's comments, committing with the gate. */
+  function CommentsCommitting({ gate: opens }: { gate: { window: boolean; release: () => void; order: string[] } }) {
+    return h('div', null, h(Comments, { id: 't1' }), h(Gate, opens));
+  }
+  /**
+   * The comments of t1 shown, an insert into them with `refetch: false` on its way, and a second
+   * reader of the same query mounting: the result lands as it commits (`window`) or once urql's
+   * hook subscribed. What goes to the server must not depend on which.
+   */
+  const insertWhileMounting = async (exchanges: readonly Exchange[], window: boolean) => {
+    const server = helpdeskServer();
+    const client = server.client(exchanges);
+    const order: string[] = [];
+    const result = gate();
+    const shownList = h(Comments, { key: 'c', id: 't1' });
+    const mutator = h(Mutator, { key: 'mutator' });
+    const log = start(client, shownList);
+    await shown('comments: t1 OPEN first;');
+    server.hold = (request) => (request.operation === 'AddCommentLinked' ? result.promise : undefined);
+    const before = server.requests.length;
+    log.clear();
+    const insert = { ...intoComments('t1', 'second'), refetch: false };
+    const done = seen.mutate(addCommentLinked, 'addComment', { ticket: 't1', text: 'second' }, insert).then(() => void order.push('answered'));
+    await until(() => expect(server.requests.at(-1)?.operation).toBe('AddCommentLinked'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = h(Suspense, { key: 'second', fallback: h('p', null, 'Loading') }, h(CommentsCommitting, { gate: { window, release: result.release, order } }));
+    view.render(app(client, [shownList, second, mutator]));
+    await done;
+    await until(() => expect(order).toContain('effects'));
+    await painted();
+    await settle();
+    const outcome = {
+      order,
+      text: text(),
+      asked: server.requests.slice(before).filter((request) => request.operation !== 'AddCommentLinked').map((request) => request.operation),
+      sent: sent(log).map((line) => line.replace(/ after \d+$/, '')),
+    };
+    view.unmount();
+    return outcome;
+  };
+
+  it('asks the same for an insert with refetch: false whether a second reader of the list mounts as the result lands or after: no request for the mount', async () => {
+    // The insert asks its list once it settles, refetch: false included, and Graphcache asks a
+    // list of the type of an object new to it by itself: one request, for the mutation, either way.
+    for (const [name, exchanges] of [
+      ['document cache', documentCache],
+      ['Graphcache', () => [graphcache(), afterCacheExchange()]],
+    ] as const) {
+      const early = await insertWhileMounting(exchanges(), true);
+      const late = await insertWhileMounting(exchanges(), false);
+      expect(early.order, name).toEqual(['commit', 'answered', 'effects']);
+      expect(late.order, name).toEqual(['commit', 'effects', 'answered']);
+      for (const outcome of [early, late]) {
+        expect({ text: outcome.text, asked: outcome.asked, sent: outcome.sent }, `${name} ${outcome.order.join(' ')}`).toEqual({
+          text: 'comments: t1 OPEN first/second;comments: t1 OPEN first/second;',
+          asked: ['CommentsQuery'],
+          sent: ['mutation addComment (call)', 'query CommentsQuery (mutation: addComment)'],
+        });
+      }
+    }
+  });
+
   it('changes nothing with Graphcache for a mutation that inserts or removes', async () => {
     const server = helpdeskServer();
     const log = start(server.client(graphcache()), h(Comments, { key: 'c', id: 't1' }), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't2', label: 'other' }));
