@@ -26,6 +26,7 @@ export type {
   Insert,
   RemoveFrom,
   ListRead,
+  FeedPages,
   FeedRead,
   RequestCause,
   RequestReason,

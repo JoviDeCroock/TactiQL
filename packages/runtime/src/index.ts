@@ -306,8 +306,11 @@ export type ListRead =
   | null
   | undefined;
 
-/** What `startPages()` returned: the list it showed when the mutation was called. */
-export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
+/** A feed's pages: as `startPages()` returns them, or a signal of them (`api.live()` of a feed definition). */
+export type FeedPages = readonly unknown[] | { readonly value: readonly unknown[] };
+
+/** What `startPages()` or `api.live()` of a feed definition returned: the list it showed when the mutation was called. */
+export type FeedRead = { readonly pages: FeedPages; loadMore(): Promise<void> } | { readonly pages: FeedPages; loadPrevious(): Promise<void> };
 
 /** `remove: { from, value }`: objects hidden from one list only (a list read from query data, or a feed), by their key fields. */
 export interface RemoveFrom<Typename extends string = string, Ref extends EntityRef<Typename> = EntityRef<Typename>> {
